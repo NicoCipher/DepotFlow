@@ -140,7 +140,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await page.getByRole("link", { name: /Count starting stock/ }).click();
 
   async function countOpening(tab, resource, fields) {
-    await page.getByRole("button", { name: new RegExp(`^${tab}\\\\s+\\\\d+/\\\\d+$`, "i") }).click();
+    await page.getByRole("button", { name: new RegExp(`^${tab} [0-9]+/[0-9]+$`) }).click();
     const field = page.getByLabel(resource);
     await field.selectOption({ index: 1 });
     for (const [label, value] of fields) await page.getByLabel(label, { exact: true }).fill(value);
