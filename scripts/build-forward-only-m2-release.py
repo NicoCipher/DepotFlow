@@ -18,6 +18,7 @@ SOURCE_LOCK = ROOT / "supabase/tests/fixtures/m2_forward_only_sources_20261019.j
 HISTORY_SNAPSHOT = ROOT / "supabase/tests/fixtures/production_migration_history_20261019_after_auth.json"
 APPLIED_EVIDENCE = ROOT / "docs/m2-applied-sql-reconciliation-manifest-20261019.json"
 MIGRATIONS = ROOT / "supabase/migrations"
+APPLIED_GATE_EVIDENCE = "docs/release-evidence/walnik-onboarding-gate-release-20261117.sql"
 FILENAME = re.compile(r"(\d{14})_([a-z][a-z0-9_]*)\.sql")
 
 
@@ -128,15 +129,27 @@ def build(remote_path, out_dir=None):
         expected_blob = item.get("git_blob_sha1")
         if not isinstance(name, str) or not isinstance(expected_blob, str) or not item.get("reason"):
             raise ValueError("BLOCKED: incomplete reviewed source exclusion")
-        if name in excluded_names or name not in candidate_files:
-            raise ValueError("BLOCKED: duplicate or missing reviewed exclusion " + str(name))
-        raw = (MIGRATIONS / name).read_bytes()
+        if name in excluded_names:
+            raise ValueError("BLOCKED: duplicate reviewed exclusion " + name)
+        if name == APPLIED_GATE_EVIDENCE:
+            # This exact, already-applied source lives in release evidence;
+            # it is hash-checked but must never enter either rehearsal phase.
+            path = ROOT / APPLIED_GATE_EVIDENCE
+            if path.resolve() != path or not path.is_file():
+                raise ValueError("BLOCKED: missing or redirected applied gate evidence")
+        elif name in candidate_files:
+            path = MIGRATIONS / name
+        else:
+            raise ValueError("BLOCKED: missing reviewed exclusion " + name)
+        raw = path.read_bytes()
         actual_blob = hashlib.sha1(
             b"blob " + str(len(raw)).encode("ascii") + b"\0" + raw
         ).hexdigest()
         if actual_blob != expected_blob:
             raise ValueError("BLOCKED: reviewed excluded source changed: " + name)
         excluded_names.add(name)
+    if APPLIED_GATE_EVIDENCE not in excluded_names:
+        raise ValueError("BLOCKED: applied gate evidence is not pinned")
     unreviewed = sorted(
         name for name in candidate_files - source_set - historic_candidates
         - {lock["already_applied_auth_source"]} - excluded_names
