@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -37,6 +38,29 @@ class ForwardOnlyBundleTest(unittest.TestCase):
                 source = (ROOT / "supabase/migrations" / row["source"]).read_bytes()
                 self.assertEqual(generated, source, row["source"])
                 self.assertEqual(row["source_sha256"], __import__("hashlib").sha256(generated).hexdigest())
+
+    def test_applied_gate_evidence_stays_pinned_and_out_of_the_bundle(self):
+        stages = module.build(SNAPSHOT)
+        self.assertNotIn(module.APPLIED_GATE_EVIDENCE, {item["source"] for item in stages})
+        read = module.read_json
+        for tampering, expected in (
+            ("missing", "applied gate evidence is not pinned"),
+            ("wrong hash", "reviewed excluded source changed"),
+            ("unknown path", "missing reviewed exclusion"),
+        ):
+            with self.subTest(tampering=tampering):
+                lock = read(module.SOURCE_LOCK)
+                exclusions = lock["reviewed_excluded_sources"]
+                gate = next(entry for entry in exclusions if entry["filename"] == module.APPLIED_GATE_EVIDENCE)
+                if tampering == "missing":
+                    exclusions.remove(gate)
+                elif tampering == "wrong hash":
+                    gate["git_blob_sha1"] = "0" * 40
+                else:
+                    gate["filename"] = "docs/release-evidence/other.sql"
+                with patch.object(module, "read_json", side_effect=lambda path: lock if path == module.SOURCE_LOCK else read(path)):
+                    with self.assertRaisesRegex(ValueError, expected):
+                        module.build(SNAPSHOT)
 
     def test_missing_or_corrupt_canonical_phase_a_filenames_block(self):
         original = module.read_json(module.SOURCE_LOCK)

@@ -114,7 +114,8 @@ class ForwardOnlyRehearsalTests(unittest.TestCase):
         lock = json.loads(
             (ROOT / "supabase/tests/fixtures/m2_forward_only_sources_20261019.json").read_text()
         )
-        excluded = lock["reviewed_excluded_sources"]
+        # This compare check only tracks additions under supabase/migrations.
+        excluded = [item for item in lock["reviewed_excluded_sources"] if "/" not in item["filename"]]
         added = ["supabase/migrations/" + item["filename"] for item in excluded]
         hashes = {path: item["git_blob_sha1"] for path, item in zip(added, excluded)}
 
