@@ -17,7 +17,7 @@ import { MultiPaymentPanel } from "./multi-payment-panel";
 import { requestSaleReview } from "@/domain/sale-review-http";
 import { isSaleReviewProgressMessage, saleReviewCheckingMessage, saleReviewOpeningMessage, contextualSaleReviewMessage, clearOwnSaleReviewProgress, canApplySaleBalancePreview, shouldDisableSaleDraftControls } from "@/domain/sale-review-feedback";
 import { shouldFocusSaleStep } from "@/domain/sale-step-focus";
-import { blockSaleSaveAction, visibleSaleStep } from "@/domain/sale-save-action";
+import { saleSaveBlocker, visibleSaleStep } from "@/domain/sale-save-action";
 import { useSaleDrafts } from "./sale-draft-session";
 import { hasSaleWork } from "@/domain/sale-drafts";
 import { PausedSalesLink } from "./paused-sales-link";
@@ -658,7 +658,7 @@ export function SaleBuilder({
   }, [finalSaveConfirmed, saveUncertain]);
   // "Check Sale" must remain usable even when catalogue refresh is offline:
   // an uncertain save can only be resolved by the original request ID.
-  const reviewSaveBlocked = blockSaleSaveAction({
+  const reviewSaveBlocker = saleSaveBlocker({
     pending,
     saveUncertain,
     ready,
@@ -673,6 +673,16 @@ export function SaleBuilder({
       (paymentBreakdown.collectNow === 0 || draft.paymentMode !== "single" ||
         ["cash", "transfer", "pos"].includes(draft.paymentMethod))),
   });
+  const reviewSaveBlocked = reviewSaveBlocker !== null;
+  const reviewSaveGuidance = {
+    catalogue: "Check current prices and stock before saving.",
+    date: "Choose a sale date before saving.",
+    drinks: "Check the drinks and total before saving.",
+    empties: "Check the empty crates and bottles before saving.",
+    paid_total: "The amount paid for today’s sale can’t be more than the sale total.",
+    payment: oldDebtInputError || paymentIssue?.message ||
+      (debtChecking ? "Wait for the previous balance to be checked." : "Check the amount received and the payment method."),
+  };
   const progressStep =
     step === "customer"
       ? 0
@@ -2202,6 +2212,11 @@ export function SaleBuilder({
             )}
             {debtErrorMessage && <p role="alert" className="text-sm text-amber-900">{debtErrorMessage}</p>}
             <div className="sale-sticky-actions sticky z-10 -mx-4 border-t border-stone-200 bg-background/95 px-4 pb-3 pt-3 shadow-[0_-6px_18px_rgba(0,0,0,0.04)] backdrop-blur-sm sm:mx-0 sm:px-0 sm:shadow-none">
+              {reviewSaveBlocker && reviewSaveBlocker !== "pending" && (
+                <p role="status" id="sale-save-blocker" className="mb-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+                  {reviewSaveGuidance[reviewSaveBlocker]}
+                </p>
+              )}
               {!saveUncertain && finalSaveConfirmed && (
                 <div role="status" aria-live="polite" aria-label="Confirm saving sale" className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
                   <p ref={savePromptRef} tabIndex={-1} className="font-bold text-emerald-950">Save this sale?</p>
@@ -2348,6 +2363,7 @@ export function SaleBuilder({
                     type="button"
                     className={finalSaveConfirmed ? "secondary mt-2 w-full" : "primary w-full"}
                     disabled={reviewSaveBlocked}
+                    aria-describedby={reviewSaveBlocker && reviewSaveBlocker !== "pending" ? "sale-save-blocker" : undefined}
                     onClick={() => setConfirmedSaveKey(finalSaveConfirmed ? null : reviewKey)}
                   >
                     {finalSaveConfirmed ? "Check again" : "Continue to save"}
