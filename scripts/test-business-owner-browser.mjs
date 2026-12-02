@@ -99,6 +99,98 @@ async function registerDepot(page, name, address, phone) {
   return match[1];
 }
 
+async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, businessName) {
+  // This runs last. Restore the pilot's closed public/operational gates
+  // after the earlier checkout fixture, then apply the audited Setup gates.
+  sql(`update private.business_auth_signup_gate set enabled=false where singleton;
+    update private.business_registration_gate set enabled=false where singleton;
+    update private.business_sales_gate set enabled=false where singleton;`);
+  execFileSync("psql", [DB, "-X", "-v", "ON_ERROR_STOP=1", "-f",
+    "docs/release-evidence/walnik-onboarding-gate-release-20261117.sql"], { stdio: "inherit" });
+
+  const depot = `/businesses/${businessId}`;
+  await page.reload();
+  await page.getByRole("heading", { name: "Choose your depot" }).waitFor();
+  assert.equal(await page.getByRole("link", { name: /Register a new depot/ }).count(), 0,
+    "Public registration must remain unavailable for the pilot");
+  await page.getByRole("link", { name: new RegExp(businessName) }).click();
+  await page.getByRole("heading", { name: "Choose drinks and crates" }).waitFor();
+  await page.getByRole("link", { name: "Review setup checklist" }).click();
+  await page.waitForURL(`**${depot}/opening`);
+  await page.getByRole("button", { name: "Activate depot" }).waitFor({ state: "hidden" });
+  assert.equal(sql(`select status from private.businesses where id='${businessId}'`), "setup");
+  await page.goto(APP + depot + "/drinks");
+
+  await page.getByLabel("Crate name").fill("E2E physical crate");
+  await page.getByLabel("Brewery").fill("NBL");
+  await page.getByLabel("Bottle pockets").fill("20");
+  await page.getByRole("button", { name: "Save crate type" }).click();
+  await page.getByRole("heading", { name: "0 drinks selected · 1 crate types" }).waitFor();
+  await page.getByRole("listitem").filter({
+    has: page.getByText("Goldberg", { exact: true }),
+  }).getByRole("link", { name: "Set up", exact: true }).click();
+  await page.getByLabel("Exact physical crate").selectOption({ index: 1 });
+  await page.getByLabel("Bottles per crate").fill("20");
+  await page.getByLabel("Your selling price per full crate").fill("8000");
+  await page.getByLabel("Selling price per loose bottle").fill("500");
+  await page.getByLabel("Customers return empty bottles").check();
+  await page.getByLabel("Returnable bottle type").fill("E2E empty bottle");
+  await page.getByRole("button", { name: "Add drink to this depot" }).click();
+  await page.getByRole("heading", { name: "1 drinks selected · 1 crate types" }).waitFor();
+  await page.getByRole("link", { name: /Count starting stock/ }).click();
+
+  async function countOpening(tab, resource, fields) {
+    await page.getByRole("button", { name: tab, exact: true }).click();
+    const field = page.getByLabel(resource);
+    await field.selectOption({ index: 1 });
+    for (const [label, value] of fields) await page.getByLabel(label, { exact: true }).fill(value);
+    await page.getByRole("button", { name: "Confirm starting count" }).click();
+    await page.getByText("Starting count recorded.", { exact: false }).waitFor();
+    await page.goto(APP + depot + "/stock");
+  }
+  await countOpening("Drinks", "Which drink?", [["Full crates", "2"], ["Loose bottles", "3"]]);
+  await countOpening("Empty crates", "Which empty crate type?", [["Empty crates in the depot", "0"]]);
+  await countOpening("Empty bottles", "Which empty bottle type?", [["Empty bottles in the depot", "5"]]);
+
+  await page.goto(APP + depot + "/customers");
+  await page.getByLabel("Customer name", { exact: true }).fill("E2E opening customer");
+  await page.getByLabel("Phone number", { exact: true }).fill("08000000006");
+  await page.getByRole("button", { name: "Save customer" }).click();
+  await page.getByRole("link", { name: /Record old balances for E2E opening customer/ }).click();
+  await page.getByLabel("Customer owes depot").fill("1200");
+  await page.getByLabel("Refundable deposit held").fill("300");
+  await page.getByLabel(/I checked these previous balances/).check();
+  await page.getByRole("button", { name: "Confirm opening balances" }).click();
+  await page.waitForURL(`**${depot}/customers?opened=1`);
+
+  const foreignOpening = await otherOwnerPage.goto(APP + depot + "/opening");
+  assert.equal(foreignOpening?.status(), 404, "Opening balances must stay private to their depot");
+
+  await page.getByRole("link", { name: /Review opening balances/ }).click();
+  const review = page.getByRole("region", { name: "Confirm your opening records" });
+  await review.waitFor();
+  const statements = await review.getByRole("checkbox").all();
+  assert.equal(statements.length, 5, "Owner review must request all five acknowledgments");
+  for (const statement of statements) await statement.check();
+  await review.getByLabel("Type the exact business name to confirm").fill(businessName);
+  await review.getByRole("button", { name: "Record owner review" }).click();
+  const activate = page.getByRole("button", { name: "Activate depot" });
+  await activate.waitFor();
+  assert.equal(sql(`select status from private.businesses where id='${businessId}'`), "setup",
+    "Owner review must not activate the depot by itself");
+  await activate.click();
+  await page.waitForURL("**/businesses");
+  const activeDepot = page.getByRole("link", { name: new RegExp(businessName) });
+  await activeDepot.getByText("Active depot · Owner").waitFor();
+  await activeDepot.click();
+  await page.getByRole("heading", { name: "Business sales are not enabled yet" }).waitFor();
+  assert.equal(sql(`select status from private.businesses where id='${businessId}'`), "active");
+  assert.equal(sql(`select total_bottles from public.stock where business_id='${businessId}'`), "43");
+  assert.equal(sql(`select amount::int from public.money_owed where business_id='${businessId}'`), "1200");
+  assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "0");
+  console.log("PASS: invited owner completed opening setup through the browser; activation left sales closed.");
+}
+
 assertLoopback();
 assert.equal(sql("select current_setting('server_version_num')::int / 10000"), "17",
   "Browser acceptance must run on PostgreSQL 17");
@@ -483,6 +575,13 @@ try {
   assert.equal(deniedReceipt?.status(), 404, "Owner B direct access to Owner A's receipt must return 404");
 
   console.log("PASS: two real browser sessions registered separate depots; picker and direct-URL checks did not leak tenant names.");
+  const openingContext = await browser.newContext();
+  const openingPage = await openingContext.newPage();
+  await login(openingPage, passwordSetupEmail, recoveryPassword);
+  await rehearseInvitedDepotOpening(
+    openingPage, ownerBPage, passwordSetupBusiness.businessId, passwordSetupBusinessName,
+  );
+  await openingContext.close();
   await ownerBContext.close();
 } finally {
   if (browser) await browser.close();
