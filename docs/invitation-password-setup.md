@@ -12,11 +12,13 @@ The callback also accepts a PKCE `code` for projects configured to use PKCE conf
 
 ## Supabase Auth email templates
 
-The email templates and the delivery provider are separate settings. You can keep the default **Invite user** and **Reset password** templates (`{{ .ConfirmationURL }}`) when using custom SMTP. DepotFlow requests recovery with `/auth/confirm` as the callback. When using the operator invitation flow, verify that the invitation returns to the same production callback. The callback supports Supabase's PKCE authorization-code links.
+Email templates and delivery are separate settings. For operator invitations, use the invite token-hash template below unless another hosted invitation entry point has been explicitly verified. Supabase's admin `inviteUserByEmail` does not support PKCE. DepotFlow's server callback can read `token_hash` or a PKCE `code`, not an implicit session carried only in a URL fragment. Do not assume the default invite link works with this callback. See the [Supabase invitation API](https://supabase.com/docs/reference/javascript/auth-admin-inviteuserbyemail) and [email template guidance](https://supabase.com/docs/guides/auth/auth-email-templates).
+
+For password recovery, the default `{{ .ConfirmationURL }}` template can work with the same-browser PKCE flow requested by DepotFlow; the disposable test exercises that path. Use the token-hash recovery template below if deliberately configuring server-side recovery by that route.
 
 Supabase's built-in sender is for testing with organization team addresses; it is not the delivery path to rely on for independent depot owners. It currently allows two emails per project per hour. Before inviting a new independent owner, verify the hosted project has working custom SMTP or an approved Send Email Auth Hook. See [Supabase's email delivery guidance](https://supabase.com/docs/guides/auth/auth-smtp). A successful local Mailpit run verifies the app flow, not hosted delivery.
 
-If you deliberately customize the templates, the callback supports these token-hash links:
+Token-hash links for the existing server callback:
 
 Invite template link:
 
@@ -54,7 +56,7 @@ Do not delete/reinvite the user. Open `/forgot-password`, request a recovery ema
 
 ## Release checklist
 
-- Confirm the default Supabase action links remain enabled, or verify customized templates use the correct `TokenHash` and type.
+- Confirm the configured Invite template reaches the server callback with the invite token hash, and verify the configured recovery template separately. Before broadening access, test the actual delivered hosted invitation from a different browser with a pre-authorized recipient, and verify their first password and clean sign-in. Never send an unapproved test invite.
 - Confirm production Site URL and allowed callback URL.
 - Run the local disposable GoTrue invitation and recovery browser tests, including submitting the public recovery form and reading the resulting message from local Inbucket.
 - Verify an invalid/expired token cannot open the password form with a session.
