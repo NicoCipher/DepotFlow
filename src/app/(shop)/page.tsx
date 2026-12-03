@@ -140,6 +140,7 @@ export default async function Home() {
       emptiesCustomers={emptiesCustomers}
       heldCrates={heldCrates}
       heldBottles={heldBottles}
+      activeDrinkCount={productsForSetup.length}
       drinksNeedingSetup={drinksNeedingSetup}
     />
   );
