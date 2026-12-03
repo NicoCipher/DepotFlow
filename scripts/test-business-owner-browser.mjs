@@ -93,7 +93,10 @@ async function rehearseLegacyEmptyCrateRecovery(browser, email, password, crateI
       await tab.getByLabel("Email").fill(email);
       await tab.getByLabel("Password").fill(password);
       await tab.getByRole("button", { name: "Sign in", exact: true }).click();
-      await tab.waitForURL(APP + "/", { timeout: 15000 });
+      // This disposable fixture enables business registration. Sign-in lands
+      // on the depot picker even for the legacy owner; it does not open "/".
+      await tab.waitForURL(APP + "/businesses", { timeout: 15000 });
+      await tab.getByRole("heading", { name: "Choose your depot" }).waitFor();
     };
     await page.goto(APP + "/sign-in");
     await signIn(page);
@@ -170,10 +173,23 @@ async function rehearseLegacyEmptyCrateRecovery(browser, email, password, crateI
     assert.equal(historyUrl.searchParams.get("to"), date);
     const movementId = sql(`select id from public.empty_crate_movements where crate_type_id='${crateId}' and resulting_quantity=7`);
     await history.locator(`a[href="/activity/empties/${movementId}"]`).waitFor();
+    const originalRequest = sql(`select request_id from public.empty_crate_movements where id='${movementId}'`);
+    assert.match(originalRequest, /^[0-9a-f-]{36}$/);
+
+    // A newer count must survive retrying the earlier committed count.
+    assert.equal((await otherTab.goto(countUrl))?.status(), 200);
+    await review(otherTab, 9);
+    await otherTab.getByText("7 crates", { exact: true }).waitFor();
+    await otherTab.getByRole("button", { name: "Save Current Count" }).click();
+    await otherTab.waitForURL(APP + "/empty-crates?saved=1");
+    assert.equal(numberOfCounts(), "3");
+
     await page.getByRole("button", { name: "Retry same count" }).click();
     await page.waitForURL(APP + "/empty-crates?saved=1");
-    assert.equal(numberOfCounts(), "2", "Same request must not write a third count");
-    assert.equal(sql(`select quantity from public.empty_crate_stock where crate_type_id='${crateId}'`), "7");
+    assert.equal(numberOfCounts(), "3", "Same request must not write a fourth count");
+    assert.equal(sql(`select count(*) from public.empty_crate_movements where request_id='${originalRequest}'`), "1");
+    assert.equal(sql(`select quantity from public.empty_crate_stock where crate_type_id='${crateId}'`), "9",
+      "Retrying the older count must not overwrite the newer count");
     assert.equal(sql("select count(*) from public.stock_movements"), drinkMovementsBefore);
     console.log("PASS: stale empty-crate count rejected; lost response and expired session recovered via dated empties history and an exact retry without duplicate movements.");
   } finally {
