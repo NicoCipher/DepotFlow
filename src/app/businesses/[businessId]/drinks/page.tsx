@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { ExistingSchemaSetupHome } from "@/components/existing-schema-setup-home";
+import { createClient } from "@/lib/supabase/server";
+import type { OpeningReadinessSnapshot } from "@/domain/opening-readiness";
 import Link from "next/link";
 import { SetupCrateForm } from "@/components/setup-crate-form";
 import { ProductImage } from "@/components/product-image";
@@ -36,14 +39,36 @@ export default async function NewDepotDrinksPage({
   const options = snapshot.catalogue.filter((x) =>
     !configured.has(x.id) && (!query || x.name.toLowerCase().includes(query))
   );
+  // Display progress from the existing read-only owner checks. Do not
+  // change the existing sign-in route, setup forms, or transaction gates.
+  const supabase = await createClient();
+  const [readiness, ownerReview] = await Promise.all([
+    supabase.rpc("preview_business_opening_readiness", { p_business_id: businessId }),
+    supabase.rpc("business_opening_review_status", { p_business_id: businessId }),
+  ]);
+  const raw = readiness.data;
+  const opening = !readiness.error && raw && typeof raw === "object" && !Array.isArray(raw) &&
+    raw.businessId === businessId && raw.businessStatus === "setup" && raw.canActivate === false
+    ? raw as unknown as OpeningReadinessSnapshot : null;
+  const status = ownerReview.data;
+  let reviewed: boolean | null = null;
+  if (!ownerReview.error && status && typeof status === "object" && !Array.isArray(status) &&
+      status.businessId === businessId && status.businessStatus === "setup") {
+    if (status.reviewRecorded === false) reviewed = false;
+    if (status.reviewRecorded === true && typeof status.reviewToken === "string") {
+      const prepared = await supabase.rpc("prepare_business_opening_review", { p_business_id: businessId });
+      const result = prepared.data;
+      if (!prepared.error && result && typeof result === "object" && !Array.isArray(result) &&
+          result.reviewToken === status.reviewToken && result.reviewOnly === true) reviewed = true;
+    }
+  }
   return (
     <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
       <Link href="/businesses" className="quiet-link">← Your depots</Link>
-      <header className="space-y-2">
-        <p className="text-xs font-bold uppercase tracking-widest text-emerald-800">
-          {data.name} · Setup
-        </p>
-        <h1 className="text-2xl font-extrabold">Choose drinks and crates</h1>
+      <h1 className="text-2xl font-extrabold">{data.name}</h1>
+      <ExistingSchemaSetupHome id={businessId} snapshot={opening} recorded={reviewed} />
+      <header id="configure-drinks" className="space-y-2 scroll-mt-4">
+        <h2 className="text-xl font-bold">Choose drinks and crates</h2>
         <p className="text-sm leading-6 text-stone-600">
           Select what this depot sells. Confirm its exact crate and your
           selling price. Adding a drink does not add stock automatically.
