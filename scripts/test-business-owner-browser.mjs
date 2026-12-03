@@ -155,7 +155,7 @@ async function assertCheckoutRace(ownerId, first, second, firstMention, secondMe
   }
 }
 
-async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, businessName) {
+async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, businessName, email, password) {
   // This runs last. Restore the pilot's closed public/operational gates
   // after the earlier checkout fixture, then apply the audited Setup gates.
   sql(`update private.business_auth_signup_gate set enabled=false where singleton;
@@ -313,6 +313,26 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   assert.equal(sql(`select amount::int from public.money_owed where customer_id='${openingCustomerId}' and business_id='${businessId}'`), "1200");
   console.log("PASS: stale depot price could not save a sale, move stock or add debt.");
   changeFixturePrice(8000);
+
+  // Keep a receiving tab open while a sale in the other tab returns crates.
+  // The stale tab must send Review even though its display still says zero.
+  const receivingTab = await page.context().newPage();
+  sql("update private.business_receiving_gate set enabled=true where singleton");
+  try {
+    const stockPage = await receivingTab.goto(APP + depot + "/stock");
+    assert.equal(stockPage?.status(), 200, "The active depot owner must be able to open Current stock");
+    const receiveUrl = APP + depot + "/stock/receive/" + openingProductId;
+    const receiveLink = receivingTab.getByRole("link", { name: "Receive", exact: true });
+    await receiveLink.waitFor();
+    assert.equal(new URL(await receiveLink.getAttribute("href"), APP).href, receiveUrl);
+    await receiveLink.click();
+    await receivingTab.waitForURL(receiveUrl);
+    await receivingTab.getByLabel("Whole crates received").waitFor();
+    await receivingTab.getByText("Matching empty crates when opened: 0", { exact: true }).waitFor();
+  } finally {
+    sql("update private.business_receiving_gate set enabled=false where singleton");
+  }
+
   // Send the real Server Action but drop its response AFTER the database
   // commit. No mocks of the financial writer or stock/customer ledger.
   const salesUrl = APP + depot + "/sales";
@@ -366,6 +386,27 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     "Full cash payment must leave the customer’s historical debt unchanged");
   assert.equal(sql(`select quantity from public.empty_crate_stock where business_id='${businessId}'`), "1");
   assert.equal(sql(`select quantity from public.empty_bottle_stock where business_id='${businessId}'`), "25");
+
+  sql("update private.business_receiving_gate set enabled=true where singleton");
+  try {
+    await receivingTab.getByText("Matching empty crates when opened: 0", { exact: true }).waitFor();
+    const receivedCrates = receivingTab.getByLabel("Whole crates received");
+    const reviewReceived = receivingTab.getByRole("button", { name: "Review received stock" });
+    await receivedCrates.fill("2");
+    await reviewReceived.click();
+    await receivingTab.getByText("Not enough matching empty crates are recorded now. Check the latest count or enter fewer crates.", { exact: true }).waitFor();
+    await receivedCrates.fill("1");
+    await reviewReceived.click();
+    await receivingTab.getByRole("heading", { name: "Check what came in" }).waitFor();
+    const emptyBefore = receivingTab.getByText("Empty crates before", { exact: true }).locator("..");
+    assert.match(await emptyBefore.innerText(), /Empty crates before\s+1/);
+    assert.equal(sql(`select total_bottles from public.stock where product_id='${openingProductId}' and business_id='${businessId}'`), "23");
+    assert.equal(sql(`select quantity from public.empty_crate_stock where business_id='${businessId}'`), "1");
+    console.log("PASS: stale receiving tab allowed review using current crates; shortage was rejected and neither review wrote stock.");
+  } finally {
+    await receivingTab.close();
+    sql("update private.business_receiving_gate set enabled=false where singleton");
+  }
   assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "1");
   assert.equal(sql(`select count(*) from public.stock_movements where business_id='${businessId}' and sale_id='${saleId}'`), "1");
   assert.equal(sql(`select receipt_business->>'name' from public.sales where id='${saleId}' and business_id='${businessId}'`), businessName);
@@ -451,6 +492,118 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     sql(`update private.business_memberships set status='active' where business_id='${businessId}' and user_id='${actorId}'`);
   }
   console.log("PASS: foreign and revoked owners cannot check or close another sale request.");
+
+  // Keep all previous checkout assertions independent of receiving's effects.
+  // The two verified sales above left 3 bottles and two matching empties.
+  // Run this scenario only on the disposable loopback fixture and restore the
+  // receiving gate even if navigation, Save or reauthentication fails.
+  const context = page.context();
+  const receiving = await context.newPage();
+  const otherReceiving = await context.newPage();
+  const receiveURL = APP + depot + "/stock/receive/" + openingProductId;
+  const receiptSnapshot = () => JSON.parse(sql(`select json_build_object(
+    'stock', (select total_bottles from public.stock where business_id='${businessId}' and product_id='${openingProductId}'),
+    'empties', (select quantity from public.empty_crate_stock where business_id='${businessId}'),
+    'receipts', (select count(*) from private.stock_receipts where business_id='${businessId}' and product_id='${openingProductId}'),
+    'movements', (select count(*) from public.stock_movements where business_id='${businessId}' and product_id='${openingProductId}' and movement_type='receive'),
+    'requests', (select count(*) from private.business_receiving_requests where business_id='${businessId}' and product_id='${openingProductId}')
+  )`));
+  const verifyReview = async tab => {
+    await tab.getByLabel("Whole crates received").fill("1");
+    await tab.getByRole("button", { name: "Review received stock" }).click();
+    await tab.getByRole("heading", { name: "Check what came in" }).waitFor();
+  };
+  sql("update private.business_receiving_gate set enabled=true where singleton");
+  try {
+    const opening = { stock: 3, empties: 2, receipts: 0, movements: 0, requests: 0 };
+    const first = { stock: 23, empties: 1, receipts: 1, movements: 1, requests: 1 };
+    const second = { stock: 43, empties: 0, receipts: 2, movements: 2, requests: 2 };
+    assert.deepEqual(receiptSnapshot(), opening);
+    for (const tab of [receiving, otherReceiving]) {
+      assert.equal((await tab.goto(receiveURL))?.status(), 200);
+      await verifyReview(tab);
+    }
+    assert.deepEqual(receiptSnapshot(), opening, "Neither review should post stock");
+    await otherReceiving.getByRole("button", { name: "Save stock received" }).click();
+    await otherReceiving.getByRole("status").filter({ hasText: "Stock received successfully." }).waitFor();
+    assert.deepEqual(receiptSnapshot(), first);
+
+    await receiving.getByRole("button", { name: "Save stock received" }).click();
+    await receiving.getByRole("alert").filter({ hasText: "Stock or empty crates changed. Go back and review the latest amounts." }).waitFor();
+    assert.deepEqual(receiptSnapshot(), first, "A stale confirm must not post stock, receipt, movement or request");
+    assert.equal(await receiving.getByRole("button", { name: "Save stock received" }).isDisabled(), true);
+    await receiving.getByRole("button", { name: "Review latest stock" }).click();
+    await verifyReview(receiving);
+    const latest = receiving.getByText("Empty crates before", { exact: true }).locator("..");
+    assert.match(await latest.innerText(), /Empty crates before\s+1/);
+    console.log("PASS: receiving confirmed in the other tab, stale Save made no writes, and a fresh review used updated counts.");
+
+    let finishDrop;
+    const droppedReceipt = new Promise(resolve => { finishDrop = resolve; });
+    const dropResponse = async route => {
+      if (route.request().method() !== "POST" || !route.request().headers()["next-action"]) {
+        await route.continue();
+        return;
+      }
+      try {
+        const response = await route.fetch({ maxRetries: 0 });
+        assert.ok(response.ok(), "The real receipt request should return successfully");
+        assert.deepEqual(receiptSnapshot(), second, "The real receipt must commit before its response is lost");
+        await route.abort("connectionreset");
+        finishDrop(null);
+      } catch (error) {
+        await route.abort().catch(() => {});
+        finishDrop(error);
+      }
+    };
+    await receiving.route(receiveURL, dropResponse);
+    await receiving.getByRole("button", { name: "Save stock received" }).click();
+    const dropFailure = await Promise.race([
+      droppedReceipt,
+      delay(20000, new Error("Receiving response was not intercepted")),
+    ]);
+    if (dropFailure) throw dropFailure;
+    await receiving.unroute(receiveURL, dropResponse);
+    await receiving.getByRole("alert").filter({ hasText: "Could not confirm this receipt." }).waitFor();
+    const savedId = sql(`select request_id from private.business_receiving_requests
+      where business_id='${businessId}' and product_id='${openingProductId}' and stock_after=43`);
+    assert.match(savedId, /^[0-9a-f-]{36}$/);
+    await receiving.getByText(`Receipt request: ${savedId}`, { exact: true }).waitFor();
+    assert.equal(await receiving.getByRole("button", { name: "Change amount" }).isDisabled(), true);
+
+    await context.clearCookies();
+    await receiving.getByRole("button", { name: "Retry same receipt" }).click();
+    await receiving.getByRole("alert").filter({ hasText: "Sign in again as the same owner" }).waitFor();
+    assert.deepEqual(receiptSnapshot(), second, "Signing out must not allow another write");
+    assert.equal(await receiving.getByRole("button", { name: "Change amount" }).isDisabled(), true);
+    const signInTab = receiving.waitForEvent("popup");
+    await receiving.getByRole("link", { name: "Sign in in a new tab" }).click();
+    const restored = await signInTab;
+    await login(restored, email, password);
+    await restored.close();
+
+    // A real later stock-count RPC, not a direct update, changes current
+    // stock. Exact retry must still return the original after-receipt totals.
+    assert.match(request.date, /^\d{4}-\d{2}-\d{2}$/);
+    const newer = await startCheckoutTxn("receiving-later-count", actorId,
+      `select public.count_business_product_stock('${businessId}','${randomUUID()}',
+        '${openingProductId}',2,4,43,20,'${request.date}')`).done;
+    assert.equal(newer.code, 0, newer.error);
+    const now = { ...second, stock: 44 };
+    assert.deepEqual(receiptSnapshot(), now);
+    await receiving.getByRole("button", { name: "Retry same receipt" }).click();
+    const reviewed = receiving.getByRole("status").filter({ hasText: "Stock received successfully." });
+    await reviewed.getByText("43 bottles", { exact: true }).waitFor();
+    assert.deepEqual(receiptSnapshot(), now, "Same-ID recovery must not duplicate the receipt or overwrite later stock");
+    for (const table of ["private.stock_receipts", "public.stock_movements", "private.business_receiving_requests"]) {
+      assert.equal(sql(`select count(*) from ${table} where business_id='${businessId}' and request_id='${savedId}'`), "1");
+    }
+    console.log("PASS: committed receiving response lost, same-tab owner reauth and exact retry recovered one receipt and preserved a newer stock count.");
+  } finally {
+    await receiving.close();
+    await otherReceiving.close();
+    sql("update private.business_receiving_gate set enabled=false where singleton");
+  }
 }
 
 assertLoopback();
@@ -842,6 +995,7 @@ try {
   await login(openingPage, passwordSetupEmail, recoveryPassword);
   await rehearseInvitedDepotOpening(
     openingPage, ownerBPage, passwordSetupBusiness.businessId, passwordSetupBusinessName,
+    passwordSetupEmail, recoveryPassword,
   );
   await openingContext.close();
   await ownerBContext.close();
