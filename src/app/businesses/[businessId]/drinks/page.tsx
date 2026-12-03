@@ -64,9 +64,10 @@ export default async function NewDepotDrinksPage({
   }
   return (
     <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
-      <Link href="/businesses" className="quiet-link">← Your depots</Link>
-      <h1 className="text-2xl font-extrabold">{data.name}</h1>
-      <ExistingSchemaSetupHome id={businessId} snapshot={opening} recorded={reviewed} />
+      <Link href="/businesses" className="depot-identity-back quiet-link inline-flex min-h-11 items-center gap-2 self-start text-sm font-semibold">
+        <span aria-hidden="true">←</span> Your depots
+      </Link>
+      <ExistingSchemaSetupHome id={businessId} name={data.name} snapshot={opening} recorded={reviewed} />
       <header id="configure-drinks" className="space-y-2 scroll-mt-4">
         <h2 className="text-xl font-bold">Choose drinks and crates</h2>
         <p className="text-sm leading-6 text-stone-600">
