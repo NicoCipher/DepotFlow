@@ -319,7 +319,15 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   const receivingTab = await page.context().newPage();
   sql("update private.business_receiving_gate set enabled=true where singleton");
   try {
-    await receivingTab.goto(APP + depot + "/stock/receive/" + openingProductId);
+    const stockPage = await receivingTab.goto(APP + depot + "/stock");
+    assert.equal(stockPage?.status(), 200, "The active depot owner must be able to open Current stock");
+    const receiveUrl = APP + depot + "/stock/receive/" + openingProductId;
+    const receiveLink = receivingTab.getByRole("link", { name: "Receive", exact: true });
+    await receiveLink.waitFor();
+    assert.equal(new URL(await receiveLink.getAttribute("href"), APP).href, receiveUrl);
+    await receiveLink.click();
+    await receivingTab.waitForURL(receiveUrl);
+    await receivingTab.getByLabel("Whole crates received").waitFor();
     await receivingTab.getByText("Matching empty crates when opened: 0", { exact: true }).waitFor();
   } finally {
     sql("update private.business_receiving_gate set enabled=false where singleton");

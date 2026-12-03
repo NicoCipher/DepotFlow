@@ -35,7 +35,7 @@ export default async function NewDepotStockPage({
       await Promise.all([
         supabase.rpc("can_receive_business_stock", { p_business_id: businessId }),
         supabase.from("products")
-          .select("id,business_id,name,size,bottles_per_crate,crate_type_id,stock(total_bottles)")
+          .select("id,business_id,name,size,bottles_per_crate,crate_type_id,stock!stock_product_id_fkey(total_bottles)")
           .eq("business_id", businessId).eq("is_active", true)
           .order("name").order("id"),
         supabase.from("empty_crate_stock")

@@ -50,7 +50,7 @@ export async function reviewBusinessReceiving(
   catch { return { crates, businessDate: rawDate, message: "Choose a valid business date.", field: "businessDate" }; }
 
   const product = await supabase.from("products")
-    .select("id,business_id,name,size,bottles_per_crate,crate_type_id,is_active,crate_types(name,pocket_count),stock(total_bottles)")
+    .select("id,business_id,name,size,bottles_per_crate,crate_type_id,is_active,crate_types!products_crate_type_id_fkey(name,pocket_count),stock!stock_product_id_fkey(total_bottles)")
     .eq("id", productId).eq("business_id", businessId).maybeSingle();
   if (product.error || !product.data || product.data.business_id !== businessId || !product.data.is_active) {
     return { crates, businessDate, message: "This drink is no longer available in this depot." };
