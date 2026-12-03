@@ -45,12 +45,14 @@ export function BusinessReceiveStockForm({
     <form action={reviewAction} onSubmit={() => setEditing(false)} className="space-y-4 rounded-2xl border border-stone-200 p-4">
       <div className="rounded-xl bg-stone-50 p-3 text-sm">
         <p>Stock now: <strong>{formatQuantity(stock, bottlesPerCrate)}</strong></p>
-        <p>Matching empty crates: <strong>{empties.toLocaleString("en-NG")}</strong></p>
+        <p>Matching empty crates when opened: <strong>{empties.toLocaleString("en-NG")}</strong></p>
+        <p id="business-receive-count-note" className="mt-1 text-stone-600">Review checks the latest crate count before you save.</p>
       </div>
       <label className="block text-sm font-semibold" htmlFor="business-receive-crates">
         Whole crates received
         <input id="business-receive-crates" name="crates" type="number"
-          inputMode="numeric" min={1} max={empties} step={1} required
+          inputMode="numeric" min={1} step={1} required
+          aria-describedby="business-receive-count-note" aria-invalid={review.field === "crates"}
           value={crates} readOnly={reviewing} onChange={(event) => setCrates(event.target.value)}
           className="mt-2 w-full" />
       </label>

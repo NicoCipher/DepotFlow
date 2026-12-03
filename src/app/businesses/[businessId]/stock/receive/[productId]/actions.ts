@@ -86,9 +86,11 @@ export async function reviewBusinessReceiving(
     return {
       crates,
       businessDate,
-      message: [ "Enter a positive whole number of crates.", "Not enough empty crates of this type.", "That would exceed the stock limit." ].includes(message)
-        ? message
-        : "Could not review this receipt. Check the quantity and try again.",
+      message: message === "Not enough empty crates of this type."
+        ? "Not enough matching empty crates are recorded now. Check the latest count or enter fewer crates."
+        : ["Enter a positive whole number of crates.", "That would exceed the stock limit."].includes(message)
+          ? message
+          : "Could not review this receipt. Check the quantity and try again.",
       field: message === "Choose a valid business date." ? "businessDate" : "crates",
     };
   }

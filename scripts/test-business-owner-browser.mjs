@@ -313,6 +313,18 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   assert.equal(sql(`select amount::int from public.money_owed where customer_id='${openingCustomerId}' and business_id='${businessId}'`), "1200");
   console.log("PASS: stale depot price could not save a sale, move stock or add debt.");
   changeFixturePrice(8000);
+
+  // Keep a receiving tab open while a sale in the other tab returns crates.
+  // The stale tab must send Review even though its display still says zero.
+  const receivingTab = await page.context().newPage();
+  sql("update private.business_receiving_gate set enabled=true where singleton");
+  try {
+    await receivingTab.goto(APP + depot + "/stock/receive/" + openingProductId);
+    await receivingTab.getByText("Matching empty crates when opened: 0", { exact: true }).waitFor();
+  } finally {
+    sql("update private.business_receiving_gate set enabled=false where singleton");
+  }
+
   // Send the real Server Action but drop its response AFTER the database
   // commit. No mocks of the financial writer or stock/customer ledger.
   const salesUrl = APP + depot + "/sales";
@@ -366,6 +378,27 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     "Full cash payment must leave the customer’s historical debt unchanged");
   assert.equal(sql(`select quantity from public.empty_crate_stock where business_id='${businessId}'`), "1");
   assert.equal(sql(`select quantity from public.empty_bottle_stock where business_id='${businessId}'`), "25");
+
+  sql("update private.business_receiving_gate set enabled=true where singleton");
+  try {
+    await receivingTab.getByText("Matching empty crates when opened: 0", { exact: true }).waitFor();
+    const receivedCrates = receivingTab.getByLabel("Whole crates received");
+    const reviewReceived = receivingTab.getByRole("button", { name: "Review received stock" });
+    await receivedCrates.fill("2");
+    await reviewReceived.click();
+    await receivingTab.getByText("Not enough matching empty crates are recorded now. Check the latest count or enter fewer crates.", { exact: true }).waitFor();
+    await receivedCrates.fill("1");
+    await reviewReceived.click();
+    await receivingTab.getByRole("heading", { name: "Check what came in" }).waitFor();
+    const emptyBefore = receivingTab.getByText("Empty crates before", { exact: true }).locator("..");
+    assert.match(await emptyBefore.innerText(), /Empty crates before\s+1/);
+    assert.equal(sql(`select total_bottles from public.stock where product_id='${openingProductId}' and business_id='${businessId}'`), "23");
+    assert.equal(sql(`select quantity from public.empty_crate_stock where business_id='${businessId}'`), "1");
+    console.log("PASS: stale receiving tab allowed review using current crates; shortage was rejected and neither review wrote stock.");
+  } finally {
+    await receivingTab.close();
+    sql("update private.business_receiving_gate set enabled=false where singleton");
+  }
   assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "1");
   assert.equal(sql(`select count(*) from public.stock_movements where business_id='${businessId}' and sale_id='${saleId}'`), "1");
   assert.equal(sql(`select receipt_business->>'name' from public.sales where id='${saleId}' and business_id='${businessId}'`), businessName);
