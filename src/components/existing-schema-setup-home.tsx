@@ -26,7 +26,7 @@ export function ExistingSchemaSetupHome({ id, snapshot, recorded }: {
     canReview ? { label: "Check starting records", href: reviewHref } :
     !drinks ? { label: "Choose your first drink", href: "#configure-drinks" } :
     uncataloguedEmpties ? { label: "Check drink packaging", href: "#configure-drinks" } :
-    (p?.missingDrinks || uncountedEmpties) ? { label: "Count starting stock", href: `${base}/stock` } :
+    (p?.missingDrinks || uncountedEmpties) ? { label: "Count what’s on hand", href: `${base}/stock` } :
     (c?.accountMismatches || c?.customersWithoutOpening) ?
       { label: "Check customer balances", href: `${base}/customers` } : null;
   return (
