@@ -212,10 +212,17 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await page.getByLabel("Payment method").selectOption("cash");
   await page.getByRole("button", { name: "Record sale", exact: true }).click();
   const saleResult = page.getByText("Sale recorded", { exact: true });
-  const saleError = page.getByRole("alert");
-  await saleResult.or(saleError).first().waitFor();
-  assert.equal(await saleResult.isVisible(), true,
-    "First sale was rejected: " + (await saleError.allTextContents()).join(" "));
+  // Ignore Next.js route announcements; the checkout error lives in the form.
+  await page.waitForFunction(() =>
+    document.body.innerText.includes("Sale recorded") ||
+    [...document.querySelectorAll('form [role="alert"], main [role="alert"]')]
+      .some(node => (node.textContent ?? "").trim().length > 0),
+    { timeout: 15000 },
+  );
+  const saleError = await page.locator('form [role="alert"], main [role="alert"]').evaluateAll(nodes =>
+    nodes.map(node => (node.textContent ?? "").trim()).filter(Boolean).join(" "),
+  );
+  assert.equal(await saleResult.isVisible(), true, "First sale was rejected: " + saleError);
   await page.getByRole("link", { name: /View and share receipt/ }).click();
   await page.getByText("Saved depot receipt", { exact: true }).waitFor();
   const receiptPath = new URL(page.url()).pathname;
