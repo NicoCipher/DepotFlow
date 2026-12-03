@@ -189,6 +189,52 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   assert.equal(sql(`select amount::int from public.money_owed where business_id='${businessId}'`), "1200");
   assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "0");
   console.log("PASS: invited owner completed opening setup through the browser; activation left sales closed.");
+
+  // Now simulate the separately approved sales cutover, in the disposable
+  // loopback stack only. The invite-created depot must sell from its real UI
+  // opening records; no fixture may seed or alter those records or its status.
+  assertLoopback();
+  sql("update private.business_sales_gate set enabled=true where singleton");
+  await page.reload();
+  const openingCustomerId = sql(`select id from public.customers where business_id='${businessId}' and name='E2E opening customer'`);
+  const openingProductId = sql(`select id from public.products where business_id='${businessId}' and is_active`);
+  assert.match(openingCustomerId, /^[0-9a-f-]{36}$/);
+  assert.match(openingProductId, /^[0-9a-f-]{36}$/);
+  await page.getByLabel("Customer", { exact: true }).selectOption(openingCustomerId);
+  await page.getByLabel("Drink", { exact: true }).selectOption(openingProductId);
+  await page.getByLabel("Full crates").fill("1");
+  await page.getByRole("button", { name: "Add drink to sale" }).click();
+  await page.getByRole("button", { name: "Review returned empties" }).click();
+  await page.getByRole("button", { name: /Yes, all empty returns received/ }).click();
+  const enterPayment = page.getByRole("button", { name: "Next: Enter payment" });
+  if (await enterPayment.isVisible()) await enterPayment.click();
+  await page.getByLabel("Amount received (₦)").fill("8000");
+  await page.getByLabel("Payment method").selectOption("cash");
+  await page.getByRole("button", { name: "Record sale", exact: true }).click();
+  const saleResult = page.getByText("Sale recorded", { exact: true });
+  const saleError = page.getByRole("alert");
+  await saleResult.or(saleError).first().waitFor();
+  assert.equal(await saleResult.isVisible(), true,
+    "First sale was rejected: " + (await saleError.allTextContents()).join(" "));
+  await page.getByRole("link", { name: /View and share receipt/ }).click();
+  await page.getByText("Saved depot receipt", { exact: true }).waitFor();
+  const receiptPath = new URL(page.url()).pathname;
+  const saleId = receiptPath.split("/").at(-2);
+  assert.equal(receiptPath, `${depot}/sales/${saleId}/receipt`);
+  assert.match(saleId, /^[0-9a-f-]{36}$/);
+  assert.equal(sql(`select total_bottles from public.stock where product_id='${openingProductId}' and business_id='${businessId}'`), "23");
+  assert.equal(sql(`select amount::int from public.money_owed where customer_id='${openingCustomerId}' and business_id='${businessId}'`), "1200",
+    "Full cash payment must leave the customer’s historical debt unchanged");
+  assert.equal(sql(`select quantity from public.empty_crate_stock where business_id='${businessId}'`), "1");
+  assert.equal(sql(`select quantity from public.empty_bottle_stock where business_id='${businessId}'`), "25");
+  assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "1");
+  assert.equal(sql(`select receipt_business->>'name' from public.sales where id='${saleId}' and business_id='${businessId}'`), businessName);
+  const foreignReceipt = await otherOwnerPage.goto(APP + receiptPath);
+  assert.equal(foreignReceipt?.status(), 404, "Another owner must not open the first receipt");
+  assert.equal(sql("select enabled from private.business_receiving_gate where singleton"), "f");
+  assert.equal(sql("select enabled from private.business_customer_payment_gate where singleton"), "f");
+  sql("update private.business_sales_gate set enabled=false where singleton");
+  console.log("PASS: same invited depot recorded its first cash sale after activation with stock, empties, opening debt and tenant-only receipt verified.");
 }
 
 assertLoopback();
