@@ -7,6 +7,7 @@ import {
   emptyCrateCountPreview,
   emptyCrateSaveError,
   type EmptyCrateCountState,
+  type EmptyCrateSaveState,
 } from "@/domain/empty-crates";
 
 export async function reviewEmptyCrateCount(
@@ -56,7 +57,7 @@ export async function confirmEmptyCrateCount(
   crateTypeId: string,
   requestId: string,
   review: NonNullable<EmptyCrateCountState["review"]>,
-): Promise<{ message: string; retryable?: boolean }> {
+): Promise<EmptyCrateSaveState> {
   if (!isProductId(crateTypeId) || !isProductId(requestId))
     return { message: "Please reopen Set Current Count." };
   let checked: ReturnType<typeof emptyCrateCountPreview>;
@@ -88,5 +89,6 @@ export async function confirmEmptyCrateCount(
   }
   revalidatePath("/empty-crates");
   revalidatePath("/stock");
+  revalidatePath("/activity");
   redirect("/empty-crates?saved=1");
 }

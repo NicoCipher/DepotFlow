@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { emptyCrateQuantity, emptyCrateCountPreview, emptyCrateSaveError } from "./empty-crates.ts";
+import { emptyCrateQuantity, emptyCrateCountPreview, emptyCrateSaveError, emptyCrateHistoryPath } from "./empty-crates.ts";
 
 test("empty crate saves explain changed counts and hide unknown database errors", () => {
   assert.match(emptyCrateSaveError("22023", "Empty crates changed. Review the count again.").message, /changed since/);
   assert.equal(emptyCrateSaveError("22023", "Empty crates changed. Review the count again.").retryable, false);
-  assert.equal(emptyCrateSaveError("42501").retryable, false);
+  assert.equal(emptyCrateSaveError("42501").retryable, true);
+  assert.equal(emptyCrateSaveError("42501").checkHistory, true);
+  assert.equal(emptyCrateSaveError("22023", "This count form has already been used.").checkHistory, true);
+  assert.equal(emptyCrateSaveError("22023", "This count form has already been used.").retryable, false);
   assert.equal(emptyCrateSaveError("PGRST000", "private.empty_crate_stock").retryable, true);
   assert.doesNotMatch(emptyCrateSaveError("22023", "private.empty_crate_stock").message, /private|empty_crate_stock/);
 });
@@ -64,4 +67,8 @@ test("empty-crate count requires a real explicit business date", () => {
     emptyCrateCountPreview("1", "2024-02-29", 0).businessDate,
     "2024-02-29",
   );
+});
+
+test("count recovery opens only empties activity on the reviewed business date", () => {
+  assert.equal(emptyCrateHistoryPath("2026-09-01"), "/activity?type=empties&from=2026-09-01&to=2026-09-01");
 });
