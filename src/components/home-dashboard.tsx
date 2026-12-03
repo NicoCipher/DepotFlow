@@ -93,7 +93,7 @@ function AttentionRow({
 }
 
 export function HomeDashboard({
-  ownerId, dayLabel, snapshot, emptiesCustomers, heldCrates, heldBottles, drinksNeedingSetup,
+  ownerId, dayLabel, snapshot, emptiesCustomers, heldCrates, heldBottles, activeDrinkCount, drinksNeedingSetup,
 }: {
   ownerId: string;
   dayLabel: string;
@@ -101,8 +101,10 @@ export function HomeDashboard({
   emptiesCustomers: number;
   heldCrates: number;
   heldBottles: number;
+  activeDrinkCount: number;
   drinksNeedingSetup: number;
 }) {
+  const noDrinks = activeDrinkCount === 0;
   const hasHeldEmpties = heldCrates > 0 || heldBottles > 0;
   const lowStockOnly = Math.max(0, snapshot.low_stock - snapshot.missing_counts);
   const attentionCount =
@@ -131,27 +133,27 @@ export function HomeDashboard({
       </header>
 
       <div className="grid min-w-0 gap-4 md:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] md:items-stretch md:gap-5">
-        <section aria-label="Start a sale" className="flex min-w-0 flex-col gap-3">
-          <Link href="/record-sale"
-            className="group relative isolate flex min-h-[280px] flex-1 flex-col justify-between overflow-hidden rounded-[1.5rem] bg-[#084b39] p-5 text-white shadow-[0_12px_28px_rgba(5,54,40,0.14)] transition-[box-shadow,transform] motion-safe:hover:-translate-y-0.5 hover:shadow-[0_16px_34px_rgba(5,54,40,0.2)] sm:min-h-[310px] sm:p-7 md:min-h-[340px] xl:p-8">
-            <span aria-hidden="true" className="pointer-events-none absolute -right-24 -top-24 -z-10 size-72 rounded-full border-[46px] border-white/[0.045] sm:size-96" />
-            <span aria-hidden="true" className="pointer-events-none absolute -bottom-44 right-2 -z-10 size-80 rounded-full bg-emerald-300/[0.075] blur-2xl" />
+        <section aria-label={noDrinks ? "Start setup" : "Start a sale"} className="flex min-w-0 flex-col gap-3">
+          <Link href={noDrinks ? "/products/new" : "/record-sale"}
+            className="group relative isolate flex min-h-[200px] flex-1 flex-col justify-between overflow-hidden rounded-[1.5rem] bg-[#084b39] p-5 text-white shadow-[0_12px_28px_rgba(5,54,40,0.14)] transition-[box-shadow,transform] motion-safe:hover:-translate-y-0.5 hover:shadow-[0_16px_34px_rgba(5,54,40,0.2)] sm:min-h-[230px] sm:p-7 md:min-h-[260px] xl:p-8">
             <span className="relative">
               <span className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.13em] text-emerald-100">
-                <HomeIcon name="cart" size={16}/> Daily work
+                <HomeIcon name={noDrinks ? "settings" : "cart"} size={16}/> {noDrinks ? "First steps" : "Daily work"}
               </span>
               <span className="mt-5 block max-w-[20ch] text-[clamp(1.95rem,4.2vw,3.1rem)] font-extrabold leading-[1.07] tracking-[-0.04em] text-white">
-                Ready for your next sale?
+                {noDrinks ? "Set up your drinks" : "Ready for your next sale?"}
               </span>
               <span className="mt-3 block max-w-md text-sm leading-6 text-emerald-100/90 sm:text-base">
-                Choose a customer, add their drinks and take payment.
+                {noDrinks
+                  ? "Add a drink and count its starting stock before recording a sale."
+                  : "Choose a customer, add their drinks and take payment."}
               </span>
             </span>
             <span className="relative mt-7 flex flex-wrap items-center justify-between gap-4">
               <span className="inline-flex min-h-12 items-center gap-3 rounded-xl bg-white px-5 py-3 text-sm font-extrabold text-emerald-950 transition-colors group-hover:bg-emerald-50 sm:text-base">
-                Record a sale <HomeIcon name="arrow" size={19}/>
+                {noDrinks ? "Add your first drink" : "Record a sale"} <HomeIcon name="arrow" size={19}/>
               </span>
-              <span className="hidden text-right text-xs font-medium text-emerald-100/75 sm:block">Customer → Drinks → Payment</span>
+              {!noDrinks && <span className="hidden text-right text-xs font-medium text-emerald-100/75 sm:block">Customer → Drinks → Payment</span>}
             </span>
           </Link>
           <PausedSalesLink ownerId={ownerId} prominent />
@@ -214,8 +216,12 @@ export function HomeDashboard({
             <div className="flex min-h-48 items-center gap-4 rounded-2xl border border-emerald-100 bg-emerald-50 p-5">
               <span className="grid size-12 shrink-0 place-items-center rounded-full bg-white text-emerald-800"><HomeIcon name="check" size={24}/></span>
               <span>
-                <strong className="block text-base font-bold text-emerald-950">All caught up</strong>
-                <span className="mt-1 block text-sm leading-6 text-emerald-900">Stock, customer balances and setup items will appear here when they need attention.</span>
+                <strong className="block text-base font-bold text-emerald-950">{noDrinks ? "No drinks to monitor yet" : "All caught up"}</strong>
+                <span className="mt-1 block text-sm leading-6 text-emerald-900">
+                  {noDrinks
+                    ? "Add a drink and record its starting stock to see stock alerts here."
+                    : "No low stock, missing counts, unpaid balances, or empties need attention right now."}
+                </span>
               </span>
             </div>
           ) : (

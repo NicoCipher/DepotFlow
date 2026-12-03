@@ -381,6 +381,35 @@ try {
   await waitForApp(app);
   browser = await chromium.launch({ headless: true });
 
+  // Exercise the empty legacy dashboard without borrowing a tenant session,
+  // touching production, or creating a product just to test a link.
+  const legacyContext = await browser.newContext();
+  const dashboardPage = await legacyContext.newPage();
+  await dashboardPage.goto(APP + "/sign-in");
+  await dashboardPage.getByLabel("Email").fill(legacyEmail);
+  await dashboardPage.getByLabel("Password").fill(password);
+  await dashboardPage.getByRole("button", { name: "Sign in" }).click();
+  await dashboardPage.getByRole("heading", { name: "Your shop today" }).waitFor();
+  const startSetup = dashboardPage.getByRole("region", { name: "Start setup" });
+  for (const width of [390, 768, 1280]) {
+    await dashboardPage.setViewportSize({ width, height: 850 });
+    await startSetup.getByRole("link", { name: /Add your first drink/ }).waitFor();
+    assert.equal(await dashboardPage.getByText("No drinks to monitor yet").count(), 1);
+    assert.equal(await dashboardPage.getByText("All caught up").count(), 0);
+    assert.equal(await dashboardPage.evaluate(() =>
+      document.documentElement.scrollWidth <= document.documentElement.clientWidth), true,
+      "Dashboard must not scroll horizontally at " + width + "px");
+  }
+  await dashboardPage.setViewportSize({ width: 390, height: 850 });
+  await startSetup.getByRole("link", { name: /Add your first drink/ }).click();
+  await dashboardPage.waitForURL("**/products/new");
+  await dashboardPage.getByRole("heading", { name: /Add.*drink/i }).first().waitFor();
+  await dashboardPage.goBack();
+  await startSetup.getByRole("link", { name: /Add your first drink/ }).waitFor();
+  await legacyContext.close();
+  console.log("PASS: empty shop dashboard points to setup at phone, tablet and desktop widths; mobile navigation and Back work.");
+
+
   // Verify the new invitation callback and first-password setup end to end
   // using a disposable GoTrue invite token (never a hosted account).
   sql("update private.business_auth_signup_gate set enabled=false where singleton");
