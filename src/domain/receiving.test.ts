@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { receivingPreview, receivingSaveError } from "./receiving.ts";
+import {
+  businessReceivingSaveError, keepBusinessReceivingUncertainty, receivingPreview,
+  receivingSaveError, unconfirmedBusinessReceiving,
+} from "./receiving.ts";
 test("receiving handles changed empties and ambiguous saves without leaking database text", () => {
   assert.match(receivingSaveError("22023", "Not enough empty crates of this type.").message, /not enough matching empty crates/i);
   assert.equal(receivingSaveError("22023", "Stock or product details changed. Review again.").retryable, false);
@@ -63,4 +66,39 @@ test("removed drink receiving is a definite rejection, not a retryable network f
   const result = receivingSaveError("22023", "This drink was removed from the shop; restore it before receiving stock");
   assert.equal(result.retryable, false);
   assert.match(result.message, /Restore it before receiving/);
+});
+
+test("tenant receiving permits a fresh review only for exact known rollbacks", () => {
+  for (const message of [
+    "Stock or empty crate counts changed. Review again.",
+    "Empty crate stock changed. Review again.",
+    "Product stock changed. Review again.",
+    "Drink or exact crate details changed. Review again.",
+    "Not enough empty crates of this exact type",
+    "That would exceed the stock limit",
+  ]) {
+    assert.equal(businessReceivingSaveError("22023", message).outcome, "rejected");
+  }
+  for (const message of [
+    "This receiving request was already used",
+    "This request ID was already used for a stock count",
+    "private.business_receiving_requests",
+    "constructor",
+  ]) {
+    const result = businessReceivingSaveError("22023", message);
+    assert.equal(result.outcome, "unconfirmed");
+    assert.doesNotMatch(result.message, /private|requests|constructor/);
+  }
+  assert.equal(businessReceivingSaveError("42501").outcome, "unconfirmed");
+  assert.deepEqual(businessReceivingSaveError("401"), unconfirmedBusinessReceiving(true));
+});
+
+test("the open receiving review remains locked after an earlier unconfirmed save", () => {
+  const previous = unconfirmedBusinessReceiving();
+  const rejected = businessReceivingSaveError("22023", "Stock or empty crate counts changed. Review again.");
+  assert.equal(keepBusinessReceivingUncertainty(previous, rejected).outcome, "unconfirmed");
+  const authenticatedRetry = unconfirmedBusinessReceiving(true);
+  assert.deepEqual(keepBusinessReceivingUncertainty(previous, authenticatedRetry), authenticatedRetry);
+  const success = { outcome: "saved", message: "Stock received successfully.", stockAfter: 43, emptiesAfter: 0 } as const;
+  assert.deepEqual(keepBusinessReceivingUncertainty(previous, success), success);
 });

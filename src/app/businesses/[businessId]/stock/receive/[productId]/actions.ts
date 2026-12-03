@@ -3,31 +3,32 @@
 import { revalidatePath } from "next/cache";
 import { isUuid } from "@/domain/ids";
 import { validateBusinessDate } from "@/domain/stock-count";
-import { receivingPreview, receivingSaveError, type ReceivingState } from "@/domain/receiving";
+import {
+  businessReceivingSaveError, receivingPreview, unconfirmedBusinessReceiving,
+  type BusinessReceivingSaveState, type ReceivingState,
+} from "@/domain/receiving";
 import { createClient } from "@/lib/supabase/server";
 
-export type BusinessReceivingSaveState = {
-  message: string;
-  saved: boolean;
-  retryable?: boolean;
-  stockAfter?: number;
-  emptiesAfter?: number;
-};
-
-async function activeOwnerCanReceive(supabase: Awaited<ReturnType<typeof createClient>>, businessId: string) {
+async function receivingAccess(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  businessId: string,
+  expectedOwnerId?: string,
+): Promise<"allowed" | "sign-in" | "unavailable"> {
   const { data: { user }, error: authError } = await supabase.auth.getUser();
-  if (!user || authError) return false;
+  if ((!user && !authError) || authError?.name === "AuthSessionMissingError") return "sign-in";
+  if (authError || !user) return "unavailable";
+  if (expectedOwnerId && user.id !== expectedOwnerId) return "sign-in";
   const { data: businesses, error: listError } =
     await supabase.rpc("list_my_businesses_for_setup");
   if (listError || !businesses?.some((item) =>
     item.business_id === businessId &&
     item.member_kind === "owner" &&
     item.business_status === "active"
-  )) return false;
+  )) return "unavailable";
   const { data, error } = await supabase.rpc("can_receive_business_stock", {
     p_business_id: businessId,
   });
-  return !error && data === true;
+  return !error && data === true ? "allowed" : "unavailable";
 }
 
 export async function reviewBusinessReceiving(
@@ -42,7 +43,7 @@ export async function reviewBusinessReceiving(
     return { crates, businessDate: rawDate, message: "This stock item is invalid." };
   }
   const supabase = await createClient();
-  if (!(await activeOwnerCanReceive(supabase, businessId))) {
+  if ((await receivingAccess(supabase, businessId)) !== "allowed") {
     return { crates, businessDate: rawDate, message: "Stock receiving is not available to this depot owner yet." };
   }
   let businessDate: string;
@@ -50,7 +51,7 @@ export async function reviewBusinessReceiving(
   catch { return { crates, businessDate: rawDate, message: "Choose a valid business date.", field: "businessDate" }; }
 
   const product = await supabase.from("products")
-    .select("id,business_id,name,size,bottles_per_crate,crate_type_id,is_active,crate_types(name,pocket_count),stock(total_bottles)")
+    .select("id,business_id,name,size,bottles_per_crate,crate_type_id,is_active,crate_types!products_crate_type_id_fkey(name,pocket_count),stock!stock_product_id_fkey(total_bottles)")
     .eq("id", productId).eq("business_id", businessId).maybeSingle();
   if (product.error || !product.data || product.data.business_id !== businessId || !product.data.is_active) {
     return { crates, businessDate, message: "This drink is no longer available in this depot." };
@@ -86,9 +87,11 @@ export async function reviewBusinessReceiving(
     return {
       crates,
       businessDate,
-      message: [ "Enter a positive whole number of crates.", "Not enough empty crates of this type.", "That would exceed the stock limit." ].includes(message)
-        ? message
-        : "Could not review this receipt. Check the quantity and try again.",
+      message: message === "Not enough empty crates of this type."
+        ? "Not enough matching empty crates are recorded now. Check the latest count or enter fewer crates."
+        : ["Enter a positive whole number of crates.", "That would exceed the stock limit."].includes(message)
+          ? message
+          : "Could not review this receipt. Check the quantity and try again.",
       field: message === "Choose a valid business date." ? "businessDate" : "crates",
     };
   }
@@ -98,57 +101,57 @@ export async function confirmBusinessReceiving(
   businessId: string,
   productId: string,
   requestId: string,
+  ownerId: string,
   review: NonNullable<ReceivingState["review"]>,
-  _previous: BusinessReceivingSaveState,
-  _form: FormData,
 ): Promise<BusinessReceivingSaveState> {
-  void _previous;
-  void _form;
-  if (!isUuid(businessId) || !isUuid(productId) || !isUuid(requestId)) {
-    return { message: "Reopen the receiving form and review the stock again.", saved: false };
+  if (![businessId, productId, requestId, ownerId].every(isUuid)) {
+    return { message: "Go back and review the latest amounts.", outcome: "rejected" };
   }
   let businessDate: string;
   try {
     businessDate = validateBusinessDate(review.businessDate);
     receivingPreview(String(review.crates), review);
   } catch {
-    return { message: "The review is no longer valid. Go back and review the quantity again.", saved: false };
+    return { message: "The review is no longer valid. Go back and review the quantity again.", outcome: "rejected" };
   }
-  const supabase = await createClient();
-  if (!(await activeOwnerCanReceive(supabase, businessId))) {
-    return { message: "Stock receiving is no longer available to this depot owner.", saved: false };
-  }
+  try {
+    const supabase = await createClient();
+    const access = await receivingAccess(supabase, businessId, ownerId);
+    if (access === "sign-in") return unconfirmedBusinessReceiving(true);
+    if (access === "unavailable") {
+      return {
+        outcome: "unconfirmed",
+        message: "Receiving is unavailable, so this receipt could not be confirmed. Keep this tab open and retry the same receipt when access is restored.",
+      };
+    }
 
-  const { data, error } = await supabase.rpc("receive_business_stock", {
-    p_business_id: businessId,
-    p_request_id: requestId,
-    p_product_id: productId,
-    p_crates: review.crates,
-    p_expected_stock: review.stock,
-    p_expected_empties: review.empties,
-    p_expected_bottles_per_crate: review.bottlesPerCrate,
-    p_expected_crate_type_id: review.crateTypeId,
-    p_business_date: businessDate,
-  });
-  if (error) {
-    const mapped = receivingSaveError(error.code, error.message);
-    return { message: mapped.message, saved: false, retryable: mapped.retryable };
-  }
-  if (!data || typeof data !== "object" || Array.isArray(data) ||
-      data.businessId !== businessId || data.requestId !== requestId ||
-      typeof data.stock_after !== "number" || typeof data.empties_after !== "number") {
+    const { data, error } = await supabase.rpc("receive_business_stock", {
+      p_business_id: businessId,
+      p_request_id: requestId,
+      p_product_id: productId,
+      p_crates: review.crates,
+      p_expected_stock: review.stock,
+      p_expected_empties: review.empties,
+      p_expected_bottles_per_crate: review.bottlesPerCrate,
+      p_expected_crate_type_id: review.crateTypeId,
+      p_business_date: businessDate,
+    });
+    if (error) return businessReceivingSaveError(error.code, error.message);
+    if (!data || typeof data !== "object" || Array.isArray(data) ||
+        data.businessId !== businessId || data.requestId !== requestId ||
+        typeof data.stock_after !== "number" || typeof data.empties_after !== "number" ||
+        data.stock_after !== review.stockAfter || data.empties_after !== review.emptiesAfter) {
+      return unconfirmedBusinessReceiving();
+    }
+    revalidatePath(`/businesses/${businessId}/stock`);
+    revalidatePath(`/businesses/${businessId}/sales`);
     return {
-      message: "The receipt was not confirmed. Refresh stock and check the latest quantities before retrying.",
-      saved: false,
-      retryable: true,
+      message: "Stock received successfully.",
+      outcome: "saved",
+      stockAfter: data.stock_after,
+      emptiesAfter: data.empties_after,
     };
+  } catch {
+    return unconfirmedBusinessReceiving();
   }
-  revalidatePath(`/businesses/${businessId}/stock`);
-  revalidatePath(`/businesses/${businessId}/sales`);
-  return {
-    message: "Stock received successfully.",
-    saved: true,
-    stockAfter: data.stock_after,
-    emptiesAfter: data.empties_after,
-  };
 }
