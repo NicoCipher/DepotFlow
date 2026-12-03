@@ -85,7 +85,7 @@ async function login(page, email, password) {
   await page.waitForURL("**/businesses", { timeout: 15000 });
   await page.getByRole("heading", { name: "Choose your depot" }).waitFor();
 }
-async function rehearseLegacyEmptyCrateRecovery(browser, email, password, crateId) {
+async function rehearseLegacyEmptyCrateRecovery(browser, email, password, crateId, nonLegacyEmail) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   try {
     const page = await context.newPage();
@@ -149,14 +149,14 @@ async function rehearseLegacyEmptyCrateRecovery(browser, email, password, crateI
     const dropError = await Promise.race([dropped, delay(20000, new Error("Count response was not intercepted"))]);
     if (dropError) throw dropError;
     await page.unroute(countUrl, drop);
-    await page.getByText(/Could not confirm whether this count saved/).waitFor();
+    await page.getByText(/Could not confirm whether this count saved.*Keep this tab open.*refreshed or closed/).waitFor();
     assert.equal(await page.getByRole("button", { name: "Change count" }).isDisabled(), true);
 
     // Remove the fixture session while keeping the open form. A failed
     // retry must not unlock edits or issue a replacement request ID.
     await context.clearCookies();
     await page.getByRole("button", { name: "Retry same count" }).click();
-    await page.getByText(/Your session has expired/).waitFor();
+    await page.getByText(/Your session has expired.*Keep this count tab open/).waitFor();
     assert.equal(await page.getByRole("button", { name: "Change count" }).isDisabled(), true);
     assert.equal(numberOfCounts(), "2");
     const signingIn = page.waitForEvent("popup");
@@ -192,6 +192,55 @@ async function rehearseLegacyEmptyCrateRecovery(browser, email, password, crateI
       "Retrying the older count must not overwrite the newer count");
     assert.equal(sql("select count(*) from public.stock_movements"), drinkMovementsBefore);
     console.log("PASS: stale empty-crate count rejected; lost response and expired session recovered via dated empties history and an exact retry without duplicate movements.");
+
+    const isSave = request => request.url() === countUrl &&
+      request.method() === "POST" && Boolean(request.headers()["next-action"]);
+    const dropBeforeServer = async () => {
+      let unsentBody;
+      const drop = async route => {
+        const request = route.request();
+        if (!isSave(request)) return route.continue();
+        unsentBody = request.postData();
+        await route.abort("connectionreset"); // Never send this request to the server.
+      };
+      await page.route(countUrl, drop);
+      await page.getByRole("button", { name: "Save Current Count" }).click();
+      await page.getByRole("alert").getByText(/Keep this tab open/).waitFor();
+      await page.unroute(countUrl, drop);
+      assert.ok(unsentBody, "The original request should be captured but not sent");
+      assert.equal(await page.getByRole("button", { name: "Change count" }).isDisabled(), true);
+      return unsentBody;
+    };
+    assert.equal((await page.goto(countUrl))?.status(), 200);
+    await review(page, 11);
+    const unsentBody = await dropBeforeServer();
+    assert.equal(numberOfCounts(), "3", "A request aborted before sending must not record a count");
+    const retriedRequest = page.waitForRequest(isSave);
+    await page.getByRole("button", { name: "Retry same count" }).click();
+    assert.equal((await retriedRequest).postData(), unsentBody, "Retry must send the same request ID and reviewed values");
+    await page.waitForURL(APP + "/empty-crates?saved=1");
+    assert.equal(numberOfCounts(), "4", "Exact retry must record the previously unsent count once");
+    assert.equal(sql(`select quantity from public.empty_crate_stock where crate_type_id='${crateId}'`), "11");
+    console.log("PASS: empty-crate count dropped before reaching the server; the exact retry recorded one count.");
+
+    assert.equal((await page.goto(countUrl))?.status(), 200);
+    await review(page, 13);
+    await dropBeforeServer();
+    // A valid login as a tenant-only owner is not an expired session or
+    // authorization to save the original legacy-shop count.
+    await context.clearCookies();
+    const nonLegacyTab = await context.newPage();
+    await login(nonLegacyTab, nonLegacyEmail, password);
+    await page.getByRole("button", { name: "Retry same count" }).click();
+    await page.getByRole("alert").getByText(/does not have permission to save empty crate counts/).waitFor();
+    assert.equal(await page.getByRole("link", { name: /Sign in in a new tab/ }).count(), 0);
+    assert.equal(await page.getByRole("link", { name: /Check empty crate history/ }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Save Current Count" }).isDisabled(), true);
+    assert.equal(await page.getByRole("button", { name: "Change count" }).isDisabled(), true);
+    assert.equal(numberOfCounts(), "4", "Signed-in non-owner must not record the unresolved count");
+    assert.equal(sql(`select quantity from public.empty_crate_stock where crate_type_id='${crateId}'`), "11");
+    assert.equal(sql("select count(*) from public.stock_movements"), drinkMovementsBefore);
+    console.log("PASS: a signed-in account without legacy owner access cannot save or replace the unresolved count.");
   } finally {
     await context.close();
   }
@@ -952,7 +1001,7 @@ try {
   assert.equal(deniedReceipt?.status(), 404, "Owner B direct access to Owner A's receipt must return 404");
 
   console.log("PASS: two real browser sessions registered separate depots; picker and direct-URL checks did not leak tenant names.");
-  await rehearseLegacyEmptyCrateRecovery(browser, legacyEmail, password, legacyCountCrateId);
+  await rehearseLegacyEmptyCrateRecovery(browser, legacyEmail, password, legacyCountCrateId, owners[0].email);
   const openingContext = await browser.newContext();
   const openingPage = await openingContext.newPage();
   await login(openingPage, passwordSetupEmail, recoveryPassword);

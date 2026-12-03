@@ -59,7 +59,8 @@ function ConfirmEmptyCrateCount({
         </Link>
       )}
       <ReviewSaveActions message={state.message} pending={pending} retryable={state.retryable}
-        saveBlocked={Boolean(state.message) && !state.retryable} changeBlocked={state.checkHistory}
+        saveBlocked={Boolean(state.message) && !state.retryable}
+        changeBlocked={state.checkHistory || state.accessDenied}
         saveLabel="Save Current Count" retryLabel="Retry same count" changeLabel="Change count" onBack={onBack} />
     </form>
   );
