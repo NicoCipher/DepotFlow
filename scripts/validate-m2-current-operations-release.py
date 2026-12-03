@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Validate the current 132-entry production ledger and applied Walnik sources.
+"""Validate the current 133-entry production ledger and applied Walnik sources.
 
 This is an offline provenance check only. It does not connect to production,
 apply migrations, repair history, enable gates, or authorize a release.
 """
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 from pathlib import Path
@@ -46,6 +47,9 @@ APPLIED_AFTER_PHASE_A = [
      "docs/release-evidence/walnik-onboarding-gate-release-20261117.sql"),
 ]
 STAGED_OPERATIONS: list[str] = []
+# Explicitly named and hash-pinned. Only disposable CI can opt to rehearse
+# this candidate. The default validator still blocks production planning.
+REHEARSAL_ONLY_CHECKOUT = "20261203012324_tenant_sale_uncertain_recovery.sql"
 STAMP = re.compile(r"^(\d{14})_[a-z][a-z0-9_]*\.sql$")
 
 
@@ -56,7 +60,7 @@ def git_blob_sha1(path: Path) -> str:
     ).hexdigest()
 
 
-def validate() -> dict:
+def validate(*, rehearse_checkout: bool = False) -> dict:
     snapshot = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
     lock = json.loads(SOURCE_LOCK.read_text(encoding="utf-8"))
 
@@ -100,7 +104,12 @@ def validate() -> dict:
         pinned[filename] = (blob, reason)
 
     replay_sources = [source for _version, _name, source in APPLIED_AFTER_PHASE_A]
-    expected_files = replay_sources + STAGED_OPERATIONS
+    rehearsal_only = [REHEARSAL_ONLY_CHECKOUT] if rehearse_checkout else []
+    if rehearsal_only and (not STAMP.fullmatch(REHEARSAL_ONLY_CHECKOUT) or
+                           REHEARSAL_ONLY_CHECKOUT[:14] <= LIVE_TIP or
+                           REHEARSAL_ONLY_CHECKOUT in STAGED_OPERATIONS):
+        raise ValueError("Checkout candidate must be new and rehearsal-only")
+    expected_files = replay_sources + STAGED_OPERATIONS + rehearsal_only
     for filename in expected_files:
         is_documented_release = filename.startswith("docs/")
         path = ROOT / filename if is_documented_release else MIGRATIONS / filename
@@ -129,7 +138,7 @@ def validate() -> dict:
     unaccounted = []
     for path in MIGRATIONS.glob("*.sql"):
         match = STAMP.fullmatch(path.name)
-        if match and match.group(1) > LIVE_TIP and path.name not in STAGED_OPERATIONS:
+        if match and match.group(1) > LIVE_TIP and path.name not in STAGED_OPERATIONS + rehearsal_only:
             unaccounted.append(path.name)
     if unaccounted:
         raise ValueError("Unreviewed migrations newer than the live production tip: " + repr(sorted(unaccounted)))
@@ -140,13 +149,18 @@ def validate() -> dict:
         "post_phase_a_applied_sources": len(APPLIED_AFTER_PHASE_A),
         "staged_operations_sources": len(STAGED_OPERATIONS),
         "staged_operations": STAGED_OPERATIONS,
+        "checkout_candidate_for_disposable_rehearsal_only": rehearsal_only,
         "release_authorized": False,
     }
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rehearse-unapplied-checkout", action="store_true",
+                        help="Validate the pinned checkout candidate for disposable CI, not a release")
+    args = parser.parse_args()
     try:
-        result = validate()
+        result = validate(rehearse_checkout=args.rehearse_unapplied_checkout)
     except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
         print("CURRENT OPERATIONS RELEASE BLOCKED: " + str(exc), file=sys.stderr)
         return 2

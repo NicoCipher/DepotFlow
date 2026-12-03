@@ -1,10 +1,9 @@
 "use client";
-import Link from "next/link";
 import { useMemo, useState, useTransition } from "react";
 import { formatNaira } from "@/domain/products";
 import { emptySaleDraft, reviewedLine, type SaleCatalog, type SaleDraft } from "@/domain/sale-builder";
 import { SaleEmptiesStep } from "@/components/sale-empties-step";
-import { saveBusinessSale } from "./actions";
+import type { saveBusinessSale } from "./actions";
 
 type Line = { productId:string; crates:number; bottles:number };
 
@@ -18,12 +17,12 @@ function emptyEmptiesState(): SaleDraft["emptiesV2"] {
   };
 }
 
-export function BusinessSaleForm({businessId,businessDate,catalog,initialRequestId}:{
-  businessId:string; businessDate:string; catalog:SaleCatalog; initialRequestId:string;
+export function BusinessSaleForm({businessId,businessDate,catalog,onSubmit}:{
+  businessId:string; businessDate:string; catalog:SaleCatalog;
+  onSubmit: (input: Omit<Parameters<typeof saveBusinessSale>[0], "requestId" | "sessionOwnerId">) => Promise<string | null>;
 }) {
   const products=catalog.products;
   const customers=catalog.customers;
-  const [requestId,setRequestId]=useState(initialRequestId);
   const [customerId,setCustomerId]=useState("");
   const [productId,setProductId]=useState(products[0]?.id??"");
   const [crates,setCrates]=useState("1");
@@ -34,7 +33,6 @@ export function BusinessSaleForm({businessId,businessDate,catalog,initialRequest
   const [step,setStep]=useState<SaleDraft["step"]>("drinks");
   const [emptiesV2,setEmptiesV2]=useState<SaleDraft["emptiesV2"]>(emptyEmptiesState);
   const [message,setMessage]=useState("");
-  const [saved,setSaved]=useState<{id:string;total:number;paid:number;owing:number}|null>(null);
   const [busy,startTransition]=useTransition();
 
   const total=useMemo(()=>lines.reduce((sum,line)=>{
@@ -88,7 +86,6 @@ export function BusinessSaleForm({businessId,businessDate,catalog,initialRequest
 
   function submit() {
     setMessage("");
-    setSaved(null);
     if(!customerId){setMessage("Choose a customer.");return;}
     if(!lines.length){setMessage("Add at least one drink.");return;}
     if(step!=="payment"){setMessage("Review the returned empties before recording payment.");return;}
@@ -105,20 +102,11 @@ export function BusinessSaleForm({businessId,businessDate,catalog,initialRequest
       setMessage("Refresh and review the drinks before recording this sale.");return;
     }
     startTransition(async()=>{
-      const result=await saveBusinessSale({
-        businessId,requestId,customerId,businessDate,paid:Number(paid),
+      const outcome=await onSubmit({
+        businessId,customerId,businessDate,paid:Number(paid),
         paymentMethod:method,lines:reviewedLines,emptiesV2,
       });
-      if(result.error){setMessage(result.error);return;}
-      if(result.result){
-        setSaved(result.result);
-        setLines([]);
-        setPaid("0");
-        setCustomerId("");
-        setRequestId(crypto.randomUUID());
-        setEmptiesV2(emptyEmptiesState());
-        setStep("drinks");
-      }
+      if(outcome) setMessage(outcome);
     });
   }
 
@@ -187,9 +175,6 @@ export function BusinessSaleForm({businessId,businessDate,catalog,initialRequest
     </section>}
 
     {message&&<p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{message}</p>}
-    {saved&&<div role="status" className="rounded-xl bg-emerald-50 p-4 text-sm">
-      <p className="font-bold">Sale recorded</p><p className="mt-1">Total: {formatNaira(saved.total)} · Received: {formatNaira(saved.paid)} · Owing: {formatNaira(saved.owing)}</p>
-      <Link className="primary mt-3 inline-flex min-h-11 items-center justify-center" href={"/businesses/"+businessId+"/sales/"+saved.id+"/receipt"}>View and share receipt →</Link>
-    </div>}
+
   </div>;
 }

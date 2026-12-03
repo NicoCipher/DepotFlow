@@ -1202,6 +1202,10 @@ export type Database = {
         Args: { p_business_id: string }
         Returns: boolean
       }
+      check_business_sale_request: {
+        Args: { p_business_id: string; p_request_id: string; p_close?: boolean }
+        Returns: Json
+      }
       save_business_sale_v2: {
         Args: {
           p_business_id: string
