@@ -95,10 +95,19 @@ export function BusinessSaleForm({businessId,businessDate,catalog,initialRequest
     if(!/^\d+$/.test(paid)||!Number.isSafeInteger(Number(paid))||Number(paid)<0||Number(paid)>total) {
       setMessage("Enter an amount received between ₦0 and the sale total.");return;
     }
+    const reviewedLines=lines.flatMap((line,index)=>{
+      const expected=draftLines[index]?.reviewExpected;
+      if(!expected||draftLines[index].productId!==line.productId) return [];
+      const {full,half,quarter,bottle,size,crate,returnable,bottleType}=expected;
+      return [{...line,reviewed:{full,half,quarter,bottle,size,crate,returnable,bottleType}}];
+    });
+    if(reviewedLines.length!==lines.length) {
+      setMessage("Refresh and review the drinks before recording this sale.");return;
+    }
     startTransition(async()=>{
       const result=await saveBusinessSale({
         businessId,requestId,customerId,businessDate,paid:Number(paid),
-        paymentMethod:method,lines,emptiesV2,
+        paymentMethod:method,lines:reviewedLines,emptiesV2,
       });
       if(result.error){setMessage(result.error);return;}
       if(result.result){
