@@ -1,11 +1,10 @@
-import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/domain/ids";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import type { SaleCatalog } from "@/domain/sale-builder";
-import { BusinessSaleForm } from "./business-sale-form";
+import { BusinessCheckout } from "./business-checkout";
 
 export default async function BusinessSalesPage({params}:{params:Promise<{businessId:string}>}) {
   const {businessId}=await params;
@@ -14,6 +13,8 @@ export default async function BusinessSalesPage({params}:{params:Promise<{busine
   const {data:{user},error:authError}=await supabase.auth.getUser();
   if(authError||!user) redirect("/sign-in?next=%2Fbusinesses");
   const {data:businesses,error:listError}=await supabase.rpc("list_my_businesses_for_setup");
+  const sessionOwnerId=user.id;
+  const accountDepotKey=sessionOwnerId+":"+businessId;
   const business=businesses?.find(item=>item.business_id===businessId&&item.member_kind==="owner"&&item.business_status==="active");
   if(listError||!business) notFound();
 
@@ -35,8 +36,18 @@ export default async function BusinessSalesPage({params}:{params:Promise<{busine
           <h2 className="font-bold">Business sales are not enabled yet</h2>
           <p className="mt-2 text-sm text-stone-600">This screen is staged. The separate database sales gate must be enabled before a sale can be recorded.</p>
         </div>
+        <BusinessCheckout key={accountDepotKey} businessId={businessId} sessionOwnerId={sessionOwnerId} />
       </section>
     );
+  }
+
+  function checkoutUnavailable(message: string) {
+    return <section className="mx-auto max-w-2xl space-y-5 pb-8">
+      <Link href="/businesses" className="quiet-link">← Your depots</Link>
+      <h1 className="text-2xl font-extrabold">Record a sale</h1>
+      <p role="alert">{message}</p>
+      <BusinessCheckout key={accountDepotKey} businessId={businessId} sessionOwnerId={sessionOwnerId} />
+    </section>;
   }
 
   const [pr,cr]=await Promise.all([
@@ -46,7 +57,7 @@ export default async function BusinessSalesPage({params}:{params:Promise<{busine
       .eq("business_id",businessId).is("archived_at",null).order("name").order("id"),
   ]);
   if(pr.error||cr.error||pr.data?.some(p=>p.business_id!==businessId)||cr.data?.some(c=>c.business_id!==businessId))
-    throw new Error("Could not verify this depot's sales catalogue.");
+    return checkoutUnavailable("Could not verify this depot's sales catalogue. New checkout is unavailable.");
 
   const [crateResult,swapResult]=await Promise.all([
     supabase.from("crate_types").select("id,business_id,name,is_legacy,pocket_count")
@@ -57,7 +68,7 @@ export default async function BusinessSalesPage({params}:{params:Promise<{busine
   if(crateResult.error||swapResult.error||
     crateResult.data?.some(row=>row.business_id!==businessId)||
     swapResult.data?.some(row=>row.business_id!==businessId))
-    throw new Error("Could not verify this depot's empty-container rules.");
+    return checkoutUnavailable("Could not verify this depot's empty-container rules. New checkout is unavailable.");
 
   const crateIds=new Set((crateResult.data??[]).map(crate=>crate.id));
   const catalog:SaleCatalog={
@@ -101,7 +112,9 @@ export default async function BusinessSalesPage({params}:{params:Promise<{busine
     {catalog.products.length===0||catalog.customers.length===0?<div className="rounded-2xl border border-stone-200 p-4">
       <h2 className="font-bold">This depot is not ready for sales</h2><p className="mt-2 text-sm text-stone-600">Add drinks, count their starting stock and register customers before recording a sale.</p>
       <Link href={"/businesses/" + businessId + "/drinks"} className="secondary mt-3 inline-flex min-h-11 items-center">Review drinks and stock</Link>
-    </div>:<BusinessSaleForm businessId={businessId} businessDate={businessDateInLagos()} catalog={catalog} initialRequestId={randomUUID()}/>}
+    </div>:null}
+    <BusinessCheckout key={accountDepotKey} businessId={businessId} sessionOwnerId={sessionOwnerId}
+      form={catalog.products.length>0&&catalog.customers.length>0?{businessDate:businessDateInLagos(),catalog}:undefined} />
     <p className="text-xs leading-5 text-stone-500">First version limitations: full crates and loose bottles only; no partial crates, refundable deposit collection for shortages, mixed payment or old-debt collection in the same checkout. Crate swaps follow this depot&apos;s configured rules. Different bottle types require an explicit accept or hold decision.</p>
   </section>;
 }

@@ -99,6 +99,62 @@ async function registerDepot(page, name, address, phone) {
   return match[1];
 }
 
+function startCheckoutTxn(tag, ownerId, statement, hold = false) {
+  assertLoopback();
+  const child = spawn("psql", [DB, "-X", "-qAt", "-v", "ON_ERROR_STOP=1"], {
+    env: { ...process.env, PGAPPNAME: tag }, stdio: ["pipe", "pipe", "pipe"],
+  });
+  let output = "", error = "";
+  let markReady;
+  const ready = new Promise(resolve => { markReady = resolve; });
+  child.stdout.setEncoding("utf8").on("data", part => {
+    output += part;
+    if (output.includes("checkout-lock-held")) markReady(true);
+  });
+  child.stderr.setEncoding("utf8").on("data", part => { error += part; });
+  child.stdin.on("error", () => {});
+  const done = new Promise(resolve => {
+    child.on("error", cause => { error += String(cause); });
+    child.on("close", code => { markReady(false); resolve({ code, output, error }); });
+  });
+  child.stdin.write(`begin;
+    set local statement_timeout='15s';
+    set local role authenticated;
+    set local request.jwt.claim.sub='${ownerId}';
+    ${statement};
+\\echo checkout-lock-held
+  `);
+  if (!hold) child.stdin.end("commit;\n");
+  return { child, ready, done };
+}
+
+async function assertCheckoutRace(ownerId, first, second, firstMention, secondMention, secondCode) {
+  const nonce = randomBytes(8).toString("hex");
+  const holder = startCheckoutTxn("checkout-holder-" + nonce, ownerId, first, true);
+  const tag = "checkout-waiter-" + nonce;
+  let waiter;
+  try {
+    assert.equal(await Promise.race([holder.ready, delay(8000, false)]), true,
+      "Winning checkout transaction must reach its lock checkpoint");
+    waiter = startCheckoutTxn(tag, ownerId, second);
+    let waiting = false;
+    for (let i = 0; i < 40 && !waiting; i++) {
+      waiting = sql(`select exists(select from pg_stat_activity where application_name='${tag}' and wait_event='advisory')`) === "t";
+      if (!waiting) await delay(100);
+    }
+    assert.ok(waiting, "Competing checkout transaction did not wait on the request lock");
+    holder.child.stdin.end("commit;\n");
+    const [won, followed] = await Promise.all([holder.done, waiter.done]);
+    assert.equal(won.code, 0, won.error);
+    assert.ok(won.output.includes(firstMention), won.output);
+    assert.equal(followed.code, secondCode, followed.error + followed.output);
+    assert.ok((followed.error + followed.output).includes(secondMention), followed.error + followed.output);
+  } finally {
+    holder.child.kill();
+    waiter?.child.kill();
+  }
+}
+
 async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, businessName) {
   // This runs last. Restore the pilot's closed public/operational gates
   // after the earlier checkout fixture, then apply the audited Setup gates.
@@ -200,29 +256,105 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   const openingProductId = sql(`select id from public.products where business_id='${businessId}' and is_active`);
   assert.match(openingCustomerId, /^[0-9a-f-]{36}$/);
   assert.match(openingProductId, /^[0-9a-f-]{36}$/);
-  await page.getByLabel("Customer", { exact: true }).selectOption(openingCustomerId);
-  await page.getByLabel("Drink", { exact: true }).selectOption(openingProductId);
-  await page.getByLabel("Full crates").fill("1");
-  await page.getByRole("button", { name: "Add drink to sale" }).click();
-  await page.getByRole("button", { name: "Review returned empties" }).click();
-  await page.getByRole("button", { name: /Yes, all empty returns received/ }).click();
   const enterPayment = page.getByRole("button", { name: "Next: Enter payment" });
-  if (await enterPayment.isVisible()) await enterPayment.click();
-  await page.getByLabel("Amount received (₦)").fill("8000");
-  await page.getByLabel("Payment method").selectOption("cash");
-  await page.getByRole("button", { name: "Record sale", exact: true }).click();
-  const saleResult = page.getByText("Sale recorded", { exact: true });
-  // Ignore Next.js route announcements; the checkout error lives in the form.
-  await page.waitForFunction(() =>
-    document.body.innerText.includes("Sale recorded") ||
-    [...document.querySelectorAll('form [role="alert"], main [role="alert"]')]
-      .some(node => (node.textContent ?? "").trim().length > 0),
-    { timeout: 15000 },
-  );
-  const saleError = await page.locator('form [role="alert"], main [role="alert"]').evaluateAll(nodes =>
-    nodes.map(node => (node.textContent ?? "").trim()).filter(Boolean).join(" "),
-  );
-  assert.equal(await saleResult.isVisible(), true, "First sale was rejected: " + saleError);
+  async function prepareOpeningCheckout() {
+    await page.getByLabel("Customer", { exact: true }).selectOption(openingCustomerId);
+    await page.getByLabel("Drink", { exact: true }).selectOption(openingProductId);
+    await page.getByLabel("Full crates").fill("1");
+    await page.getByRole("button", { name: "Add drink to sale" }).click();
+    await page.getByRole("button", { name: "Review returned empties" }).click();
+    await page.getByRole("button", { name: /Yes, all empty returns received/ }).click();
+    if (await enterPayment.isVisible()) await enterPayment.click();
+    await page.getByLabel("Amount received (₦)").fill("8000");
+    await page.getByLabel("Payment method").selectOption("cash");
+  }
+  await prepareOpeningCheckout();
+  const recordSale = page.getByRole("button", { name: "Record sale", exact: true });
+  // Simulate app-first deployment without the recovery API while the old
+  // writer and sales gate are available. Access is restored regardless of outcome.
+  const recoverySignature = "public.check_business_sale_request(uuid,uuid,boolean)";
+  sql(`revoke execute on function ${recoverySignature} from authenticated`);
+  try {
+    await recordSale.click();
+    await page.getByText("Sale recovery is unavailable. This attempt did not send a sale to the writer.", { exact: true }).waitFor();
+    assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "0");
+    assert.equal(sql(`select total_bottles from public.stock where product_id='${openingProductId}' and business_id='${businessId}'`), "43");
+  } finally {
+    sql(`grant execute on function ${recoverySignature} to authenticated`);
+  }
+  // Keep the request until status is conclusive, even across a rollout gap.
+  await page.getByRole("button", { name: "Check sale status" }).click();
+  await page.getByRole("button", { name: "Close if not saved", exact: true }).click();
+  await page.getByRole("button", { name: "Confirm close if not saved" }).click();
+  await page.getByRole("button", { name: "Start another sale" }).click();
+  console.log("PASS: an app-first deployment without recovery access cannot call the old sale writer.");
+  await prepareOpeningCheckout();
+  // Change the price after the owner has reviewed ₦8,000. A stale checkout
+  // must not silently turn the difference into new debt for this customer.
+  const changeFixturePrice = (amount) => {
+    assertLoopback();
+    // There is no shipped nonlegacy price editor. Simulate a future price
+    // change in the fixture only and restore the scoped trigger atomically.
+    const updated = sql(`begin;
+      alter table public.products disable trigger legacy_scope_business_write;
+      alter table public.products disable trigger record_product_selling_price;
+      update public.products set full_crate_price=${amount}
+        where id='${openingProductId}' and business_id='${businessId}' returning full_crate_price::int;
+      alter table public.products enable trigger record_product_selling_price;
+      alter table public.products enable trigger legacy_scope_business_write;
+      commit;`);
+    assert.ok(updated.split(/\r?\n/).includes(String(amount)), "The fixture price should change");
+  };
+  changeFixturePrice(9000);
+  await recordSale.click();
+  await page.getByText("A drink's price or setup changed. Refresh and review the sale again.", { exact: true }).waitFor();
+  assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "0");
+  assert.equal(sql(`select total_bottles from public.stock where product_id='${openingProductId}' and business_id='${businessId}'`), "43");
+  assert.equal(sql(`select amount::int from public.money_owed where customer_id='${openingCustomerId}' and business_id='${businessId}'`), "1200");
+  console.log("PASS: stale depot price could not save a sale, move stock or add debt.");
+  changeFixturePrice(8000);
+  // Send the real Server Action but drop its response AFTER the database
+  // commit. No mocks of the financial writer or stock/customer ledger.
+  const salesUrl = APP + depot + "/sales";
+  let signalDropped;
+  const dropped = new Promise(resolve => { signalDropped = resolve; });
+  const dropSaleResponse = async route => {
+    if (route.request().method() !== "POST" || !route.request().headers()["next-action"]) {
+      await route.continue();
+      return;
+    }
+    try {
+      const response = await route.fetch({ maxRetries: 0 });
+      assert.ok(response.ok(), "The real sale request did not complete");
+      assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "1",
+        "A committed sale must exist before dropping the response");
+      // A duplicate transport delivery of the same request must not post
+      // again or erase the original browser recovery reference.
+      const retry = await route.fetch({ maxRetries: 0 });
+      assert.ok(retry.ok());
+      assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "1");
+      await route.abort("connectionreset");
+      signalDropped(null);
+    } catch (error) {
+      await route.abort().catch(() => {});
+      signalDropped(error);
+    }
+  };
+  await page.route(salesUrl, dropSaleResponse);
+  await recordSale.click();
+  const dropError = await Promise.race([dropped, delay(20000, new Error("Sale response was not intercepted"))]);
+  if (dropError) throw dropError;
+  await page.unroute(salesUrl, dropSaleResponse);
+
+  // Reload in the same browser profile. Recovery must be read-only even when
+  // remaining stock or product details make replay unsafe and writes are off.
+  changeFixturePrice(9000);
+  sql("update private.business_sales_gate set enabled=false where singleton");
+  await page.reload();
+  await page.getByRole("heading", { name: "Business sales are not enabled yet" }).waitFor();
+  await page.getByRole("button", { name: "Check sale status" }).click();
+  await page.getByText("Sale recorded", { exact: true }).waitFor();
+  console.log("PASS: response lost after commit; reloaded checkout recovered the original receipt with writes paused.");
   await page.getByRole("link", { name: /View and share receipt/ }).click();
   await page.getByText("Saved depot receipt", { exact: true }).waitFor();
   const receiptPath = new URL(page.url()).pathname;
@@ -235,13 +367,90 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   assert.equal(sql(`select quantity from public.empty_crate_stock where business_id='${businessId}'`), "1");
   assert.equal(sql(`select quantity from public.empty_bottle_stock where business_id='${businessId}'`), "25");
   assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "1");
+  assert.equal(sql(`select count(*) from public.stock_movements where business_id='${businessId}' and sale_id='${saleId}'`), "1");
   assert.equal(sql(`select receipt_business->>'name' from public.sales where id='${saleId}' and business_id='${businessId}'`), businessName);
   const foreignReceipt = await otherOwnerPage.goto(APP + receiptPath);
   assert.equal(foreignReceipt?.status(), 404, "Another owner must not open the first receipt");
   assert.equal(sql("select enabled from private.business_receiving_gate where singleton"), "f");
   assert.equal(sql("select enabled from private.business_customer_payment_gate where singleton"), "f");
-  sql("update private.business_sales_gate set enabled=false where singleton");
   console.log("PASS: same invited depot recorded its first cash sale after activation with stock, empties, opening debt and tenant-only receipt verified.");
+
+  // The database switch must also stop a checkout already open in the browser.
+  changeFixturePrice(8000);
+  sql("update private.business_sales_gate set enabled=true where singleton");
+  await page.goto(salesUrl);
+  await page.getByRole("button", { name: "Check sale status" }).click();
+  await page.getByRole("button", { name: "Start another sale" }).click();
+  await page.getByLabel("Customer", { exact: true }).selectOption(openingCustomerId);
+  await page.getByLabel("Drink", { exact: true }).selectOption(openingProductId);
+  await page.getByLabel("Full crates").fill("1");
+  await page.getByRole("button", { name: "Add drink to sale" }).click();
+  await page.getByRole("button", { name: "Review returned empties" }).click();
+  await page.getByRole("button", { name: /Yes, all empty returns received/ }).click();
+  if (await enterPayment.isVisible()) await enterPayment.click();
+  await page.getByLabel("Amount received (₦)").fill("8000");
+  sql("update private.business_sales_gate set enabled=false where singleton");
+  await recordSale.click();
+  await page.getByText("Sales for this depot have not been enabled yet.", { exact: true }).waitFor();
+  assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "1");
+  assert.equal(sql(`select total_bottles from public.stock where product_id='${openingProductId}' and business_id='${businessId}'`), "23");
+  assert.equal(sql(`select amount::int from public.money_owed where customer_id='${openingCustomerId}' and business_id='${businessId}'`), "1200");
+  await page.reload();
+  await page.getByRole("heading", { name: "Business sales are not enabled yet" }).waitFor();
+  await page.getByRole("button", { name: "Check sale status" }).click();
+  await page.getByRole("button", { name: "Close if not saved", exact: true }).click();
+  const requestText = await page.getByText("Request reference:", { exact: false }).innerText();
+  const pendingId = requestText.split(": ")[1].trim();
+  assert.match(pendingId, /^[0-9a-f-]{36}$/);
+  assert.equal(sql(`select count(*) from private.business_sale_request_fences where business_id='${businessId}' and request_id='${pendingId}'`), "0",
+    "A status check must not cancel a late write");
+  await page.getByRole("button", { name: "Confirm close if not saved" }).click();
+  await page.getByText("Sale was not saved. The original request is closed and cannot save later.", { exact: true }).waitFor();
+  assert.equal(sql(`select count(*) from private.business_sale_request_fences where business_id='${businessId}' and request_id='${pendingId}'`), "1");
+  await page.goto(APP + receiptPath);
+  await page.getByText("Saved depot receipt", { exact: true }).waitFor();
+  console.log("PASS: turning sales off blocked an already open checkout and preserved the committed receipt.");
+
+  // Independently order both races with real writer transactions in PG17.
+  // Reuse the already-verified synthetic payload but give each race a new ID.
+  const request = JSON.parse(sql(`select request_payload from public.sales where id='${saleId}' and business_id='${businessId}'`));
+  const actorId = sql(`select user_id from private.business_memberships where business_id='${businessId}' and status='active' and member_kind='owner'`);
+  assert.match(actorId, /^[0-9a-f-]{36}$/);
+  const asJson = (value) => "'" + JSON.stringify(value).replaceAll("'", "''") + "'::jsonb";
+  const save = (id) => `select public.save_business_sale_v2('${businessId}','${id}','${openingCustomerId}',
+    '${request.date}',8000,'cash',${asJson(request.lines)},${asJson(request.returnedCrates)},${asJson(request.returnedBottles)})`;
+  const close = (id) => `select public.check_business_sale_request('${businessId}','${id}',true)`;
+  const closeFirst = randomUUID(), saleFirst = randomUUID();
+  sql("update private.business_sales_gate set enabled=true where singleton");
+  try {
+    await assertCheckoutRace(actorId, close(closeFirst), save(closeFirst), '"closed"', 'request was closed', 3);
+    assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "1");
+    assert.equal(sql(`select total_bottles from public.stock where product_id='${openingProductId}' and business_id='${businessId}'`), "23");
+    await assertCheckoutRace(actorId, save(saleFirst), close(saleFirst), '"requestId"', '"saved"', 0);
+    assert.equal(sql(`select count(*) from private.business_sale_request_fences where business_id='${businessId}' and request_id='${saleFirst}'`), "0");
+    assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}' and request_id='${saleFirst}'`), "1");
+    assert.equal(sql(`select count(*) from public.stock_movements
+      where business_id='${businessId}' and sale_id=(select id from public.sales where business_id='${businessId}' and request_id='${saleFirst}')`), "1");
+    assert.equal(sql(`select total_bottles from public.stock where product_id='${openingProductId}' and business_id='${businessId}'`), "3");
+    assert.equal(sql(`select amount::int from public.money_owed where customer_id='${openingCustomerId}' and business_id='${businessId}'`), "1200");
+  } finally {
+    sql("update private.business_sales_gate set enabled=false where singleton");
+  }
+  console.log("PASS: real two-connection races serialized both close-first and save-first outcomes.");
+  const foreignActor = sql(`select user_id from private.business_memberships where business_id<>'${businessId}' and status='active' and member_kind='owner' and user_id<>'${actorId}' limit 1`);
+  assert.match(foreignActor, /^[0-9a-f-]{36}$/);
+  const denied = await startCheckoutTxn("checkout-foreign", foreignActor, close(saleFirst)).done;
+  assert.equal(denied.code, 3);
+  assert.ok(denied.error.includes("Depot sale status is unavailable"), denied.error);
+  try {
+    sql(`update private.business_memberships set status='disabled' where business_id='${businessId}' and user_id='${actorId}'`);
+    const revoked = await startCheckoutTxn("checkout-revoked", actorId, close(saleFirst)).done;
+    assert.equal(revoked.code, 3);
+    assert.ok(revoked.error.includes("Depot sale status is unavailable"), revoked.error);
+  } finally {
+    sql(`update private.business_memberships set status='active' where business_id='${businessId}' and user_id='${actorId}'`);
+  }
+  console.log("PASS: foreign and revoked owners cannot check or close another sale request.");
 }
 
 assertLoopback();

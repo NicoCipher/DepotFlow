@@ -5,37 +5,67 @@ import { isUuid } from "@/domain/ids";
 import { emptySaleDraft, reviewedLine, saleProductSetupIssue, type SaleCatalog, type SaleDraft, type DraftLine } from "@/domain/sale-builder";
 import { actualSaleEmpties, assertSaleEmptiesResolved, cratesTakenFor, hasConfirmedAllReturned, matchSaleEmpties } from "@/domain/sale-empties";
 
-type Line = { productId: string; crates: number; bottles: number };
+type ReviewedTerms = Omit<NonNullable<DraftLine["reviewExpected"]>, "stock">;
+type Line = { productId: string; crates: number; bottles: number; reviewed: ReviewedTerms };
 type Input = {
-  businessId: string; requestId: string; customerId: string; businessDate: string;
+  businessId: string; requestId: string; sessionOwnerId: string; customerId: string; businessDate: string;
   paid: number; paymentMethod: "cash" | "transfer" | "pos"; lines: Line[];
   emptiesV2: SaleDraft["emptiesV2"];
 };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export async function saveBusinessSale(input: Input) {
+type SavedSale = { id: string; total: number; paid: number; owing: number; customer: string };
+type SaleSaveResponse =
+  | { kind: "rejected"; message: string }
+  | { kind: "unknown"; message: string }
+  | { kind: "saved"; sale: SavedSale };
+const unresolved = (message: string): SaleSaveResponse => ({ kind: "unknown", message });
+
+export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> {
   if (!input || !isUuid(input.businessId) || !uuid.test(input.requestId) ||
-      !uuid.test(input.customerId) || !/^\d{4}-\d{2}-\d{2}$/.test(input.businessDate) ||
+      !isUuid(input.sessionOwnerId) || !uuid.test(input.customerId) || !/^\d{4}-\d{2}-\d{2}$/.test(input.businessDate) ||
       !Number.isSafeInteger(input.paid) || input.paid < 0 ||
       !["cash", "transfer", "pos"].includes(input.paymentMethod) ||
       !Array.isArray(input.lines) || input.lines.length < 1 || input.lines.length > 100 ||
       input.lines.some((line) => !line || !uuid.test(line.productId) ||
         !Number.isSafeInteger(line.crates) || line.crates < 0 ||
         !Number.isSafeInteger(line.bottles) || line.bottles < 0 ||
-        line.crates + line.bottles < 1) ||
+        line.crates + line.bottles < 1 || !line.reviewed || typeof line.reviewed !== "object" || Array.isArray(line.reviewed)) ||
       new Set(input.lines.map((line) => line.productId)).size !== input.lines.length ||
       !input.emptiesV2 || !["exact","actual"].includes(input.emptiesV2.mode)) {
-    return { error: "Check the customer, quantities, returned empties and payment details." };
+    return unresolved("Check the customer, quantities, returned empties and payment details.");
   }
 
   const supabase = await createClient();
   const { data: { user }, error: authError } = await supabase.auth.getUser();
-  if (authError || !user) return { error: "Sign in again before recording this sale." };
+  if (authError || !user) return unresolved("Sign in again before recording this sale.");
+
+  if(user.id !== input.sessionOwnerId) return unresolved("The signed-in account changed. Reload before recording a sale.");
 
   const { data: businesses, error: listError } = await supabase.rpc("list_my_businesses_for_setup");
   if (listError || !businesses?.some((b) =>
     b.business_id === input.businessId && b.business_status === "active" && b.member_kind === "owner")) {
-    return { error: "This depot is not available for sales on this account." };
+    return unresolved("This depot is not available for sales on this account.");
+  }
+
+  // The recovery RPC and its write fence are installed by one migration.
+  // Never reach the old writer if the app deploys ahead of that migration.
+  const statusArgs = { p_business_id: input.businessId, p_request_id: input.requestId };
+  const capability = await supabase.rpc("check_business_sale_request", { ...statusArgs, p_close: false });
+  if (capability.error || !capability.data || typeof capability.data !== "object" || Array.isArray(capability.data))
+    return unresolved("Sale recovery is unavailable. This attempt did not send a sale to the writer.");
+  if (capability.data.status !== "unknown")
+    return unresolved("Check the original sale status before starting another.");
+
+  async function rejectBeforeWrite(message: string): Promise<SaleSaveResponse> {
+    // A different delivery of the same request may still be in flight. Only
+    // a committed close lets the client discard the request reference.
+    const verification = await supabase.rpc("check_business_sale_request", { ...statusArgs, p_close: true });
+    if (!verification.error && verification.data && typeof verification.data === "object" &&
+        !Array.isArray(verification.data) && verification.data.status === "closed") {
+      return { kind: "rejected", message };
+    }
+    return unresolved(message + " Check the original request before starting another.");
   }
 
   const [customerResult, productResult] = await Promise.all([
@@ -48,11 +78,11 @@ export async function saveBusinessSale(input: Input) {
       .in("id", input.lines.map((line) => line.productId)),
   ]);
   if (customerResult.error || !customerResult.data || customerResult.data.business_id !== input.businessId)
-    return { error: "Choose an active customer from this depot." };
+    return rejectBeforeWrite("Choose an active customer from this depot.");
   if (productResult.error || !productResult.data || productResult.data.length !== input.lines.length ||
       productResult.data.some((p) => p.business_id !== input.businessId ||
         !p.crate_type || p.crate_type.business_id !== input.businessId))
-    return { error: "One or more drinks or crate types are no longer available in this depot." };
+    return rejectBeforeWrite("One or more drinks or crate types are no longer available in this depot.");
 
   const [crateResult,swapResult]=await Promise.all([
     supabase.from("crate_types").select("id,business_id,name,is_legacy,pocket_count")
@@ -63,7 +93,7 @@ export async function saveBusinessSale(input: Input) {
   if(crateResult.error||swapResult.error||
     crateResult.data?.some(row=>row.business_id!==input.businessId)||
     swapResult.data?.some(row=>row.business_id!==input.businessId))
-    return { error: "Could not verify this depot's empty-container rules." };
+    return rejectBeforeWrite("Could not verify this depot's empty-container rules.");
   const crateIds=new Set((crateResult.data??[]).map(crate=>crate.id));
   const fresh:SaleCatalog={
     products:productResult.data.map(p=>({
@@ -91,19 +121,28 @@ export async function saveBusinessSale(input: Input) {
   const draftLines:DraftLine[]=[];
   for(const line of input.lines){
     const product=byId.get(line.productId);
-    if(!product) return {error:"A selected drink is no longer available in this depot."};
+    if(!product) return rejectBeforeWrite("A selected drink is no longer available in this depot.");
     const setupIssue=saleProductSetupIssue(product);
-    if(setupIssue) return {error:product.name+": "+setupIssue};
+    if(setupIssue) return rejectBeforeWrite(product.name+": "+setupIssue);
+    const checkedLine=reviewedLine({
+      productId:product.id,
+      quantity:{crates:line.crates,fraction:0,bottles:line.bottles},
+    },product);
+    const expected=checkedLine.reviewExpected;
+    if(!expected) return rejectBeforeWrite("Review current prices and stock before saving.");
+    // Don't replace terms the owner reviewed with current prices. The SQL
+    // writer compares these same terms again after locking the product rows.
+    // Stock is checked for sufficiency separately, not frozen at page load.
+    const terms=(Object.keys(expected) as (keyof typeof expected)[]).filter(key=>key!=="stock");
+    if(terms.some(key=>line.reviewed[key]!==expected[key]))
+      return rejectBeforeWrite("A drink's price or setup changed. Refresh and review the sale again.");
     const stock=product.available;
     const quantity=line.crates*product.bottles_per_crate+line.bottles;
     if(stock===null||!Number.isSafeInteger(stock)||stock<0)
-      return {error:"Starting stock has not been verified for every selected drink."};
+      return rejectBeforeWrite("Starting stock has not been verified for every selected drink.");
     if(!Number.isSafeInteger(quantity)||quantity<1||quantity>stock)
-      return {error:"Not enough stock for "+product.name+". Review the quantity."};
-    draftLines.push(reviewedLine({
-      productId:product.id,
-      quantity:{crates:line.crates,fraction:0,bottles:line.bottles},
-    },product));
+      return rejectBeforeWrite("Not enough stock for "+product.name+". Review the quantity.");
+    draftLines.push(checkedLine);
   }
 
   const draft:SaleDraft={
@@ -121,13 +160,13 @@ export async function saveBusinessSale(input: Input) {
   try{
     empties=matchSaleEmpties(draft,fresh);
     if(draft.emptiesV2.mode==="exact"&&!hasConfirmedAllReturned(draft,empties))
-      return {error:"Confirm that all expected empty crates and bottles came back, or enter the actual amounts returned."};
+      return rejectBeforeWrite("Confirm that all expected empty crates and bottles came back, or enter the actual amounts returned.");
     assertSaleEmptiesResolved(empties);
     if(customerResult.data.empties_deposit_required&&empties.hasShortage)
-      return {error:"This customer requires all expected empties to be returned. Deposit collection for shortages is not enabled yet."};
+      return rejectBeforeWrite("This customer requires all expected empties to be returned. Deposit collection for shortages is not enabled yet.");
     actual=actualSaleEmpties(draft,fresh);
   }catch(cause){
-    return {error:cause instanceof Error?cause.message:"Check the returned empty containers."};
+    return rejectBeforeWrite(cause instanceof Error?cause.message:"Check the returned empty containers.");
   }
 
   const resolutions=new Map(empties.lines.map(line=>[line.productId,line]));
@@ -168,12 +207,38 @@ export async function saveBusinessSale(input: Input) {
       ? "There is not enough stock. Refresh and correct the quantity."
       : /amount paid cannot exceed/i.test(error.message)
       ? "The amount received cannot be more than the sale total."
-      : "The sale could not be saved. Check the details and try again.";
-    return { error: message };
+      : "DepotFlow could not confirm whether this sale saved. Check its status before starting another.";
+    return { kind: "unknown", message };
   }
   if (!data || typeof data !== "object" || Array.isArray(data) ||
-      typeof data.id !== "string" || data.businessId !== input.businessId || data.requestId !== input.requestId)
-    return { error: "The save response could not be verified. Do not create another sale until its status is checked." };
+      typeof data.id !== "string" || !isUuid(data.id) || data.businessId !== input.businessId || data.requestId !== input.requestId)
+    return { kind: "unknown", message: "The save response could not be verified." };
   revalidatePath("/businesses/" + input.businessId + "/sales");
-  return { result: data as { id: string; total: number; paid: number; owing: number; customer: string } };
+  return { kind: "saved", sale: data as SavedSale };
+}
+
+export async function checkBusinessSale(input: {
+  businessId: string; requestId: string; sessionOwnerId: string; close: boolean;
+}): Promise<
+  | { kind: "saved"; saleId: string }
+  | { kind: "closed" }
+  | { kind: "unknown" }
+  | { kind: "unavailable" }
+> {
+  if (!input || !isUuid(input.businessId) || !isUuid(input.requestId) ||
+      !isUuid(input.sessionOwnerId) || typeof input.close !== "boolean") return { kind: "unavailable" };
+
+  const supabase = await createClient();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  // A stale tab from another owner cannot check/close with the new session.
+  if (authError || !user || user.id !== input.sessionOwnerId) return { kind: "unavailable" };
+  const { data, error } = await supabase.rpc("check_business_sale_request", {
+    p_business_id: input.businessId, p_request_id: input.requestId, p_close: input.close,
+  });
+  if (error || !data || typeof data !== "object" || Array.isArray(data)) return { kind: "unavailable" };
+  if (data.status === "saved" && typeof data.saleId === "string" && isUuid(data.saleId)) {
+    return { kind: "saved", saleId: data.saleId };
+  }
+  if (data.status === "closed") return { kind: "closed" };
+  return data.status === "unknown" ? { kind: "unknown" } : { kind: "unavailable" };
 }
