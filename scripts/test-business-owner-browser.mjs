@@ -219,8 +219,10 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     // change in the fixture only and restore the scoped trigger atomically.
     const updated = sql(`begin;
       alter table public.products disable trigger legacy_scope_business_write;
+      alter table public.products disable trigger record_product_selling_price;
       update public.products set full_crate_price=${amount}
         where id='${openingProductId}' and business_id='${businessId}' returning full_crate_price::int;
+      alter table public.products enable trigger record_product_selling_price;
       alter table public.products enable trigger legacy_scope_business_write;
       commit;`);
     assert.ok(updated.split(/\r?\n/).includes(String(amount)), "The fixture price should change");
