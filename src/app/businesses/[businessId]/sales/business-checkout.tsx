@@ -83,7 +83,7 @@ export function BusinessCheckout({ businessId, sessionOwnerId, form }: {
     try {
       const outcome = await saveBusinessSale({ ...input, requestId, sessionOwnerId });
       if (outcome.kind === "rejected") {
-        // The server explicitly attested that it did not call the writer.
+        // The database confirmed the original request was fenced before any sale.
         if (await changeReference(requestId, null)) return outcome.message;
       } else if (outcome.kind === "saved") {
         setObservation({ id: requestId, status: { kind: "saved", saleId: outcome.sale.id }, amounts: outcome.sale });

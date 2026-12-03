@@ -5,7 +5,8 @@ per signed-in owner and depot in the browser profile, before sending the
 sale. It does not store names, products, amounts or payment details there.
 It uses Web Locks to prevent multiple tabs from claiming a new checkout
 while an original request is unresolved. If writing that reference or locking
-fails, the app does not send a new sale.
+fails, the app does not send a new sale. The server also refuses to send a sale
+  to the old database writer if the recovery migration is not available.
 
 After reload, check the original request. A committed sale opens its existing
 receipt even with the sales switch off. No receipt yet is not a failed sale.
@@ -30,7 +31,7 @@ this path.
   stock, sale count and debt outcomes. Browser tests here cover Chromium;
   verify the actual pilot device/profile before authorizing daily operations.
 - Review the new migration separately against the hosted ledger and schema.
-  Install the reviewed database fence/RPC before deploying this UI, with
+  Install the reviewed database fence/RPC before any operational rollout, with
   nonlegacy sales off. No migration or UI deployment alone authorizes sales.
   Reconcile unresolved attempts before switching app versions. Keep the
   database fence and committed sale records intact even if turning sales off

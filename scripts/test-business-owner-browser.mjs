@@ -256,17 +256,39 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   const openingProductId = sql(`select id from public.products where business_id='${businessId}' and is_active`);
   assert.match(openingCustomerId, /^[0-9a-f-]{36}$/);
   assert.match(openingProductId, /^[0-9a-f-]{36}$/);
-  await page.getByLabel("Customer", { exact: true }).selectOption(openingCustomerId);
-  await page.getByLabel("Drink", { exact: true }).selectOption(openingProductId);
-  await page.getByLabel("Full crates").fill("1");
-  await page.getByRole("button", { name: "Add drink to sale" }).click();
-  await page.getByRole("button", { name: "Review returned empties" }).click();
-  await page.getByRole("button", { name: /Yes, all empty returns received/ }).click();
   const enterPayment = page.getByRole("button", { name: "Next: Enter payment" });
-  if (await enterPayment.isVisible()) await enterPayment.click();
-  await page.getByLabel("Amount received (₦)").fill("8000");
-  await page.getByLabel("Payment method").selectOption("cash");
+  async function prepareOpeningCheckout() {
+    await page.getByLabel("Customer", { exact: true }).selectOption(openingCustomerId);
+    await page.getByLabel("Drink", { exact: true }).selectOption(openingProductId);
+    await page.getByLabel("Full crates").fill("1");
+    await page.getByRole("button", { name: "Add drink to sale" }).click();
+    await page.getByRole("button", { name: "Review returned empties" }).click();
+    await page.getByRole("button", { name: /Yes, all empty returns received/ }).click();
+    if (await enterPayment.isVisible()) await enterPayment.click();
+    await page.getByLabel("Amount received (₦)").fill("8000");
+    await page.getByLabel("Payment method").selectOption("cash");
+  }
+  await prepareOpeningCheckout();
   const recordSale = page.getByRole("button", { name: "Record sale", exact: true });
+  // Simulate app-first deployment without the recovery API while the old
+  // writer and sales gate are available. Access is restored regardless of outcome.
+  const recoverySignature = "public.check_business_sale_request(uuid,uuid,boolean)";
+  sql(`revoke execute on function ${recoverySignature} from authenticated`);
+  try {
+    await recordSale.click();
+    await page.getByText("Sale recovery is unavailable. This attempt did not send a sale to the writer.", { exact: true }).waitFor();
+    assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "0");
+    assert.equal(sql(`select total_bottles from public.stock where product_id='${openingProductId}' and business_id='${businessId}'`), "43");
+  } finally {
+    sql(`grant execute on function ${recoverySignature} to authenticated`);
+  }
+  // Keep the request until status is conclusive, even across a rollout gap.
+  await page.getByRole("button", { name: "Check sale status" }).click();
+  await page.getByRole("button", { name: "Close if not saved", exact: true }).click();
+  await page.getByRole("button", { name: "Confirm close if not saved" }).click();
+  await page.getByRole("button", { name: "Start another sale" }).click();
+  console.log("PASS: an app-first deployment without recovery access cannot call the old sale writer.");
+  await prepareOpeningCheckout();
   // Change the price after the owner has reviewed ₦8,000. A stale checkout
   // must not silently turn the difference into new debt for this customer.
   const changeFixturePrice = (amount) => {
@@ -306,6 +328,11 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
       assert.ok(response.ok(), "The real sale request did not complete");
       assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "1",
         "A committed sale must exist before dropping the response");
+      // A duplicate transport delivery of the same request must not post
+      // again or erase the original browser recovery reference.
+      const retry = await route.fetch({ maxRetries: 0 });
+      assert.ok(retry.ok());
+      assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "1");
       await route.abort("connectionreset");
       signalDropped(null);
     } catch (error) {

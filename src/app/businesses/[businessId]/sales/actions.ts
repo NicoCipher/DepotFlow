@@ -19,7 +19,7 @@ type SaleSaveResponse =
   | { kind: "rejected"; message: string }
   | { kind: "unknown"; message: string }
   | { kind: "saved"; sale: SavedSale };
-const rejectBeforeWrite = (message: string): SaleSaveResponse => ({ kind: "rejected", message });
+const unresolved = (message: string): SaleSaveResponse => ({ kind: "unknown", message });
 
 export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> {
   if (!input || !isUuid(input.businessId) || !uuid.test(input.requestId) ||
@@ -33,19 +33,39 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
         line.crates + line.bottles < 1 || !line.reviewed || typeof line.reviewed !== "object" || Array.isArray(line.reviewed)) ||
       new Set(input.lines.map((line) => line.productId)).size !== input.lines.length ||
       !input.emptiesV2 || !["exact","actual"].includes(input.emptiesV2.mode)) {
-    return rejectBeforeWrite("Check the customer, quantities, returned empties and payment details.");
+    return unresolved("Check the customer, quantities, returned empties and payment details.");
   }
 
   const supabase = await createClient();
   const { data: { user }, error: authError } = await supabase.auth.getUser();
-  if (authError || !user) return rejectBeforeWrite("Sign in again before recording this sale.");
+  if (authError || !user) return unresolved("Sign in again before recording this sale.");
 
-  if(user.id !== input.sessionOwnerId) return rejectBeforeWrite("The signed-in account changed. Reload before recording a sale.");
+  if(user.id !== input.sessionOwnerId) return unresolved("The signed-in account changed. Reload before recording a sale.");
 
   const { data: businesses, error: listError } = await supabase.rpc("list_my_businesses_for_setup");
   if (listError || !businesses?.some((b) =>
     b.business_id === input.businessId && b.business_status === "active" && b.member_kind === "owner")) {
-    return rejectBeforeWrite("This depot is not available for sales on this account.");
+    return unresolved("This depot is not available for sales on this account.");
+  }
+
+  // The recovery RPC and its write fence are installed by one migration.
+  // Never reach the old writer if the app deploys ahead of that migration.
+  const statusArgs = { p_business_id: input.businessId, p_request_id: input.requestId };
+  const capability = await supabase.rpc("check_business_sale_request", { ...statusArgs, p_close: false });
+  if (capability.error || !capability.data || typeof capability.data !== "object" || Array.isArray(capability.data))
+    return unresolved("Sale recovery is unavailable. This attempt did not send a sale to the writer.");
+  if (capability.data.status !== "unknown")
+    return unresolved("Check the original sale status before starting another.");
+
+  async function rejectBeforeWrite(message: string): Promise<SaleSaveResponse> {
+    // A different delivery of the same request may still be in flight. Only
+    // a committed close lets the client discard the request reference.
+    const verification = await supabase.rpc("check_business_sale_request", { ...statusArgs, p_close: true });
+    if (!verification.error && verification.data && typeof verification.data === "object" &&
+        !Array.isArray(verification.data) && verification.data.status === "closed") {
+      return { kind: "rejected", message };
+    }
+    return unresolved(message + " Check the original request before starting another.");
   }
 
   const [customerResult, productResult] = await Promise.all([
