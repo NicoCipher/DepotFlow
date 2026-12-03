@@ -12,7 +12,7 @@ The callback also accepts a PKCE `code` for projects configured to use PKCE conf
 
 ## Supabase Auth email templates
 
-Email templates and delivery are separate settings. For operator invitations, use the invite token-hash template below unless another hosted invitation entry point has been explicitly verified. Supabase's admin `inviteUserByEmail` does not support PKCE. DepotFlow's server callback can read `token_hash` or a PKCE `code`, not an implicit session carried only in a URL fragment. Do not assume the default invite link works with this callback. See the [Supabase invitation API](https://supabase.com/docs/reference/javascript/auth-admin-inviteuserbyemail) and [email template guidance](https://supabase.com/docs/guides/auth/auth-email-templates).
+Email templates and delivery are separate settings. For operator invitations, use the invite token-hash template below unless another hosted invitation entry point has been explicitly verified. Supabase's admin `inviteUserByEmail` does not support PKCE. DepotFlow's server callback can read `token_hash` or a PKCE `code`, not an implicit session carried only in a URL fragment. Do not assume the default invite link works with this callback. See the [Supabase invitation API](https://github.com/supabase/supabase-js/blob/master/packages/core/auth-js/src/GoTrueAdminApi.ts) and [email template guidance](https://supabase.com/docs/guides/auth/auth-email-templates).
 
 For password recovery, the default `{{ .ConfirmationURL }}` template can work with the same-browser PKCE flow requested by DepotFlow; the disposable test exercises that path. Use the token-hash recovery template below if deliberately configuring server-side recovery by that route.
 
