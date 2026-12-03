@@ -385,11 +385,18 @@ try {
   // touching production, or creating a product just to test a link.
   const legacyContext = await browser.newContext();
   const dashboardPage = await legacyContext.newPage();
-  await dashboardPage.goto(APP + "/sign-in");
-  await dashboardPage.getByLabel("Email").fill(legacyEmail);
-  await dashboardPage.getByLabel("Password").fill(password);
-  await dashboardPage.getByRole("button", { name: "Sign in" }).click();
-  await dashboardPage.getByRole("heading", { name: "Your shop today" }).waitFor();
+  // In production self-service depot registration is off. Restore that
+  // state for the legacy sign-in; the tenant fixtures below need it on.
+  sql("update private.business_registration_gate set enabled=false where singleton");
+  try {
+    await dashboardPage.goto(APP + "/sign-in");
+    await dashboardPage.getByLabel("Email").fill(legacyEmail);
+    await dashboardPage.getByLabel("Password").fill(password);
+    await dashboardPage.getByRole("button", { name: "Sign in" }).click();
+    await dashboardPage.getByRole("heading", { name: "Your shop today" }).waitFor();
+  } finally {
+    sql("update private.business_registration_gate set enabled=true where singleton");
+  }
   const startSetup = dashboardPage.getByRole("region", { name: "Start setup" });
   for (const width of [390, 768, 1280]) {
     await dashboardPage.setViewportSize({ width, height: 850 });
