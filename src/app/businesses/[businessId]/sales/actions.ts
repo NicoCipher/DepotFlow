@@ -5,7 +5,8 @@ import { isUuid } from "@/domain/ids";
 import { emptySaleDraft, reviewedLine, saleProductSetupIssue, type SaleCatalog, type SaleDraft, type DraftLine } from "@/domain/sale-builder";
 import { actualSaleEmpties, assertSaleEmptiesResolved, cratesTakenFor, hasConfirmedAllReturned, matchSaleEmpties } from "@/domain/sale-empties";
 
-type Line = { productId: string; crates: number; bottles: number };
+type ReviewedTerms = Omit<NonNullable<DraftLine["reviewExpected"]>, "stock">;
+type Line = { productId: string; crates: number; bottles: number; reviewed: ReviewedTerms };
 type Input = {
   businessId: string; requestId: string; customerId: string; businessDate: string;
   paid: number; paymentMethod: "cash" | "transfer" | "pos"; lines: Line[];
@@ -22,7 +23,7 @@ export async function saveBusinessSale(input: Input) {
       input.lines.some((line) => !line || !uuid.test(line.productId) ||
         !Number.isSafeInteger(line.crates) || line.crates < 0 ||
         !Number.isSafeInteger(line.bottles) || line.bottles < 0 ||
-        line.crates + line.bottles < 1) ||
+        line.crates + line.bottles < 1 || !line.reviewed || typeof line.reviewed !== "object" || Array.isArray(line.reviewed)) ||
       new Set(input.lines.map((line) => line.productId)).size !== input.lines.length ||
       !input.emptiesV2 || !["exact","actual"].includes(input.emptiesV2.mode)) {
     return { error: "Check the customer, quantities, returned empties and payment details." };
@@ -94,16 +95,25 @@ export async function saveBusinessSale(input: Input) {
     if(!product) return {error:"A selected drink is no longer available in this depot."};
     const setupIssue=saleProductSetupIssue(product);
     if(setupIssue) return {error:product.name+": "+setupIssue};
+    const checkedLine=reviewedLine({
+      productId:product.id,
+      quantity:{crates:line.crates,fraction:0,bottles:line.bottles},
+    },product);
+    const expected=checkedLine.reviewExpected;
+    if(!expected) return {error:"Review current prices and stock before saving."};
+    // Don't replace terms the owner reviewed with current prices. The SQL
+    // writer compares these same terms again after locking the product rows.
+    // Stock is checked for sufficiency separately, not frozen at page load.
+    const terms=(Object.keys(expected) as (keyof typeof expected)[]).filter(key=>key!=="stock");
+    if(terms.some(key=>line.reviewed[key]!==expected[key]))
+      return {error:"A drink's price or setup changed. Refresh and review the sale again."};
     const stock=product.available;
     const quantity=line.crates*product.bottles_per_crate+line.bottles;
     if(stock===null||!Number.isSafeInteger(stock)||stock<0)
       return {error:"Starting stock has not been verified for every selected drink."};
     if(!Number.isSafeInteger(quantity)||quantity<1||quantity>stock)
       return {error:"Not enough stock for "+product.name+". Review the quantity."};
-    draftLines.push(reviewedLine({
-      productId:product.id,
-      quantity:{crates:line.crates,fraction:0,bottles:line.bottles},
-    },product));
+    draftLines.push(checkedLine);
   }
 
   const draft:SaleDraft={

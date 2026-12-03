@@ -210,7 +210,30 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   if (await enterPayment.isVisible()) await enterPayment.click();
   await page.getByLabel("Amount received (₦)").fill("8000");
   await page.getByLabel("Payment method").selectOption("cash");
-  await page.getByRole("button", { name: "Record sale", exact: true }).click();
+  const recordSale = page.getByRole("button", { name: "Record sale", exact: true });
+  // Change the price after the owner has reviewed ₦8,000. A stale checkout
+  // must not silently turn the difference into new debt for this customer.
+  const changeFixturePrice = (amount) => {
+    assertLoopback();
+    // There is no shipped nonlegacy price editor. Simulate a future price
+    // change in the fixture only and restore the scoped trigger atomically.
+    const updated = sql(`begin;
+      alter table public.products disable trigger legacy_scope_business_write;
+      update public.products set full_crate_price=${amount}
+        where id='${openingProductId}' and business_id='${businessId}' returning full_crate_price::int;
+      alter table public.products enable trigger legacy_scope_business_write;
+      commit;`);
+    assert.ok(updated.split(/\r?\n/).includes(String(amount)), "The fixture price should change");
+  };
+  changeFixturePrice(9000);
+  await recordSale.click();
+  await page.getByText("A drink's price or setup changed. Refresh and review the sale again.", { exact: true }).waitFor();
+  assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "0");
+  assert.equal(sql(`select total_bottles from public.stock where product_id='${openingProductId}' and business_id='${businessId}'`), "43");
+  assert.equal(sql(`select amount::int from public.money_owed where customer_id='${openingCustomerId}' and business_id='${businessId}'`), "1200");
+  console.log("PASS: stale depot price could not save a sale, move stock or add debt.");
+  changeFixturePrice(8000);
+  await recordSale.click();
   const saleResult = page.getByText("Sale recorded", { exact: true });
   // Ignore Next.js route announcements; the checkout error lives in the form.
   await page.waitForFunction(() =>
@@ -240,8 +263,29 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   assert.equal(foreignReceipt?.status(), 404, "Another owner must not open the first receipt");
   assert.equal(sql("select enabled from private.business_receiving_gate where singleton"), "f");
   assert.equal(sql("select enabled from private.business_customer_payment_gate where singleton"), "f");
-  sql("update private.business_sales_gate set enabled=false where singleton");
   console.log("PASS: same invited depot recorded its first cash sale after activation with stock, empties, opening debt and tenant-only receipt verified.");
+
+  // The database switch must also stop a checkout already open in the browser.
+  await page.goto(APP + depot + "/sales");
+  await page.getByLabel("Customer", { exact: true }).selectOption(openingCustomerId);
+  await page.getByLabel("Drink", { exact: true }).selectOption(openingProductId);
+  await page.getByLabel("Full crates").fill("1");
+  await page.getByRole("button", { name: "Add drink to sale" }).click();
+  await page.getByRole("button", { name: "Review returned empties" }).click();
+  await page.getByRole("button", { name: /Yes, all empty returns received/ }).click();
+  if (await enterPayment.isVisible()) await enterPayment.click();
+  await page.getByLabel("Amount received (₦)").fill("8000");
+  sql("update private.business_sales_gate set enabled=false where singleton");
+  await recordSale.click();
+  await page.getByText("Sales for this depot have not been enabled yet.", { exact: true }).waitFor();
+  assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "1");
+  assert.equal(sql(`select total_bottles from public.stock where product_id='${openingProductId}' and business_id='${businessId}'`), "23");
+  assert.equal(sql(`select amount::int from public.money_owed where customer_id='${openingCustomerId}' and business_id='${businessId}'`), "1200");
+  await page.reload();
+  await page.getByRole("heading", { name: "Business sales are not enabled yet" }).waitFor();
+  await page.goto(APP + receiptPath);
+  await page.getByText("Saved depot receipt", { exact: true }).waitFor();
+  console.log("PASS: turning sales off blocked an already open checkout and preserved the committed receipt.");
 }
 
 assertLoopback();
