@@ -2,25 +2,30 @@
 
 import Link from "next/link";
 import { useActionState, useState } from "react";
-import { confirmBusinessReceiving, reviewBusinessReceiving, type BusinessReceivingSaveState } from "@/app/businesses/[businessId]/stock/receive/[productId]/actions";
-import type { ReceivingState } from "@/domain/receiving";
+import { confirmBusinessReceiving, reviewBusinessReceiving } from "@/app/businesses/[businessId]/stock/receive/[productId]/actions";
+import {
+  keepBusinessReceivingUncertainty, unconfirmedBusinessReceiving,
+  type BusinessReceivingSaveState, type ReceivingState,
+} from "@/domain/receiving";
 import { formatQuantity } from "@/domain/quantity";
 
 const reviewInitial: ReceivingState = { crates: "", businessDate: "" };
-const saveInitial: BusinessReceivingSaveState = { message: "", saved: false };
+const saveInitial: BusinessReceivingSaveState = { message: "", outcome: "idle" };
 
 export function BusinessReceiveStockForm({
-  businessId, productId, requestId, businessDate, stock, empties, bottlesPerCrate,
+  businessId, productId, requestId, ownerId, businessDate, stock, empties, bottlesPerCrate,
 }: {
   businessId: string;
   productId: string;
   requestId: string;
+  ownerId: string;
   businessDate: string;
   stock: number;
   empties: number;
   bottlesPerCrate: number;
 }) {
   const [stableRequestId, setStableRequestId] = useState(requestId);
+  const [originalOwnerId] = useState(ownerId);
   const [crates, setCrates] = useState("");
   const [date, setDate] = useState(businessDate);
   const [editing, setEditing] = useState(false);
@@ -33,6 +38,7 @@ export function BusinessReceiveStockForm({
         businessId={businessId}
         productId={productId}
         requestId={stableRequestId}
+        ownerId={originalOwnerId}
         review={review.review}
         onBack={() => {
           setStableRequestId(crypto.randomUUID());
@@ -72,18 +78,32 @@ export function BusinessReceiveStockForm({
 }
 
 function ConfirmBusinessReceiving({
-  businessId, productId, requestId, review, onBack,
+  businessId, productId, requestId, ownerId, review, onBack,
 }: {
   businessId: string;
   productId: string;
   requestId: string;
+  ownerId: string;
   review: NonNullable<ReceivingState["review"]>;
   onBack: () => void;
 }) {
   const [state, action, pending] = useActionState(
-    confirmBusinessReceiving.bind(null, businessId, productId, requestId, review),
+    async (previous: BusinessReceivingSaveState, _form: FormData) => {
+      void _form;
+      try {
+        return keepBusinessReceivingUncertainty(
+          previous,
+          await confirmBusinessReceiving(businessId, productId, requestId, ownerId, review),
+        );
+      } catch {
+        // A response can disappear after the writer commits. Catch the
+        // browser-side request failure and keep this exact review mounted.
+        return unconfirmedBusinessReceiving();
+      }
+    },
     saveInitial,
   );
+  const unconfirmed = state.outcome === "unconfirmed";
   return (
     <section className="space-y-4 rounded-2xl border border-stone-200 p-4">
       <h2 className="text-lg font-bold">Check what came in</h2>
@@ -96,25 +116,41 @@ function ConfirmBusinessReceiving({
         <div className="flex justify-between gap-3"><dt>Empty crates after</dt><dd className="font-semibold">{review.emptiesAfter}</dd></div>
       </dl>
       {state.message && (
-        <div role={state.saved ? "status" : "alert"} className="rounded-xl bg-stone-100 p-3 text-sm">
+        <div role={state.outcome === "saved" ? "status" : "alert"} className="rounded-xl bg-stone-100 p-3 text-sm">
           <p className="font-semibold">{state.message}</p>
-          {state.saved && (
+          {state.outcome === "saved" && (
             <>
-              <p className="mt-2">Updated stock: <strong>{state.stockAfter?.toLocaleString("en-NG")} bottles</strong></p>
-              <p>Empty crates left: <strong>{state.emptiesAfter?.toLocaleString("en-NG")}</strong></p>
+              <p className="mt-2">Stock after this receipt: <strong>{state.stockAfter?.toLocaleString("en-NG")} bottles</strong></p>
+              <p>Empty crates after this receipt: <strong>{state.emptiesAfter?.toLocaleString("en-NG")}</strong></p>
             </>
           )}
         </div>
       )}
-      {state.saved ? (
+      {state.outcome === "saved" ? (
         <Link href={`/businesses/${businessId}/stock`} className="primary inline-flex min-h-12 w-full items-center justify-center">
           Back to current stock
         </Link>
       ) : (
         <>
-          <button type="button" onClick={onBack} disabled={pending} className="secondary min-h-11 w-full">Change amount</button>
-          <button type="submit" form="business-receive-confirm-form" disabled={pending} className="primary min-h-12 w-full disabled:opacity-50">
-            {pending ? "Saving receipt…" : "Save stock received"}
+          {unconfirmed && (
+            <>
+              <p className="text-sm text-stone-700">
+                Keep this tab open. If you leave or refresh, ask an authorized operator to verify the receipt before entering it again. Keep the request reference below.
+              </p>
+              <p className="break-all text-xs text-stone-600">Receipt request: {requestId}</p>
+              {state.signIn && (
+                <Link href="/sign-in?next=%2Fbusinesses" target="_blank" rel="noopener noreferrer" className="quiet-link">
+                  Sign in in a new tab
+                </Link>
+              )}
+            </>
+          )}
+          <button type="button" onClick={onBack} disabled={pending || unconfirmed} className="secondary min-h-11 w-full">
+            {state.outcome === "rejected" ? "Review latest stock" : "Change amount"}
+          </button>
+          <button type="submit" form="business-receive-confirm-form"
+            disabled={pending || state.outcome === "rejected"} className="primary min-h-12 w-full disabled:opacity-50">
+            {pending ? "Saving receipt…" : unconfirmed ? "Retry same receipt" : "Save stock received"}
           </button>
           <form id="business-receive-confirm-form" action={action} />
         </>

@@ -56,6 +56,7 @@ export default async function BusinessReceiveStockPage({
         businessId={businessId}
         productId={productId}
         requestId={randomUUID()}
+        ownerId={user.id}
         businessDate={businessDateInLagos()}
         stock={product.stock?.total_bottles ?? 0}
         empties={empty?.quantity ?? 0}
