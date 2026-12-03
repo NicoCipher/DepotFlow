@@ -398,23 +398,31 @@ try {
     sql("update private.business_registration_gate set enabled=true where singleton");
   }
   const startSetup = dashboardPage.getByRole("region", { name: "Start setup" });
+  const chooseDrink = startSetup.getByRole("link", { name: /Choose a drink/ });
+  const removedDrinks = startSetup.getByRole("link", { name: "View removed drinks" });
   for (const width of [390, 768, 1280]) {
     await dashboardPage.setViewportSize({ width, height: 850 });
-    await startSetup.getByRole("link", { name: /Add your first drink/ }).waitFor();
-    assert.equal(await dashboardPage.getByText("No drinks to monitor yet").count(), 1);
-    assert.equal(await dashboardPage.getByText("All caught up").count(), 0);
+    await chooseDrink.waitFor();
+    await removedDrinks.waitFor();
+    assert.equal(await dashboardPage.getByText("No active drinks to monitor", { exact: true }).count(), 1);
+    assert.equal(await dashboardPage.getByText("All caught up", { exact: true }).count(), 0);
     assert.equal(await dashboardPage.evaluate(() =>
       document.documentElement.scrollWidth <= document.documentElement.clientWidth), true,
       "Dashboard must not scroll horizontally at " + width + "px");
   }
   await dashboardPage.setViewportSize({ width: 390, height: 850 });
-  await startSetup.getByRole("link", { name: /Add your first drink/ }).click();
-  await dashboardPage.waitForURL("**/products/new");
-  await dashboardPage.getByRole("heading", { name: /Add.*drink/i }).first().waitFor();
+  await chooseDrink.click();
+  await dashboardPage.waitForURL("**/products/catalogue");
+  await dashboardPage.getByRole("heading", { name: "Choose a drink", exact: true }).waitFor();
+  await dashboardPage.getByRole("link", { name: /Drink not listed\? Add your own/ }).waitFor();
   await dashboardPage.goBack();
-  await startSetup.getByRole("link", { name: /Add your first drink/ }).waitFor();
+  await removedDrinks.click();
+  await dashboardPage.waitForURL(url => url.pathname === "/products" && url.searchParams.get("show") === "removed");
+  await dashboardPage.getByRole("link", { name: "Removed drinks", exact: true }).waitFor();
+  await dashboardPage.goBack();
+  await chooseDrink.waitFor();
   await legacyContext.close();
-  console.log("PASS: empty shop dashboard points to setup at phone, tablet and desktop widths; mobile navigation and Back work.");
+  console.log("PASS: empty shop dashboard points to catalogue and removed drinks at phone, tablet and desktop widths; both mobile links and Back work.");
 
 
   // Verify the new invitation callback and first-password setup end to end
