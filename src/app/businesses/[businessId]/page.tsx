@@ -4,6 +4,7 @@ import { signOut } from "@/app/sign-in/actions";
 import { CustomerIcon } from "@/components/customer-icon";
 import { SaleIcon } from "@/components/sale-icon";
 import { isUuid } from "@/domain/ids";
+import { setupNeedsPhysicalCount, setupOpeningSnapshot } from "@/domain/opening-readiness";
 import { depotSalesAvailable } from "@/lib/businesses/sales-availability";
 import { createClient } from "@/lib/supabase/server";
 
@@ -27,8 +28,18 @@ export default async function DepotHome({ params }: {
   const base = `/businesses/${businessId}`;
   const settingUp = depot.business_status === "setup";
   const canSell = !settingUp && await depotSalesAvailable(supabase, businessId);
+  // Keep Home's shortcut read-only. Stock independently checks setup and count permissions.
+  const preview = settingUp
+    ? await supabase.rpc("preview_business_opening_readiness", { p_business_id: businessId })
+    : null;
+  const opening = preview && !preview.error ? setupOpeningSnapshot(preview.data, businessId) : null;
+  // Keep the checklist as the fallback for incomplete or uncertain readiness, and for review.
+  const countNext = opening?.technicalChecklistComplete === false &&
+    opening.physicalOpening?.changedAfterOpening === 0 && setupNeedsPhysicalCount(opening);
   const action = settingUp
-    ? { href: `${base}/drinks`, title: "Continue setup", note: "Set up drinks, stock and customer opening balances at your own pace." }
+    ? countNext
+      ? { href: `${base}/stock`, title: "Count what’s on hand", note: "Record the drinks and empties physically at this depot. Leave anything you haven’t counted for later." }
+      : { href: `${base}/drinks`, title: "Continue setup", note: "Set up drinks, stock and customer opening balances at your own pace." }
     : canSell
       ? { href: `${base}/sales`, title: "Record a sale", note: "Choose a customer, add their drinks and take payment." }
       : null;
@@ -67,15 +78,22 @@ export default async function DepotHome({ params }: {
         {action ? (
           <div className="rounded-3xl bg-[#084b39] p-5 text-white sm:p-7">
             <span className="mb-5 grid size-11 place-items-center rounded-xl border border-white/20 bg-white/10">
-              {settingUp ? <CustomerIcon name="clipboard" /> : <SaleIcon name="bag" />}
+              {settingUp ? <CustomerIcon name={countNext ? "crate" : "clipboard"} /> : <SaleIcon name="bag" />}
             </span>
             <h2 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
-              {settingUp ? "Get your depot ready" : "Ready for your next sale?"}
+              {settingUp ? (countNext ? "Next in setup" : "Get your depot ready") : "Ready for your next sale?"}
             </h2>
             <p className="mt-2 max-w-sm text-sm leading-6 text-emerald-100">{action.note}</p>
-            <Link href={action.href} className="mt-5 inline-flex min-h-12 items-center gap-2 rounded-xl bg-white px-4 font-extrabold text-[#084b39] hover:bg-emerald-50">
+            <Link href={action.href} className="mt-5 inline-flex min-h-12 items-center gap-2 rounded-xl bg-white px-4 font-extrabold text-[#084b39] no-underline hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white">
               {action.title} <CustomerIcon name="arrow" className="size-4" />
             </Link>
+            {countNext && (
+              <div className="mt-2">
+                <Link href={`${base}/drinks`} className="inline-flex min-h-11 items-center gap-2 rounded-lg px-1 text-sm font-bold text-white no-underline hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-white">
+                  <CustomerIcon name="clipboard" className="size-4" /> Setup checklist
+                </Link>
+              </div>
+            )}
           </div>
         ) : (
           <div className="depot-focus-card rounded-3xl border p-5 sm:p-7">

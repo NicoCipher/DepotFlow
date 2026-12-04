@@ -1,5 +1,5 @@
 import { DepotSetupChecklist, type ChecklistDeviceDraft } from "./depot-setup-checklist";
-import type { OpeningReadinessSnapshot } from "@/domain/opening-readiness";
+import { setupNeedsPhysicalCount, setupProgressKnown, type OpeningReadinessSnapshot } from "@/domain/opening-readiness";
 
 export function ExistingSchemaSetupHome({ id, name, snapshot, recorded, deviceDraft }: {
   id: string; name: string; snapshot: OpeningReadinessSnapshot | null; recorded: boolean | null;
@@ -7,13 +7,7 @@ export function ExistingSchemaSetupHome({ id, name, snapshot, recorded, deviceDr
 }) {
   const base = `/businesses/${id}`;
   const { configured, physicalOpening: p, customerOpening: c } = snapshot ?? {};
-  const count = (v: unknown): v is number =>
-    typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
-  const trustworthy = count(configured?.activeCustomers) && count(configured?.activeDrinks) &&
-    count(configured?.returnableBottleTypes) && count(configured?.crateTypes) &&
-    count(p?.missingDrinks) && count(p?.missingCrates) && count(p?.missingBottleTypes) &&
-    count(p?.changedAfterOpening) && count(p?.unconfiguredReturnables) &&
-    count(c?.customersWithoutOpening) && count(c?.accountMismatches);
+  const trustworthy = setupProgressKnown(snapshot);
   const complete = trustworthy && recorded === true && snapshot?.technicalChecklistComplete === true;
   const customers = configured?.activeCustomers ?? 0;
   const emptyTypes = (configured?.crateTypes ?? 0) + (configured?.returnableBottleTypes ?? 0);
@@ -28,7 +22,7 @@ export function ExistingSchemaSetupHome({ id, name, snapshot, recorded, deviceDr
     canReview ? { label: "Check starting records", href: reviewHref } :
     !drinks ? { label: "Choose your first drink", href: drinksHref } :
     uncataloguedEmpties ? { label: "Check drink packaging", href: `${base}/drinks/packaging` } :
-    (p?.missingDrinks || uncountedEmpties) ? { label: "Count what’s on hand", href: `${base}/stock` } :
+    setupNeedsPhysicalCount(snapshot) ? { label: "Count what’s on hand", href: `${base}/stock` } :
     (c?.accountMismatches || c?.customersWithoutOpening) ?
       { label: "Check customer balances", href: `${base}/customers` } : null;
   // The browser-only draft decorates the first-drink step, never replaces a

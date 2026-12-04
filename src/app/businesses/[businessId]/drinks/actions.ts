@@ -1,5 +1,6 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { parseBusinessAssortment, validateDrinkSetup } from "@/domain/business-assortment";
 import { isUuid } from "@/domain/ids";
@@ -104,5 +105,6 @@ export async function addSetupDrink(
   if (error) return {
     message: "Could not save this drink. Check the crate pockets, returnable bottle and ₦50 pricing. It may already be configured.",
   };
+  revalidatePath(`/businesses/${businessId}`);
   redirect(`/businesses/${businessId}/drinks?priced=${catalogueId}`);
 }

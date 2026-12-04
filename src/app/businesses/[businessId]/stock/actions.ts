@@ -1,5 +1,6 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { isUuid } from "@/domain/ids";
 import { parseOpeningQuantity, isValidDrinkOpeningQuantity } from "@/domain/opening-physical-count";
@@ -92,5 +93,6 @@ export async function recordBusinessOpeningCount(
     };
   }
 
+  revalidatePath(`/businesses/${businessId}`);
   redirect(`/businesses/${businessId}/stock?recorded=1`);
 }

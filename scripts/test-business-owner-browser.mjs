@@ -442,8 +442,25 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     "Saving the price must not create stock");
   assert.equal(sql(`select status from private.businesses where id='${businessId}'`), "setup");
   assert.equal(await page.getByRole("link", { name: "Record a sale" }).count(), 0);
-  await home.getByRole("link", { name: "Count what’s on hand", exact: true }).click();
-  console.log("PASS: after crate setup the owner resumed without saving again, set the price, and returned to the next count task without writing stock or enabling sales.");
+  await home.getByRole("link", { name: "Count what’s on hand", exact: true }).waitFor();
+  await page.getByRole("link", { name: "Depot Home", exact: true }).click();
+  await page.waitForURL(APP + depot);
+  const countNext = page.getByRole("link", { name: "Count what’s on hand", exact: true });
+  await countNext.waitFor();
+  assert.equal(await countNext.getAttribute("href"), depot + "/stock");
+  assert.equal(await page.getByRole("link", { name: "Setup checklist", exact: true }).getAttribute("href"), depot + "/drinks");
+  await page.getByRole("link", { name: /^(Switch depot|Your depots)$/ }).click();
+  await page.waitForURL(APP + "/businesses");
+  await setupDepot.click();
+  await page.waitForURL(APP + depot);
+  await countNext.waitFor();
+  await page.reload();
+  await countNext.waitFor();
+  assert.equal(await page.getByRole("link", { name: "Record a sale" }).count(), 0);
+  await countNext.click();
+  await page.waitForURL(APP + depot + "/stock");
+  await page.getByRole("heading", { name: "Count your starting stock" }).waitFor();
+  console.log("PASS: the count shortcut survives returning to Depot Home, re-opening it from the picker and reloading; price saves do not change stock or enable sales.");
 
   async function countOpening(tab, resource, fields) {
     await page.getByRole("button", { name: new RegExp(`^${tab} [0-9]+/[0-9]+$`) }).click();
@@ -457,6 +474,12 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await countOpening("Drinks", "Which drink?", [["Full crates", "2"], ["Loose bottles", "3"]]);
   await countOpening("Empty crates", "Which empty crate type?", [["Empty crates in the depot", "0"]]);
   await countOpening("Empty bottles", "Which empty bottle type?", [["Empty bottles in the depot", "5"]]);
+  await page.getByRole("link", { name: /Drinks and crates/ }).click();
+  await page.getByRole("link", { name: "Depot Home", exact: true }).click();
+  await page.waitForURL(APP + depot);
+  await page.getByRole("link", { name: "Continue setup", exact: true }).waitFor();
+  assert.equal(await countNext.count(), 0, "All confirmed counts must clear the Depot Home shortcut");
+  console.log("PASS: completed counts, including a confirmed zero, remove the count shortcut.");
 
   await page.goto(APP + depot + "/customers");
   await page.getByLabel("Customer name", { exact: true }).fill("E2E opening customer");
@@ -1318,7 +1341,9 @@ try {
 
   console.log("PASS: two real browser sessions registered separate depots; picker and direct-URL checks did not leak tenant names.");
   await rehearseLegacyEmptyCrateRecovery(browser, legacyEmail, password, legacyCountCrateId, owners[0].email);
-  const openingContext = await browser.newContext();
+  const openingContext = await browser.newContext({
+    viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+  });
   const openingPage = await openingContext.newPage();
   await login(openingPage, passwordSetupEmail, recoveryPassword);
   await rehearseInvitedDepotOpening(
