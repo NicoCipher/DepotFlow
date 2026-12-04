@@ -26,7 +26,7 @@ export function ExistingSchemaSetupHome({ id, name, snapshot, recorded }: {
   const action = !trustworthy || complete ? null :
     canReview ? { label: "Check starting records", href: reviewHref } :
     !drinks ? { label: "Choose your first drink", href: drinksHref } :
-    uncataloguedEmpties ? { label: "Check drink packaging", href: drinksHref } :
+    uncataloguedEmpties ? { label: "Check drink packaging", href: `${base}/drinks/packaging` } :
     (p?.missingDrinks || uncountedEmpties) ? { label: "Count what’s on hand", href: `${base}/stock` } :
     (c?.accountMismatches || c?.customersWithoutOpening) ?
       { label: "Check customer balances", href: `${base}/customers` } : null;

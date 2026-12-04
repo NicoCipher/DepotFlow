@@ -63,6 +63,9 @@ export default async function NewDepotDrinksPage({
         <span aria-hidden="true">←</span> Depot Home
       </Link>
       <ExistingSchemaSetupHome id={businessId} name={data.name} snapshot={opening} recorded={reviewed} />
+      <Link href={`/businesses/${businessId}/drinks/packaging`} className="quiet-link inline-flex text-sm">
+        Packaging settings
+      </Link>
     </section>
   );
 }
