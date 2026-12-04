@@ -1,8 +1,9 @@
-import { DepotSetupChecklist } from "./depot-setup-checklist";
+import { DepotSetupChecklist, type ChecklistDeviceDraft } from "./depot-setup-checklist";
 import type { OpeningReadinessSnapshot } from "@/domain/opening-readiness";
 
-export function ExistingSchemaSetupHome({ id, name, snapshot, recorded }: {
+export function ExistingSchemaSetupHome({ id, name, snapshot, recorded, deviceDraft }: {
   id: string; name: string; snapshot: OpeningReadinessSnapshot | null; recorded: boolean | null;
+  deviceDraft: Omit<ChecklistDeviceDraft, "reviewHref">;
 }) {
   const base = `/businesses/${id}`;
   const { configured, physicalOpening: p, customerOpening: c } = snapshot ?? {};
@@ -30,8 +31,13 @@ export function ExistingSchemaSetupHome({ id, name, snapshot, recorded }: {
     (p?.missingDrinks || uncountedEmpties) ? { label: "Count what’s on hand", href: `${base}/stock` } :
     (c?.accountMismatches || c?.customersWithoutOpening) ?
       { label: "Check customer balances", href: `${base}/customers` } : null;
+  // The browser-only draft decorates the first-drink step, never replaces a
+  // server-derived pricing/count/review action or a verification state.
+  const pendingDraft = trustworthy && recorded === false && !drinks && !canReview
+    ? { ...deviceDraft, reviewHref: `${drinksHref}?review=1` } : undefined;
   return (
-      <DepotSetupChecklist identity={{ name, progressKnown: trustworthy && recorded !== null }} action={action} tasks={[
+      <DepotSetupChecklist identity={{ name, progressKnown: trustworthy && recorded !== null }}
+        action={action} deviceDraft={pendingDraft} tasks={[
         { icon: "person", label: "Customers & balances", href: `${base}/customers`,
           status: !trustworthy ? "Needs verification" : complete ? "Done" : customers ? "Needs attention" : "Not started",
           summary: !trustworthy ? unavailable : complete ? "Customer history confirmed." :

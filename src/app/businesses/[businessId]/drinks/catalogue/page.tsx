@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { CustomerIcon } from "@/components/customer-icon";
 import { DepotDrinkSelection } from "@/components/depot-drink-selection";
+import { depotDrinkDraftKey } from "@/domain/depot-drink-draft";
 import { catalogueImageUrl } from "@/domain/product-images";
 import { loadOwnerAssortment } from "@/lib/businesses/setup";
 import { isUuid } from "@/domain/ids";
@@ -9,7 +10,7 @@ export default async function DepotDrinkCataloguePage({
   params,searchParams,
 }: {
   params: Promise<{ businessId: string }>;
-  searchParams: Promise<{ q?: string }>;
+  searchParams: Promise<{ q?: string; review?: string }>;
 }) {
   const { businessId } = await params;
   if (!isUuid(businessId)) return null;
@@ -32,8 +33,9 @@ export default async function DepotDrinkCataloguePage({
   const { snapshot } = data;
   return (
     <DepotDrinkSelection
-      key={`${data.ownerId}:${businessId}`}
-      draftKey={`depotflow:drink-selection:v1:${data.ownerId}:${businessId}`}
+      key={`${data.ownerId}:${businessId}:${search.review === "1" ? "review" : "edit"}`}
+      draftKey={depotDrinkDraftKey(data.ownerId, businessId)}
+      initialReview={search.review === "1"}
       base={`/businesses/${businessId}`}
       name={data.name}
       catalogue={snapshot.catalogue.map((item) => ({
