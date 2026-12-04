@@ -427,6 +427,26 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   assert.equal(sql(`select total_bottles from public.stock where business_id='${businessId}'`), "43");
   assert.equal(sql(`select amount::int from public.money_owed where business_id='${businessId}'`), "1200");
   assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "0");
+  const assertSalesShortcuts = async (allowed) => {
+    // Follow the actual Home links, and return through each module’s Depot Home link.
+    for (const [label, suffix, heading] of [
+      ["Customers", "/customers", "Customers"],
+      ["Stock", "/stock", "Current stock"],
+    ]) {
+      const link = page.getByRole("link", { name: new RegExp(label) });
+      await link.click();
+      await page.waitForURL(APP + depot + suffix);
+      await page.getByRole("heading", { name: heading, exact: true }).waitFor();
+      const sale = page.getByRole("link", { name: /Record a sale/ });
+      assert.equal(await sale.count(), allowed ? 1 : 0, label + " must follow the depot’s sales gate");
+      if (allowed) assert.equal(await sale.getAttribute("href"), depot + "/sales");
+      else if (suffix === "/customers") await page.getByText("E2E opening customer", { exact: true }).waitFor();
+      else await page.getByText(/43 bottles/).waitFor();
+      await page.getByRole("link", { name: /Depot Home/ }).click();
+      await page.waitForURL(APP + depot);
+    }
+  };
+  await assertSalesShortcuts(false);
   console.log("PASS: invited owner completed opening setup through the browser; activation left sales closed.");
 
   // Now simulate the separately approved sales cutover, in the disposable
@@ -435,6 +455,8 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   assertLoopback();
   sql("update private.business_sales_gate set enabled=true where singleton");
   await page.reload();
+  await assertSalesShortcuts(true);
+  console.log("PASS: Home, Customers and Stock share closed and open sales states.");
   const startInvitedSale = page.getByRole("link", { name: "Record a sale" });
   assert.equal(await startInvitedSale.getAttribute("href"), depot + "/sales");
   await startInvitedSale.click();

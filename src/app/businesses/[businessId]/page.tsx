@@ -4,6 +4,7 @@ import { signOut } from "@/app/sign-in/actions";
 import { CustomerIcon } from "@/components/customer-icon";
 import { SaleIcon } from "@/components/sale-icon";
 import { isUuid } from "@/domain/ids";
+import { depotSalesAvailable } from "@/lib/businesses/sales-availability";
 import { createClient } from "@/lib/supabase/server";
 
 export default async function DepotHome({ params }: {
@@ -25,10 +26,7 @@ export default async function DepotHome({ params }: {
 
   const base = `/businesses/${businessId}`;
   const settingUp = depot.business_status === "setup";
-  const salesGate = settingUp ? null : await supabase.rpc(
-    "can_record_business_sale", { p_business_id: businessId },
-  );
-  const canSell = salesGate?.data === true && !salesGate.error;
+  const canSell = !settingUp && await depotSalesAvailable(supabase, businessId);
   const action = settingUp
     ? { href: `${base}/drinks`, title: "Continue setup", note: "Set up drinks, stock and customer opening balances at your own pace." }
     : canSell

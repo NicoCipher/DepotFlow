@@ -5,6 +5,7 @@ import { SetupNewCustomerForm } from "@/components/setup-new-customer-form";
 import { isUuid } from "@/domain/ids";
 import { customerSearchFilter } from "@/domain/customers";
 import { loadOwnerAssortment } from "@/lib/businesses/setup";
+import { depotSalesAvailable } from "@/lib/businesses/sales-availability";
 import { createClient } from "@/lib/supabase/server";
 
 export default async function BusinessCustomersPage({
@@ -64,10 +65,11 @@ export default async function BusinessCustomersPage({
     .eq("business_id", businessId)
     .is("archived_at", null);
   if (search) request = request.or(customerSearchFilter(search));
-  const result = await request
-    .order("name", { ascending: true })
-    .order("id", { ascending: true })
-    .range(offset, offset + pageSize - 1);
+  const [result, canSell] = await Promise.all([
+    request.order("name", { ascending: true })
+      .order("id", { ascending: true }).range(offset, offset + pageSize - 1),
+    !isSetup && depotSalesAvailable(supabase, businessId),
+  ]);
   if (result.error || !result.data || result.count === null ||
       result.data.some((customer) => customer.business_id !== businessId)) {
     throw new Error("Could not verify the selected depot's customers.");
@@ -165,11 +167,11 @@ export default async function BusinessCustomersPage({
             Review opening balances →
           </Link>
         </div>
-      ) : (
+      ) : canSell ? (
         <Link href={`/businesses/${businessId}/sales`} className="primary inline-flex min-h-12 items-center justify-center">
           Record a sale →
         </Link>
-      )}
+      ) : null}
     </section>
   );
 }
