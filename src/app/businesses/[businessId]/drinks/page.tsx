@@ -1,3 +1,4 @@
+import { depotDrinkDraftKey, eligibleDrinkChoices } from "@/domain/depot-drink-draft";
 import { CustomerIcon } from "@/components/customer-icon";
 import { SuccessToast } from "@/components/success-toast";
 import { ExistingSchemaSetupHome } from "@/components/existing-schema-setup-home";
@@ -68,7 +69,13 @@ export default async function NewDepotDrinksPage({
       <Link href={`/businesses/${businessId}`} className="depot-identity-back depot-flow-control -ml-3">
         <CustomerIcon name="chevron" className="size-4 rotate-180" /> Depot Home
       </Link>
-      <ExistingSchemaSetupHome id={businessId} name={data.name} snapshot={opening} recorded={reviewed} />
+      <ExistingSchemaSetupHome id={businessId} name={data.name} snapshot={opening} recorded={reviewed}
+        deviceDraft={{
+          storageKey: depotDrinkDraftKey(data.ownerId, businessId),
+          eligibleIds: eligibleDrinkChoices(data.snapshot.catalogue.map(({ id }) => id),
+            data.snapshot.configuredDrinks.map(({ catalogueId }) => catalogueId)),
+        }}
+      />
       <Link href={`/businesses/${businessId}/drinks/packaging`} className="depot-flow-control -ml-3">
         <CustomerIcon name="crate" className="size-4" /> Packaging settings
       </Link>

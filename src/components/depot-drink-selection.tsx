@@ -5,15 +5,16 @@ import { useEffect, useRef, useState } from "react";
 import { CustomerIcon } from "@/components/customer-icon";
 import { ProductImage } from "@/components/product-image";
 import { SuccessToast } from "@/components/success-toast";
+import { eligibleDrinkChoices, parseSavedDrinkChoices } from "@/domain/depot-drink-draft";
 
 type Drink = { id: string; name: string; manufacturer: string | null; image: string | null };
 type Draft = { ids: string[]; savedIds: string[]; reviewing: boolean; error: boolean };
 
 export function DepotDrinkSelection({
-  draftKey, base, name, catalogue, configuredIds, hasCrates, initialQuery,
+  draftKey, base, name, catalogue, configuredIds, hasCrates, initialQuery, initialReview,
 }: {
   draftKey: string; base: string; name: string; catalogue: Drink[];
-  configuredIds: (string | null)[]; hasCrates: boolean; initialQuery: string;
+  configuredIds: (string | null)[]; hasCrates: boolean; initialQuery: string; initialReview: boolean;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [query, setQuery] = useState(initialQuery);
@@ -23,17 +24,15 @@ export function DepotDrinkSelection({
   useEffect(() => {
     function restore() {
       try {
-        const raw = localStorage.getItem(draftKey);
-        const parsed: unknown = raw ? JSON.parse(raw) : [];
-        const savedIds = Array.isArray(parsed)
-          ? parsed.filter((id): id is string => typeof id === "string") : [];
-        setDraft({ ids: savedIds, savedIds, reviewing: false, error: false });
+        const savedIds = parseSavedDrinkChoices(localStorage.getItem(draftKey),
+          eligibleDrinkChoices(catalogue.map(({ id }) => id), configuredIds));
+        setDraft({ ids: savedIds, savedIds, reviewing: initialReview && savedIds.length > 0, error: false });
       } catch {
         setDraft({ ids: [], savedIds: [], reviewing: false, error: true });
       }
     }
     restore();
-  }, [draftKey]);
+  }, [catalogue, configuredIds, draftKey, initialReview]);
 
   useEffect(() => {
     if (draft?.reviewing) reviewTitle.current?.focus();

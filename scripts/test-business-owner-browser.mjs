@@ -365,6 +365,9 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await selectGoldberg.check();
   await page.getByText("1 drink selected", { exact: true }).waitFor();
   await search.fill("");
+  const secondDrink = page.getByRole("checkbox", { name: "Select 33", exact: true });
+  await secondDrink.check();
+  await page.getByText("2 drinks selected", { exact: true }).waitFor();
   await saveChoices.click();
   await page.getByRole("heading", { name: "Your selected drinks" }).waitFor();
   await page.getByText("Drink choices saved on this device.", { exact: false }).first().waitFor();
@@ -385,15 +388,28 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     assert.equal(sql(`select count(*) from public.${table} where business_id='${businessId}'`), "0",
       "Saving drink choices must not create records in " + table);
   }
+  await page.getByRole("link", { name: "Back to setup", exact: true }).click();
+  await home.getByRole("heading", { name: "2 drink choices saved", exact: true }).waitFor();
+  await home.getByText("0 of 4 complete", { exact: true }).waitFor();
+  await home.getByText("In progress", { exact: true }).waitFor();
+  assert.equal(await home.getByRole("link", { name: "Choose your first drink", exact: true }).count(), 0);
   await page.reload();
-  await chooseDrinks.waitFor();
+  await home.getByRole("link", { name: "Review saved choices", exact: true }).click();
+  await page.getByRole("heading", { name: "Your selected drinks" }).waitFor();
+  assert.equal(await page.getByText("Drink choices saved on this device.", { exact: false }).count(), 0);
+  await page.getByRole("button", { name: "Edit choices" }).click();
   await selectGoldberg.and(page.locator(":checked")).waitFor();
-  assert.equal(await selectGoldberg.isChecked(), true, "A saved choice survives reload on this device");
+  await secondDrink.and(page.locator(":checked")).waitFor();
   await selectGoldberg.uncheck();
+  await secondDrink.uncheck();
   await saveChoices.click();
   await page.getByText("No new drinks selected.", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Edit choices" }).click();
+  await page.getByRole("link", { name: "Back to setup", exact: true }).click();
+  await home.getByRole("link", { name: "Choose your first drink", exact: true }).click();
+  await chooseDrinks.waitFor();
+  assert.equal(await page.getByRole("button", { name: "Review saved choices", exact: true }).count(), 0);
   await selectGoldberg.check();
+  console.log("PASS: the checklist resumes two saved choices without counting them as complete or replaying the save toast; clearing the last choice restores first-drink setup.");
   await saveChoices.click();
   await page.getByRole("link", { name: "Back to setup", exact: true }).click();
   await home.waitFor();

@@ -1,14 +1,41 @@
+"use client";
+
 import Link from "next/link";
+import { useSyncExternalStore } from "react";
+import { parseSavedDrinkChoices } from "@/domain/depot-drink-draft";
 import { CustomerIcon, type CustomerIconName } from "./customer-icon";
-type SetupStatus = "Not started" | "Needs attention" | "Needs verification" | "Done";
+type SetupStatus = "Not started" | "Needs attention" | "Needs verification" | "In progress" | "Done";
 
 type Task = { icon: CustomerIconName; label: string; href: string; summary: string; status: SetupStatus };
 
-export function DepotSetupChecklist({ tasks, action, identity }: {
+export type ChecklistDeviceDraft = { storageKey: string; eligibleIds: string[]; reviewHref: string };
+const noClientDraft = () => null;
+function subscribeToBrowserDraft(check: () => void) {
+  window.addEventListener("storage", check);
+  window.addEventListener("pageshow", check);
+  return () => {
+    window.removeEventListener("storage", check);
+    window.removeEventListener("pageshow", check);
+  };
+}
+
+export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
   tasks: Task[];
   action?: { href: string; label: string } | null;
   identity?: { name: string; progressKnown: boolean };
+  deviceDraft?: ChecklistDeviceDraft;
 }) {
+  const raw = useSyncExternalStore(subscribeToBrowserDraft, () => {
+    if (!deviceDraft) return null;
+    try { return localStorage.getItem(deviceDraft.storageKey); } catch { return null; }
+  }, noClientDraft);
+  let choiceCount = 0;
+  if (deviceDraft && raw) {
+    try { choiceCount = parseSavedDrinkChoices(raw, deviceDraft.eligibleIds).length; } catch {
+      // A corrupted local draft must not hide the normal setup action.
+    }
+  }
+  const draftActive = !!deviceDraft && choiceCount > 0;
   const completed = tasks.filter(({ status }) => status === "Done").length;
   return (
     <section aria-labelledby="depot-setup-checklist" className="grid gap-3">
@@ -43,14 +70,40 @@ export function DepotSetupChecklist({ tasks, action, identity }: {
           ? "Setup complete. Your starting records are saved."
           : "See what’s left and return here as you finish each task."}</p>
       </header>
-      {action && <Link href={action.href} className="primary flex min-h-12 items-center justify-center gap-2 text-center">
+      {draftActive ? (
+        <section aria-label="Saved drink choices"
+          className="grid gap-3 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4">
+          <div className="flex items-start gap-3">
+            <span className="depot-identity-icon grid size-9 shrink-0 place-items-center rounded-xl">
+              <CustomerIcon name="check" className="size-5" />
+            </span>
+            <div>
+              <h3 className="text-sm font-extrabold">
+                {choiceCount} {choiceCount === 1 ? "drink choice" : "drink choices"} saved
+              </h3>
+              <p className="mt-1 text-xs font-semibold text-[var(--review-muted)]">On this device · Packaging to verify</p>
+            </div>
+          </div>
+          <p className="text-sm leading-6 text-[var(--review-muted)]">
+            Once packaging is confirmed for a drink, you can set its selling price and count what’s on hand.
+          </p>
+          <Link href={deviceDraft.reviewHref} className="primary flex min-h-12 items-center justify-center gap-2 text-center">
+            Review saved choices <CustomerIcon name="arrow" className="size-4 shrink-0" />
+          </Link>
+        </section>
+      ) : action && <Link href={action.href} className="primary flex min-h-12 items-center justify-center gap-2 text-center">
         {action.label}
         <CustomerIcon name="arrow" className="size-4 shrink-0" />
       </Link>}
       <ul className="divide-y divide-stone-200 rounded-2xl border border-stone-200 bg-white">
         {tasks.map(({ icon, label, href, summary, status }) => {
+          if (draftActive && icon === "bottle" && status === "Not started") {
+            status = "In progress";
+            summary = "Choices saved. Pricing and starting stock are still pending.";
+            href = deviceDraft.reviewHref;
+          }
           const done = status === "Done";
-          const pending = status === "Not started";
+          const pending = status === "Not started" || status === "In progress";
           return (
             <li key={label}>
               <Link href={href}
