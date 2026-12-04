@@ -7,7 +7,7 @@ import { ProductImage } from "@/components/product-image";
 import { SuccessToast } from "@/components/success-toast";
 
 type Drink = { id: string; name: string; manufacturer: string | null; image: string | null };
-type Draft = { ids: string[]; saved: boolean; error: boolean; hasSavedChoices: boolean };
+type Draft = { ids: string[]; savedIds: string[]; reviewing: boolean; error: boolean };
 
 export function DepotDrinkSelection({
   draftKey, base, name, catalogue, configuredIds, hasCrates, initialQuery,
@@ -17,7 +17,7 @@ export function DepotDrinkSelection({
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [query, setQuery] = useState(initialQuery);
-  const [savedToast, setSavedToast] = useState(0);
+  const [showSaveToast, setShowSaveToast] = useState(false);
   const reviewTitle = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
@@ -25,23 +25,30 @@ export function DepotDrinkSelection({
       try {
         const raw = localStorage.getItem(draftKey);
         const parsed: unknown = raw ? JSON.parse(raw) : [];
-        setDraft({ ids: Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : [],
-          saved: false, error: false, hasSavedChoices: Array.isArray(parsed) && parsed.length > 0 });
+        const savedIds = Array.isArray(parsed)
+          ? parsed.filter((id): id is string => typeof id === "string") : [];
+        setDraft({ ids: savedIds, savedIds, reviewing: false, error: false });
       } catch {
-        setDraft({ ids: [], saved: false, error: true, hasSavedChoices: false });
+        setDraft({ ids: [], savedIds: [], reviewing: false, error: true });
       }
     }
     restore();
   }, [draftKey]);
 
   useEffect(() => {
-    if (draft?.saved) reviewTitle.current?.focus();
-  }, [draft?.saved]);
+    if (draft?.reviewing) reviewTitle.current?.focus();
+  }, [draft?.reviewing]);
 
   const configured = new Set(configuredIds);
   const selected = new Set(draft?.ids);
   const picks = catalogue.filter((item) => selected.has(item.id) && !configured.has(item.id));
   const count = picks.length;
+  const saved = new Set(draft?.savedIds);
+  const savedCount = catalogue.filter((item) => saved.has(item.id) && !configured.has(item.id)).length;
+  const hasChanges = count !== savedCount || picks.some(({ id }) => !saved.has(id));
+  const canReview = count > 0 && !hasChanges && !draft?.error;
+  const countLabel = `${count} ${count === 1 ? "drink" : "drinks"} selected`;
+  const setupHref = (id: string) => `${base}/drinks/add?catalogue=${id}`;
   const needle = query.trim().toLocaleLowerCase("en-NG");
   const visible = catalogue.filter((item) => !needle ||
     `${item.name} ${item.manufacturer ?? ""}`.toLocaleLowerCase("en-NG").includes(needle));
@@ -57,11 +64,12 @@ export function DepotDrinkSelection({
   }
 
   function save() {
-    if (!draft) return;
+    if (!draft || !hasChanges) return;
     try {
-      localStorage.setItem(draftKey, JSON.stringify(picks.map((item) => item.id)));
-      setDraft({ ids: picks.map((item) => item.id), saved: true, error: false, hasSavedChoices: count > 0 });
-      setSavedToast((n) => n + 1);
+      const ids = picks.map((item) => item.id);
+      localStorage.setItem(draftKey, JSON.stringify(ids));
+      setDraft({ ids, savedIds: ids, reviewing: true, error: false });
+      setShowSaveToast(true);
     } catch {
       setDraft({ ...draft, error: true });
     }
@@ -72,32 +80,65 @@ export function DepotDrinkSelection({
       <Link href={`${base}/drinks`} className="quiet-link inline-flex items-center gap-2 text-sm font-semibold">
         <CustomerIcon name="return" className="size-4" /> Setup checklist
       </Link>
-      {draft?.saved ? (
+      {draft?.reviewing ? (
         <>
-          <SuccessToast key={savedToast} message="Drink choices saved on this device." />
+          {showSaveToast && <SuccessToast message="Drink choices saved on this device." />}
           <header className="space-y-2">
             <p className="text-sm font-semibold text-[var(--review-muted)]">{name} · Depot setup</p>
             <h1 ref={reviewTitle} tabIndex={-1} className="text-3xl font-extrabold">Your selected drinks</h1>
-            <p className="text-sm text-[var(--review-muted)]">
-              Choices are saved on this device. No stock, prices or sales changed.
+            <p className="flex items-center gap-2 text-sm font-medium">
+              <CustomerIcon name="check" className="size-5 shrink-0" />
+              {countLabel} · Saved on this device
             </p>
           </header>
-          <ul className="divide-y divide-[var(--rule)] rounded-xl border border-[var(--rule)] bg-[var(--surface)] px-4">
-            {picks.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
-              <strong>{item.name}</strong>
-              {hasCrates ? <Link href={`${base}/drinks/add?catalogue=${item.id}`}
-                className="quiet-link inline-flex items-center gap-2 text-sm" aria-label={`Set up ${item.name}`}>
-                Set up <CustomerIcon name="chevron" className="size-4" />
-              </Link> : <span className="text-sm text-[var(--review-muted)]">Price not set</span>}
-            </li>)}
-            {count === 0 && <li className="py-3 text-sm text-[var(--review-muted)]">No new drinks selected.</li>}
-          </ul>
-          {!hasCrates && count > 0 && <p className="flex items-start gap-2 text-sm text-[var(--review-muted)]">
-            <CustomerIcon name="attention" className="size-5 shrink-0" />
-            You can set prices once packaging is confirmed. There’s nothing to configure on this screen.
-          </p>}
-          <Link href={`${base}/drinks`} className="primary w-full gap-2 sm:w-auto">Back to setup <CustomerIcon name="arrow" className="size-4" /></Link>
-          <button type="button" className="quiet-link ml-4 text-sm" onClick={() => setDraft({ ...draft, saved: false })}>Edit choices</button>
+          <section aria-labelledby="drink-selection-next" className="space-y-3 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4 sm:p-5">
+            <div className="flex items-start gap-3">
+              <CustomerIcon name={hasCrates && count ? "money" : count ? "attention" : "bottle"}
+                className="mt-0.5 size-5 shrink-0" />
+              <div className="space-y-1">
+                <h2 id="drink-selection-next" className="font-bold">
+                  {!count ? "No new drinks selected." : !hasCrates ? "Packaging to verify" :
+                    count === 1 ? "Check packaging and set the price" : "Choose a drink to set up"}
+                </h2>
+                <p className="text-sm leading-6 text-[var(--review-muted)]">
+                  {!count ? "You can add drinks whenever you’re ready." : !hasCrates ?
+                    "Pricing can start once the correct packaging is confirmed. You don’t have to set up crates here." :
+                    "Check the exact packaging for the drink before setting its selling price."}
+                </p>
+              </div>
+            </div>
+            {hasCrates && count === 1 ? (
+              <Link href={setupHref(picks[0].id)} className="primary w-full gap-2 sm:w-auto">
+                Set up {picks[0].name} <CustomerIcon name="arrow" className="size-4 shrink-0" />
+              </Link>
+            ) : (!hasCrates || !count) && (
+              <Link href={`${base}/drinks`} className="primary w-full gap-2 sm:w-auto">
+                Back to setup <CustomerIcon name="arrow" className="size-4" />
+              </Link>
+            )}
+          </section>
+          {count > 0 && (
+            <details open={hasCrates && count > 1}
+              className="rounded-xl border border-[var(--rule)] bg-[var(--surface)]">
+              <summary className="min-h-11 cursor-pointer p-3 text-sm font-semibold">
+                {hasCrates && count > 1 ? "Drinks to set up" : "Review choices"}
+              </summary>
+              <ul className="divide-y divide-[var(--rule)] border-t border-[var(--rule)] px-4">
+                {picks.map((item) => <li key={item.id} className="flex min-h-12 flex-wrap items-center justify-between gap-2 py-1">
+                  <strong className="min-w-0 break-words text-sm">{item.name}</strong>
+                  {hasCrates && count > 1 && <Link href={setupHref(item.id)}
+                    className="quiet-link inline-flex items-center gap-2 text-sm" aria-label={`Set up ${item.name}`}>
+                    Set up <CustomerIcon name="chevron" className="size-4" />
+                  </Link>}
+                </li>)}
+              </ul>
+            </details>
+          )}
+          <button type="button" className="quiet-link inline-flex text-sm"
+            onClick={() => {
+              setShowSaveToast(false);
+              setDraft({ ...draft, reviewing: false });
+            }}>Edit choices</button>
         </>
       ) : (
         <>
@@ -106,6 +147,14 @@ export function DepotDrinkSelection({
             <h1 className="text-3xl font-extrabold sm:text-4xl">Choose the drinks you sell</h1>
             <p className="text-sm leading-6 text-[var(--review-muted)]">Pick what you sell. You can set prices and count stock later.</p>
           </header>
+          {canReview && draft && (
+            <button type="button" className="primary w-full gap-2 sm:w-auto" onClick={() => {
+              setShowSaveToast(false);
+              setDraft({ ...draft, reviewing: true });
+            }}>
+              Review saved choices <CustomerIcon name="arrow" className="size-4" />
+            </button>
+          )}
           <div>
             <label htmlFor="setup-drink-search" className="sr-only">Search drinks or breweries</label>
             <input id="setup-drink-search" type="search" maxLength={100} value={query}
@@ -140,11 +189,13 @@ export function DepotDrinkSelection({
             {draft?.error && <p role="alert" className="text-sm font-semibold text-red-700 dark:text-red-300">Couldn’t access choices saved on this device. Check browser storage and try saving again.</p>}
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <p role="status" className="text-sm font-bold">{count} {count === 1 ? "drink" : "drinks"} selected</p>
-                <p className="text-xs text-[var(--review-muted)]">Save a draft on this device.</p>
+                <p role="status" className="text-sm font-bold">{countLabel}</p>
+                <p className="text-xs text-[var(--review-muted)]">
+                  {canReview ? "Saved on this device." : "Save a draft on this device."}
+                </p>
               </div>
-              <button type="button" className="primary gap-2" disabled={!draft || (!count && !draft.hasSavedChoices)}
-                onClick={save}>Save choices <CustomerIcon name="arrow" className="size-4" /></button>
+              {!canReview && <button type="button" className="primary gap-2" disabled={!draft || !hasChanges}
+                onClick={save}>Save choices <CustomerIcon name="arrow" className="size-4" /></button>}
             </div>
           </footer>
           {configuredIds.length > 0 && <Link href={`${base}/stock`} className="quiet-link inline-flex text-sm">Go to starting stock</Link>}

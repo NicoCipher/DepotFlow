@@ -104,5 +104,5 @@ export async function addSetupDrink(
   if (error) return {
     message: "Could not save this drink. Check the crate pockets, returnable bottle and ₦50 pricing. It may already be configured.",
   };
-  redirect(`/businesses/${businessId}/drinks/catalogue`);
+  redirect(`/businesses/${businessId}/drinks?priced=${catalogueId}`);
 }
