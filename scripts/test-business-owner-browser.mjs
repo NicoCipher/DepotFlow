@@ -342,7 +342,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await continueSetup.click();
   const home = page.getByRole("region", { name: "Set up your depot" });
   await home.waitFor();
-  assert.equal(await page.getByRole("heading", { name: "Choose drinks and crates" }).count(), 0);
+  assert.equal(await page.getByRole("heading", { name: "Drinks catalogue" }).count(), 0);
   assert.equal(await page.getByRole("button", { name: "Save crate type" }).count(), 0);
   await home.getByRole("link", { name: /Review opening setup/ }).click();
   await page.waitForURL(`**${depot}/opening`);
@@ -351,9 +351,24 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await page.goto(APP + depot + "/drinks");
   await home.getByRole("link", { name: "Choose your first drink", exact: true }).click();
   await page.waitForURL(`**${depot}/drinks/catalogue`);
-  await page.getByRole("heading", { name: "Choose drinks and crates" }).waitFor();
+  await page.getByRole("heading", { name: "Drinks catalogue" }).waitFor();
   assert.equal(await home.count(), 0);
 
+  const firstDrink = page.getByRole("listitem").filter({
+    has: page.getByText("Goldberg", { exact: true }),
+  });
+  await firstDrink.getByRole("link", { name: "View drink: Goldberg", exact: true }).click();
+  await page.getByRole("heading", { name: "Goldberg", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Packaging confirmation needed" }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Add drink to this depot" }).count(), 0);
+  for (const table of ["products", "crate_types", "stock"]) {
+    assert.equal(sql(`select count(*) from public.${table} where business_id='${businessId}'`), "0",
+      "Viewing a catalogue drink must not create records in " + table);
+  }
+  await page.getByRole("link", { name: "Back to available drinks" }).click();
+  await page.waitForURL(`**${depot}/drinks/catalogue`);
+  console.log("PASS: a new depot can view a catalogue drink without a crate; no price, stock or crate records were created.");
+  await page.getByText("Physical crate settings · 0 configured", { exact: true }).click();
   await page.getByLabel("Crate name").fill("E2E physical crate");
   await page.getByLabel("Brewery").fill("NBL");
   await page.getByLabel("Bottle pockets").fill("20");
