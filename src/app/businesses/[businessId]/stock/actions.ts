@@ -1,14 +1,20 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
+import { randomUUID } from "node:crypto";
 import { isUuid } from "@/domain/ids";
 import { parseOpeningQuantity, isValidDrinkOpeningQuantity } from "@/domain/opening-physical-count";
-import { validCapturedOpeningDate } from "@/domain/opening-business-date";
+import { businessDateInLagos, validCapturedOpeningDate } from "@/domain/opening-business-date";
 import { loadOwnerAssortment } from "@/lib/businesses/setup";
 import { createClient } from "@/lib/supabase/server";
 
-export type OpeningCountState = { message: string };
+export type OpeningCountState = {
+  message: string;
+  receipt?: {
+    kind: OpeningKind; resource: string; name: string; total: number;
+    nextRequestId: string; nextBusinessDate: string;
+  };
+};
 
 type OpeningKind = "drink" | "crate" | "bottle";
 
@@ -41,6 +47,7 @@ export async function recordBusinessOpeningCount(
   let quantity: number | null;
   let loose = 0;
   let pack = 0;
+  let name = resource;
 
   if (kind === "drink") {
     const drink = snapshot.configuredDrinks.find((p) =>
@@ -50,6 +57,7 @@ export async function recordBusinessOpeningCount(
       return { message: "Choose an active drink belonging to this depot." };
     }
     pack = drink.packSize;
+    name = drink.name;
     quantity = parseOpeningQuantity(form.get("full_crates"));
     const readLoose = parseOpeningQuantity(form.get("loose_bottles"));
     if (quantity === null || readLoose === null ||
@@ -60,9 +68,10 @@ export async function recordBusinessOpeningCount(
   } else {
     quantity = parseOpeningQuantity(form.get("quantity"));
     if (quantity === null) return { message: "Enter a valid whole-unit count, including zero." };
-    if (kind === "crate" && !snapshot.crateTypes.some((c) =>
-      c.id === resource && isUuid(resource))) {
-      return { message: "Choose an exact crate type belonging to this depot." };
+    if (kind === "crate") {
+      const crate = snapshot.crateTypes.find((c) => c.id === resource && isUuid(resource));
+      if (!crate) return { message: "Choose an exact crate type belonging to this depot." };
+      name = crate.name;
     }
     if (kind === "bottle" && !snapshot.configuredDrinks.some((d) =>
       d.active && d.returnable && d.bottleType === resource)) {
@@ -95,5 +104,12 @@ export async function recordBusinessOpeningCount(
 
   revalidatePath(`/businesses/${businessId}`);
   revalidatePath(`/businesses/${businessId}/stock`);
-  redirect(`/businesses/${businessId}/stock?recorded=1`);
+  // Only a confirmed, matching RPC result can produce a receipt, never URL input.
+  return {
+    message: "",
+    receipt: {
+      kind, resource, name, total: kind === "drink" ? quantity * pack + loose : quantity,
+      nextRequestId: randomUUID(), nextBusinessDate: businessDateInLagos(),
+    },
+  };
 }

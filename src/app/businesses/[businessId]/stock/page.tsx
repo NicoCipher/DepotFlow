@@ -12,10 +12,9 @@ import { createClient } from "@/lib/supabase/server";
 type Line = { kind: "drink" | "crate" | "bottle"; resource: string };
 
 export default async function NewDepotStockPage({
-  params, searchParams,
+  params,
 }: {
   params: Promise<{ businessId: string }>;
-  searchParams: Promise<{ recorded?: string }>;
 }) {
   const { businessId } = await params;
   if (!isUuid(businessId)) notFound();
@@ -156,9 +155,8 @@ export default async function NewDepotStockPage({
   }
 
   const progress = data.lines as Line[];
-  const query = await searchParams;
   return (
-    <section className="depot-stock-setup mx-auto w-full max-w-5xl min-w-0 space-y-3 pb-8 pt-2 sm:pt-5">
+    <section className="depot-stock-setup mx-auto w-full max-w-2xl min-w-0 space-y-3 pb-8 pt-2 sm:pt-5">
       <nav aria-label="Setup navigation" className="flex flex-wrap items-center justify-between gap-x-2">
         <Link href={`/businesses/${businessId}/drinks`} className="depot-flow-control -ml-3">
           <CustomerIcon name="chevron" className="size-4 rotate-180" /> Setup checklist
@@ -167,47 +165,29 @@ export default async function NewDepotStockPage({
           <CustomerIcon name="home" className="size-4" /> Depot Home
         </Link>
       </nav>
-      <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,0.72fr)_minmax(0,1.28fr)] lg:gap-6">
-        <header className="depot-identity-card flex min-w-0 items-start gap-3 rounded-2xl border p-4 sm:p-5">
-          <span className="depot-identity-icon grid size-10 shrink-0 place-items-center rounded-xl">
-            <CustomerIcon name="crate" className="size-5" />
-          </span>
-          <div className="min-w-0">
-            <p className="depot-identity-eyebrow break-words text-xs font-bold">{owner.name} · Setup</p>
-            <h1 className="mt-1 break-words text-[clamp(1.3rem,5.25vw,2rem)] font-extrabold leading-tight tracking-tight">
-              Count your starting stock
-            </h1>
-            <p className="mt-2 text-sm leading-5 text-stone-600">
-              Count what’s here today. Leave out empties customers still owe.
-            </p>
-          </div>
-        </header>
-        <div className="min-w-0 space-y-3">
-          {query.recorded === "1" && (
-            <p role="status" className="flex items-center gap-2 rounded-xl border border-emerald-100 bg-emerald-50 p-3 text-sm font-semibold text-emerald-800">
-              <CustomerIcon name="check" className="size-5 shrink-0" />
-              Starting count recorded. Choose another uncounted item below.
-            </p>
-          )}
-          <SetupOpeningStockForm
-            key={JSON.stringify(progress.map(({ kind, resource }) => JSON.stringify([kind, resource])).sort())}
-            businessId={businessId}
-            ownerId={owner.ownerId}
-            requestId={randomUUID()}
-            businessDate={businessDateInLagos()}
-            setup={owner.snapshot}
-            recorded={progress}
-          />
-          <nav aria-label="Other setup tasks" className="flex flex-wrap items-center justify-between gap-x-2">
-            <Link href={`/businesses/${businessId}/customers`} className="depot-flow-control -ml-3">
-              <CustomerIcon name="person" className="size-4" /> Customers
-            </Link>
-            <Link href={`/businesses/${businessId}/opening`} className="depot-flow-control -mr-3">
-              <CustomerIcon name="clipboard" className="size-4" /> Review starting records
-            </Link>
-          </nav>
+      <header className="flex min-w-0 items-start gap-3 border-b border-[var(--rule)] pb-4">
+        <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-xl bg-emerald-50 text-emerald-800">
+          <CustomerIcon name="crate" className="size-5" />
+        </span>
+        <div className="min-w-0">
+          <p className="break-words text-xs font-bold text-emerald-800">{owner.name} · Setup</p>
+          <h1 className="mt-1 break-words text-2xl font-extrabold leading-tight tracking-tight sm:text-3xl">
+            Count your starting stock
+          </h1>
+          <p className="mt-1 text-sm leading-5 text-stone-600">
+            Count only what’s here today, not empties customers owe.
+          </p>
         </div>
-      </div>
+      </header>
+      <SetupOpeningStockForm
+        key={`${owner.ownerId}:${businessId}`}
+        businessId={businessId}
+        ownerId={owner.ownerId}
+        requestId={randomUUID()}
+        businessDate={businessDateInLagos()}
+        setup={owner.snapshot}
+        recorded={progress}
+      />
     </section>
   );
 }

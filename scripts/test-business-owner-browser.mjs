@@ -467,7 +467,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   console.log("PASS: the count shortcut survives returning to Depot Home, re-opening it from the picker and reloading; price saves do not change stock or enable sales.");
 
-  await page.getByText("Not ready to count", { exact: true }).waitFor();
+  await page.getByText("Needs setup", { exact: true }).waitFor();
   await page.getByText("33", { exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: /^33(?: |$)/ }).count(), 0);
   const drinkRow = page.getByRole("button", { name: /^Goldberg / });
@@ -490,21 +490,36 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   assert.equal(await loose.inputValue(), "");
   await full.fill("2");
   await loose.fill("3");
+  assert.equal(await page.getByRole("button", { name: "Empty bottles Nothing to count", exact: true }).count(), 0,
+    "A configured returnable bottle category must remain countable");
   await confirmCount.click();
+  const receipt = page.getByRole("region", { name: "Saved starting count" });
+  await receipt.getByRole("heading", { name: "Goldberg counted", exact: true }).waitFor();
+  await receipt.getByText("43 bottles saved", { exact: true }).waitFor();
+  assert.equal(await confirmCount.count(), 0, "Do not advance until the owner acknowledges the receipt");
+  assert.equal(sql(`select total_bottles from public.stock where business_id='${businessId}'`), "43");
+  await receipt.getByRole("button", { name: "Count empty crates", exact: true }).click();
+  await page.getByRole("button", { name: "Drinks 1/1", exact: true }).click();
   await page.getByText("Counted", { exact: true }).waitFor();
   assert.equal(await drinkRow.count(), 0, "A recorded drink must not offer another opening count");
-  assert.equal(sql(`select total_bottles from public.stock where business_id='${businessId}'`), "43");
-  console.log("PASS: saved drink rows lead directly to fresh inputs; pending packaging stays read-only, totals match, and a counted drink is not offered again.");
+  await page.getByRole("button", { name: "Empty crates 0/1", exact: true }).click();
 
-  async function countEmpty(tab, resource, label, value) {
-    await page.getByRole("button", { name: `${tab} 0/1`, exact: true }).click();
+  async function countEmpty(resource, label, value) {
     await page.getByLabel(resource).selectOption({ index: 1 });
-    await page.getByLabel(label, { exact: true }).fill(value);
+    const count = page.getByLabel(label, { exact: true });
+    assert.equal(await count.inputValue(), "", "Zero must be entered deliberately");
+    await count.fill(value);
     await confirmCount.click();
-    await page.getByRole("button", { name: `${tab} 1/1`, exact: true }).waitFor();
+    await receipt.waitFor();
   }
-  await countEmpty("Empty crates", "Which empty crate type?", "Empty crates in the depot", "0");
-  await countEmpty("Empty bottles", "Which empty bottle type?", "Empty bottles in the depot", "5");
+  await countEmpty("Which empty crate type?", "Empty crates in the depot", "0");
+  await receipt.getByText("0 crates saved", { exact: true }).waitFor();
+  await receipt.getByRole("button", { name: "Count empty bottles", exact: true }).click();
+  await countEmpty("Which empty bottle type?", "Empty bottles in the depot", "5");
+  await receipt.getByText("5 bottles saved", { exact: true }).waitFor();
+  assert.equal(await receipt.getByRole("link", { name: "Back to setup checklist", exact: true }).getAttribute("href"), depot + "/drinks");
+  console.log("PASS: saved drink rows lead directly to fresh inputs; pending packaging stays read-only, totals match, and a counted drink is not offered again.");
+  console.log("PASS: confirmed receipts name each saved item and its amount; the owner chooses the next count, including an explicit zero, without reloading.");
   await page.getByRole("link", { name: "Depot Home", exact: true }).click();
   await page.waitForURL(APP + depot);
   await page.getByRole("link", { name: "Continue setup", exact: true }).waitFor();

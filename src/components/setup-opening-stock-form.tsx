@@ -33,8 +33,8 @@ export function SetupOpeningStockForm({
 }) {
   // Pin request identity and opening date to this mounted form. A Server
   // Action rerender after midnight must not silently replace either one.
-  const [originalRequestId] = useState(requestId);
-  const [originalBusinessDate] = useState(businessDate);
+  const [request, setRequest] = useState({ id: requestId, date: businessDate });
+  const [dismissed, setDismissed] = useState<string | null>(null);
   const [kind, setKind] = useState<Kind>("drink");
   const [resource, setResource] = useState("");
   const [fullCrates, setFullCrates] = useState("");
@@ -53,10 +53,12 @@ export function SetupOpeningStockForm({
     try { return new Set(parseSavedDrinkChoices(raw, eligible)); } catch { return new Set<string>(); }
   }, [raw, setup.catalogue, setup.configuredDrinks]);
   const [state, action, pending] = useActionState(recordBusinessOpeningCount, initial);
-  const counted = useMemo(
-    () => new Set(recorded.map((r) => r.kind + ":" + r.resource)),
-    [recorded],
-  );
+  const receipt = state.receipt?.nextRequestId !== dismissed ? state.receipt : undefined;
+  const counted = useMemo(() => {
+    const known = new Set(recorded.map((r) => r.kind + ":" + r.resource));
+    if (state.receipt) known.add(state.receipt.kind + ":" + state.receipt.resource);
+    return known;
+  }, [recorded, state.receipt]);
   const items: Record<Kind, Item[]> = {
     drink: setup.configuredDrinks.filter((p) =>
       p.active && p.packSize && Number.isInteger(p.packSize) && p.packSize > 0 && p.packSize <= 120 &&
@@ -90,10 +92,40 @@ export function SetupOpeningStockForm({
   const complete = (k: Kind) => items[k].filter((o) =>
     counted.has(k + ":" + o.resource)).length;
 
+  if (receipt) {
+    const next = (["drink", "crate", "bottle"] as const).find((category) => complete(category) < items[category].length);
+    const unit = receipt.kind === "crate" ? "crate" : "bottle";
+    return (
+      <section aria-label="Saved starting count" className="grid gap-4 rounded-2xl border border-[var(--rule)] bg-white p-4 sm:p-5">
+        <div className="flex items-start gap-3 rounded-xl bg-emerald-50 p-3 text-emerald-800" role="status">
+          <CustomerIcon name="check" className="mt-0.5 size-5 shrink-0" />
+          <div className="min-w-0">
+            <h2 className="break-words font-extrabold">{receipt.name} counted</h2>
+            <p className="text-sm">{receipt.total.toLocaleString("en-NG")} {unit}{receipt.total === 1 ? "" : "s"} saved</p>
+          </div>
+        </div>
+        {next ? (
+          <button type="button" className="primary min-h-12 w-full" onClick={() => {
+            setRequest({ id: receipt.nextRequestId, date: receipt.nextBusinessDate });
+            setKind(next);
+            choose("");
+            setDismissed(receipt.nextRequestId);
+          }}>
+            {next === "drink" ? "Count next drink" : next === "crate" ? "Count empty crates" : "Count empty bottles"}
+            <CustomerIcon name="arrow" className="size-4" />
+          </button>
+        ) : (
+          <Link className="primary flex min-h-12 items-center justify-center gap-2" href={`/businesses/${businessId}/drinks`}>
+            Back to setup checklist <CustomerIcon name="arrow" className="size-4" />
+          </Link>
+        )}
+      </section>
+    );
+  }
+
   return (
-    <section aria-labelledby="opening-count-heading" className="rounded-2xl border border-stone-200 bg-white p-4 sm:p-5">
-      <h2 id="opening-count-heading" className="font-extrabold">Choose what to count</h2>
-      <div className="mt-3 grid grid-cols-3 gap-1 rounded-xl bg-stone-100 p-1"
+    <section aria-label="Starting counts" className="rounded-2xl border border-stone-200 bg-white p-4 sm:p-5">
+      <div className="grid grid-cols-3 gap-1 rounded-xl bg-stone-100 p-1"
         role="group" aria-label="What to count">
         {([
           ["drink", "Drinks", "bottle"], ["crate", "Empty crates", "crate"], ["bottle", "Empty bottles", "return"],
@@ -106,7 +138,7 @@ export function SetupOpeningStockForm({
             <CustomerIcon name={icon} className="size-4 shrink-0" />
             <span>{label}</span>
             <span className="block text-[11px] font-normal tabular-nums">
-              {complete(id)}/{items[id].length}
+              {items[id].length > 0 ? `${complete(id)}/${items[id].length}` : "Nothing to count"}
             </span>
           </button>
         ))}
@@ -114,8 +146,8 @@ export function SetupOpeningStockForm({
 
       <form action={action} className="mt-4 space-y-4">
         <input type="hidden" name="business_id" value={businessId} />
-        <input type="hidden" name="request_id" value={originalRequestId} />
-        <input type="hidden" name="business_date" value={originalBusinessDate} />
+        <input type="hidden" name="request_id" value={request.id} />
+        <input type="hidden" name="business_date" value={request.date} />
         <input type="hidden" name="kind" value={kind} />
         {kind === "drink" ? (
           <>
@@ -157,7 +189,7 @@ export function SetupOpeningStockForm({
                 {waiting.length > 0 && (
                   <div className="space-y-2 rounded-xl bg-stone-100 p-3">
                     <p className="flex items-center gap-2 text-sm font-bold">
-                      <CustomerIcon name="attention" className="size-4 shrink-0 text-amber-800" /> Not ready to count
+                      <CustomerIcon name="attention" className="size-4 shrink-0 text-amber-800" /> Needs setup
                     </p>
                     <ul className="space-y-1 text-sm">
                       {waiting.map(({ id, name, note }) => (
@@ -235,7 +267,7 @@ export function SetupOpeningStockForm({
               </label>
               <input key={kind + ":" + resource} id="opening-empty-quantity" name="quantity"
                 type="number" inputMode="numeric" min={0} step={1}
-                defaultValue={0} required disabled={pending || !selected} className="mt-2 w-full" />
+                placeholder="0" required disabled={pending || !selected} className="mt-2 w-full" />
             </div>
             <p className="text-xs leading-5 text-stone-600">Enter 0 only if you checked and found none.</p>
           </>
