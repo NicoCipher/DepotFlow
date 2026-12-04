@@ -1,8 +1,8 @@
 import { DepotSetupChecklist } from "./depot-setup-checklist";
 import type { OpeningReadinessSnapshot } from "@/domain/opening-readiness";
 
-export function ExistingSchemaSetupHome({ id, snapshot, recorded }: {
-  id: string; snapshot: OpeningReadinessSnapshot | null; recorded: boolean | null;
+export function ExistingSchemaSetupHome({ id, name, snapshot, recorded }: {
+  id: string; name: string; snapshot: OpeningReadinessSnapshot | null; recorded: boolean | null;
 }) {
   const base = `/businesses/${id}`;
   const { configured, physicalOpening: p, customerOpening: c } = snapshot ?? {};
@@ -30,7 +30,7 @@ export function ExistingSchemaSetupHome({ id, snapshot, recorded }: {
     (c?.accountMismatches || c?.customersWithoutOpening) ?
       { label: "Check customer balances", href: `${base}/customers` } : null;
   return (
-      <DepotSetupChecklist action={action} tasks={[
+      <DepotSetupChecklist identity={{ name, progressKnown: trustworthy && recorded !== null }} action={action} tasks={[
         { icon: "person", label: "Customers & balances", href: `${base}/customers`,
           status: !trustworthy ? "Needs verification" : complete ? "Done" : customers ? "Needs attention" : "Not started",
           summary: !trustworthy ? unavailable : complete ? "Customer history confirmed." :

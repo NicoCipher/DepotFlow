@@ -4,15 +4,42 @@ type SetupStatus = "Not started" | "Needs attention" | "Needs verification" | "D
 
 type Task = { icon: CustomerIconName; label: string; href: string; summary: string; status: SetupStatus };
 
-export function DepotSetupChecklist({ tasks, action }: {
+export function DepotSetupChecklist({ tasks, action, identity }: {
   tasks: Task[];
   action?: { href: string; label: string } | null;
+  identity?: { name: string; progressKnown: boolean };
 }) {
+  const completed = tasks.filter(({ status }) => status === "Done").length;
   return (
     <section aria-labelledby="depot-setup-checklist" className="grid gap-3">
+      {identity && (
+        <div className="depot-identity-card grid gap-3 rounded-2xl border p-4 sm:p-5">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="depot-identity-icon grid size-11 shrink-0 place-items-center rounded-xl">
+              <CustomerIcon name="depot" className="size-6" />
+            </span>
+            <div className="min-w-0">
+              <p className="depot-identity-eyebrow text-[10px] font-extrabold uppercase tracking-[0.16em]">Depot setup</p>
+              <h1 className="mt-0.5 break-words text-[clamp(1.25rem,6vw,1.75rem)] font-extrabold leading-tight tracking-tight">{identity.name}</h1>
+            </div>
+          </div>
+          <div className="depot-identity-progress grid gap-2 border-t pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
+              <span className="text-stone-600">Setup progress</span>
+              <strong className="tabular-nums">
+                {identity.progressKnown ? `${completed} of ${tasks.length} complete` : "Progress unavailable"}
+              </strong>
+            </div>
+            {identity.progressKnown && <div aria-hidden="true" className="flex gap-1">
+              {tasks.map(({ label }, i) => <span key={label}
+                className="depot-progress-segment h-1 flex-1 rounded-full" data-done={i < completed} />)}
+            </div>}
+          </div>
+        </div>
+      )}
       <header>
         <h2 id="depot-setup-checklist" className="text-xl font-bold">Set up your depot</h2>
-        <p className="text-sm text-stone-600">{tasks.every(({ status }) => status === "Done")
+        <p className="text-sm text-stone-600">{completed === tasks.length
           ? "Setup complete. Your starting records are saved."
           : "See what’s left and return here as you finish each task."}</p>
       </header>
