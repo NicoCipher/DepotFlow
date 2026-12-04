@@ -405,7 +405,7 @@ html[data-theme="dark"] .depot-picker {
   --picker-action-text: #0c3021;
   --picker-action-hover: #a5f2cf;
 }
-.depot-picker-heading { color: var(--picker-ink); }
+.depot-picker-heading { color: var(--picker-ink); font-size: 0.75rem; letter-spacing: 0.12em; line-height: 1.5; }
 .depot-picker-heading::before {
   content: "";
   width: 0.75rem;
