@@ -77,11 +77,10 @@ export default async function ChooseBusinessPage() {
                       <strong className="block break-words text-base text-stone-950">
                         {business.business_name}
                       </strong>
-                      <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5">
+                      <span className="mt-1 block text-xs leading-5 text-stone-600">
                         <span className={settingUp ? "font-semibold text-amber-900" : "font-semibold text-emerald-800"}>
                           {settingUp ? "Setup in progress" : "Active depot"}
-                        </span>
-                        <span className="text-stone-600">Owner</span>
+                        </span>{" · Owner"}
                       </span>
                     </span>
                     <CustomerIcon name="chevron" className="size-5 shrink-0 text-emerald-900" />
