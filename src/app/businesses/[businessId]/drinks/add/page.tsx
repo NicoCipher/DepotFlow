@@ -33,7 +33,7 @@ export default async function AddDepotDrinkPage({
   const already = snapshot.configuredDrinks.some((x) => x.catalogueId === catalogue);
   return (
     <section className="mx-auto w-full max-w-xl space-y-5 pb-8">
-      <Link href={`/businesses/${businessId}/drinks`} className="quiet-link">
+      <Link href={`/businesses/${businessId}/drinks/catalogue`} className="quiet-link">
         ← Drinks and crates
       </Link>
       <header>
@@ -61,7 +61,7 @@ export default async function AddDepotDrinkPage({
         <SetupDrinkForm businessId={businessId} catalogueId={drink.id}
           productId={randomUUID()} crates={snapshot.crateTypes} />
       )}
-      <Link href={`/businesses/${businessId}/drinks`} className="quiet-link">
+      <Link href={`/businesses/${businessId}/drinks/catalogue`} className="quiet-link">
         Back to available drinks
       </Link>
     </section>

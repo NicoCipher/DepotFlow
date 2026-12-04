@@ -20,12 +20,13 @@ export function ExistingSchemaSetupHome({ id, name, snapshot, recorded }: {
   const uncountedEmpties = (p?.missingCrates ?? 0) + (p?.missingBottleTypes ?? 0);
   const drinks = configured?.activeDrinks ?? 0;
   const unavailable = "Couldn’t verify progress. Open this section to check.";
+  const drinksHref = `${base}/drinks/catalogue`;
   const reviewHref = `${base}/opening`;
   const canReview = trustworthy && snapshot?.technicalChecklistComplete === true && recorded === false;
   const action = !trustworthy || complete ? null :
     canReview ? { label: "Check starting records", href: reviewHref } :
-    !drinks ? { label: "Choose your first drink", href: "#configure-drinks" } :
-    uncataloguedEmpties ? { label: "Check drink packaging", href: "#configure-drinks" } :
+    !drinks ? { label: "Choose your first drink", href: drinksHref } :
+    uncataloguedEmpties ? { label: "Check drink packaging", href: drinksHref } :
     (p?.missingDrinks || uncountedEmpties) ? { label: "Count what’s on hand", href: `${base}/stock` } :
     (c?.accountMismatches || c?.customersWithoutOpening) ?
       { label: "Check customer balances", href: `${base}/customers` } : null;
@@ -42,7 +43,7 @@ export function ExistingSchemaSetupHome({ id, name, snapshot, recorded }: {
             p?.changedAfterOpening ? "A count changed after it was first saved." :
             !emptyTypes ? "No empty crate or bottle types have been configured." :
             uncountedEmpties ? `${uncountedEmpties} types still need a physical count.` : "Physical counts saved." },
-        { icon: "bottle", label: "Drinks & stock", href: "#configure-drinks",
+        { icon: "bottle", label: "Drinks & stock", href: drinksHref,
           status: !trustworthy || p?.changedAfterOpening ? "Needs verification" : complete ? "Done" :
             drinks ? "Needs attention" : "Not started",
           summary: !trustworthy ? unavailable : complete ? "Prices and starting counts reviewed." :
