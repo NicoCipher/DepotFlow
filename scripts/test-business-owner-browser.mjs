@@ -409,6 +409,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await chooseDrinks.waitFor();
   assert.equal(await page.getByRole("button", { name: "Review saved choices", exact: true }).count(), 0);
   await selectGoldberg.check();
+  await secondDrink.check();
   console.log("PASS: the checklist resumes two saved choices without counting them as complete or replaying the save toast; clearing the last choice restores first-drink setup.");
   await saveChoices.click();
   await page.getByRole("link", { name: "Back to setup", exact: true }).click();
@@ -442,21 +443,104 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     "Saving the price must not create stock");
   assert.equal(sql(`select status from private.businesses where id='${businessId}'`), "setup");
   assert.equal(await page.getByRole("link", { name: "Record a sale" }).count(), 0);
-  await home.getByRole("link", { name: "Count what’s on hand", exact: true }).click();
-  console.log("PASS: after crate setup the owner resumed without saving again, set the price, and returned to the next count task without writing stock or enabling sales.");
+  await home.getByRole("link", { name: "Count what’s on hand", exact: true }).waitFor();
+  await page.getByRole("link", { name: "Depot Home", exact: true }).click();
+  await page.waitForURL(APP + depot);
+  const countNext = page.getByRole("link", { name: "Count what’s on hand", exact: true });
+  await countNext.waitFor();
+  assert.equal(await countNext.getAttribute("href"), depot + "/stock");
+  assert.equal(await page.getByRole("link", { name: "Setup checklist", exact: true }).getAttribute("href"), depot + "/drinks");
+  await page.getByRole("link", { name: /^(Switch depot|Your depots)$/ }).click();
+  await page.waitForURL(APP + "/businesses");
+  await setupDepot.click();
+  await page.waitForURL(APP + depot);
+  await countNext.waitFor();
+  await page.reload();
+  await countNext.waitFor();
+  assert.equal(await page.getByRole("link", { name: "Record a sale" }).count(), 0);
+  await countNext.click();
+  await page.waitForURL(APP + depot + "/stock");
+  await page.getByRole("heading", { name: "Count your starting stock" }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Sign out", exact: true }).count(), 1);
+  const checklistControl = page.getByRole("link", { name: "Setup checklist", exact: true });
+  assert.equal(await checklistControl.evaluate((link) => getComputedStyle(link).textDecorationLine), "none");
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  console.log("PASS: the count shortcut survives returning to Depot Home, re-opening it from the picker and reloading; price saves do not change stock or enable sales.");
 
-  async function countOpening(tab, resource, fields) {
-    await page.getByRole("button", { name: new RegExp(`^${tab} [0-9]+/[0-9]+$`) }).click();
-    const field = page.getByLabel(resource);
-    await field.selectOption({ index: 1 });
-    for (const [label, value] of fields) await page.getByLabel(label, { exact: true }).fill(value);
-    await page.getByRole("button", { name: "Confirm starting count" }).click();
-    await page.getByText("Starting count recorded.", { exact: false }).waitFor();
-    await page.goto(APP + depot + "/stock");
+  await page.getByText("Needs setup", { exact: true }).waitFor();
+  await page.getByText("33", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: /^33(?: |$)/ }).count(), 0);
+  const drinkRow = page.getByRole("button", { name: /^Goldberg / });
+  await drinkRow.click();
+  const full = page.getByLabel("Full crates", { exact: true });
+  const loose = page.getByLabel("Loose bottles", { exact: true });
+  const confirmCount = page.getByRole("button", { name: "Confirm starting count", exact: true });
+  assert.equal(await full.inputValue(), "");
+  assert.equal(await loose.inputValue(), "");
+  assert.equal(await confirmCount.isEnabled(), false);
+  await full.fill("2");
+  await loose.fill("20");
+  await page.getByText("Loose bottles must be fewer than one full crate.", { exact: true }).waitFor();
+  assert.equal(await confirmCount.isEnabled(), false);
+  await loose.fill("3");
+  await page.getByText("Total: 43 bottles", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Change drink", exact: true }).click();
+  await drinkRow.click();
+  assert.equal(await full.inputValue(), "", "Old quantities must not transfer to another drink selection");
+  assert.equal(await loose.inputValue(), "");
+  await full.fill("2");
+  await loose.fill("3");
+  assert.equal(await page.getByRole("heading", { name: "Empty crates", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("heading", { name: "Empty bottles", exact: true }).count(), 0);
+  await confirmCount.click();
+  const receipt = page.getByRole("region", { name: "Saved starting count" });
+  await receipt.getByRole("heading", { name: "Goldberg counted", exact: true }).waitFor();
+  await receipt.getByText("43 bottles saved", { exact: true }).waitFor();
+  assert.equal(await confirmCount.count(), 0, "Do not advance until the owner acknowledges the receipt");
+  assert.equal(sql(`select sum(total_bottles) from public.stock where business_id='${businessId}'`), "43");
+  assert.equal(await receipt.getByRole("button", { name: "Count empty crates", exact: true }).count(), 0);
+  const finishSetup = receipt.getByRole("link", { name: "Finish drink setup", exact: true });
+  assert.equal(await finishSetup.getAttribute("href"), depot + "/drinks/catalogue?review=1");
+  await finishSetup.click();
+  await page.getByRole("link", { name: "Set up 33", exact: true }).click();
+  await page.getByLabel("Exact physical crate").selectOption({ index: 1 });
+  await page.getByLabel("Bottles per crate").fill("20");
+  await page.getByLabel("Your selling price per full crate").fill("5000");
+  await page.getByRole("button", { name: "Add drink to this depot" }).click();
+  await page.waitForURL(`**${depot}/drinks?priced=*`);
+  await home.getByRole("link", { name: "Count what’s on hand", exact: true }).click();
+  await page.getByText("1 of 2 counted", { exact: true }).waitFor();
+  assert.equal(await drinkRow.count(), 0, "A recorded drink must not offer another opening count");
+  await page.getByRole("button", { name: /^33 / }).click();
+  await full.fill("0");
+  await loose.fill("0");
+  await confirmCount.click();
+  await receipt.getByRole("heading", { name: "33 counted", exact: true }).waitFor();
+  await receipt.getByText("0 bottles saved", { exact: true }).waitFor();
+  await receipt.getByRole("button", { name: "Count empty crates", exact: true }).click();
+  console.log("PASS: opening stock stays on drinks while a saved choice needs setup and offers empty crates only after all selected drinks are counted.");
+
+  async function countEmpty(resource, label, value) {
+    await page.getByLabel(resource).selectOption({ index: 1 });
+    const count = page.getByLabel(label, { exact: true });
+    assert.equal(await count.inputValue(), "", "Zero must be entered deliberately");
+    await count.fill(value);
+    await confirmCount.click();
+    await receipt.waitFor();
   }
-  await countOpening("Drinks", "Which drink?", [["Full crates", "2"], ["Loose bottles", "3"]]);
-  await countOpening("Empty crates", "Which empty crate type?", [["Empty crates in the depot", "0"]]);
-  await countOpening("Empty bottles", "Which empty bottle type?", [["Empty bottles in the depot", "5"]]);
+  await countEmpty("Which empty crate type?", "Empty crates in the depot", "0");
+  await receipt.getByText("0 crates saved", { exact: true }).waitFor();
+  await receipt.getByRole("button", { name: "Count empty bottles", exact: true }).click();
+  await countEmpty("Which empty bottle type?", "Empty bottles in the depot", "5");
+  await receipt.getByText("5 bottles saved", { exact: true }).waitFor();
+  assert.equal(await receipt.getByRole("link", { name: "Back to setup checklist", exact: true }).getAttribute("href"), depot + "/drinks");
+  console.log("PASS: saved drink rows lead directly to fresh inputs; pending packaging stays read-only, totals match, and a counted drink is not offered again.");
+  console.log("PASS: confirmed receipts name each saved item and its amount; the owner chooses the next count, including an explicit zero, without reloading.");
+  await page.getByRole("link", { name: "Depot Home", exact: true }).click();
+  await page.waitForURL(APP + depot);
+  await page.getByRole("link", { name: "Continue setup", exact: true }).waitFor();
+  assert.equal(await countNext.count(), 0, "All confirmed counts must clear the Depot Home shortcut");
+  console.log("PASS: completed counts, including a confirmed zero, remove the count shortcut.");
 
   await page.goto(APP + depot + "/customers");
   await page.getByLabel("Customer name", { exact: true }).fill("E2E opening customer");
@@ -497,7 +581,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   assert.equal(await page.getByRole("link", { name: /Customers/ }).getAttribute("href"), depot + "/customers");
   assert.equal(await page.getByRole("link", { name: /Stock/ }).getAttribute("href"), depot + "/stock");
   assert.equal(sql(`select status from private.businesses where id='${businessId}'`), "active");
-  assert.equal(sql(`select total_bottles from public.stock where business_id='${businessId}'`), "43");
+  assert.equal(sql(`select sum(total_bottles) from public.stock where business_id='${businessId}'`), "43");
   assert.equal(sql(`select amount::int from public.money_owed where business_id='${businessId}'`), "1200");
   assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "0");
   const assertSalesShortcuts = async (allowed) => {
@@ -535,7 +619,8 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await startInvitedSale.click();
   await page.waitForURL(APP + depot + "/sales");
   const openingCustomerId = sql(`select id from public.customers where business_id='${businessId}' and name='E2E opening customer'`);
-  const openingProductId = sql(`select id from public.products where business_id='${businessId}' and is_active`);
+  // Opening now includes two drinks; the sale/receiving checks still target Goldberg.
+  const openingProductId = sql(`select id from public.products where business_id='${businessId}' and is_active and name='Goldberg'`);
   assert.match(openingCustomerId, /^[0-9a-f-]{36}$/);
   assert.match(openingProductId, /^[0-9a-f-]{36}$/);
   const enterPayment = page.getByRole("button", { name: "Next: Enter payment" });
@@ -603,8 +688,10 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   try {
     const stockPage = await receivingTab.goto(APP + depot + "/stock");
     assert.equal(stockPage?.status(), 200, "The active depot owner must be able to open Current stock");
-    const receiveUrl = APP + depot + "/stock/receive/" + openingProductId;
-    const receiveLink = receivingTab.getByRole("link", { name: "Receive", exact: true });
+    const receivePath = depot + "/stock/receive/" + openingProductId;
+    const receiveUrl = APP + receivePath;
+    const receiveLink = receivingTab.getByRole("link", { name: "Receive", exact: true })
+      .and(receivingTab.locator(`a[href="${receivePath}"]`));
     await receiveLink.waitFor();
     assert.equal(new URL(await receiveLink.getAttribute("href"), APP).href, receiveUrl);
     await receiveLink.click();
@@ -1318,7 +1405,9 @@ try {
 
   console.log("PASS: two real browser sessions registered separate depots; picker and direct-URL checks did not leak tenant names.");
   await rehearseLegacyEmptyCrateRecovery(browser, legacyEmail, password, legacyCountCrateId, owners[0].email);
-  const openingContext = await browser.newContext();
+  const openingContext = await browser.newContext({
+    viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+  });
   const openingPage = await openingContext.newPage();
   await login(openingPage, passwordSetupEmail, recoveryPassword);
   await rehearseInvitedDepotOpening(
