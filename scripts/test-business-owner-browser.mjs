@@ -357,6 +357,8 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   const search = page.getByRole("searchbox", { name: "Search drinks or breweries" });
   const selectGoldberg = page.getByRole("checkbox", { name: "Select Goldberg", exact: true });
   const saveChoices = page.getByRole("button", { name: "Save choices" });
+  assert.equal(await selectGoldberg.locator("..").evaluate((option) => getComputedStyle(option).display), "flex",
+    "The catalogue image, label and checkbox must share one compact row");
   await search.fill("nonexistent test drink");
   await page.getByText("No matching drinks.", { exact: false }).waitFor();
   await search.fill("Goldberg");
@@ -374,6 +376,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   }
   await page.reload();
   await chooseDrinks.waitFor();
+  await selectGoldberg.and(page.locator(":checked")).waitFor();
   assert.equal(await selectGoldberg.isChecked(), true, "A saved choice survives reload on this device");
   await selectGoldberg.uncheck();
   await saveChoices.click();
@@ -391,6 +394,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await page.getByLabel("Bottle pockets").fill("20");
   await page.getByRole("button", { name: "Save crate type" }).click();
   await chooseDrinks.waitFor();
+  await selectGoldberg.and(page.locator(":checked")).waitFor();
   assert.equal(await selectGoldberg.isChecked(), true);
   await saveChoices.click();
   await page.getByRole("link", { name: "Set up Goldberg", exact: true }).click();

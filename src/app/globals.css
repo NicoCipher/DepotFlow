@@ -334,7 +334,14 @@ html[data-theme="dark"] [class~="hover:bg-emerald-50/30"]:hover { background-col
 html[data-theme="dark"] [class~="hover:border-emerald-400"]:hover { border-color: #65c994; }
 html[data-theme="dark"] [class~="group-hover:text-emerald-800"]:hover { color: #9be8b8; }
 
-/* Keep the existing sign-out form, but align it with the brand on Depot Home and the depot picker. */
+/* Form labels are block by default; catalogue rows are the full touch target. */
+.depot-drink-picker .depot-drink-option {
+  display: flex;
+  margin: 0;
+  font-weight: normal;
+}
+
+/* Keep the existing sign-out form aligned with the brand on depot landing screens. */
 .business-signout-icon { display: none; }
 .app-shell:has(:is(.depot-identity-card, .depot-picker, .depot-drink-picker)) {
   --depot-toolbar-top: 0.875rem;

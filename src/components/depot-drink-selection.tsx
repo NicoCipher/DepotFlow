@@ -118,7 +118,7 @@ export function DepotDrinkSelection({
               const checked = selected.has(item.id);
               return (
                 <li key={item.id}>
-                  <label className="flex min-h-24 items-center gap-3 rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-2.5 has-checked:border-emerald-700 has-checked:bg-[var(--surface-soft)] has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-[input:enabled]:cursor-pointer">
+                  <label className="depot-drink-option min-h-20 items-center gap-3 rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-2.5 has-checked:border-emerald-700 has-checked:bg-[var(--surface-soft)] has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-[input:enabled]:cursor-pointer">
                     <span aria-hidden="true" className="grid h-16 w-12 shrink-0 place-items-center overflow-hidden rounded-lg bg-[var(--surface-soft)] text-[var(--review-muted)]">
                       {item.image ? <ProductImage src={item.image} name={item.name} /> : <CustomerIcon name="bottle" className="size-6" />}
                     </span>
