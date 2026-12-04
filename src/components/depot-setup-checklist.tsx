@@ -8,7 +8,7 @@ type SetupStatus = "Not started" | "Needs attention" | "Needs verification" | "I
 
 type Task = { icon: CustomerIconName; label: string; href: string; summary: string; status: SetupStatus };
 
-export type ChecklistDeviceDraft = { storageKey: string; eligibleIds: string[]; reviewHref: string };
+export type ChecklistDeviceDraft = { storageKey: string; eligibleIds: string[]; reviewHref: string; waitingForPackaging: boolean };
 const noClientDraft = () => null;
 function subscribeToBrowserDraft(check: () => void) {
   window.addEventListener("storage", check);
@@ -81,14 +81,17 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
               <h3 className="text-sm font-extrabold">
                 {choiceCount} {choiceCount === 1 ? "drink choice" : "drink choices"} saved
               </h3>
-              <p className="mt-1 text-xs font-semibold text-[var(--review-muted)]">On this device · Packaging to verify</p>
+              <p className="mt-1 text-xs font-semibold text-[var(--review-muted)]">On this device · {deviceDraft.waitingForPackaging ? "Waiting for packaging" : "Packaging to verify"}</p>
             </div>
           </div>
           <p className="text-sm leading-6 text-[var(--review-muted)]">
             Once packaging is confirmed for a drink, you can set its selling price and count what’s on hand.
           </p>
-          <Link href={deviceDraft.reviewHref} className="primary flex min-h-12 items-center justify-center gap-2 text-center">
-            Review saved choices <CustomerIcon name="arrow" className="size-4 shrink-0" />
+          <Link href={deviceDraft.reviewHref} className={deviceDraft.waitingForPackaging
+            ? "depot-flow-control -ml-3 w-fit" : "primary flex min-h-12 items-center justify-center gap-2 text-center"}>
+            {deviceDraft.waitingForPackaging && <CustomerIcon name="bottle" className="size-4" />}
+            Review saved choices
+            <CustomerIcon name={deviceDraft.waitingForPackaging ? "chevron" : "arrow"} className="size-4 shrink-0" />
           </Link>
         </section>
       ) : action && <Link href={action.href} className="primary flex min-h-12 items-center justify-center gap-2 text-center">
