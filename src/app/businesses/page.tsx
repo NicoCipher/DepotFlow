@@ -63,7 +63,7 @@ export default async function ChooseBusinessPage() {
             return (
               <li className="min-w-0" key={business.business_id}>
                 <Link
-                  href={`/businesses/${business.business_id}/${settingUp ? "drinks" : "sales"}`}
+                  href={`/businesses/${business.business_id}`}
                   className={`depot-focus-card grid h-full min-w-0 gap-5 rounded-3xl border p-5 sm:p-7 ${hasMultipleDepots ? "grid-rows-[1fr_auto]" : "sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end"}`}
                 >
                   <div className="min-w-0 space-y-3.5">
@@ -81,7 +81,7 @@ export default async function ChooseBusinessPage() {
                     </span>
                   </div>
                   <span className={`depot-focus-action flex min-h-12 items-center justify-between gap-4 rounded-xl px-4 text-sm font-bold ${hasMultipleDepots ? "" : "sm:w-48"}`}>
-                    {settingUp ? "Continue setup" : "Open depot"}
+                    Open depot
                     <CustomerIcon name="arrow" className="size-4 shrink-0" />
                   </span>
                 </Link>

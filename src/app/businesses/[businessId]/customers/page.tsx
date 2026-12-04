@@ -34,7 +34,7 @@ export default async function BusinessCustomersPage({
     if (owner.state !== "ready") {
       return (
         <section className="mx-auto max-w-2xl space-y-3">
-          <Link href="/businesses" className="quiet-link">← Your depots</Link>
+          <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
           <h1 className="text-2xl font-bold">Customer setup is not available</h1>
           <p className="text-sm text-stone-600">
             Customer registration is locked until the verified setup release. No customers or balances were changed.
@@ -88,7 +88,7 @@ export default async function BusinessCustomersPage({
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   return (
     <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
-      <Link href="/businesses" className="quiet-link">← Your depots</Link>
+      <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
       <header>
         <p className="text-xs font-bold uppercase tracking-widest text-emerald-800">
           {business.business_name} · {isSetup ? "Setup" : "Customers"}

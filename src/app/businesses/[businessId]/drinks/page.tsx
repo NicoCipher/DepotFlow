@@ -17,7 +17,7 @@ export default async function NewDepotDrinksPage({
   const data = await loadOwnerAssortment(businessId);
   if (data.state !== "ready") return (
     <section className="mx-auto max-w-2xl space-y-4">
-      <Link href="/businesses" className="quiet-link">← Your depots</Link>
+      <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
       <h1>{data.state === "incomplete"
         ? "Complete drinks catalogue is unavailable"
         : "Drink setup is not available yet"}</h1>
@@ -59,8 +59,8 @@ export default async function NewDepotDrinksPage({
   }
   return (
     <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
-      <Link href="/businesses" className="depot-identity-back quiet-link inline-flex min-h-11 items-center gap-2 self-start text-sm font-semibold">
-        <span aria-hidden="true">←</span> Your depots
+      <Link href={`/businesses/${businessId}`} className="depot-identity-back quiet-link inline-flex min-h-11 items-center gap-2 self-start text-sm font-semibold">
+        <span aria-hidden="true">←</span> Depot Home
       </Link>
       <ExistingSchemaSetupHome id={businessId} name={data.name} snapshot={opening} recorded={reviewed} />
     </section>

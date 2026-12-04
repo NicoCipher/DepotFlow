@@ -21,9 +21,7 @@ export async function resolveSignInDestination(
     const owned = businesses.data ?? [];
     if (owned.length === 1) {
       const business = owned[0];
-      return business.business_status === "setup"
-        ? `/businesses/${business.business_id}/drinks`
-        : `/businesses/${business.business_id}/sales`;
+      return `/businesses/${business.business_id}`;
     }
     if (owned.length > 1) return "/businesses";
 
