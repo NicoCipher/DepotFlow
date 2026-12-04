@@ -332,9 +332,14 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     "Public registration must remain unavailable for the pilot");
   const setupDepot = page.getByRole("link", { name: new RegExp(businessName) });
   await setupDepot.getByText("Setup in progress · Owner", { exact: true }).waitFor();
-  await setupDepot.getByText("Continue setup", { exact: true }).waitFor();
-  assert.equal(await setupDepot.getAttribute("href"), depot + "/drinks");
+  await setupDepot.getByText("Open depot", { exact: true }).waitFor();
+  assert.equal(await setupDepot.getAttribute("href"), depot);
   await setupDepot.click();
+  await page.waitForURL(APP + depot);
+  const continueSetup = page.getByRole("link", { name: "Continue setup" });
+  assert.equal(await continueSetup.getAttribute("href"), depot + "/drinks");
+  assert.equal(await page.getByRole("link", { name: "Record a sale" }).count(), 0);
+  await continueSetup.click();
   const home = page.getByRole("region", { name: "Set up your depot" });
   await home.waitFor();
   assert.equal(await page.getByRole("heading", { name: "Choose drinks and crates" }).count(), 0);
@@ -411,13 +416,37 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   const activeDepot = page.getByRole("link", { name: new RegExp(businessName) });
   await activeDepot.getByText("Active depot · Owner", { exact: true }).waitFor();
   await activeDepot.getByText("Open depot", { exact: true }).waitFor();
-  assert.equal(await activeDepot.getAttribute("href"), depot + "/sales");
+  assert.equal(await activeDepot.getAttribute("href"), depot);
   await activeDepot.click();
-  await page.getByRole("heading", { name: "Business sales are not enabled yet" }).waitFor();
+  await page.waitForURL(APP + depot);
+  await page.getByRole("heading", { name: "Sales aren’t available yet" }).waitFor();
+  assert.equal(await page.getByRole("link", { name: "Record a sale" }).count(), 0);
+  assert.equal(await page.getByRole("link", { name: /Customers/ }).getAttribute("href"), depot + "/customers");
+  assert.equal(await page.getByRole("link", { name: /Stock/ }).getAttribute("href"), depot + "/stock");
   assert.equal(sql(`select status from private.businesses where id='${businessId}'`), "active");
   assert.equal(sql(`select total_bottles from public.stock where business_id='${businessId}'`), "43");
   assert.equal(sql(`select amount::int from public.money_owed where business_id='${businessId}'`), "1200");
   assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "0");
+  const assertSalesShortcuts = async (allowed) => {
+    // Follow the actual Home links, and return through each module’s Depot Home link.
+    for (const [label, suffix, heading] of [
+      ["Customers", "/customers", "Customers"],
+      ["Stock", "/stock", "Current stock"],
+    ]) {
+      const link = page.getByRole("link", { name: new RegExp(label) });
+      await link.click();
+      await page.waitForURL(APP + depot + suffix);
+      await page.getByRole("heading", { name: heading, exact: true }).waitFor();
+      const sale = page.getByRole("link", { name: /Record a sale/ });
+      assert.equal(await sale.count(), allowed ? 1 : 0, label + " must follow the depot’s sales gate");
+      if (allowed) assert.equal(await sale.getAttribute("href"), depot + "/sales");
+      else if (suffix === "/customers") await page.getByText("E2E opening customer", { exact: true }).waitFor();
+      else await page.getByText(/43 bottles/).waitFor();
+      await page.getByRole("link", { name: /Depot Home/ }).click();
+      await page.waitForURL(APP + depot);
+    }
+  };
+  await assertSalesShortcuts(false);
   console.log("PASS: invited owner completed opening setup through the browser; activation left sales closed.");
 
   // Now simulate the separately approved sales cutover, in the disposable
@@ -426,6 +455,12 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   assertLoopback();
   sql("update private.business_sales_gate set enabled=true where singleton");
   await page.reload();
+  await assertSalesShortcuts(true);
+  console.log("PASS: Home, Customers and Stock share closed and open sales states.");
+  const startInvitedSale = page.getByRole("link", { name: "Record a sale" });
+  assert.equal(await startInvitedSale.getAttribute("href"), depot + "/sales");
+  await startInvitedSale.click();
+  await page.waitForURL(APP + depot + "/sales");
   const openingCustomerId = sql(`select id from public.customers where business_id='${businessId}' and name='E2E opening customer'`);
   const openingProductId = sql(`select id from public.products where business_id='${businessId}' and is_active`);
   assert.match(openingCustomerId, /^[0-9a-f-]{36}$/);
@@ -1102,6 +1137,48 @@ try {
   assert.equal(deniedB?.status(), 404, "Owner A direct access to Owner B depot must return 404");
   assert.equal(await page.getByText(owners[1].name, { exact: true }).count(), 0,
     "Owner A can read Owner B's depot name through a direct URL");
+
+  // Verify normal sign-in, depot switching and direct-URL auth with real
+  // sessions in the same disposable loopback database, at phone size.
+  const depotHomeContext = await browser.newContext({
+    viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+  });
+  const depotHomePage = await depotHomeContext.newPage();
+  const signInNormally = async (email, destination) => {
+    await depotHomeContext.clearCookies();
+    await depotHomePage.goto(APP + "/sign-in");
+    await depotHomePage.getByLabel("Email").fill(email);
+    await depotHomePage.getByLabel("Password").fill(password);
+    await depotHomePage.getByRole("button", { name: "Sign in", exact: true }).click();
+    await depotHomePage.waitForURL(APP + destination, { timeout: 15000 });
+  };
+  const homeA = `/businesses/${businessA}`;
+  const homeB = `/businesses/${businessB}`;
+  await signInNormally(owners[0].email, homeA);
+  await depotHomePage.getByRole("heading", { name: owners[0].name, exact: true }).waitFor();
+  assert.equal(await depotHomePage.getByRole("link", { name: /Customers/ }).getAttribute("href"), homeA + "/customers");
+  assert.equal(await depotHomePage.getByRole("link", { name: /Stock/ }).getAttribute("href"), homeA + "/stock");
+  assert.equal((await depotHomePage.goto(APP + homeB))?.status(), 404);
+  assert.equal(await depotHomePage.getByText(owners[1].name, { exact: true }).count(), 0);
+  await signInNormally(owners[1].email, homeB);
+  assert.equal(await depotHomePage.getByRole("link", { name: "Continue setup" }).getAttribute("href"), homeB + "/drinks");
+  assert.equal(await depotHomePage.getByRole("link", { name: "Record a sale" }).count(), 0);
+  assert.equal((await depotHomePage.goto(APP + homeA))?.status(), 404);
+
+  const branchName = "Second E2E depot";
+  const branchId = await registerDepot(depotHomePage, branchName, "202 Prototype Avenue", "08000000019");
+  const branchHome = `/businesses/${branchId}`;
+  await signInNormally(owners[1].email, "/businesses");
+  await depotHomePage.getByRole("link", { name: new RegExp(owners[1].name) }).click();
+  await depotHomePage.waitForURL(APP + homeB);
+  await depotHomePage.getByRole("link", { name: "Switch depot" }).click();
+  await depotHomePage.getByRole("link", { name: new RegExp(branchName) }).click();
+  await depotHomePage.waitForURL(APP + branchHome);
+  await depotHomePage.getByRole("heading", { name: branchName, exact: true }).waitFor();
+  assert.equal(await depotHomePage.getByRole("link", { name: /Stock/ }).getAttribute("href"), branchHome + "/stock");
+  assert.equal(await depotHomePage.getByRole("link", { name: /Customers/ }).getAttribute("href"), branchHome + "/customers");
+  await depotHomeContext.close();
+  console.log("PASS: single-depot Home, cross-owner denial, and same-owner depot switching.");
 
   // Exercise the new tenant-specific checkout end to end as Owner A.
   await page.goto(APP + `/businesses/${businessA}/sales`);

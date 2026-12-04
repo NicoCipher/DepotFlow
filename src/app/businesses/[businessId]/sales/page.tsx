@@ -27,7 +27,7 @@ export default async function BusinessSalesPage({params}:{params:Promise<{busine
   if (salesGateError || salesUiEnabled !== true) {
     return (
       <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
-        <Link href="/businesses" className="quiet-link">← Your depots</Link>
+        <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
         <header className="space-y-2">
           <p className="text-xs font-bold uppercase tracking-widest text-emerald-800">{business.business_name} · Sales</p>
           <h1 className="text-2xl font-extrabold text-stone-950">Record a sale</h1>
@@ -43,7 +43,7 @@ export default async function BusinessSalesPage({params}:{params:Promise<{busine
 
   function checkoutUnavailable(message: string) {
     return <section className="mx-auto max-w-2xl space-y-5 pb-8">
-      <Link href="/businesses" className="quiet-link">← Your depots</Link>
+      <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
       <h1 className="text-2xl font-extrabold">Record a sale</h1>
       <p role="alert">{message}</p>
       <BusinessCheckout key={accountDepotKey} businessId={businessId} sessionOwnerId={sessionOwnerId} />
@@ -99,7 +99,7 @@ export default async function BusinessSalesPage({params}:{params:Promise<{busine
   };
 
   return <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
-    <Link href="/businesses" className="quiet-link">← Your depots</Link>
+    <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
     <header className="space-y-2">
       <p className="text-xs font-bold uppercase tracking-widest text-emerald-800">{business.business_name} · Sales</p>
       <h1 className="text-2xl font-extrabold text-stone-950">Record a sale</h1>

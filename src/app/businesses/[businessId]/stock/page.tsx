@@ -5,6 +5,7 @@ import { SetupOpeningStockForm } from "@/components/setup-opening-stock-form";
 import { isUuid } from "@/domain/ids";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import { loadOwnerAssortment } from "@/lib/businesses/setup";
+import { depotSalesAvailable } from "@/lib/businesses/sales-availability";
 import { createClient } from "@/lib/supabase/server";
 
 type Line = { kind: "drink" | "crate" | "bottle"; resource: string };
@@ -31,7 +32,7 @@ export default async function NewDepotStockPage({
   if (listError || !business) notFound();
 
   if (business.business_status === "active") {
-    const [{ data: canReceive, error: receiveGateError }, productsResult, emptiesResult] =
+    const [{ data: canReceive, error: receiveGateError }, productsResult, emptiesResult, canSell] =
       await Promise.all([
         supabase.rpc("can_receive_business_stock", { p_business_id: businessId }),
         supabase.from("products")
@@ -41,6 +42,7 @@ export default async function NewDepotStockPage({
         supabase.from("empty_crate_stock")
           .select("business_id,crate_type_id,quantity")
           .eq("business_id", businessId),
+        depotSalesAvailable(supabase, businessId),
       ]);
     if (receiveGateError || productsResult.error || emptiesResult.error ||
         productsResult.data?.some((p) => p.business_id !== businessId) ||
@@ -52,7 +54,7 @@ export default async function NewDepotStockPage({
     );
     return (
       <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
-        <Link href="/businesses" className="quiet-link">← Your depots</Link>
+        <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
         <header className="space-y-2">
           <p className="text-xs font-bold uppercase tracking-widest text-emerald-800">
             {business.business_name} · Inventory
@@ -63,9 +65,11 @@ export default async function NewDepotStockPage({
           </p>
         </header>
         <div className="flex flex-wrap gap-2">
-          <Link href={`/businesses/${businessId}/sales`} className="primary min-h-11 inline-flex items-center px-4">
-            Record a sale
-          </Link>
+          {canSell && (
+            <Link href={`/businesses/${businessId}/sales`} className="primary min-h-11 inline-flex items-center px-4">
+              Record a sale
+            </Link>
+          )}
           <Link href={`/businesses/${businessId}/customers`} className="secondary min-h-11 inline-flex items-center px-4">
             Customers
           </Link>
@@ -113,7 +117,7 @@ export default async function NewDepotStockPage({
   const owner = await loadOwnerAssortment(businessId);
   if (owner.state !== "ready") return (
     <section className="mx-auto max-w-2xl space-y-3">
-      <Link href="/businesses" className="quiet-link">← Your depots</Link>
+      <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
       <h1 className="text-2xl font-bold">Opening stock is not enabled</h1>
       <p className="text-sm text-stone-600">
         This depot remains in setup. No stock was added or changed.
