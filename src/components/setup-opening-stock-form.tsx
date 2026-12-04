@@ -5,6 +5,7 @@ import {
   recordBusinessOpeningCount,
   type OpeningCountState,
 } from "@/app/businesses/[businessId]/stock/actions";
+import { CustomerIcon } from "@/components/customer-icon";
 import type { AssortmentSetup } from "@/domain/business-assortment";
 
 type Kind = "drink" | "crate" | "bottle";
@@ -54,27 +55,20 @@ export function SetupOpeningStockForm({
     counted.has(k + ":" + o.resource)).length;
 
   return (
-    <section className="rounded-2xl border border-stone-200 bg-white p-4">
-      <h2 className="text-base font-extrabold text-stone-950">
-        Count the items physically in your depot
-      </h2>
-      <p className="mt-1 text-sm leading-6 text-stone-600">
-        Choose one item, enter its starting quantity, then save. Zero is a
-        valid confirmed count. Customer-owed empties are entered separately.
-      </p>
-
-      <div className="mt-4 grid grid-cols-3 gap-1 rounded-xl bg-stone-100 p-1"
-        aria-label="Opening inventory type">
+    <section aria-labelledby="opening-count-heading" className="rounded-2xl border border-stone-200 bg-white p-4 sm:p-5">
+      <h2 id="opening-count-heading" className="font-extrabold">Choose what to count</h2>
+      <div className="mt-3 grid grid-cols-3 gap-1 rounded-xl bg-stone-100 p-1"
+        role="group" aria-label="What to count">
         {([
-          ["drink", "Drinks"], ["crate", "Empty crates"], ["bottle", "Empty bottles"],
-        ] as const).map(([id, label]) => (
+          ["drink", "Drinks", "bottle"], ["crate", "Empty crates", "crate"], ["bottle", "Empty bottles", "return"],
+        ] as const).map(([id, label, icon]) => (
           <button key={id} type="button" aria-pressed={kind === id}
             onClick={() => { setKind(id); setResource(""); }}
-            className={kind === id
-              ? "min-h-11 rounded-lg bg-white px-1 py-2 text-xs font-semibold text-stone-950 shadow-sm"
-              : "min-h-11 rounded-lg px-1 py-2 text-xs font-semibold text-stone-600"}>
-            {label}
-            <span className="mt-0.5 block text-[11px] font-normal tabular-nums">
+            className={"flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1 py-2 text-center text-xs font-semibold leading-tight focus-visible:outline-2 focus-visible:outline-offset-[-2px] " +
+              (kind === id ? "bg-white text-emerald-800 shadow-sm" : "text-stone-600")}>
+            <CustomerIcon name={icon} className="size-4 shrink-0" />
+            <span>{label}</span>
+            <span className="block text-[11px] font-normal tabular-nums">
               {complete(id)}/{items[id].length}
             </span>
           </button>
@@ -101,8 +95,8 @@ export function SetupOpeningStockForm({
           </select>
           {!options.length ? (
             <p className="mt-2 text-xs text-stone-600">
-              Configure {kind === "drink" ? "your drinks" :
-                kind === "crate" ? "physical crate types" : "returnable bottle types"} first.
+              {kind === "drink" ? "No drinks are ready to count yet." :
+                kind === "crate" ? "No empty crate types to count yet." : "No returnable bottle types to count yet."}
             </p>
           ) : !selectable.length ? (
             <p className="mt-2 text-xs font-semibold text-emerald-800">
@@ -151,14 +145,16 @@ export function SetupOpeningStockForm({
             {state.message}
           </p>
         )}
+        <p className="text-xs leading-5 text-stone-600">
+          Enter 0 only if you checked and found none.
+        </p>
         <button className="primary min-h-12 w-full" disabled={pending || !selected}
           type="submit">
           {pending ? "Saving count…" : "Confirm starting count"}
         </button>
       </form>
       <p className="mt-3 text-xs leading-5 text-stone-600">
-        Every item has a one-time starting count. Mistakes require an
-        audited adjustment, not another opening record.
+        You can save one starting count per item. Corrections need an adjustment.
       </p>
     </section>
   );

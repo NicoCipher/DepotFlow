@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { CustomerIcon } from "@/components/customer-icon";
 import { SetupOpeningStockForm } from "@/components/setup-opening-stock-form";
 import { isUuid } from "@/domain/ids";
 import { businessDateInLagos } from "@/domain/opening-business-date";
@@ -157,47 +158,53 @@ export default async function NewDepotStockPage({
   const progress = data.lines as Line[];
   const query = await searchParams;
   return (
-    <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
-      <Link href={`/businesses/${businessId}/drinks`} className="quiet-link">
-        ← Drinks and crates
-      </Link>
-      <header className="space-y-2">
-        <p className="text-xs font-bold uppercase tracking-widest text-emerald-800">
-          {owner.name} · Setup / Starting stock
-        </p>
-        <h1 className="text-2xl font-extrabold text-stone-950">
-          Count your starting stock
-        </h1>
-        <p className="text-sm leading-6 text-stone-600">
-          Count what you have physically at this depot today. This is not a
-          purchase or a sale, and does not include empties customers owe you.
-        </p>
-      </header>
-      {query.recorded === "1" && (
-        <p role="status" className="rounded-xl bg-stone-100 p-3 text-sm font-semibold">
-          Starting count recorded. Choose another uncounted item below.
-        </p>
-      )}
-      <SetupOpeningStockForm
-        businessId={businessId}
-        requestId={randomUUID()}
-        businessDate={businessDateInLagos()}
-        setup={owner.snapshot}
-        recorded={progress}
-      />
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <Link href={`/businesses/${businessId}/drinks`}
-          className="secondary inline-flex min-h-11 items-center justify-center">
-          Back to drinks
+    <section className="depot-stock-setup mx-auto w-full max-w-5xl min-w-0 space-y-3 pb-8 pt-2 sm:pt-5">
+      <nav aria-label="Setup navigation" className="flex flex-wrap items-center justify-between gap-x-2">
+        <Link href={`/businesses/${businessId}/drinks`} className="depot-flow-control -ml-3">
+          <CustomerIcon name="chevron" className="size-4 rotate-180" /> Setup checklist
         </Link>
-        <Link href={`/businesses/${businessId}/customers`}
-          className="primary inline-flex min-h-11 items-center justify-center">
-          Next: Register customers →
+        <Link href={`/businesses/${businessId}`} className="depot-flow-control -mr-3">
+          <CustomerIcon name="home" className="size-4" /> Depot Home
         </Link>
-        <Link href={`/businesses/${businessId}/opening`}
-          className="secondary inline-flex min-h-11 items-center justify-center">
-          Review setup checklist
-        </Link>
+      </nav>
+      <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,0.72fr)_minmax(0,1.28fr)] lg:gap-6">
+        <header className="depot-identity-card flex min-w-0 items-start gap-3 rounded-2xl border p-4 sm:p-5">
+          <span className="depot-identity-icon grid size-10 shrink-0 place-items-center rounded-xl">
+            <CustomerIcon name="crate" className="size-5" />
+          </span>
+          <div className="min-w-0">
+            <p className="depot-identity-eyebrow break-words text-xs font-bold">{owner.name} · Setup</p>
+            <h1 className="mt-1 break-words text-[clamp(1.3rem,5.25vw,2rem)] font-extrabold leading-tight tracking-tight">
+              Count your starting stock
+            </h1>
+            <p className="mt-2 text-sm leading-5 text-stone-600">
+              Count what’s here today. Leave out empties customers still owe.
+            </p>
+          </div>
+        </header>
+        <div className="min-w-0 space-y-3">
+          {query.recorded === "1" && (
+            <p role="status" className="flex items-center gap-2 rounded-xl border border-emerald-100 bg-emerald-50 p-3 text-sm font-semibold text-emerald-800">
+              <CustomerIcon name="check" className="size-5 shrink-0" />
+              Starting count recorded. Choose another uncounted item below.
+            </p>
+          )}
+          <SetupOpeningStockForm
+            businessId={businessId}
+            requestId={randomUUID()}
+            businessDate={businessDateInLagos()}
+            setup={owner.snapshot}
+            recorded={progress}
+          />
+          <nav aria-label="Other setup tasks" className="flex flex-wrap items-center justify-between gap-x-2">
+            <Link href={`/businesses/${businessId}/customers`} className="depot-flow-control -ml-3">
+              <CustomerIcon name="person" className="size-4" /> Customers
+            </Link>
+            <Link href={`/businesses/${businessId}/opening`} className="depot-flow-control -mr-3">
+              <CustomerIcon name="clipboard" className="size-4" /> Review starting records
+            </Link>
+          </nav>
+        </div>
       </div>
     </section>
   );

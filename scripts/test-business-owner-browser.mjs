@@ -460,6 +460,10 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await countNext.click();
   await page.waitForURL(APP + depot + "/stock");
   await page.getByRole("heading", { name: "Count your starting stock" }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Sign out", exact: true }).count(), 1);
+  const checklistControl = page.getByRole("link", { name: "Setup checklist", exact: true });
+  assert.equal(await checklistControl.evaluate((link) => getComputedStyle(link).textDecorationLine), "none");
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   console.log("PASS: the count shortcut survives returning to Depot Home, re-opening it from the picker and reloading; price saves do not change stock or enable sales.");
 
   async function countOpening(tab, resource, fields) {
@@ -474,7 +478,6 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await countOpening("Drinks", "Which drink?", [["Full crates", "2"], ["Loose bottles", "3"]]);
   await countOpening("Empty crates", "Which empty crate type?", [["Empty crates in the depot", "0"]]);
   await countOpening("Empty bottles", "Which empty bottle type?", [["Empty bottles in the depot", "5"]]);
-  await page.getByRole("link", { name: /Drinks and crates/ }).click();
   await page.getByRole("link", { name: "Depot Home", exact: true }).click();
   await page.waitForURL(APP + depot);
   await page.getByRole("link", { name: "Continue setup", exact: true }).waitFor();

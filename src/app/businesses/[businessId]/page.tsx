@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { signOut } from "@/app/sign-in/actions";
 import { CustomerIcon } from "@/components/customer-icon";
 import { SaleIcon } from "@/components/sale-icon";
 import { isUuid } from "@/domain/ids";
@@ -38,19 +37,19 @@ export default async function DepotHome({ params }: {
     opening.physicalOpening?.changedAfterOpening === 0 && setupNeedsPhysicalCount(opening);
   const action = settingUp
     ? countNext
-      ? { href: `${base}/stock`, title: "Count what’s on hand", note: "Record the drinks and empties physically at this depot. Leave anything you haven’t counted for later." }
+      ? { href: `${base}/stock`, title: "Count what’s on hand", note: "Start with the drinks and empties you can count today." }
       : { href: `${base}/drinks`, title: "Continue setup", note: "Set up drinks, stock and customer opening balances at your own pace." }
     : canSell
       ? { href: `${base}/sales`, title: "Record a sale", note: "Choose a customer, add their drinks and take payment." }
       : null;
   const shortcuts = [
-    { href: `${base}/customers`, label: "Customers", note: "View this depot’s customers", icon: "person" },
-    { href: `${base}/stock`, label: "Stock", note: settingUp ? "Count the drinks and empties on hand" : "See drinks and empties on hand", icon: "crate" },
+    { href: `${base}/customers`, label: "Customers", note: "Customers and balances", icon: "person" },
+    { href: `${base}/stock`, label: "Stock", note: settingUp ? "Drinks and empties" : "See drinks and empties on hand", icon: "crate" },
   ] as const;
 
   return (
-    <section className="depot-picker mx-auto w-full max-w-5xl min-w-0 space-y-6 pb-8 pt-5 sm:space-y-8 sm:pt-8">
-      <header className="flex flex-wrap items-start justify-between gap-4">
+    <section className="depot-picker mx-auto w-full max-w-5xl min-w-0 space-y-5 pb-8 pt-5 sm:space-y-7 sm:pt-8">
+      <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
         <div className="min-w-0">
           <p className="depot-picker-heading">Depot Home</p>
           <h1 className="mt-2 break-words text-[clamp(2rem,5vw,3.25rem)] font-extrabold leading-tight tracking-tight [overflow-wrap:anywhere]">
@@ -62,22 +61,17 @@ export default async function DepotHome({ params }: {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Link href="/businesses" className="secondary inline-flex min-h-11 items-center gap-2">
+          <Link href="/businesses" className="depot-flow-control -ml-3 md:ml-0">
             <CustomerIcon name="depot" className="size-4" />
             {owned.length > 1 ? "Switch depot" : "Your depots"}
           </Link>
-          <form action={signOut}>
-            <button className="quiet-link inline-flex min-h-11 items-center gap-2 px-2" type="submit">
-              <CustomerIcon name="sign-out" className="size-4" /> Sign out
-            </button>
-          </form>
         </div>
       </header>
 
       <div className="grid min-w-0 gap-5 md:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
         {action ? (
           <div className="rounded-3xl bg-[#084b39] p-5 text-white sm:p-7">
-            <span className="mb-5 grid size-11 place-items-center rounded-xl border border-white/20 bg-white/10">
+            <span className="mb-3 grid size-10 place-items-center rounded-xl border border-white/20 bg-white/10">
               {settingUp ? <CustomerIcon name={countNext ? "crate" : "clipboard"} /> : <SaleIcon name="bag" />}
             </span>
             <h2 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
