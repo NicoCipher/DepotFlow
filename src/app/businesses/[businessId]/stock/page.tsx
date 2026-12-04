@@ -190,7 +190,9 @@ export default async function NewDepotStockPage({
             </p>
           )}
           <SetupOpeningStockForm
+            key={JSON.stringify(progress.map(({ kind, resource }) => JSON.stringify([kind, resource])).sort())}
             businessId={businessId}
+            ownerId={owner.ownerId}
             requestId={randomUUID()}
             businessDate={businessDateInLagos()}
             setup={owner.snapshot}

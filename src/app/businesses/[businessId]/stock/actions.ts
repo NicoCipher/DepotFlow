@@ -94,5 +94,6 @@ export async function recordBusinessOpeningCount(
   }
 
   revalidatePath(`/businesses/${businessId}`);
+  revalidatePath(`/businesses/${businessId}/stock`);
   redirect(`/businesses/${businessId}/stock?recorded=1`);
 }
