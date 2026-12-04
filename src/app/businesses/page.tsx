@@ -35,19 +35,16 @@ export default async function ChooseBusinessPage() {
     );
   }
 
-  return (
-    <section className="depot-picker mx-auto w-full max-w-2xl space-y-6 pb-8">
-      <header className="depot-identity-card rounded-3xl border p-5 sm:p-6">
-        <p className="depot-identity-eyebrow text-xs font-bold uppercase tracking-widest">
-          Your workspace
-        </p>
-        <h1 className="mt-2 text-2xl font-extrabold sm:text-3xl">Choose your depot</h1>
-        <p className="mt-1.5 text-sm leading-6 text-stone-600">
-          Open a depot to continue where you left off.
-        </p>
-      </header>
+  const depots = data ?? [];
+  const hasMultipleDepots = depots.length > 1;
 
-      {!data?.length ? (
+  return (
+    <section className={`depot-picker mx-auto w-full space-y-4 pb-8 pt-6 sm:pt-12 ${hasMultipleDepots ? "max-w-5xl" : "max-w-3xl"}`}>
+      <h1 className="depot-picker-heading flex items-center gap-2 px-1 text-xs font-bold uppercase tracking-widest">
+        Choose your depot
+      </h1>
+
+      {!depots.length ? (
         <div className="rounded-2xl border border-dashed border-stone-300 p-5">
           <h2 className="font-bold">No depots linked yet</h2>
           <p className="mt-2 text-sm text-stone-600">
@@ -57,44 +54,46 @@ export default async function ChooseBusinessPage() {
           </p>
         </div>
       ) : (
-        <section aria-labelledby="your-depots">
-          <h2 id="your-depots" className="mb-2 px-1 text-sm font-semibold text-stone-700">
-            Your depots
-          </h2>
-          <ul className="space-y-3" aria-label="Your verified business accounts">
-            {data.map((business) => {
-              const settingUp = business.business_status === "setup";
-              return (
-                <li key={business.business_id}>
-                  <Link
-                    href={`/businesses/${business.business_id}/${settingUp ? "drinks" : "sales"}`}
-                    className="group flex min-h-20 items-center gap-3 rounded-2xl border border-stone-200 bg-white p-3.5 transition hover:border-emerald-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-800 sm:gap-4 sm:p-4"
-                  >
-                    <span className="depot-identity-icon flex size-11 shrink-0 items-center justify-center rounded-xl">
-                      <CustomerIcon name="depot" />
+        <ul
+          className={`grid gap-3 ${hasMultipleDepots ? "md:grid-cols-2 md:gap-4" : ""}`}
+          aria-label="Your verified business accounts"
+        >
+          {depots.map((business) => {
+            const settingUp = business.business_status === "setup";
+            return (
+              <li className="min-w-0" key={business.business_id}>
+                <Link
+                  href={`/businesses/${business.business_id}/${settingUp ? "drinks" : "sales"}`}
+                  className={`depot-focus-card grid h-full min-w-0 gap-5 rounded-3xl border p-5 sm:p-7 ${hasMultipleDepots ? "grid-rows-[1fr_auto]" : "sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end"}`}
+                >
+                  <div className="min-w-0 space-y-3.5">
+                    <span className="depot-focus-icon grid size-13 place-items-center rounded-2xl">
+                      <CustomerIcon name="depot" className="size-6" />
                     </span>
-                    <span className="min-w-0 flex-1">
-                      <strong className="block break-words text-base text-stone-950">
-                        {business.business_name}
-                      </strong>
-                      <span className="mt-1 block text-xs leading-5 text-stone-600">
-                        <span className={settingUp ? "font-semibold text-amber-900" : "font-semibold text-emerald-800"}>
-                          {settingUp ? "Setup in progress" : "Active depot"}
-                        </span>{" · Owner"}
-                      </span>
+                    <h2 className={`[overflow-wrap:anywhere] font-extrabold leading-[1.06] tracking-tight ${hasMultipleDepots ? "text-2xl" : "text-[clamp(2rem,6vw,3.25rem)]"}`}>
+                      {business.business_name}
+                    </h2>
+                    <span className="block text-xs leading-6 text-stone-600">
+                      <span className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-0.5 font-semibold ${settingUp ? "bg-amber-50 text-amber-900" : "bg-emerald-50 text-emerald-800"}`}>
+                        <span aria-hidden="true" className="size-1.5 rounded-full border border-current" />
+                        {settingUp ? "Setup in progress" : "Active depot"}
+                      </span>{" · Owner"}
                     </span>
-                    <CustomerIcon name="chevron" className="size-5 shrink-0 text-emerald-900" />
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
+                  </div>
+                  <span className={`depot-focus-action flex min-h-12 items-center justify-between gap-4 rounded-xl px-4 text-sm font-bold ${hasMultipleDepots ? "" : "sm:w-48"}`}>
+                    {settingUp ? "Continue setup" : "Open depot"}
+                    <CustomerIcon name="arrow" className="size-4 shrink-0" />
+                  </span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
       )}
       {canCreate && (
         <Link
           href="/businesses/new"
-          className={`${data?.length ? "secondary" : "primary"} inline-flex min-h-12 w-full items-center justify-center sm:w-auto`}
+          className={`${depots.length ? "secondary" : "primary"} inline-flex min-h-12 w-full items-center justify-center sm:w-auto`}
         >
           Register a new depot
         </Link>

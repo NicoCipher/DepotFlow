@@ -330,7 +330,11 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await page.getByRole("heading", { name: "Choose your depot" }).waitFor();
   assert.equal(await page.getByRole("link", { name: /Register a new depot/ }).count(), 0,
     "Public registration must remain unavailable for the pilot");
-  await page.getByRole("link", { name: new RegExp(businessName) }).click();
+  const setupDepot = page.getByRole("link", { name: new RegExp(businessName) });
+  await setupDepot.getByText("Setup in progress · Owner", { exact: true }).waitFor();
+  await setupDepot.getByText("Continue setup", { exact: true }).waitFor();
+  assert.equal(await setupDepot.getAttribute("href"), depot + "/drinks");
+  await setupDepot.click();
   const home = page.getByRole("region", { name: "Set up your depot" });
   await home.waitFor();
   assert.equal(await page.getByRole("heading", { name: "Choose drinks and crates" }).count(), 0);
@@ -405,7 +409,9 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await activate.click();
   await page.waitForURL("**/businesses");
   const activeDepot = page.getByRole("link", { name: new RegExp(businessName) });
-  await activeDepot.getByText("Active depot · Owner").waitFor();
+  await activeDepot.getByText("Active depot · Owner", { exact: true }).waitFor();
+  await activeDepot.getByText("Open depot", { exact: true }).waitFor();
+  assert.equal(await activeDepot.getAttribute("href"), depot + "/sales");
   await activeDepot.click();
   await page.getByRole("heading", { name: "Business sales are not enabled yet" }).waitFor();
   assert.equal(sql(`select status from private.businesses where id='${businessId}'`), "active");
