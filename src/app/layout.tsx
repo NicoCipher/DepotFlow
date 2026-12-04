@@ -4,6 +4,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "DepotFlow",
+  manifest: "/manifest.webmanifest",
   description: "Simple sales and stock for your drinks shop.",
 };
 

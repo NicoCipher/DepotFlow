@@ -98,7 +98,29 @@ async function rehearseLegacyEmptyCrateRecovery(browser, email, password, crateI
       await tab.waitForURL(APP + "/businesses", { timeout: 15000 });
       await tab.getByRole("heading", { name: "Choose your depot" }).waitFor();
     };
-    await page.goto(APP + "/sign-in");
+    const launch = await page.goto(APP + "/");
+    assert.equal(launch?.status(), 200);
+    assert.equal(new URL(page.url()).pathname, "/sign-in");
+    const manifestPath = await page.locator('link[rel="manifest"]').getAttribute("href");
+    assert.equal(manifestPath, "/manifest.webmanifest");
+    const manifestResponse = await page.request.get(APP + manifestPath);
+    assert.equal(manifestResponse.status(), 200);
+    assert.match(manifestResponse.headers()["content-type"] ?? "", /^application\/(manifest\+)?json\b/);
+    const manifest = await manifestResponse.json();
+    assert.equal(manifest.start_url, "/");
+    assert.equal(manifest.display, "standalone");
+    assert.equal(manifest.scope, "/");
+    for (const [size, purpose] of [[192, "any"], [512, "any"], [512, "maskable"]]) {
+      const icon = manifest.icons.find(item => item.sizes === `${size}x${size}` && item.purpose === purpose);
+      assert.ok(icon, `Missing the ${size}px ${purpose} launcher icon`);
+      const response = await page.request.get(new URL(icon.src, APP).href);
+      assert.equal(response.status(), 200);
+      const png = await response.body();
+      assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+      assert.equal(png.readUInt32BE(16), size);
+      assert.equal(png.readUInt32BE(20), size);
+    }
+    console.log("PASS: mobile-sized launch uses the normal sign-in and serves the install manifest and icons.");
     await signIn(page);
     const countUrl = APP + "/empty-crates/count?type=" + crateId;
     const date = "2026-09-10";
