@@ -342,7 +342,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await continueSetup.click();
   const home = page.getByRole("region", { name: "Set up your depot" });
   await home.waitFor();
-  assert.equal(await page.getByRole("heading", { name: "Drinks catalogue" }).count(), 0);
+  assert.equal(await page.getByRole("heading", { name: "Choose the drinks you sell" }).count(), 0);
   assert.equal(await page.getByRole("button", { name: "Save crate type" }).count(), 0);
   await home.getByRole("link", { name: /Review opening setup/ }).click();
   await page.waitForURL(`**${depot}/opening`);
@@ -351,32 +351,53 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await page.goto(APP + depot + "/drinks");
   await home.getByRole("link", { name: "Choose your first drink", exact: true }).click();
   await page.waitForURL(`**${depot}/drinks/catalogue`);
-  await page.getByRole("heading", { name: "Drinks catalogue" }).waitFor();
+  const chooseDrinks = page.getByRole("heading", { name: "Choose the drinks you sell" });
+  await chooseDrinks.waitFor();
   assert.equal(await home.count(), 0);
-
-  const firstDrink = page.getByRole("listitem").filter({
-    has: page.getByText("Goldberg", { exact: true }),
-  });
-  await firstDrink.getByRole("link", { name: "View drink: Goldberg", exact: true }).click();
-  await page.getByRole("heading", { name: "Goldberg", exact: true }).waitFor();
-  await page.getByRole("heading", { name: "Packaging confirmation needed" }).waitFor();
-  assert.equal(await page.getByRole("button", { name: "Add drink to this depot" }).count(), 0);
+  const search = page.getByRole("searchbox", { name: "Search drinks or breweries" });
+  const selectGoldberg = page.getByRole("checkbox", { name: "Select Goldberg", exact: true });
+  const saveChoices = page.getByRole("button", { name: "Save choices" });
+  assert.equal(await selectGoldberg.locator("..").evaluate((option) => getComputedStyle(option).display), "flex",
+    "The catalogue image, label and checkbox must share one compact row");
+  await search.fill("nonexistent test drink");
+  await page.getByText("No matching drinks.", { exact: false }).waitFor();
+  await search.fill("Goldberg");
+  await selectGoldberg.check();
+  await page.getByText("1 drink selected", { exact: true }).waitFor();
+  await search.fill("");
+  await saveChoices.click();
+  await page.getByRole("heading", { name: "Your selected drinks" }).waitFor();
+  await page.getByText("Drink choices saved on this device.", { exact: false }).first().waitFor();
+  assert.equal(await page.getByRole("link", { name: "Set up Goldberg" }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Save crate type" }).count(), 0);
   for (const table of ["products", "crate_types", "stock"]) {
     assert.equal(sql(`select count(*) from public.${table} where business_id='${businessId}'`), "0",
-      "Viewing a catalogue drink must not create records in " + table);
+      "Saving drink choices must not create records in " + table);
   }
-  await page.getByRole("link", { name: "Back to available drinks" }).click();
-  await page.waitForURL(`**${depot}/drinks/catalogue`);
-  console.log("PASS: a new depot can view a catalogue drink without a crate; no price, stock or crate records were created.");
-  await page.getByText("Physical crate settings · 0 configured", { exact: true }).click();
+  await page.reload();
+  await chooseDrinks.waitFor();
+  await selectGoldberg.and(page.locator(":checked")).waitFor();
+  assert.equal(await selectGoldberg.isChecked(), true, "A saved choice survives reload on this device");
+  await selectGoldberg.uncheck();
+  await saveChoices.click();
+  await page.getByText("No new drinks selected.", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Edit choices" }).click();
+  await selectGoldberg.check();
+  await saveChoices.click();
+  await page.getByRole("link", { name: "Back to setup", exact: true }).click();
+  await home.waitFor();
+  console.log("PASS: owners can choose and save actual catalogue drinks with no crate prerequisite or database writes.");
+  await page.getByRole("link", { name: "Packaging settings" }).click();
+  await page.getByRole("heading", { name: "Packaging settings" }).waitFor();
   await page.getByLabel("Crate name").fill("E2E physical crate");
   await page.getByLabel("Brewery").fill("NBL");
   await page.getByLabel("Bottle pockets").fill("20");
   await page.getByRole("button", { name: "Save crate type" }).click();
-  await page.getByRole("heading", { name: "0 drinks selected · 1 crate types" }).waitFor();
-  await page.getByRole("listitem").filter({
-    has: page.getByText("Goldberg", { exact: true }),
-  }).getByRole("link", { name: "Set up", exact: true }).click();
+  await chooseDrinks.waitFor();
+  await selectGoldberg.and(page.locator(":checked")).waitFor();
+  assert.equal(await selectGoldberg.isChecked(), true);
+  await saveChoices.click();
+  await page.getByRole("link", { name: "Set up Goldberg", exact: true }).click();
   await page.getByLabel("Exact physical crate").selectOption({ index: 1 });
   await page.getByLabel("Bottles per crate").fill("20");
   await page.getByLabel("Your selling price per full crate").fill("8000");
@@ -384,8 +405,9 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await page.getByLabel("Customers return empty bottles").check();
   await page.getByLabel("Returnable bottle type").fill("E2E empty bottle");
   await page.getByRole("button", { name: "Add drink to this depot" }).click();
-  await page.getByRole("heading", { name: "1 drinks selected · 1 crate types" }).waitFor();
-  await page.getByRole("link", { name: /Count starting stock/ }).click();
+  await chooseDrinks.waitFor();
+  await page.getByText("Already set up", { exact: true }).waitFor();
+  await page.getByRole("link", { name: "Go to starting stock" }).click();
 
   async function countOpening(tab, resource, fields) {
     await page.getByRole("button", { name: new RegExp(`^${tab} [0-9]+/[0-9]+$`) }).click();

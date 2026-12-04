@@ -36,7 +36,7 @@ export default async function AddDepotDrinkPage({
   return (
     <section className="mx-auto w-full max-w-xl space-y-5 pb-8">
       <Link href={`/businesses/${businessId}/drinks/catalogue`} className="quiet-link">
-        ← Drinks and crates
+        ← Choose drinks
       </Link>
       <header>
         <p className="text-xs font-bold uppercase tracking-widest text-emerald-800">
@@ -63,7 +63,7 @@ export default async function AddDepotDrinkPage({
           <div>
             <h2 className="font-bold">Packaging confirmation needed</h2>
             <p className="mt-1 text-sm leading-6">
-              You can keep browsing. Viewing this drink doesn’t save a price or stock.
+              Choose the drinks you sell first. You can set a price once packaging is confirmed.
             </p>
           </div>
         </div>
@@ -72,7 +72,7 @@ export default async function AddDepotDrinkPage({
           productId={randomUUID()} crates={snapshot.crateTypes} />
       )}
       <Link href={`/businesses/${businessId}/drinks/catalogue`} className="quiet-link">
-        Back to available drinks
+        Back to drink selection
       </Link>
     </section>
   );
