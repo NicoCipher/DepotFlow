@@ -331,12 +331,19 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   assert.equal(await page.getByRole("link", { name: /Register a new depot/ }).count(), 0,
     "Public registration must remain unavailable for the pilot");
   await page.getByRole("link", { name: new RegExp(businessName) }).click();
-  await page.getByRole("heading", { name: "Choose drinks and crates" }).waitFor();
-  await page.getByRole("link", { name: "Review setup checklist" }).click();
+  const home = page.getByRole("region", { name: "Set up your depot" });
+  await home.waitFor();
+  assert.equal(await page.getByRole("heading", { name: "Choose drinks and crates" }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Save crate type" }).count(), 0);
+  await home.getByRole("link", { name: /Review opening setup/ }).click();
   await page.waitForURL(`**${depot}/opening`);
   await page.getByRole("button", { name: "Activate depot" }).waitFor({ state: "hidden" });
   assert.equal(sql(`select status from private.businesses where id='${businessId}'`), "setup");
   await page.goto(APP + depot + "/drinks");
+  await home.getByRole("link", { name: "Choose your first drink", exact: true }).click();
+  await page.waitForURL(`**${depot}/drinks/catalogue`);
+  await page.getByRole("heading", { name: "Choose drinks and crates" }).waitFor();
+  assert.equal(await home.count(), 0);
 
   await page.getByLabel("Crate name").fill("E2E physical crate");
   await page.getByLabel("Brewery").fill("NBL");
