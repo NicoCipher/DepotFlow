@@ -369,6 +369,15 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await page.getByRole("heading", { name: "Your selected drinks" }).waitFor();
   await page.getByText("Drink choices saved on this device.", { exact: false }).first().waitFor();
   await page.getByRole("heading", { name: "Packaging to verify" }).waitFor();
+  for (const control of [
+    page.getByRole("link", { name: "Setup checklist", exact: true }),
+    page.getByRole("button", { name: "Edit choices", exact: true }),
+  ]) {
+    assert.deepEqual(await control.evaluate((el) => ({
+      decoration: getComputedStyle(el).textDecorationLine,
+      touchTarget: el.getBoundingClientRect().height >= 44,
+    })), { decoration: "none", touchTarget: true });
+  }
   assert.equal(await page.getByText("Price not set", { exact: true }).count(), 0);
   assert.equal(await page.getByRole("link", { name: "Set up Goldberg" }).count(), 0);
   assert.equal(await page.getByRole("button", { name: "Save crate type" }).count(), 0);

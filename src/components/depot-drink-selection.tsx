@@ -77,8 +77,8 @@ export function DepotDrinkSelection({
 
   return (
     <section className="depot-drink-picker mx-auto w-full max-w-4xl space-y-4 pb-4">
-      <Link href={`${base}/drinks`} className="quiet-link inline-flex items-center gap-2 text-sm font-semibold">
-        <CustomerIcon name="return" className="size-4" /> Setup checklist
+      <Link href={`${base}/drinks`} className="depot-flow-control -ml-3">
+        <CustomerIcon name="chevron" className="size-4 rotate-180" /> Setup checklist
       </Link>
       {draft?.reviewing ? (
         <>
@@ -127,18 +127,18 @@ export function DepotDrinkSelection({
                 {picks.map((item) => <li key={item.id} className="flex min-h-12 flex-wrap items-center justify-between gap-2 py-1">
                   <strong className="min-w-0 break-words text-sm">{item.name}</strong>
                   {hasCrates && count > 1 && <Link href={setupHref(item.id)}
-                    className="quiet-link inline-flex items-center gap-2 text-sm" aria-label={`Set up ${item.name}`}>
+                    className="depot-flow-control" aria-label={`Set up ${item.name}`}>
                     Set up <CustomerIcon name="chevron" className="size-4" />
                   </Link>}
                 </li>)}
               </ul>
             </details>
           )}
-          <button type="button" className="quiet-link inline-flex text-sm"
+          <button type="button" className="depot-flow-control -ml-3"
             onClick={() => {
               setShowSaveToast(false);
               setDraft({ ...draft, reviewing: false });
-            }}>Edit choices</button>
+            }}><CustomerIcon name="edit" className="size-4" /> Edit choices</button>
         </>
       ) : (
         <>
@@ -198,7 +198,7 @@ export function DepotDrinkSelection({
                 onClick={save}>Save choices <CustomerIcon name="arrow" className="size-4" /></button>}
             </div>
           </footer>
-          {configuredIds.length > 0 && <Link href={`${base}/stock`} className="quiet-link inline-flex text-sm">Go to starting stock</Link>}
+          {configuredIds.length > 0 && <Link href={`${base}/stock`} className="depot-flow-control -ml-3">Go to starting stock <CustomerIcon name="chevron" className="size-4" /></Link>}
         </>
       )}
     </section>

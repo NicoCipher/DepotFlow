@@ -139,6 +139,25 @@ select[aria-invalid="true"]:focus-visible {
   text-decoration: underline;
   text-underline-offset: 4px;
 }
+/* Secondary actions in depot setup use a touch target, icon and label, not prose links. */
+.depot-flow-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.625rem;
+  color: #065f46;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+html[data-theme="dark"] .depot-flow-control { color: #a7ebd0; }
+@media (hover: hover) {
+  .depot-flow-control:hover { background: var(--secondary-hover); }
+}
+.depot-flow-control:active { background: var(--surface-soft); }
+
 .review-list {
   border: 1px solid var(--rule);
   border-radius: 0.75rem;

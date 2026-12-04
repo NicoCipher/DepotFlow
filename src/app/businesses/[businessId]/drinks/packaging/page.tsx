@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { CustomerIcon } from "@/components/customer-icon";
 import { SetupCrateForm } from "@/components/setup-crate-form";
 import { loadOwnerAssortment } from "@/lib/businesses/setup";
 
@@ -12,8 +13,8 @@ export default async function PackagingSettings({ params }: {
   if (result.state !== "ready") notFound();
   return (
     <section className="mx-auto max-w-2xl space-y-4 pb-8">
-      <Link href={`/businesses/${businessId}/drinks`} className="quiet-link inline-flex">
-        ← Setup checklist
+      <Link href={`/businesses/${businessId}/drinks`} className="depot-flow-control -ml-3">
+        <CustomerIcon name="chevron" className="size-4 rotate-180" /> Setup checklist
       </Link>
       <h1 className="text-2xl font-extrabold">Packaging settings</h1>
       <p className="text-sm text-[var(--review-muted)]">You don’t need to change these settings to choose your drinks.</p>

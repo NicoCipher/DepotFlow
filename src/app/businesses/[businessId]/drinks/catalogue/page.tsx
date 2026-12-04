@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { CustomerIcon } from "@/components/customer-icon";
 import { DepotDrinkSelection } from "@/components/depot-drink-selection";
 import { catalogueImageUrl } from "@/domain/product-images";
 import { loadOwnerAssortment } from "@/lib/businesses/setup";
@@ -15,7 +16,7 @@ export default async function DepotDrinkCataloguePage({
   const data = await loadOwnerAssortment(businessId);
   if (data.state !== "ready") return (
     <section className="mx-auto max-w-2xl space-y-4">
-      <Link href="/businesses" className="quiet-link">← Your depots</Link>
+      <Link href="/businesses" className="depot-flow-control -ml-3"><CustomerIcon name="chevron" className="size-4 rotate-180" /> Your depots</Link>
       <h1>{data.state === "incomplete"
         ? "Complete drinks catalogue is unavailable"
         : "Drink setup is not available yet"}</h1>
