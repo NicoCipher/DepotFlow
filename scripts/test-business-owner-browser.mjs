@@ -371,7 +371,11 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await saveChoices.click();
   await page.getByRole("heading", { name: "Your selected drinks" }).waitFor();
   await page.getByText("Drink choices saved on this device.", { exact: false }).first().waitFor();
-  await page.getByRole("heading", { name: "Packaging to verify" }).waitFor();
+  const waitingPackaging = page.getByRole("region", { name: "Waiting for packaging confirmation" });
+  await waitingPackaging.waitFor();
+  assert.equal(await waitingPackaging.getByRole("link").count(), 0, "A blocked packaging state must not push the owner back to setup");
+  await waitingPackaging.getByText(/You don’t need to choose it again/).waitFor();
+  assert.equal(await page.getByRole("link", { name: "Back to setup", exact: true }).count(), 0);
   for (const control of [
     page.getByRole("link", { name: "Setup checklist", exact: true }),
     page.getByRole("button", { name: "Edit choices", exact: true }),
@@ -388,15 +392,21 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     assert.equal(sql(`select count(*) from public.${table} where business_id='${businessId}'`), "0",
       "Saving drink choices must not create records in " + table);
   }
-  await page.getByRole("link", { name: "Back to setup", exact: true }).click();
+  await page.getByRole("link", { name: "Setup checklist", exact: true }).click();
   await home.getByRole("heading", { name: "2 drink choices saved", exact: true }).waitFor();
   await home.getByText("0 of 4 complete", { exact: true }).waitFor();
   await home.getByText("In progress", { exact: true }).waitFor();
   assert.equal(await home.getByRole("link", { name: "Choose your first drink", exact: true }).count(), 0);
   await page.reload();
-  await home.getByRole("link", { name: "Review saved choices", exact: true }).click();
+  const revisitChoices = home.getByRole("link", { name: "Review saved choices", exact: true });
+  assert.equal(await revisitChoices.evaluate((link) => getComputedStyle(link).textDecorationLine), "none");
+  assert.equal(await revisitChoices.evaluate((link) => link.classList.contains("primary")), false);
+  await revisitChoices.click();
   await page.getByRole("heading", { name: "Your selected drinks" }).waitFor();
+  await waitingPackaging.waitFor();
+  assert.equal(await waitingPackaging.getByRole("link").count(), 0);
   assert.equal(await page.getByText("Drink choices saved on this device.", { exact: false }).count(), 0);
+  console.log("PASS: waiting for packaging leaves saved choices reviewable without a primary link back to the checklist.");
   await page.getByRole("button", { name: "Edit choices" }).click();
   await selectGoldberg.and(page.locator(":checked")).waitFor();
   await secondDrink.and(page.locator(":checked")).waitFor();
@@ -404,7 +414,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await secondDrink.uncheck();
   await saveChoices.click();
   await page.getByText("No new drinks selected.", { exact: true }).waitFor();
-  await page.getByRole("link", { name: "Back to setup", exact: true }).click();
+  await page.getByRole("link", { name: "Setup checklist", exact: true }).click();
   await home.getByRole("link", { name: "Choose your first drink", exact: true }).click();
   await chooseDrinks.waitFor();
   assert.equal(await page.getByRole("button", { name: "Review saved choices", exact: true }).count(), 0);
@@ -412,7 +422,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await secondDrink.check();
   console.log("PASS: the checklist resumes two saved choices without counting them as complete or replaying the save toast; clearing the last choice restores first-drink setup.");
   await saveChoices.click();
-  await page.getByRole("link", { name: "Back to setup", exact: true }).click();
+  await page.getByRole("link", { name: "Setup checklist", exact: true }).click();
   await home.waitFor();
   console.log("PASS: owners can choose and save actual catalogue drinks with no crate prerequisite or database writes.");
   await page.getByRole("link", { name: "Packaging settings" }).click();

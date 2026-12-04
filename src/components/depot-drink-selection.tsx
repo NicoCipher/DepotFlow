@@ -96,12 +96,12 @@ export function DepotDrinkSelection({
                 className="mt-0.5 size-5 shrink-0" />
               <div className="space-y-1">
                 <h2 id="drink-selection-next" className="font-bold">
-                  {!count ? "No new drinks selected." : !hasCrates ? "Packaging to verify" :
+                  {!count ? "No new drinks selected." : !hasCrates ? "Waiting for packaging confirmation" :
                     count === 1 ? "Check packaging and set the price" : "Choose a drink to set up"}
                 </h2>
                 <p className="text-sm leading-6 text-[var(--review-muted)]">
                   {!count ? "You can add drinks whenever you’re ready." : !hasCrates ?
-                    "Pricing can start once the correct packaging is confirmed. You don’t have to set up crates here." :
+                    "Your choices are saved. Once the right bottle and crate are confirmed for a drink, you can set its selling price. You don’t need to choose it again." :
                     "Check the exact packaging for the drink before setting its selling price."}
                 </p>
               </div>
@@ -110,11 +110,7 @@ export function DepotDrinkSelection({
               <Link href={setupHref(picks[0].id)} className="primary w-full gap-2 sm:w-auto">
                 Set up {picks[0].name} <CustomerIcon name="arrow" className="size-4 shrink-0" />
               </Link>
-            ) : (!hasCrates || !count) && (
-              <Link href={`${base}/drinks`} className="primary w-full gap-2 sm:w-auto">
-                Back to setup <CustomerIcon name="arrow" className="size-4" />
-              </Link>
-            )}
+            ) : null}
           </section>
           {count > 0 && (
             <details open={hasCrates && count > 1}

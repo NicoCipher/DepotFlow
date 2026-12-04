@@ -69,6 +69,7 @@ export default async function NewDepotDrinksPage({
       <ExistingSchemaSetupHome id={businessId} name={data.name} snapshot={opening} recorded={reviewed}
         deviceDraft={{
           storageKey: depotDrinkDraftKey(data.ownerId, businessId),
+          waitingForPackaging: data.snapshot.crateTypes.length === 0,
           eligibleIds: eligibleDrinkChoices(data.snapshot.catalogue.map(({ id }) => id),
             data.snapshot.configuredDrinks.map(({ catalogueId }) => catalogueId)),
         }}
