@@ -619,7 +619,8 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await startInvitedSale.click();
   await page.waitForURL(APP + depot + "/sales");
   const openingCustomerId = sql(`select id from public.customers where business_id='${businessId}' and name='E2E opening customer'`);
-  const openingProductId = sql(`select id from public.products where business_id='${businessId}' and is_active`);
+  // Opening now includes two drinks; the sale/receiving checks still target Goldberg.
+  const openingProductId = sql(`select id from public.products where business_id='${businessId}' and is_active and name='Goldberg'`);
   assert.match(openingCustomerId, /^[0-9a-f-]{36}$/);
   assert.match(openingProductId, /^[0-9a-f-]{36}$/);
   const enterPayment = page.getByRole("button", { name: "Next: Enter payment" });
@@ -687,8 +688,10 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   try {
     const stockPage = await receivingTab.goto(APP + depot + "/stock");
     assert.equal(stockPage?.status(), 200, "The active depot owner must be able to open Current stock");
-    const receiveUrl = APP + depot + "/stock/receive/" + openingProductId;
-    const receiveLink = receivingTab.getByRole("link", { name: "Receive", exact: true });
+    const receivePath = depot + "/stock/receive/" + openingProductId;
+    const receiveUrl = APP + receivePath;
+    const receiveLink = receivingTab.getByRole("link", { name: "Receive", exact: true })
+      .and(receivingTab.locator(`a[href="${receivePath}"]`));
     await receiveLink.waitFor();
     assert.equal(new URL(await receiveLink.getAttribute("href"), APP).href, receiveUrl);
     await receiveLink.click();
@@ -868,7 +871,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   const otherReceiving = await context.newPage();
   const receiveURL = APP + depot + "/stock/receive/" + openingProductId;
   const receiptSnapshot = () => JSON.parse(sql(`select json_build_object(
-    'stock', (select sum(total_bottles) from public.stock where business_id='${businessId}' and product_id='${openingProductId}'),
+    'stock', (select total_bottles from public.stock where business_id='${businessId}' and product_id='${openingProductId}'),
     'empties', (select quantity from public.empty_crate_stock where business_id='${businessId}'),
     'receipts', (select count(*) from private.stock_receipts where business_id='${businessId}' and product_id='${openingProductId}'),
     'movements', (select count(*) from public.stock_movements where business_id='${businessId}' and product_id='${openingProductId}' and movement_type='receive'),
