@@ -1,3 +1,5 @@
+import { CustomerIcon } from "@/components/customer-icon";
+import { SuccessToast } from "@/components/success-toast";
 import { ExistingSchemaSetupHome } from "@/components/existing-schema-setup-home";
 import { createClient } from "@/lib/supabase/server";
 import type { OpeningReadinessSnapshot } from "@/domain/opening-readiness";
@@ -10,14 +12,14 @@ export default async function NewDepotDrinksPage({
   params,searchParams,
 }: {
   params: Promise<{ businessId: string }>;
-  searchParams: Promise<{ q?: string }>;
+  searchParams: Promise<{ q?: string; priced?: string }>;
 }) {
   const { businessId } = await params;
   if (!isUuid(businessId)) return null;
   const data = await loadOwnerAssortment(businessId);
   if (data.state !== "ready") return (
     <section className="mx-auto max-w-2xl space-y-4">
-      <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
+      <Link href={`/businesses/${businessId}`} className="depot-flow-control -ml-3"><CustomerIcon name="chevron" className="size-4 rotate-180" /> Depot Home</Link>
       <h1>{data.state === "incomplete"
         ? "Complete drinks catalogue is unavailable"
         : "Drink setup is not available yet"}</h1>
@@ -29,7 +31,7 @@ export default async function NewDepotDrinksPage({
     </section>
   );
 
-  const { q } = await searchParams;
+  const { q, priced } = await searchParams;
   if (typeof q === "string" && q.trim()) {
     const search = new URLSearchParams({ q: q.trim().slice(0,100) });
     redirect(`/businesses/${businessId}/drinks/catalogue?${search}`);
@@ -57,14 +59,18 @@ export default async function NewDepotDrinksPage({
           result.reviewToken === status.reviewToken && result.reviewOnly === true) reviewed = true;
     }
   }
+  const pricedDrink = typeof priced === "string" && isUuid(priced)
+    ? data.snapshot.configuredDrinks.find((drink) => drink.catalogueId === priced)
+    : undefined;
   return (
     <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
-      <Link href={`/businesses/${businessId}`} className="depot-identity-back quiet-link inline-flex min-h-11 items-center gap-2 self-start text-sm font-semibold">
-        <span aria-hidden="true">←</span> Depot Home
+      {pricedDrink && <SuccessToast message={`Selling price is set for ${pricedDrink.name}.`} />}
+      <Link href={`/businesses/${businessId}`} className="depot-identity-back depot-flow-control -ml-3">
+        <CustomerIcon name="chevron" className="size-4 rotate-180" /> Depot Home
       </Link>
       <ExistingSchemaSetupHome id={businessId} name={data.name} snapshot={opening} recorded={reviewed} />
-      <Link href={`/businesses/${businessId}/drinks/packaging`} className="quiet-link inline-flex text-sm">
-        Packaging settings
+      <Link href={`/businesses/${businessId}/drinks/packaging`} className="depot-flow-control -ml-3">
+        <CustomerIcon name="crate" className="size-4" /> Packaging settings
       </Link>
     </section>
   );

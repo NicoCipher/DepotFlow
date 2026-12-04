@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-export type CustomerIconName = "money" | "crate" | "bottle" | "history" | "phone" | "arrow" | "check" | "return" | "person" | "clipboard" | "home" | "chevron" | "attention" | "depot" | "sign-out";
+export type CustomerIconName = "money" | "crate" | "bottle" | "history" | "phone" | "arrow" | "check" | "return" | "person" | "clipboard" | "home" | "chevron" | "attention" | "depot" | "sign-out" | "edit";
 
 export function CustomerIcon({ name, className = "h-5 w-5" }: { name: CustomerIconName; className?: string }) {
   const parts: Record<CustomerIconName, ReactNode> = {
@@ -17,6 +17,7 @@ export function CustomerIcon({ name, className = "h-5 w-5" }: { name: CustomerIc
     chevron: <path d="m9 6 6 6-6 6" />,
     attention: <><circle cx="12" cy="12" r="9" /><path d="M12 8v4m0 4h.01" /></>,
     depot: <path d="M3 9l9-5 9 5v11H3V9Zm4 3h10v8M7 15h10m-10 2.5h10" />,
+    edit: <path d="m14 5 5 5M3 21l5-1 12-12a2 2 0 0 0-5-5L3 15l-1 5Z" />,
     "sign-out": <path d="M10 17l5-5-5-5m5 5H3m12-8h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4" />,
     person: <><circle cx="12" cy="8" r="4" /><path d="M4 21v-2a8 8 0 0 1 16 0v2" /></>,
   };

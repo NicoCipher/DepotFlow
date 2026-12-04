@@ -19,7 +19,7 @@ export default async function AddDepotDrinkPage({
   const result = await loadOwnerAssortment(businessId);
   if (result.state !== "ready") return (
     <section className="mx-auto max-w-xl space-y-3">
-      <Link href="/businesses" className="quiet-link">← Your depots</Link>
+      <Link href="/businesses" className="depot-flow-control -ml-3"><CustomerIcon name="chevron" className="size-4 rotate-180" /> Your depots</Link>
       <h1>Drink setup is not available</h1>
       <p className="text-sm text-stone-600">
         {result.state === "incomplete"
@@ -35,8 +35,8 @@ export default async function AddDepotDrinkPage({
   const hasCrates = snapshot.crateTypes.length > 0;
   return (
     <section className="mx-auto w-full max-w-xl space-y-5 pb-8">
-      <Link href={`/businesses/${businessId}/drinks/catalogue`} className="quiet-link">
-        ← Choose drinks
+      <Link href={`/businesses/${businessId}/drinks/catalogue`} className="depot-flow-control -ml-3">
+        <CustomerIcon name="chevron" className="size-4 rotate-180" /> Choose drinks
       </Link>
       <header>
         <p className="text-xs font-bold uppercase tracking-widest text-emerald-800">
@@ -71,9 +71,6 @@ export default async function AddDepotDrinkPage({
         <SetupDrinkForm businessId={businessId} catalogueId={drink.id}
           productId={randomUUID()} crates={snapshot.crateTypes} />
       )}
-      <Link href={`/businesses/${businessId}/drinks/catalogue`} className="quiet-link">
-        Back to drink selection
-      </Link>
     </section>
   );
 }
