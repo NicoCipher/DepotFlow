@@ -35,7 +35,7 @@ export function SetupOpeningStockForm({
   // Action rerender after midnight must not silently replace either one.
   const [request, setRequest] = useState({ id: requestId, date: businessDate });
   const [dismissed, setDismissed] = useState<string | null>(null);
-  const [kind, setKind] = useState<Kind>("drink");
+  const [requestedKind, setKind] = useState<Kind>("drink");
   const [resource, setResource] = useState("");
   const [fullCrates, setFullCrates] = useState("");
   const [looseBottles, setLooseBottles] = useState("");
@@ -75,25 +75,35 @@ export function SetupOpeningStockForm({
         .map((p) => p.bottleType as string),
     )).sort().map((b) => ({ resource: b, label: b })),
   };
-  const options = items[kind];
-  const selectable = options.filter((o) => !counted.has(kind + ":" + o.resource));
-  const selected = selectable.find((o) => o.resource === resource);
   const waiting = [
     ...setup.configuredDrinks.filter((p) => p.active && !items.drink.some((item) => item.resource === p.id))
       .map((p) => ({ id: p.id, name: p.name, note: "Packaging needs checking" })),
     ...setup.catalogue.filter((p) => saved.has(p.id))
       .map((p) => ({ id: p.id, name: p.name, note: "Setup not finished" })),
   ];
+  const complete = (k: Kind) => items[k].filter((o) =>
+    counted.has(k + ":" + o.resource)).length;
+  const nextDrink = items.drink.find((item) => !counted.has("drink:" + item.resource));
+  const drinksFinished = items.drink.length > 0 && !nextDrink && waiting.length === 0;
+  const nextEmpty = drinksFinished
+    ? (["crate", "bottle"] as const).find((category) => complete(category) < items[category].length)
+    : undefined;
+  const next = nextDrink ? "drink" : nextEmpty;
+  const kind = drinksFinished ? requestedKind : "drink";
+  const setupHref = saved.size
+    ? `/businesses/${businessId}/drinks/catalogue?review=1`
+    : `/businesses/${businessId}/drinks`;
+  const nextLabel = next === "drink" ? "Count next drink" : next === "crate" ? "Count empty crates" : "Count empty bottles";
+  const options = items[kind];
+  const selectable = options.filter((o) => !counted.has(kind + ":" + o.resource));
+  const selected = selectable.find((o) => o.resource === resource);
   const crates = parseOpeningQuantity(fullCrates);
   const loose = parseOpeningQuantity(looseBottles);
   const pack = selected?.pack ?? 0;
   const canCountDrink = crates !== null && loose !== null && isValidDrinkOpeningQuantity(crates, loose, pack);
   const total = canCountDrink ? crates * pack + loose : null;
-  const complete = (k: Kind) => items[k].filter((o) =>
-    counted.has(k + ":" + o.resource)).length;
 
   if (receipt) {
-    const next = (["drink", "crate", "bottle"] as const).find((category) => complete(category) < items[category].length);
     const unit = receipt.kind === "crate" ? "crate" : "bottle";
     return (
       <section aria-label="Saved starting count" className="grid gap-4 rounded-2xl border border-[var(--rule)] bg-white p-4 sm:p-5">
@@ -105,18 +115,20 @@ export function SetupOpeningStockForm({
           </div>
         </div>
         {next ? (
-          <button type="button" className="primary min-h-12 w-full" onClick={() => {
+          <button type="button" className="primary flex min-h-12 w-full items-center justify-center gap-2" onClick={() => {
             setRequest({ id: receipt.nextRequestId, date: receipt.nextBusinessDate });
             setKind(next);
-            choose("");
+            choose(next === "drink" ? nextDrink?.resource ?? "" : "");
             setDismissed(receipt.nextRequestId);
           }}>
-            {next === "drink" ? "Count next drink" : next === "crate" ? "Count empty crates" : "Count empty bottles"}
+            {nextLabel}
             <CustomerIcon name="arrow" className="size-4" />
           </button>
         ) : (
-          <Link className="primary flex min-h-12 items-center justify-center gap-2" href={`/businesses/${businessId}/drinks`}>
-            Back to setup checklist <CustomerIcon name="arrow" className="size-4" />
+          <Link className="primary flex min-h-12 items-center justify-center gap-2"
+            href={waiting.length > 0 ? setupHref : `/businesses/${businessId}/drinks`}>
+            {waiting.length > 0 ? "Finish drink setup" : "Back to setup checklist"}
+            <CustomerIcon name="arrow" className="size-4" />
           </Link>
         )}
       </section>
@@ -125,23 +137,18 @@ export function SetupOpeningStockForm({
 
   return (
     <section aria-label="Starting counts" className="rounded-2xl border border-stone-200 bg-white p-4 sm:p-5">
-      <div className="grid grid-cols-3 gap-1 rounded-xl bg-stone-100 p-1"
-        role="group" aria-label="What to count">
-        {([
-          ["drink", "Drinks", "bottle"], ["crate", "Empty crates", "crate"], ["bottle", "Empty bottles", "return"],
-        ] as const).map(([id, label, icon]) => (
-          <button key={id} type="button" aria-pressed={kind === id}
-            disabled={pending}
-            onClick={() => { if (kind !== id) { setKind(id); choose(""); } }}
-            className={"flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1 py-2 text-center text-xs font-semibold leading-tight focus-visible:outline-2 focus-visible:outline-offset-[-2px] " +
-              (kind === id ? "bg-white text-emerald-800 shadow-sm" : "text-stone-600")}>
-            <CustomerIcon name={icon} className="size-4 shrink-0" />
-            <span>{label}</span>
-            <span className="block text-[11px] font-normal tabular-nums">
-              {items[id].length > 0 ? `${complete(id)}/${items[id].length}` : "Nothing to count"}
-            </span>
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--rule)] pb-3">
+        <h2 className="flex items-center gap-2 text-sm font-extrabold">
+          <CustomerIcon name={kind === "drink" ? "bottle" : kind === "crate" ? "crate" : "return"}
+            className="size-5 shrink-0 text-emerald-800" />
+          {kind === "drink" ? "Drinks" : kind === "crate" ? "Empty crates" : "Empty bottles"}
+        </h2>
+        <span className="text-xs font-semibold tabular-nums text-stone-600">
+          {kind === "drink" && items.drink.length + waiting.length > 0
+            ? `${complete("drink")} of ${items.drink.length + waiting.length} counted`
+            : kind !== "drink" && items[kind].length > 0
+              ? `${complete(kind)} of ${items[kind].length} counted` : "Nothing to count yet"}
+        </span>
       </div>
 
       <form action={action} className="mt-4 space-y-4">
@@ -154,7 +161,6 @@ export function SetupOpeningStockForm({
             <input type="hidden" name="resource" value={selected?.resource ?? ""} />
             {!selected ? (
               <div className="space-y-3">
-                <h3 className="text-sm font-bold">Your drinks</h3>
                 {options.length > 0 && (
                   <ul className="grid gap-2" aria-label="Drinks selected for this depot">
                     {options.map((item) => {
@@ -185,7 +191,11 @@ export function SetupOpeningStockForm({
                     })}
                   </ul>
                 )}
-                {!options.length && !waiting.length && <p className="text-sm text-stone-600">No drinks are ready to count yet.</p>}
+                {!options.length && !waiting.length && (
+                  <Link href={`/businesses/${businessId}/drinks/catalogue`} className="primary flex min-h-12 items-center justify-center gap-2">
+                    Choose the drinks you sell <CustomerIcon name="arrow" className="size-4" />
+                  </Link>
+                )}
                 {waiting.length > 0 && (
                   <div className="space-y-2 rounded-xl bg-stone-100 p-3">
                     <p className="flex items-center gap-2 text-sm font-bold">
@@ -199,10 +209,25 @@ export function SetupOpeningStockForm({
                         </li>
                       ))}
                     </ul>
-                    <Link href={`/businesses/${businessId}/drinks`} className="depot-flow-control -ml-3">
-                      <CustomerIcon name="clipboard" className="size-4" /> Review drink setup
+                    <Link href={setupHref} className={nextDrink ? "depot-flow-control -ml-3" :
+                      "primary flex min-h-12 items-center justify-center gap-2"}>
+                      <CustomerIcon name="clipboard" className="size-4" /> Finish drink setup
                     </Link>
                   </div>
+                )}
+                {nextEmpty && (
+                  <button type="button" className="primary flex min-h-12 w-full items-center justify-center gap-2"
+                    onClick={() => { setKind(nextEmpty); choose(""); }}>
+                    {nextLabel} <CustomerIcon name="arrow" className="size-4" />
+                  </button>
+                )}
+                {drinksFinished && !nextEmpty && (
+                  <>
+                    <p className="text-sm text-stone-600">All starting counts are saved.</p>
+                    <Link href={`/businesses/${businessId}/drinks`} className="primary flex min-h-12 items-center justify-center gap-2">
+                      Back to setup checklist <CustomerIcon name="arrow" className="size-4" />
+                    </Link>
+                  </>
                 )}
               </div>
             ) : (
@@ -241,6 +266,7 @@ export function SetupOpeningStockForm({
           </>
         ) : (
           <>
+            <p className="text-sm text-stone-600">Count only the empties here, not the ones customers owe.</p>
             <div>
               <label htmlFor="opening-stock-resource" className="block text-sm font-bold">
                 {kind === "crate" ? "Which empty crate type?" : "Which empty bottle type?"}

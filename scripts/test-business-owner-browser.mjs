@@ -490,19 +490,35 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   assert.equal(await loose.inputValue(), "");
   await full.fill("2");
   await loose.fill("3");
-  assert.equal(await page.getByRole("button", { name: "Empty bottles Nothing to count", exact: true }).count(), 0,
-    "A configured returnable bottle category must remain countable");
+  assert.equal(await page.getByRole("heading", { name: "Empty crates", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("heading", { name: "Empty bottles", exact: true }).count(), 0);
   await confirmCount.click();
   const receipt = page.getByRole("region", { name: "Saved starting count" });
   await receipt.getByRole("heading", { name: "Goldberg counted", exact: true }).waitFor();
   await receipt.getByText("43 bottles saved", { exact: true }).waitFor();
   assert.equal(await confirmCount.count(), 0, "Do not advance until the owner acknowledges the receipt");
-  assert.equal(sql(`select total_bottles from public.stock where business_id='${businessId}'`), "43");
-  await receipt.getByRole("button", { name: "Count empty crates", exact: true }).click();
-  await page.getByRole("button", { name: "Drinks 1/1", exact: true }).click();
-  await page.getByText("Counted", { exact: true }).waitFor();
+  assert.equal(sql(`select sum(total_bottles) from public.stock where business_id='${businessId}'`), "43");
+  assert.equal(await receipt.getByRole("button", { name: "Count empty crates", exact: true }).count(), 0);
+  const finishSetup = receipt.getByRole("link", { name: "Finish drink setup", exact: true });
+  assert.equal(await finishSetup.getAttribute("href"), depot + "/drinks/catalogue?review=1");
+  await finishSetup.click();
+  await page.getByRole("link", { name: "Set up 33", exact: true }).click();
+  await page.getByLabel("Exact physical crate").selectOption({ index: 1 });
+  await page.getByLabel("Bottles per crate").fill("20");
+  await page.getByLabel("Your selling price per full crate").fill("5000");
+  await page.getByRole("button", { name: "Add drink to this depot" }).click();
+  await page.waitForURL(`**${depot}/drinks?priced=*`);
+  await home.getByRole("link", { name: "Count what’s on hand", exact: true }).click();
+  await page.getByText("1 of 2 counted", { exact: true }).waitFor();
   assert.equal(await drinkRow.count(), 0, "A recorded drink must not offer another opening count");
-  await page.getByRole("button", { name: "Empty crates 0/1", exact: true }).click();
+  await page.getByRole("button", { name: /^33 / }).click();
+  await full.fill("0");
+  await loose.fill("0");
+  await confirmCount.click();
+  await receipt.getByRole("heading", { name: "33 counted", exact: true }).waitFor();
+  await receipt.getByText("0 bottles saved", { exact: true }).waitFor();
+  await receipt.getByRole("button", { name: "Count empty crates", exact: true }).click();
+  console.log("PASS: opening stock stays on drinks while a saved choice needs setup and offers empty crates only after all selected drinks are counted.");
 
   async function countEmpty(resource, label, value) {
     await page.getByLabel(resource).selectOption({ index: 1 });
@@ -565,7 +581,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   assert.equal(await page.getByRole("link", { name: /Customers/ }).getAttribute("href"), depot + "/customers");
   assert.equal(await page.getByRole("link", { name: /Stock/ }).getAttribute("href"), depot + "/stock");
   assert.equal(sql(`select status from private.businesses where id='${businessId}'`), "active");
-  assert.equal(sql(`select total_bottles from public.stock where business_id='${businessId}'`), "43");
+  assert.equal(sql(`select sum(total_bottles) from public.stock where business_id='${businessId}'`), "43");
   assert.equal(sql(`select amount::int from public.money_owed where business_id='${businessId}'`), "1200");
   assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "0");
   const assertSalesShortcuts = async (allowed) => {
@@ -852,7 +868,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   const otherReceiving = await context.newPage();
   const receiveURL = APP + depot + "/stock/receive/" + openingProductId;
   const receiptSnapshot = () => JSON.parse(sql(`select json_build_object(
-    'stock', (select total_bottles from public.stock where business_id='${businessId}' and product_id='${openingProductId}'),
+    'stock', (select sum(total_bottles) from public.stock where business_id='${businessId}' and product_id='${openingProductId}'),
     'empties', (select quantity from public.empty_crate_stock where business_id='${businessId}'),
     'receipts', (select count(*) from private.stock_receipts where business_id='${businessId}' and product_id='${openingProductId}'),
     'movements', (select count(*) from public.stock_movements where business_id='${businessId}' and product_id='${openingProductId}' and movement_type='receive'),

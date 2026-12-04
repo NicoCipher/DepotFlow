@@ -175,7 +175,7 @@ export default async function NewDepotStockPage({
             Count your starting stock
           </h1>
           <p className="mt-1 text-sm leading-5 text-stone-600">
-            Count only what’s here today, not empties customers owe.
+            Enter what’s physically at this depot today.
           </p>
         </div>
       </header>
