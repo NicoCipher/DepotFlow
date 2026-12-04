@@ -32,6 +32,7 @@ export default async function DepotDrinkCataloguePage({
   const search = await searchParams;
   const query = typeof search.q === "string" ? search.q.trim().toLowerCase().slice(0,100) : "";
   const { snapshot } = data;
+  const hasCrates = snapshot.crateTypes.length > 0;
   const configured = new Set(snapshot.configuredDrinks.map((x) => x.catalogueId));
   const options = snapshot.catalogue.filter((x) =>
     !configured.has(x.id) && (!query || x.name.toLowerCase().includes(query))
@@ -42,10 +43,10 @@ export default async function DepotDrinkCataloguePage({
         ← Depot Home
       </Link>
       <header className="space-y-2">
-        <h1 className="text-2xl font-extrabold">Choose drinks and crates</h1>
+        <h1 className="text-2xl font-extrabold">Drinks catalogue</h1>
         <p className="text-sm leading-6 text-stone-600">
-          Select what this depot sells. Confirm its exact crate and your
-          selling price. Adding a drink does not add stock automatically.
+          Find the drinks you carry. You can view any drink before setting its
+          price. Browsing doesn’t add stock.
         </p>
       </header>
 
@@ -67,22 +68,8 @@ export default async function DepotDrinkCataloguePage({
         )}
       </section>
 
-      <details className="rounded-2xl border border-stone-200" open={snapshot.crateTypes.length===0}>
-        <summary className="cursor-pointer px-4 py-3 text-sm font-bold">
-          Physical crates · {snapshot.crateTypes.length} configured
-        </summary>
-        <div className="space-y-3 px-4 pb-4">
-          {snapshot.crateTypes.map((crate) => (
-            <p className="text-sm" key={crate.id}>
-              {crate.name} · {crate.pockets} pockets · {crate.family}
-            </p>
-          ))}
-          <SetupCrateForm businessId={businessId} crateId={randomUUID()} />
-        </div>
-      </details>
-
       <section>
-        <h2 className="text-lg font-bold">Select another drink</h2>
+        <h2 className="text-lg font-bold">Find a drink</h2>
         <form method="get" className="mt-3 flex gap-2">
           <label htmlFor="setup-drink-search" className="sr-only">Find a drink</label>
           <input id="setup-drink-search" type="search" name="q" maxLength={100}
@@ -90,9 +77,9 @@ export default async function DepotDrinkCataloguePage({
           <button type="submit" className="secondary">Search</button>
         </form>
         {query && <Link href={`/businesses/${businessId}/drinks/catalogue`} className="quiet-link mt-2 inline-flex">Clear search</Link>}
-        {!snapshot.crateTypes.length && (
-          <p className="mt-3 text-sm text-amber-800">
-            Set up at least one exact physical crate type before adding drinks.
+        {!hasCrates && (
+          <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-900">
+            You can browse all drinks. Pricing for this depot stays on hold until its packaging is confirmed.
           </p>
         )}
         <ul className="mt-3 divide-y divide-stone-200 overflow-hidden rounded-2xl border border-stone-200 bg-white">
@@ -107,11 +94,11 @@ export default async function DepotDrinkCataloguePage({
                   {item.manufacturer && <span className="text-xs text-stone-600">{item.manufacturer}</span>}
                 </span>
               </span>
-              {snapshot.crateTypes.length>0 ? (
-                <Link className="secondary shrink-0" href={`/businesses/${businessId}/drinks/add?catalogue=${item.id}`}>
-                  Set up
-                </Link>
-              ) : <span className="text-xs text-stone-500">Add crate first</span>}
+              <Link className="secondary inline-flex min-h-11 shrink-0 items-center"
+                aria-label={hasCrates ? undefined : `View drink: ${item.name}`}
+                href={`/businesses/${businessId}/drinks/add?catalogue=${item.id}`}>
+                {hasCrates ? "Set up" : "View drink"}
+              </Link>
             </li>
           ))}
         </ul>
@@ -119,9 +106,22 @@ export default async function DepotDrinkCataloguePage({
           {query ? "No matching unconfigured drinks." : "All listed drinks have been selected."}
         </p>}
       </section>
+      <details className="rounded-2xl border border-stone-200">
+        <summary className="cursor-pointer px-4 py-3 text-sm font-bold">
+          Physical crate settings · {snapshot.crateTypes.length} configured
+        </summary>
+        <div className="space-y-3 px-4 pb-4">
+          {snapshot.crateTypes.map((crate) => (
+            <p className="text-sm" key={crate.id}>
+              {crate.name} · {crate.pockets} pockets · {crate.family}
+            </p>
+          ))}
+          <SetupCrateForm businessId={businessId} crateId={randomUUID()} />
+        </div>
+      </details>
       <div className="flex flex-col gap-2 sm:flex-row">
         <Link href={`/businesses/${businessId}/stock`} className="secondary inline-flex min-h-12 items-center justify-center">
-          Next: Count starting stock →
+          {snapshot.configuredDrinks.length ? "Next: Count starting stock →" : "View starting stock"}
         </Link>
         <Link href={`/businesses/${businessId}/opening`} className="secondary inline-flex min-h-12 items-center justify-center">
           Review setup checklist

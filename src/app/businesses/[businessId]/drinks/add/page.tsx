@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { CustomerIcon } from "@/components/customer-icon";
 import { SetupDrinkForm } from "@/components/setup-drink-form";
 import { loadOwnerAssortment } from "@/lib/businesses/setup";
 import { isUuid } from "@/domain/ids";
@@ -31,6 +32,7 @@ export default async function AddDepotDrinkPage({
   const drink = snapshot.catalogue.find((x) => x.id === catalogue);
   if (!drink) notFound();
   const already = snapshot.configuredDrinks.some((x) => x.catalogueId === catalogue);
+  const hasCrates = snapshot.crateTypes.length > 0;
   return (
     <section className="mx-auto w-full max-w-xl space-y-5 pb-8">
       <Link href={`/businesses/${businessId}/drinks/catalogue`} className="quiet-link">
@@ -41,10 +43,12 @@ export default async function AddDepotDrinkPage({
           {result.name} · Drink setup
         </p>
         <h1 className="mt-2 text-2xl font-extrabold">{drink.name}</h1>
-        <p className="mt-1 text-sm leading-6 text-stone-600">
-          Choose its exact physical crate and your selling prices. Each depot
-          configures its own prices, even when other depots sell this drink.
-        </p>
+        {drink.manufacturer && <p className="mt-1 text-sm text-stone-600">{drink.manufacturer}</p>}
+        {!already && hasCrates && (
+          <p className="mt-2 text-sm leading-6 text-stone-600">
+            Confirm the packaging and selling prices for this depot.
+          </p>
+        )}
       </header>
       {already ? (
         <div className="rounded-2xl bg-stone-100 p-4">
@@ -53,9 +57,15 @@ export default async function AddDepotDrinkPage({
             Adding it again would risk duplicate pricing and stock records.
           </p>
         </div>
-      ) : snapshot.crateTypes.length===0 ? (
-        <div className="rounded-2xl bg-stone-100 p-4 text-sm">
-          Set up its exact physical crate type before adding this drink.
+      ) : !hasCrates ? (
+        <div className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-amber-900">
+          <CustomerIcon name="attention" className="mt-0.5 size-5 shrink-0" />
+          <div>
+            <h2 className="font-bold">Packaging confirmation needed</h2>
+            <p className="mt-1 text-sm leading-6">
+              You can keep browsing. Viewing this drink doesn’t save a price or stock.
+            </p>
+          </div>
         </div>
       ) : (
         <SetupDrinkForm businessId={businessId} catalogueId={drink.id}
