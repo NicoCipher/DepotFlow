@@ -4,7 +4,7 @@ import { SuccessToast } from "@/components/success-toast";
 import { ExistingSchemaSetupHome } from "@/components/existing-schema-setup-home";
 import { createClient } from "@/lib/supabase/server";
 import { parseBulkDrinkCounts } from "@/domain/depot-bulk-counts";
-import { parseOpeningBreweryEmpties } from "@/domain/opening-brewery-empties";
+import { parseOpeningReturns } from "@/domain/opening-returns";
 import { parsePrepriceOpening } from "@/domain/depot-preprice";
 import { setupOpeningSnapshot } from "@/domain/opening-readiness";
 import Link from "next/link";
@@ -48,10 +48,10 @@ export default async function NewDepotDrinksPage({
     supabase.rpc("business_opening_review_status", { p_business_id: businessId }),
     supabase.rpc("read_depot_preprice_opening", { p_business_id: businessId }),
     supabase.rpc("read_depot_bulk_drink_counts", { p_business_id: businessId }),
-    supabase.rpc("read_opening_brewery_empties", { p_business_id: businessId }),
+    supabase.rpc("read_depot_opening_returns", { p_business_id: businessId }),
   ]);
   const countList = bulk.error ? null : parseBulkDrinkCounts(bulk.data);
-  const emptyRows = empties.error ? null : parseOpeningBreweryEmpties(empties.data);
+  const emptyRows = empties.error ? null : parseOpeningReturns(empties.data);
   const guided = preprice.error ? null : parsePrepriceOpening(preprice.data);
   const opening = readiness.error ? null : setupOpeningSnapshot(readiness.data, businessId);
   const status = ownerReview.data;
@@ -81,7 +81,7 @@ export default async function NewDepotDrinksPage({
           businessBase: `/businesses/${businessId}`,
           preprice: countList ? undefined : guided ?? undefined,
           countList: countList ?? undefined,
-          emptyCratesCounted: emptyRows?.filter(r => r.quantity !== null).length,
+          emptyCratesCounted: emptyRows ? Object.keys(emptyRows.counts).length : undefined,
           canSetUpDrinks: data.snapshot.crateTypes.length > 0,
           eligibleIds: eligibleDrinkChoices(data.snapshot.catalogue.map(({ id }) => id),
             data.snapshot.configuredDrinks.map(({ catalogueId }) => catalogueId)),
