@@ -3,7 +3,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { isUuid } from "@/domain/ids";
 import { parseOpeningQuantity } from "@/domain/opening-physical-count";
-import { parseBulkDrinkCounts } from "@/domain/depot-bulk-counts";
+import { isOpeningPackKind, parseBulkDrinkCounts, type OpeningPackKind } from "@/domain/depot-bulk-counts";
 import { createClient } from "@/lib/supabase/server";
 
 export async function saveBulkDrinkCounts(_: { message: string }, form: FormData) {
@@ -12,7 +12,7 @@ export async function saveBulkDrinkCounts(_: { message: string }, form: FormData
   if (!isUuid(id) || ids.length > 250 || new Set(ids).size !== ids.length || !ids.every(isUuid)) {
     return { message: "Reload the drink list and try again." };
   }
-  const lines: { id: string; full: number | null; loose: number }[] = [];
+  const lines: { id: string; full: number | null; loose: number; packKind?: OpeningPackKind; packSize?: number }[] = [];
   for (const drink of ids) {
     const a = form.get(`full:${drink}`), b = form.get(`loose:${drink}`);
     if (a === null) {
@@ -25,7 +25,16 @@ export async function saveBulkDrinkCounts(_: { message: string }, form: FormData
     if (a === "" && b === "") continue;
     const full = parseOpeningQuantity(a), loose = parseOpeningQuantity(b);
     if (full === null || loose === null) return { message: "Enter both numbers for a drink, or leave both blank for later." };
-    lines.push({ id: drink, full, loose });
+    const packKind = form.get(`packKind:${drink}`);
+    if (packKind !== null) {
+      const packSize = parseOpeningQuantity(form.get(`packSize:${drink}`));
+      if (!isOpeningPackKind(packKind) || packSize === null || packSize < 1 || packSize > 120) {
+        return { message: "Reload to get the latest pack sizes." };
+      }
+      lines.push({ id: drink, full, loose, packKind, packSize });
+    } else {
+      lines.push({ id: drink, full, loose });
+    }
   }
   if (!lines.length) return { message: "Enter at least one drink count." };
   const supabase = await createClient();

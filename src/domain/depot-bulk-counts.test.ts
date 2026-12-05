@@ -15,3 +15,10 @@ test("whole catalogue batches are accepted while duplicate IDs are rejected", ()
   assert.equal(parseBulkDrinkCounts(rows)?.length, 50);
   assert.equal(parseBulkDrinkCounts([...rows, rows[0]]), null);
 });
+
+test("count-only carton metadata is optional for old crates and cannot attach to a single-unit row", () => {
+  const carton = { ...pending, pockets: 24, ready: true, countPackKind: "carton_cans" };
+  assert.deepEqual(parseBulkDrinkCounts([carton]), [carton]);
+  assert.equal(parseBulkDrinkCounts([{ ...carton, pockets: null }]), null);
+  assert.equal(parseBulkDrinkCounts([{ ...carton, countPackKind: "returns" }]), null);
+});

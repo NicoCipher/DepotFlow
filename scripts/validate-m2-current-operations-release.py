@@ -55,7 +55,10 @@ REHEARSAL_ONLY_COUNT_BEFORE_PRICE = (
     "20261205085000_shared_crate_catalogue.sql",
     "20261205142500_count_before_price.sql",
 )
-REHEARSAL_ONLY_BULK_OPENING = "20261205144500_bulk_opening_drink_counts.sql"
+REHEARSAL_ONLY_BULK_OPENING = (
+    "20261205144500_bulk_opening_drink_counts.sql",
+    "20261205153000_opening_count_pack_sizes.sql",
+)
 STAMP = re.compile(r"^(\d{14})_[a-z][a-z0-9_]*\.sql$")
 
 
@@ -113,7 +116,7 @@ def validate(*, rehearse_checkout: bool = False, rehearse_exact_loose_opening: b
     checkout_candidates = [REHEARSAL_ONLY_CHECKOUT] if rehearse_checkout else []
     count_candidates = [REHEARSAL_ONLY_EXACT_LOOSE_OPENING] if rehearse_exact_loose_opening else []
     guided_opening = list(REHEARSAL_ONLY_COUNT_BEFORE_PRICE) if rehearse_count_before_price else []
-    bulk_opening = [REHEARSAL_ONLY_BULK_OPENING] if rehearse_bulk_opening else []
+    bulk_opening = list(REHEARSAL_ONLY_BULK_OPENING) if rehearse_bulk_opening else []
     rehearsal_only = checkout_candidates + count_candidates + guided_opening + bulk_opening
     for candidate in rehearsal_only:
         if (not STAMP.fullmatch(candidate) or candidate[:14] <= LIVE_TIP

@@ -1,6 +1,11 @@
 import { isUuid } from "./ids.ts";
 
+export type OpeningPackKind = "crate" | "carton_cans" | "pack_bottles";
+export const isOpeningPackKind = (v: unknown): v is OpeningPackKind =>
+  v === "crate" || v === "carton_cans" || v === "pack_bottles";
+
 export type BulkDrinkCount = {
+  countPackKind?: OpeningPackKind | null;
   catalogueId: string; pockets: number | null; ready: boolean; needsMappingReview: boolean;
   fullCrates: number | null; looseBottles: number | null;
 };
@@ -12,6 +17,7 @@ export function parseBulkDrinkCounts(raw: unknown): BulkDrinkCount[] | null {
   for (const r of raw) {
     if (!r || typeof r !== "object" || typeof r.catalogueId !== "string" || !isUuid(r.catalogueId) ||
       ids.has(r.catalogueId) || (r.pockets !== null && (!quantity(r.pockets) || r.pockets < 1 || r.pockets > 120)) ||
+      (r.countPackKind != null && (!isOpeningPackKind(r.countPackKind) || r.pockets === null)) ||
       typeof r.ready !== "boolean" || typeof r.needsMappingReview !== "boolean" ||
       (r.looseBottles !== null && !quantity(r.looseBottles)) ||
       (r.pockets === null ? r.fullCrates !== null :

@@ -1,19 +1,23 @@
 # Count the drinks first
 
-The new count list is a Walnik-sized pilot and defaults off. It shows verified,
-selected regular Goldberg, 33 and Life together using their exact catalogue
-entries and confirmed NB 12-pocket packing. Unverified choices stay pending.
-Save several rows together. Both blanks mean “leave it for later”; an entered
-zero is recorded. Any invalid row aborts the whole batch. Existing Goldberg
-observations are shown directly from their original journal, with no copy or
-overwrite. This is provisional, not operational inventory.
+This is a scoped setup flow, not operational inventory. It shows every selected
+catalogue drink and prior saves. Use full crates and loose bottles for verified
+crate sizes, cartons and loose cans for matching can formats, and packs and
+loose bottles for matching PET formats. Record individual units if there is no
+confirmed count pack. Blank fields defer a row; explicit zero is saved; an
+invalid row aborts the whole batch. Old Goldberg observations are read from their
+original journal.
 
-During the scoped bulk pilot an old page cannot write the single-drink empties
-step. Do not assign an NB empty crate total to Goldberg or duplicate it under
-each drink. Brewery-level empties, their later mapping to operational crate
-identities, and pricing/finalization are separate work. In particular, do not
-equate a brewery total with permission to exchange all types or change owed
-empties. An outstanding draft still blocks review and onboarding activation.
-No release switch or existing customer, stock, or sales data changes when
-the migration is installed. Production has a separately approved scoped
-single-drink pilot; this work does not switch it without release approval.
+The 25 additional capacity records are count-only. Fifteen crate sizes come
+from the operator and ten carton/PET packs from supplier evidence recorded with
+the migration. They are not crate exchange mappings or proof of physical stock.
+4th Street, Chamdor, Guinness Smooth, Ice Black and Maltina PET 25 cl still use
+individual counts until the precise format is confirmed. Already saved unit-only
+counts keep their exact original numbers and are not converted to crates.
+
+The new count list replaces single-drink empties for the opted-in depot. Shared
+empties by brewery, prices, finalization and sales are separate; an outstanding
+draft still blocks activation. The count-pack migration does not change a
+feature gate or write stock, empties or sale data, and is excluded from
+production release planning until explicitly authorized. Deploy the compatible
+app first so carton counts render with the right units.
