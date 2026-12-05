@@ -1537,33 +1537,51 @@ try {
   await guidePage.reload();
   await guidePage.getByText("1 full crate · 6 loose bottles · Saved", { exact: true }).waitFor();
   await staleCountPage.close();
-  assert.equal(await guidePage.getByRole("link", { name: "Count empty crates", exact: true }).count(), 0,
-    "Finished drink counts must not lead directly into a different task");
+  assert.equal(await guidePage.getByRole("link", { name: "Count returns", exact: true }).count(), 0);
   await guidePage.getByRole("link", { name: "Finish drink counts", exact: true }).click();
   await guidePage.waitForURL(APP + guideDepot + "/drinks");
   await guidePage.getByText("2 of 5 complete", { exact: true }).waitFor();
   await guidePage.getByText("6 of 6 selected drinks counted.", { exact: true }).waitFor();
-  await guidePage.getByRole("region", { name: "Next setup step" }).getByRole("link", { name: "Count empty crates", exact: true }).click();
+  const nextSetup = guidePage.getByRole("region", { name: "Next setup step" });
+  await nextSetup.getByRole("link", { name: "Count returns", exact: true }).click();
   const emptiesUrl = APP + guideDepot + "/drinks/opening-empties";
   await guidePage.waitForURL(emptiesUrl);
-  await guidePage.getByRole("heading", { level: 1, name: "Count empty crates", exact: true }).waitFor();
   const oldEmpties = await guideContext.newPage();
   await oldEmpties.goto(emptiesUrl);
-  await oldEmpties.getByRole("heading", { level: 1, name: "Count empty crates", exact: true }).waitFor();
-  await oldEmpties.getByLabel("Nigerian Breweries", { exact: true }).fill("99");
-  await guidePage.getByLabel("Nigerian Breweries", { exact: true }).fill("7");
-  await guidePage.getByLabel("International Breweries", { exact: true }).fill("0");
-  await guidePage.getByLabel("International Breweries", { exact: true }).press("Enter");
-  assert.equal(sql(`select count(*) from private.depot_opening_brewery_empties where business_id='${provisionedInvite.businessId}'`), "0");
-  await guidePage.getByRole("button", { name: "Save empty crate counts" }).click();
-  await guidePage.waitForURL("**/opening-empties?saved=1");
-  await oldEmpties.getByRole("button", { name: "Save empty crate counts" }).click();
-  await oldEmpties.getByText("A crate count changed in another tab. Reload before saving.", { exact: true }).waitFor();
+  for (const page of [guidePage,oldEmpties]) {
+    await page.getByRole("heading", {name:"Count returns", exact:true}).waitFor();
+    await page.getByLabel("Add extra crates").selectOption({label:"Regular NB crate · 12 pockets"});
+    await page.getByLabel("Regular NB crate · 12 pockets", {exact:true}).fill(page === oldEmpties ? "99" : "1");
+  }
+  await guidePage.getByLabel("Add extra crates").selectOption({label:"Star Radler crate · 20 pockets"});
+  await guidePage.getByLabel("Star Radler crate · 20 pockets", {exact:true}).fill("1");
+  for (const [label,n] of [["Goldberg","6"],["Star Radler","10"]]) {
+    await guidePage.getByLabel("Add extra bottles").selectOption({label});
+    await guidePage.getByLabel(label, {exact:true}).fill(n);
+  }
+  await guidePage.getByLabel("Goldberg", {exact:true}).press("Enter");
+  assert.equal(sql(`select count(*) from private.depot_opening_returns where business_id='${provisionedInvite.businessId}'`), "0");
+  await guidePage.getByText("0 complete returns · 2 extra crates · 16 extra bottles",{exact:true}).waitFor();
+  await guidePage.getByRole("button",{name:"Save count"}).click();
+  await guidePage.getByText("Return counts saved.",{exact:true}).waitFor();
+  await oldEmpties.getByRole("button",{name:"Save count"}).click();
+  await oldEmpties.getByRole("alert").filter({hasText:"Another tab saved a count."}).waitFor();
   await oldEmpties.close();
   await guidePage.reload();
-  assert.equal(await guidePage.getByLabel("Nigerian Breweries", { exact: true }).inputValue(), "7");
-  assert.equal(await guidePage.getByLabel("International Breweries", { exact: true }).inputValue(), "0");
-  assert.equal(await guidePage.getByLabel("Guinness", { exact: true }).inputValue(), "");
+  await guidePage.getByLabel("Brewery",{exact:true}).selectOption("NB");
+  await guidePage.getByText("0 complete returns · 2 extra crates · 16 extra bottles",{exact:true}).waitFor();
+  assert.equal(await guidePage.getByRole("link",{name:"Finish",exact:true}).count(),0);
+  for (const brewery of ["IB","GN"]) {
+    await guidePage.getByLabel("Brewery",{exact:true}).selectOption(brewery);
+    await guidePage.getByRole("button",{name:"I checked: none here"}).click();
+    await guidePage.getByText("Return counts saved.",{exact:true}).waitFor();
+  }
+  await guidePage.getByRole("link",{name:"Finish",exact:true}).click();
+  await guidePage.waitForURL(APP + guideDepot + "/drinks");
+  await nextSetup.getByRole("heading",{name:"Set selling prices",exact:true}).waitFor();
+  assert.equal(await nextSetup.getByRole("link").count(),0);
+  await guidePage.getByText("3 of 3 brewery return counts saved.",{exact:true}).waitFor();
+
   assert.equal(sql(`select count(*) from public.empty_crate_stock where business_id='${provisionedInvite.businessId}'`), "0");
   console.log("PASS: shared crate counts save separately by brewery after the drink list, with stale tabs blocked.");
 
@@ -1571,6 +1589,7 @@ try {
   assert.equal(sql(`select count(*) from public.stock where business_id='${provisionedInvite.businessId}'`), "0");
   console.log("PASS: correction survives reload and stale tab cannot overwrite it; original count and stock unchanged.");
 
+  sql(`delete from private.depot_opening_returns where business_id='${provisionedInvite.businessId}'`);
   sql(`delete from private.depot_opening_count_corrections where business_id='${provisionedInvite.businessId}'`);
   sql("update private.depot_bulk_drink_gate set enabled=false where singleton");
   await guidePage.goto(APP + guideDepot + "/drinks");

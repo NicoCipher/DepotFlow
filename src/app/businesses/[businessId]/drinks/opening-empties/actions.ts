@@ -1,35 +1,30 @@
 "use server";
-import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { isUuid } from "@/domain/ids";
-import { openingBreweryCodes, parseOpeningBreweryEmpties } from "@/domain/opening-brewery-empties";
-import { parseOpeningQuantity } from "@/domain/opening-physical-count";
+import { openingBreweryCodes } from "@/domain/opening-brewery-empties";
+import { parseOpeningReturns, type ReturnCounts } from "@/domain/opening-returns";
 import { createClient } from "@/lib/supabase/server";
 
-export async function saveBreweryEmpties(_: { message: string; stale?: boolean }, form: FormData) {
-  const business = form.get("business");
-  if (typeof business !== "string" || !isUuid(business)) return { message: "Reload this page before saving." };
-  const lines = [];
-  for (const brewery of openingBreweryCodes) {
-    const raw = form.get(brewery);
-    if (raw === "") continue;
-    const quantity = parseOpeningQuantity(raw);
-    const rev = form.get(`rev:${brewery}`);
-    if (quantity === null || typeof rev !== "string" || (rev !== "" && !isUuid(rev))) {
-      return { message: "Enter whole crate counts, or leave uncounted breweries blank." };
+export async function saveOpeningReturns(business: string, version: number, revision: string | null, counts: ReturnCounts) {
+  const invalid = () => ({ok: false as const, message: "Check your counts, then try again."});
+  if (!isUuid(business) || !Number.isSafeInteger(version) || version <= 0 || (revision !== null && !isUuid(revision)) ||
+    !counts || typeof counts !== "object" || Array.isArray(counts) || Object.keys(counts).length === 0) return invalid();
+  for (const [brewery, rows] of Object.entries(counts)) {
+    if (!openingBreweryCodes.some(b => b === brewery) || !rows || Array.isArray(rows) || typeof rows !== "object") return invalid();
+    for (const [key, qty] of Object.entries(rows)) {
+      if (!/^(complete|crate|bottle):[a-z0-9-]{1,36}$/.test(key) ||
+        !Number.isSafeInteger(qty) || qty <= 0 || qty > 999999999) return invalid();
     }
-    lines.push({ brewery, quantity, revision: rev || null });
   }
-  if (!lines.length) return { message: "Enter at least one crate count. Use zero only if you checked and found none." };
   const supabase = await createClient();
-  const result = await supabase.rpc("save_opening_brewery_empties", { p_business_id: business, p_lines: lines });
-  if (result.error?.code === "40001") return { message: "A crate count changed in another tab. Reload before saving.", stale: true };
-  const rows = result.error ? null : parseOpeningBreweryEmpties(result.data);
-  if (!rows || !lines.every(x => rows.some(r => r.brewery === x.brewery && r.quantity === x.quantity))) {
-    return { message: "Couldn’t confirm the save. Reload to check your saved counts." };
-  }
-  const path = `/businesses/${business}/drinks/opening-empties`;
+  const result = await supabase.rpc("save_depot_opening_returns", {
+    p_business_id: business, p_version: version, p_revision: revision, p_counts: counts,
+  });
+  if (result.error?.code === "40001") return {ok: false as const, stale: true, message: "Another tab saved a count. Reload before making changes."};
+  const snapshot = result.error ? null : parseOpeningReturns(result.data);
+  if (!snapshot || !snapshot.revision) return {ok: false as const, message: "Couldn’t confirm the save. Reload to check your saved counts."};
+  const path = `/businesses/${business}/drinks`;
+  revalidatePath(`${path}/opening-empties`);
   revalidatePath(path);
-  revalidatePath(`/businesses/${business}/drinks/count-list`);
-  redirect(`${path}?saved=1`);
+  return {ok: true as const, snapshot};
 }

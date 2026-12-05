@@ -60,6 +60,7 @@ REHEARSAL_ONLY_BULK_OPENING = (
     "20261205153000_opening_count_pack_sizes.sql",
     "20261205154000_edit_opening_drink_counts.sql",
     "20261205162000_opening_brewery_empty_crates.sql",
+    "20261205173500_detailed_opening_returns.sql",
 )
 STAMP = re.compile(r"^(\d{14})_[a-z][a-z0-9_]*\.sql$")
 

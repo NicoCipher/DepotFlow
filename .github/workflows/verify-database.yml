@@ -782,7 +782,7 @@ jobs:
             echo "::error::Release guard unexpectedly accepted unapplied migrations"
             exit 1
           fi
-          grep -Fq "Unreviewed migrations newer than the live production tip: ['20261203012324_tenant_sale_uncertain_recovery.sql', '20261205085000_shared_crate_catalogue.sql', '20261205092000_exact_loose_opening_counts.sql', '20261205142500_count_before_price.sql', '20261205144500_bulk_opening_drink_counts.sql', '20261205153000_opening_count_pack_sizes.sql', '20261205154000_edit_opening_drink_counts.sql', '20261205162000_opening_brewery_empty_crates.sql']" "$work/release-guard.log"
+          grep -Fq "Unreviewed migrations newer than the live production tip: ['20261203012324_tenant_sale_uncertain_recovery.sql', '20261205085000_shared_crate_catalogue.sql', '20261205092000_exact_loose_opening_counts.sql', '20261205142500_count_before_price.sql', '20261205144500_bulk_opening_drink_counts.sql', '20261205153000_opening_count_pack_sizes.sql', '20261205154000_edit_opening_drink_counts.sql', '20261205162000_opening_brewery_empty_crates.sql', '20261205173500_detailed_opening_returns.sql']" "$work/release-guard.log"
           python3 scripts/validate-m2-current-operations-release.py \
             --rehearse-unapplied-checkout --rehearse-unapplied-exact-loose-opening --rehearse-unapplied-count-before-price --rehearse-unapplied-bulk-opening
           createdb -h /tmp -p 55439 -T "$db" depotflow_current_132_replay
@@ -902,6 +902,10 @@ jobs:
           psql -h /tmp -p 55439 -d depotflow_exact_loose_opening_replay -X -v ON_ERROR_STOP=1 \
             -f supabase/tests/depot_opening_brewery_empties.sql
           echo "PASS: brewery opening crate counts rehearsed without checkout recovery"
+          psql -h /tmp -p 55439 -d depotflow_exact_loose_opening_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/20261205173500_detailed_opening_returns.sql
+          psql -h /tmp -p 55439 -d depotflow_exact_loose_opening_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/tests/depot_opening_returns.sql
 
 
 
