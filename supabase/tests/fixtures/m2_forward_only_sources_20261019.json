@@ -573,7 +573,7 @@
     },
     {
       "filename": "20261205144500_bulk_opening_drink_counts.sql",
-      "git_blob_sha1": "dde36aa5dc2f2b19a95ad0e8d3c982895815e234",
+      "git_blob_sha1": "444343f021cca2812b9f2319e0ca6168892bb21a",
       "reason": "Unapplied bulk opening drink-count pilot; pinned for disposable rehearsals only. Does not enable a pilot or migrate production."
     },
     {
