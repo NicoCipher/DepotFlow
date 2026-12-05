@@ -9,7 +9,7 @@ import { loadOwnerAssortment } from "@/lib/businesses/setup";
 import { createClient } from "@/lib/supabase/server";
 
 export default async function CountDrinksList({ params, searchParams }: {
-  params: Promise<{ businessId: string }>; searchParams: Promise<{ saved?: string }>;
+  params: Promise<{ businessId: string }>; searchParams: Promise<{ saved?: string; corrected?: string }>;
 }) {
   const { businessId } = await params;
   const setup = await loadOwnerAssortment(businessId);
@@ -22,6 +22,7 @@ export default async function CountDrinksList({ params, searchParams }: {
   if (!rows) notFound();
   return (
     <section className="mx-auto w-full max-w-xl space-y-4 pb-8">
+      {search.corrected === "1" && <SuccessToast message="Drink count corrected." />}
       {search.saved === "1" && <SuccessToast message="Drink counts saved." />}
       <Link href={`/businesses/${businessId}/drinks`} className="depot-flow-control -ml-3">
         <CustomerIcon name="chevron" className="size-4 rotate-180" /> Setup checklist
