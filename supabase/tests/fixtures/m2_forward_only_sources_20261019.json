@@ -607,6 +607,11 @@
       "reason": "Unapplied physical NB crate return options; disposable rehearsal only."
     },
     {
+      "filename": "20261205195500_add_amstel_opening_return_crate.sql",
+      "git_blob_sha1": "64c2bc3c21f47a2225a9c64dd4a7f496eb6ab553",
+      "reason": "Unapplied Amstel 24-pocket returns option; disposable rehearsal only."
+    },
+    {
       "filename": "docs/release-evidence/walnik-onboarding-gate-release-20261117.sql",
       "git_blob_sha1": "37daca9ee8fb35fc7f64c45fe31376d893460003",
       "reason": "Applied to production as migration 20261117100429; opens only owner-verified Walnik onboarding gates and leaves sales, customer payments, receiving, signup, business registration and cost-history gates OFF."

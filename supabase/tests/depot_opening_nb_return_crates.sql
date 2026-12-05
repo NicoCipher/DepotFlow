@@ -54,7 +54,7 @@ declare
 begin
  options:=public.read_depot_opening_returns(depot)->'options';
  if (select count(*) from jsonb_array_elements(options) o where o->>'brewery'='NB' and o->>'kind'='crate'
-  and o->>'key' in ('crate:nb-medium-heineken20','crate:nb-small-legend24','crate:nb-general24','crate:nb-radler20'))<>4
+  and o->>'key' in ('crate:nb-medium-heineken20','crate:nb-small-legend24','crate:nb-general24','crate:nb-radler20','crate:nb-amstel24'))<>5
  then raise exception 'An exact crate choice was lost or duplicated'; end if;
  if not exists(select 1 from jsonb_array_elements(options) o where o->>'brewery'='NB' and o->>'key'=heineken)
  then raise exception 'Independent loose bottle option was lost'; end if;
@@ -62,7 +62,7 @@ begin
  actual:=public.save_depot_opening_returns(depot,1,null,baseline);
  rev:=(actual->>'revision')::uuid;
  added:=jsonb_set(baseline,'{NB}',(baseline->'NB')||jsonb_build_object('crate:nb-medium-heineken20',1,
-   'crate:nb-small-legend24',1,'crate:nb-general24',1,heineken,16));
+   'crate:nb-small-legend24',1,'crate:nb-general24',1,'crate:nb-amstel24',2,heineken,16));
  actual:=public.save_depot_opening_returns(depot,1,rev,added);
  if actual->'counts' is distinct from added then raise exception 'Distinct crates and loose bottles did not round-trip'; end if;
  begin
