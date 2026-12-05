@@ -3,13 +3,14 @@
 import Link from "next/link";
 import { useSyncExternalStore } from "react";
 import { parseSavedDrinkChoices } from "@/domain/depot-drink-draft";
+import { prepriceAction, type PrepriceOpening } from "@/domain/depot-preprice";
 import { resolveSetupHero, type SetupAction } from "@/domain/depot-setup-next";
 import { CustomerIcon, type CustomerIconName } from "./customer-icon";
 type SetupStatus = "Not started" | "Needs attention" | "Needs verification" | "In progress" | "Done";
 
 type Task = { icon: CustomerIconName; label: string; href: string; summary: string; status: SetupStatus };
 
-export type ChecklistDeviceDraft = { storageKey: string; eligibleIds: string[]; reviewHref: string; canSetUpDrinks: boolean };
+export type ChecklistDeviceDraft = { storageKey: string; eligibleIds: string[]; reviewHref: string; canSetUpDrinks: boolean; preprice?: PrepriceOpening; businessBase?: string };
 const noClientDraft = () => null;
 function subscribeToBrowserDraft(check: () => void) {
   window.addEventListener("storage", check);
@@ -30,14 +31,20 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
     if (!deviceDraft) return null;
     try { return localStorage.getItem(deviceDraft.storageKey); } catch { return null; }
   }, noClientDraft);
-  let choiceCount = 0;
+  let savedChoices: string[] = [];
   if (deviceDraft && raw) {
-    try { choiceCount = parseSavedDrinkChoices(raw, deviceDraft.eligibleIds).length; } catch {
+    try { savedChoices = parseSavedDrinkChoices(raw, deviceDraft.eligibleIds); } catch {
       // A corrupted local draft must not hide the normal setup action.
     }
   }
+  const choiceCount = savedChoices.length;
   const draftActive = !!deviceDraft && choiceCount > 0;
-  const hero = resolveSetupHero(action, draftActive, deviceDraft?.canSetUpDrinks ?? false);
+  const preprice = deviceDraft?.preprice;
+  const guided = preprice && deviceDraft?.businessBase &&
+    (preprice.step !== "drink" || savedChoices.includes(preprice.catalogueId))
+    ? prepriceAction(preprice, deviceDraft.businessBase) : null;
+  const hero = guided ? { ...guided, mode: "action" as const } :
+    resolveSetupHero(action, draftActive, deviceDraft?.canSetUpDrinks ?? false);
   const completed = tasks.filter(({ status }) => status === "Done").length;
   return (
     <section aria-labelledby="depot-setup-checklist" className="grid gap-3">

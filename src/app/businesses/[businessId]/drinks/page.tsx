@@ -3,6 +3,7 @@ import { CustomerIcon } from "@/components/customer-icon";
 import { SuccessToast } from "@/components/success-toast";
 import { ExistingSchemaSetupHome } from "@/components/existing-schema-setup-home";
 import { createClient } from "@/lib/supabase/server";
+import { parsePrepriceOpening } from "@/domain/depot-preprice";
 import { setupOpeningSnapshot } from "@/domain/opening-readiness";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -40,10 +41,12 @@ export default async function NewDepotDrinksPage({
   // Display progress from the existing read-only owner checks. Do not
   // change the existing sign-in route, setup forms, or transaction gates.
   const supabase = await createClient();
-  const [readiness, ownerReview] = await Promise.all([
+  const [readiness, ownerReview, preprice] = await Promise.all([
     supabase.rpc("preview_business_opening_readiness", { p_business_id: businessId }),
     supabase.rpc("business_opening_review_status", { p_business_id: businessId }),
+    supabase.rpc("read_depot_preprice_opening", { p_business_id: businessId }),
   ]);
+  const guided = preprice.error ? null : parsePrepriceOpening(preprice.data);
   const opening = readiness.error ? null : setupOpeningSnapshot(readiness.data, businessId);
   const status = ownerReview.data;
   let reviewed: boolean | null = null;
@@ -69,14 +72,16 @@ export default async function NewDepotDrinksPage({
       <ExistingSchemaSetupHome id={businessId} name={data.name} snapshot={opening} recorded={reviewed}
         deviceDraft={{
           storageKey: depotDrinkDraftKey(data.ownerId, businessId),
+          businessBase: `/businesses/${businessId}`,
+          preprice: guided ?? undefined,
           canSetUpDrinks: data.snapshot.crateTypes.length > 0,
           eligibleIds: eligibleDrinkChoices(data.snapshot.catalogue.map(({ id }) => id),
             data.snapshot.configuredDrinks.map(({ catalogueId }) => catalogueId)),
         }}
       />
-      <Link href={`/businesses/${businessId}/drinks/packaging`} className="depot-flow-control -ml-3">
+      {(!guided || guided.step === "drink") && <Link href={`/businesses/${businessId}/drinks/packaging`} className="depot-flow-control -ml-3">
         <CustomerIcon name="crate" className="size-4" /> Packaging settings
-      </Link>
+      </Link>}
     </section>
   );
 }
