@@ -21,3 +21,11 @@ draft still blocks activation. The count-pack migration does not change a
 feature gate or write stock, empties or sale data, and is excluded from
 production release planning until explicitly authorized. Deploy the compatible
 app first so carton counts render with the right units.
+
+A saved opening count can be corrected without replacing its original record.
+The correction keeps the saved pack format, appends an audit entry and rejects
+an edit if another tab has already changed the count. This works for the
+original Goldberg journal and for list counts. The original record and
+corrections remain provisional; neither posts inventory. The correction
+migration depends on the count-pack schema; release both app versions before
+applying the two migrations in order.

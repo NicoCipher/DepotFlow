@@ -48,3 +48,32 @@ export async function saveBulkDrinkCounts(_: { message: string }, form: FormData
   revalidatePath(`${base}/count-list`);
   redirect(`${base}/count-list?saved=1`);
 }
+
+export async function correctBulkDrinkCount(_: { message: string; stale?: boolean }, form: FormData) {
+  const business = String(form.get("business") ?? "");
+  const drink = String(form.get("drink") ?? "");
+  const revision = String(form.get("revision") ?? "");
+  const rawFull = form.get("full");
+  const full = rawFull === null ? null : parseOpeningQuantity(rawFull);
+  const loose = parseOpeningQuantity(form.get("loose"));
+  if (![business, drink, revision].every(isUuid) || (rawFull !== null && full === null) || loose === null) {
+    return { message: "Enter a whole number in each count field." };
+  }
+  const supabase = await createClient();
+  const result = await supabase.rpc("correct_depot_bulk_drink_count", {
+    p_business_id: business, p_catalogue_id: drink, p_expected_revision: revision, p_full: full, p_loose: loose,
+  });
+  if (result.error?.code === "40001") {
+    return { message: "This count was updated in another tab. Reload before editing it again.", stale: true };
+  }
+  const data = result.data;
+  if (result.error || !data || typeof data !== "object" || Array.isArray(data) ||
+      typeof data.editRevision !== "string" || !isUuid(data.editRevision)) {
+    return { message: "Couldn’t confirm the correction. Reload the list to check the saved count." };
+  }
+  if (data.editRevision === revision) return { message: "These numbers already match the saved count." };
+  const base = `/businesses/${business}/drinks`;
+  revalidatePath(base);
+  revalidatePath(`${base}/count-list`);
+  redirect(`${base}/count-list?corrected=1`);
+}

@@ -582,6 +582,11 @@
       "reason": "Unapplied count-only pack sizes; pinned for disposable rehearsals, excluded from production release planning."
     },
     {
+      "filename": "20261205154000_edit_opening_drink_counts.sql",
+      "git_blob_sha1": "cc0de3b0ef28d09736824f496d7b5677ea7614ef",
+      "reason": "Unapplied opening corrections; disposable rehearsal only and excluded from production rollout."
+    },
+    {
       "filename": "docs/release-evidence/walnik-onboarding-gate-release-20261117.sql",
       "git_blob_sha1": "37daca9ee8fb35fc7f64c45fe31376d893460003",
       "reason": "Applied to production as migration 20261117100429; opens only owner-verified Walnik onboarding gates and leaves sales, customer payments, receiving, signup, business registration and cost-history gates OFF."

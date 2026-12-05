@@ -1134,6 +1134,16 @@ export type Database = {
         }
         Returns: Json
       }
+      correct_depot_bulk_drink_count: {
+        Args: {
+          p_business_id: string;
+          p_catalogue_id: string;
+          p_expected_revision: string;
+          p_full: number | null;
+          p_loose: number;
+        };
+        Returns: Json;
+      };
       read_depot_bulk_drink_counts: {
         Args: { p_business_id: string }
         Returns: Json

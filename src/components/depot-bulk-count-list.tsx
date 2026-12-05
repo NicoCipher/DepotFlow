@@ -4,6 +4,7 @@ import { useActionState, useState, useSyncExternalStore } from "react";
 import { saveBulkDrinkCounts } from "@/app/businesses/[businessId]/drinks/count-list/actions";
 import { parseSavedDrinkChoices } from "@/domain/depot-drink-draft";
 import type { BulkDrinkCount } from "@/domain/depot-bulk-counts";
+import { EditOpeningDrinkCount } from "./edit-opening-drink-count";
 import { CustomerIcon } from "./customer-icon";
 
 function watch(notify: () => void) {
@@ -34,9 +35,12 @@ export function DepotBulkCountList({ businessId, storageKey, results, catalogue 
   const rows = results.filter(r => r.looseBottles !== null || chosen.has(r.catalogueId));
   const open = rows.filter(r => r.looseBottles === null);
   const savedCount = rows.length - open.length;
+  const formId = `drink-counts-${businessId}`;
   return (
-    <form action={action} className="space-y-4">
-      <input type="hidden" name="business" value={businessId} />
+    <div className="space-y-4">
+      <form id={formId} action={action}>
+        <input type="hidden" name="business" value={businessId} />
+      </form>
       {saved === null && <p className="text-sm" role="status">Loading saved drink choices…</p>}
       {saved !== null && rows.length > 0 && <p className="text-sm font-semibold">{savedCount} of {rows.length} drinks counted</p>}
       {rows.map((r) => {
@@ -48,30 +52,33 @@ export function DepotBulkCountList({ businessId, storageKey, results, catalogue 
             <legend className="px-2 text-lg font-bold">{label}</legend>
             <p className="text-sm text-[var(--review-muted)]">{r.pockets === null ? "Count each bottle or can individually." : `${r.pockets} ${unit}s per ${pack}`}</p>
             {r.looseBottles !== null ? (
+              <>
               <div className="mt-2 flex items-start gap-2 text-sm">
                 <CustomerIcon name={r.needsMappingReview ? "attention" : "check"} className="size-5 shrink-0" />
                 <p>{r.fullCrates === null ? `${r.looseBottles} counted · Saved` : <>{r.fullCrates} full {r.fullCrates === 1 ? pack : pack + "s"} · {r.looseBottles} loose {r.looseBottles === 1 ? unit : unit + "s"} · {r.needsMappingReview ? "Packaging needs review" : "Saved"}</>}</p>
               </div>
+              <EditOpeningDrinkCount key={r.editRevision} row={r} label={label} businessId={businessId} pack={pack} unit={unit} />
+              </>
             ) : r.pockets === null ? (
               <div className="mt-3">
-                <input type="hidden" value={r.catalogueId} name="drink" />
+                <input form={formId} type="hidden" value={r.catalogueId} name="drink" />
                 <label className="text-sm" htmlFor={`loose-${r.catalogueId}`}>Total bottles or cans</label>
-                <input id={`loose-${r.catalogueId}`} name={`loose:${r.catalogueId}`} {...field(`loose:${r.catalogueId}`)} type="number" inputMode="numeric" min={0} max={2147483647} step={1} className="w-full" />
+                <input form={formId} id={`loose-${r.catalogueId}`} name={`loose:${r.catalogueId}`} {...field(`loose:${r.catalogueId}`)} type="number" inputMode="numeric" min={0} max={2147483647} step={1} className="w-full" />
               </div>
             ) : (
               <div className="mt-3 grid grid-cols-2 gap-3">
-                <input type="hidden" value={r.catalogueId} name="drink" />
+                <input form={formId} type="hidden" value={r.catalogueId} name="drink" />
                 {r.countPackKind && <>
-                  <input type="hidden" name={`packKind:${r.catalogueId}`} value={r.countPackKind} />
-                  <input type="hidden" name={`packSize:${r.catalogueId}`} value={r.pockets} />
+                  <input form={formId} type="hidden" name={`packKind:${r.catalogueId}`} value={r.countPackKind} />
+                  <input form={formId} type="hidden" name={`packSize:${r.catalogueId}`} value={r.pockets} />
                 </>}
                 <div>
                   <label className="text-sm" htmlFor={`full-${r.catalogueId}`}>Full {pack}s</label>
-                  <input id={`full-${r.catalogueId}`} name={`full:${r.catalogueId}`} {...field(`full:${r.catalogueId}`)} type="number" inputMode="numeric" min={0} max={2147483647} step={1} className="w-full" />
+                  <input form={formId} id={`full-${r.catalogueId}`} name={`full:${r.catalogueId}`} {...field(`full:${r.catalogueId}`)} type="number" inputMode="numeric" min={0} max={2147483647} step={1} className="w-full" />
                 </div>
                 <div>
                   <label className="text-sm" htmlFor={`loose-${r.catalogueId}`}>Loose {unit}s</label>
-                  <input id={`loose-${r.catalogueId}`} name={`loose:${r.catalogueId}`} {...field(`loose:${r.catalogueId}`)} type="number" inputMode="numeric" min={0} max={2147483647} step={1} className="w-full" />
+                  <input form={formId} id={`loose-${r.catalogueId}`} name={`loose:${r.catalogueId}`} {...field(`loose:${r.catalogueId}`)} type="number" inputMode="numeric" min={0} max={2147483647} step={1} className="w-full" />
                 </div>
               </div>
             )}
@@ -81,13 +88,13 @@ export function DepotBulkCountList({ businessId, storageKey, results, catalogue 
       {open.length > 0 && <>
         <p className="text-sm text-[var(--review-muted)]">Leave a drink’s fields blank to count it later. Enter zero only after checking.</p>
         {state.message && <p role="alert" className="text-sm text-red-700">{state.message}</p>}
-        <button className="primary min-h-12 w-full" disabled={pending}>{pending ? "Saving…" : "Save drink counts"}</button>
+        <button form={formId} className="primary min-h-12 w-full" disabled={pending}>{pending ? "Saving…" : "Save drink counts"}</button>
       </>}
       {saved !== null && open.length === 0 && <p className="text-sm" role="status">{rows.length ?
         "Your counts are saved. Count shared empties separately, not against a drink here." :
         "Choose your drinks to start counting."}</p>}
       {saved !== null && <Link href={`/businesses/${businessId}/drinks/catalogue`}
         className="depot-flow-control gap-2"><CustomerIcon name="bottle" className="size-4" /> Choose more drinks</Link>}
-    </form>
+    </div>
   );
 }
