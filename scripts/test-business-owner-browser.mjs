@@ -1538,9 +1538,12 @@ try {
   await guidePage.getByRole("link", { name: "Finish drink counts", exact: true }).click();
   await guidePage.waitForURL(APP + guideDepot + "/drinks");
   await guidePage.getByRole("region", { name: "Next setup step" }).getByRole("link", { name: "Count empty crates", exact: true }).click();
-  await guidePage.getByRole("heading", { name: "Count empty crates", exact: true }).waitFor();
+  const emptiesUrl = APP + guideDepot + "/drinks/opening-empties";
+  await guidePage.waitForURL(emptiesUrl);
+  await guidePage.getByRole("heading", { level: 1, name: "Count empty crates", exact: true }).waitFor();
   const oldEmpties = await guideContext.newPage();
-  await oldEmpties.goto(guidePage.url());
+  await oldEmpties.goto(emptiesUrl);
+  await oldEmpties.getByRole("heading", { level: 1, name: "Count empty crates", exact: true }).waitFor();
   await oldEmpties.getByLabel("Nigerian Breweries", { exact: true }).fill("99");
   await guidePage.getByLabel("Nigerian Breweries", { exact: true }).fill("7");
   await guidePage.getByLabel("International Breweries", { exact: true }).fill("0");
