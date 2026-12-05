@@ -1147,7 +1147,7 @@ export type Database = {
       read_opening_brewery_empties: { Args: { p_business_id: string }; Returns: Json };
       read_depot_opening_returns: { Args: { p_business_id: string }; Returns: Json };
       read_depot_opening_price_drafts: { Args: { p_business_id: string }; Returns: Json };
-      save_depot_opening_price_draft: { Args: { p_business_id: string; p_catalogue_id: string; p_selection_revision: string; p_revision: string | null; p_kind: string; p_units: number; p_cost: number | null; p_selling: number; p_loose: number | null }; Returns: Json };
+      save_depot_opening_price_drafts: { Args: { p_business_id: string; p_selection_revision: string; p_lines: Json }; Returns: Json };
       read_depot_opening_drink_selection: { Args: { p_business_id: string }; Returns: Json };
       save_depot_opening_drink_selection: { Args: { p_business_id: string; p_revision: string | null; p_ids: string[] }; Returns: Json };
       save_depot_opening_returns: { Args: { p_business_id: string; p_version: number; p_revision: string | null; p_counts: Json }; Returns: Json };

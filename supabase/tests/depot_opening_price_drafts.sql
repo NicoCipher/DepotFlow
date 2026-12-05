@@ -49,33 +49,46 @@ do $price$
 declare
  depot constant uuid:='ab940000-0000-4000-9000-000000000001';
  gold uuid:=current_setting('bulk.gold')::uuid;
- sel uuid; p jsonb; row jsonb;
+ three uuid:=current_setting('bulk.three')::uuid;
+ sel uuid; p jsonb; row jsonb; gold_line jsonb; three_line jsonb;
 begin
  if public.read_depot_opening_price_drafts(depot) is not null then raise exception 'Pricing unlocked early'; end if;
- sel:=(public.save_depot_opening_drink_selection(depot,null,array[gold])->>'revision')::uuid;
+ perform public.save_depot_bulk_drink_counts(depot,jsonb_build_array(jsonb_build_object('id',three,'full',1,'loose',0)));
+ sel:=(public.save_depot_opening_drink_selection(depot,null,array[gold,three])->>'revision')::uuid;
  if public.read_depot_opening_price_drafts(depot) is not null then raise exception 'Pricing before returns complete'; end if;
  perform public.save_depot_opening_returns(depot,1,null,'{"NB":{},"IB":{},"GN":{}}');
  p:=public.read_depot_opening_price_drafts(depot);
- row:=p->'rows'->0;
- if row is null or row->>'id' is distinct from gold::text or row->>'units' is distinct from '12'
-  or row->>'selling' is not null then raise exception 'Wrong opening price preview'; end if;
- p:=public.save_depot_opening_price_draft(depot,gold,sel,null,'crate',12,11000,12000,1100);
- row:=p->'rows'->0;
- if row->>'cost' is distinct from '11000' or row->>'selling' is distinct from '12000'
- or row->>'loose' is distinct from '1100' then raise exception 'Price inputs lost'; end if;
+ select x into row from jsonb_array_elements(p->'rows') x where x->>'id'=gold::text;
+ if row is null or row->>'units' is distinct from '12' or row->>'selling' is not null then raise exception 'Wrong opening price preview'; end if;
+ gold_line:=jsonb_build_object('id',gold,'revision',null,'kind','crate','units',12,'cost',11013,'selling',12000,'loose',1100);
+ three_line:=jsonb_build_object('id',three,'revision',null,'kind','crate','units',12,'cost',null,'selling',10000,'loose',null);
+ p:=public.save_depot_opening_price_drafts(depot,sel,jsonb_build_array(gold_line));
+ select x into row from jsonb_array_elements(p->'rows') x where x->>'id'=gold::text;
+ if row->>'cost' is distinct from '11013' or row->>'selling' is distinct from '12000' or row->>'loose' is distinct from '1100'
+ then raise exception 'Price inputs lost'; end if;
  begin
-  perform public.save_depot_opening_price_draft(depot,gold,sel,null,'crate',12,1,2,3);
+  perform public.save_depot_opening_price_drafts(depot,sel,jsonb_build_array(three_line,gold_line));
   raise exception 'Stale draft accepted';
  exception when serialization_failure then null; end;
+ if exists(select 1 from jsonb_array_elements(public.read_depot_opening_price_drafts(depot)->'rows') x where x->>'id'=three::text and x->>'selling' is not null)
+ then raise exception 'Stale batch partially saved'; end if;
+ gold_line:=gold_line||jsonb_build_object('revision',row->>'revision','cost',null,'selling',12300,'loose',null);
  begin
-  perform public.save_depot_opening_price_draft(depot,gold,sel,(row->>'revision')::uuid,'crate',20,1,2,3);
+  perform public.save_depot_opening_price_drafts(depot,sel,jsonb_build_array(gold_line||'{"units":20}'::jsonb));
   raise exception 'Forged pack accepted';
  exception when serialization_failure then null; end;
- perform public.save_depot_opening_price_draft(depot,gold,sel,(row->>'revision')::uuid,'crate',12,null,12300,null);
+ begin
+  perform public.save_depot_opening_price_drafts(depot,sel,jsonb_build_array(gold_line||'{"selling":12301}'::jsonb));
+  raise exception 'Unusable price step accepted';
+ exception when invalid_parameter_value then null; end;
+ if public.read_depot_bulk_drink_counts(depot) is null or public.read_depot_opening_returns(depot) is null
+ then raise exception 'First price hid previous setup stages'; end if;
+ p:=public.save_depot_opening_price_drafts(depot,sel,jsonb_build_array(gold_line,three_line));
+ if (select count(*) from jsonb_array_elements(p->'rows') x where x->>'selling' is not null)<>2 then raise exception 'Batch not saved'; end if;
  perform set_config('request.jwt.claim.sub','ab940000-0000-4000-8000-000000000003',true);
  if public.read_depot_opening_price_drafts(depot) is not null then raise exception 'Other owner read pricing'; end if;
  begin
-  perform public.save_depot_opening_price_draft(depot,gold,sel,null,'crate',12,null,1,null);
+  perform public.save_depot_opening_price_drafts(depot,sel,jsonb_build_array(gold_line));
   raise exception 'Other owner saved pricing';
  exception when insufficient_privilege then null; end;
 end;
@@ -88,7 +101,7 @@ begin
  or exists(select 1 from public.products where business_id='ab940000-0000-4000-9000-000000000001')
  or not exists(select 1 from private.depot_preprice_opening where full_crates=20 and loose_bottles=6 and empty_crates is null)
  or has_table_privilege('authenticated','private.depot_opening_price_drafts','INSERT')
- or has_function_privilege('anon','public.save_depot_opening_price_draft(uuid,uuid,uuid,uuid,text,integer,integer,integer,integer)','EXECUTE')
+ or has_function_privilege('anon','public.save_depot_opening_price_drafts(uuid,uuid,jsonb)','EXECUTE')
  then raise exception 'Draft changed unrelated state or broadened permissions'; end if;
 end;
 $unposted$;

@@ -613,7 +613,7 @@
     },
     {
       "filename": "20261205201500_depot_opening_price_drafts.sql",
-      "git_blob_sha1": "24e43fb3c176ed6d7fe68bfcc9e85950400d4656",
+      "git_blob_sha1": "d74af40e561953417ffb41a3e4c1247703a675e6",
       "reason": "Unapplied provisional opening prices; disposable rehearsal only."
     },
     {

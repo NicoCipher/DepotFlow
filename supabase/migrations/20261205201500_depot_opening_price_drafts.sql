@@ -8,9 +8,9 @@ create table private.depot_opening_price_drafts (
  catalogue_id uuid not null references public.product_catalogue(id),
  pack_kind text not null check(pack_kind in ('crate','carton_cans','pack_bottles')),
  units integer not null check(units between 1 and 120),
- cost integer check(cost>0),
- selling integer not null check(selling>0),
- loose_selling integer check(loose_selling>0),
+ cost integer check(cost>=0),
+ selling integer not null check(selling>=50 and selling % 50=0),
+ loose_selling integer check(loose_selling>=50 and loose_selling % 50=0),
  revision uuid not null default gen_random_uuid(),
  saved_by uuid not null references auth.users(id),
  saved_at timestamptz not null default clock_timestamp(),
@@ -53,12 +53,11 @@ $read$;
 revoke all on function public.read_depot_opening_price_drafts(uuid) from public,anon,authenticated,service_role;
 grant execute on function public.read_depot_opening_price_drafts(uuid) to authenticated;
 
-create function public.save_depot_opening_price_draft(
- p_business_id uuid,p_catalogue_id uuid,p_selection_revision uuid,p_revision uuid,
- p_kind text,p_units integer,p_cost integer,p_selling integer,p_loose integer
+create function public.save_depot_opening_price_drafts(
+ p_business_id uuid,p_selection_revision uuid,p_lines jsonb
 ) returns jsonb language plpgsql volatile security definer set search_path=''
 as $save$
-declare plan jsonb; item jsonb;
+declare plan jsonb; item jsonb; line jsonb; id uuid; a_cost integer; a_selling integer; a_loose integer;
 begin
  perform 1 from private.business_memberships m join private.businesses b on b.id=m.business_id
  where m.business_id=p_business_id and m.user_id=auth.uid() and m.status='active'
@@ -71,23 +70,38 @@ begin
  if plan is null then raise exception 'Finish opening counts before prices' using errcode='42501'; end if;
  if (plan->>'selectionRevision')::uuid is distinct from p_selection_revision
  then raise exception 'Drink choices changed' using errcode='40001'; end if;
- select x into item from jsonb_array_elements(plan->'rows') x where x->>'id'=p_catalogue_id::text;
- if item is null or item->>'units' is null or item->>'kind' is null or (item->>'needsReview')::boolean
- then raise exception 'Verified pack required' using errcode='22023'; end if;
- if (item->>'revision')::uuid is distinct from p_revision or (item->>'units')::integer is distinct from p_units
- or item->>'kind' is distinct from p_kind then raise exception 'Price draft or pack changed' using errcode='40001'; end if;
- if p_selling is null or p_selling<=0 or p_cost<=0 or p_loose<=0
- then raise exception 'Price must be a positive whole naira amount' using errcode='22023'; end if;
- insert into private.depot_opening_price_drafts(business_id,catalogue_id,pack_kind,units,cost,selling,loose_selling,saved_by)
- values(p_business_id,p_catalogue_id,p_kind,p_units,p_cost,p_selling,p_loose,auth.uid())
- on conflict(business_id,catalogue_id) do update set pack_kind=excluded.pack_kind,units=excluded.units,
-  cost=excluded.cost,selling=excluded.selling,loose_selling=excluded.loose_selling,
-  revision=gen_random_uuid(),saved_by=excluded.saved_by,saved_at=clock_timestamp();
+ if jsonb_typeof(p_lines) is distinct from 'array' or octet_length(p_lines::text)>120000
+ then raise exception 'Invalid price lines' using errcode='22023'; end if;
+ if jsonb_array_length(p_lines) not between 1 and 250
+ or exists(select 1 from jsonb_array_elements(p_lines) x group by x->>'id' having count(*)>1)
+ then raise exception 'Invalid or repeated price lines' using errcode='22023'; end if;
+ for line in select value from jsonb_array_elements(p_lines) loop
+  if coalesce(line->>'id','') !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+   or (line->>'revision' is not null and line->>'revision' !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$')
+   or coalesce(line->>'units','') !~ '^[0-9]{1,3}$'
+   or jsonb_typeof(line->'selling') is distinct from 'number'
+   or coalesce(line->>'selling','') !~ '^[0-9]{1,10}$'
+   or (line->>'cost' is not null and (jsonb_typeof(line->'cost')<>'number' or line->>'cost' !~ '^[0-9]{1,10}$'))
+   or (line->>'loose' is not null and (jsonb_typeof(line->'loose')<>'number' or line->>'loose' !~ '^[0-9]{1,10}$'))
+  then raise exception 'Invalid price line' using errcode='22023'; end if;
+  id:=(line->>'id')::uuid;
+  select x into item from jsonb_array_elements(plan->'rows') x where x->>'id'=id::text;
+  if item is null or item->>'units' is null or item->>'kind' is null or (item->>'needsReview')::boolean
+  then raise exception 'Verified pack required' using errcode='22023'; end if;
+  if item->>'revision' is distinct from line->>'revision' or (item->>'units')::integer is distinct from (line->>'units')::integer
+  or item->>'kind' is distinct from line->>'kind' then raise exception 'Price draft or pack changed' using errcode='40001'; end if;
+  a_cost:=(line->>'cost')::integer; a_selling:=(line->>'selling')::integer; a_loose:=(line->>'loose')::integer;
+  if a_selling<50 or a_selling % 50<>0 or a_cost<0 or (a_loose is not null and (a_loose<50 or a_loose % 50<>0))
+  then raise exception 'Selling prices must be in ₦50 steps' using errcode='22023'; end if;
+  insert into private.depot_opening_price_drafts(business_id,catalogue_id,pack_kind,units,cost,selling,loose_selling,saved_by)
+  values(p_business_id,id,item->>'kind',(item->>'units')::integer,a_cost,a_selling,a_loose,auth.uid())
+  on conflict(business_id,catalogue_id) do update set pack_kind=excluded.pack_kind,units=excluded.units,
+   cost=excluded.cost,selling=excluded.selling,loose_selling=excluded.loose_selling,
+   revision=gen_random_uuid(),saved_by=excluded.saved_by,saved_at=clock_timestamp();
+ end loop;
  return public.read_depot_opening_price_drafts(p_business_id);
 end;
 $save$;
-revoke all on function public.save_depot_opening_price_draft(uuid,uuid,uuid,uuid,text,integer,integer,integer,integer)
- from public,anon,authenticated,service_role;
-grant execute on function public.save_depot_opening_price_draft(uuid,uuid,uuid,uuid,text,integer,integer,integer,integer)
- to authenticated;
+revoke all on function public.save_depot_opening_price_drafts(uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.save_depot_opening_price_drafts(uuid,uuid,jsonb) to authenticated;
 commit;
