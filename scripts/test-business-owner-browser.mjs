@@ -1468,7 +1468,11 @@ try {
   // The bulk pilot is independent; switch routes only in this disposable depot.
   sql(`update private.depot_bulk_drink_gate set enabled=true,business_id='${provisionedInvite.businessId}' where singleton`);
   await guidePage.reload();
-  await guidePage.getByRole("link", { name: "Count drinks", exact: true }).click();
+  const remainingDrinks = guidePage.getByRole("region", { name: "Next setup step" }).getByRole("link", { name: "Count drinks", exact: true });
+  await remainingDrinks.waitFor();
+  assert.equal(await remainingDrinks.getAttribute("href"), guideDepot + "/drinks/count-list");
+  await remainingDrinks.click();
+  await guidePage.waitForURL(APP + guideDepot + "/drinks/count-list");
   await guidePage.getByText("0 full crates · 13 loose bottles · Saved", { exact: true }).waitFor();
   const thirtyThree = guidePage.getByRole("group", { name: "33", exact: true });
   const life = guidePage.getByRole("group", { name: "Life", exact: true });

@@ -60,7 +60,7 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
     description: "Count the empty crates once per brewery, not once per drink.",
   } : showCountList ? {
     kind: "drinks" as const, mode: "stock" as const, icon: "bottle" as const, label: "Count drinks",
-    href: `${showCountList}/drinks/count-list`,
+    href: `${pilotBase}/drinks/count-list`,
     description: "Enter the amounts for your selected drinks together. Empties come later.",
   } : guided ? { ...guided, mode: "action" as const } :
     resolveSetupHero(action, draftActive, deviceDraft?.canSetUpDrinks ?? false);
