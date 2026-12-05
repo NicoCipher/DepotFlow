@@ -4,6 +4,7 @@ import { SuccessToast } from "@/components/success-toast";
 import { ExistingSchemaSetupHome } from "@/components/existing-schema-setup-home";
 import { createClient } from "@/lib/supabase/server";
 import { parseBulkDrinkCounts } from "@/domain/depot-bulk-counts";
+import { parseOpeningBreweryEmpties } from "@/domain/opening-brewery-empties";
 import { parsePrepriceOpening } from "@/domain/depot-preprice";
 import { setupOpeningSnapshot } from "@/domain/opening-readiness";
 import Link from "next/link";
@@ -42,13 +43,15 @@ export default async function NewDepotDrinksPage({
   // Display progress from the existing read-only owner checks. Do not
   // change the existing sign-in route, setup forms, or transaction gates.
   const supabase = await createClient();
-  const [readiness, ownerReview, preprice, bulk] = await Promise.all([
+  const [readiness, ownerReview, preprice, bulk, empties] = await Promise.all([
     supabase.rpc("preview_business_opening_readiness", { p_business_id: businessId }),
     supabase.rpc("business_opening_review_status", { p_business_id: businessId }),
     supabase.rpc("read_depot_preprice_opening", { p_business_id: businessId }),
     supabase.rpc("read_depot_bulk_drink_counts", { p_business_id: businessId }),
+    supabase.rpc("read_opening_brewery_empties", { p_business_id: businessId }),
   ]);
   const countList = bulk.error ? null : parseBulkDrinkCounts(bulk.data);
+  const emptyRows = empties.error ? null : parseOpeningBreweryEmpties(empties.data);
   const guided = preprice.error ? null : parsePrepriceOpening(preprice.data);
   const opening = readiness.error ? null : setupOpeningSnapshot(readiness.data, businessId);
   const status = ownerReview.data;
@@ -78,6 +81,7 @@ export default async function NewDepotDrinksPage({
           businessBase: `/businesses/${businessId}`,
           preprice: countList ? undefined : guided ?? undefined,
           countList: countList ?? undefined,
+          emptyCratesCounted: emptyRows?.filter(r => r.quantity !== null).length,
           canSetUpDrinks: data.snapshot.crateTypes.length > 0,
           eligibleIds: eligibleDrinkChoices(data.snapshot.catalogue.map(({ id }) => id),
             data.snapshot.configuredDrinks.map(({ catalogueId }) => catalogueId)),

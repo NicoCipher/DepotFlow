@@ -29,3 +29,11 @@ original Goldberg journal and for list counts. The original record and
 corrections remain provisional; neither posts inventory. The correction
 migration depends on the count-pack schema; release both app versions before
 applying the two migrations in order.
+
+After all selected drinks shown on the device are counted, **Finish drink
+counts** returns to the setup checklist. Open the empty-crate page as a
+separate checklist action. Its three manual inputs record the physical crates on
+hand, grouped once per brewery, with explicit zero distinct from uncounted. The
+same owner/setup scope governs its read and write. A stale form is rejected
+atomically. The observations do not assign individual crate types, count empty
+bottles, settle obligations, or post stock. Pricing remains a separate step.

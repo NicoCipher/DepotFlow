@@ -97,9 +97,15 @@ export function DepotBulkCountList({ businessId, storageKey, results, catalogue 
         {state.message && <p role="alert" className="text-sm text-red-700">{state.message}</p>}
         <button form={formId} className="primary min-h-12 w-full" disabled={pending}>{pending ? "Saving…" : "Save drink counts"}</button>
       </section>}
-      {saved !== null && open.length === 0 && <p className="text-sm" role="status">{rows.length ?
-        "Your counts are saved. Count shared empties separately, not against a drink here." :
-        "Choose your drinks to start counting."}</p>}
+      {saved !== null && open.length === 0 && (rows.length > 0
+        ? <section aria-label="Finish drink counts" className="grid gap-2 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4">
+            <p className="text-sm font-semibold">Your drink counts are saved.</p>
+            <p className="text-sm text-[var(--review-muted)]">Return to the setup checklist to see what’s next.</p>
+            <Link href={`/businesses/${businessId}/drinks`} className="primary flex min-h-12 items-center justify-center gap-2">
+              Finish drink counts <CustomerIcon name="arrow" className="size-4" />
+            </Link>
+          </section>
+        : <p className="text-sm" role="status">Choose your drinks to start counting.</p>)}
       {counted.length > 0 && <section className="space-y-4" aria-label="Saved counts">
         <h2 className="text-lg font-bold">Saved counts <span className="text-sm text-[var(--review-muted)]">({counted.length})</span></h2>
         {counted.map(renderDrink)}
