@@ -1537,6 +1537,8 @@ try {
     "Finished drink counts must not lead directly into a different task");
   await guidePage.getByRole("link", { name: "Finish drink counts", exact: true }).click();
   await guidePage.waitForURL(APP + guideDepot + "/drinks");
+  await guidePage.getByText("2 of 5 complete", { exact: true }).waitFor();
+  await guidePage.getByText("6 of 6 selected drinks counted.", { exact: true }).waitFor();
   await guidePage.getByRole("region", { name: "Next setup step" }).getByRole("link", { name: "Count empty crates", exact: true }).click();
   const emptiesUrl = APP + guideDepot + "/drinks/opening-empties";
   await guidePage.waitForURL(emptiesUrl);
