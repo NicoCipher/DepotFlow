@@ -120,5 +120,5 @@ export async function saveCustomerOpening(
       message: "The opening was not confirmed. Check the customer's saved balances before retrying.",
     };
   }
-  redirect(`/businesses/${businessId}/customers?opened=1`);
+  redirect(`/businesses/${businessId}/customers?opened=1&customer=${customerId}`);
 }

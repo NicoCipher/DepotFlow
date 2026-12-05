@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { CustomerIcon } from "@/components/customer-icon";
 import { SetupNewCustomerForm } from "@/components/setup-new-customer-form";
 import { isUuid } from "@/domain/ids";
 import { customerSearchFilter } from "@/domain/customers";
@@ -12,7 +13,7 @@ export default async function BusinessCustomersPage({
   params, searchParams,
 }: {
   params: Promise<{ businessId: string }>;
-  searchParams: Promise<{ added?: string; customer?: string; q?: string; page?: string }>;
+  searchParams: Promise<{ opened?: string; added?: string; customer?: string; q?: string; page?: string }>;
 }) {
   const { businessId } = await params;
   if (!isUuid(businessId)) notFound();
@@ -35,7 +36,7 @@ export default async function BusinessCustomersPage({
     if (owner.state !== "ready") {
       return (
         <section className="mx-auto max-w-2xl space-y-3">
-          <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
+          <Link href={`/businesses/${businessId}`} className="depot-flow-control"><CustomerIcon name="chevron" className="size-4 rotate-180"/> Depot Home</Link>
           <h1 className="text-2xl font-bold">Customer setup is not available</h1>
           <p className="text-sm text-stone-600">
             Customer registration is locked until the verified setup release. No customers or balances were changed.
@@ -86,92 +87,87 @@ export default async function BusinessCustomersPage({
     throw new Error("Could not verify the recently saved customer.");
   }
 
+  const openedId=query.opened==="1" && typeof query.customer==="string" && isUuid(query.customer) ? query.customer : null;
+  const openingConfirmation=openedId ? await supabase.from("customer_opening_balances").select("customer_id")
+    .eq("business_id",businessId).eq("customer_id",openedId).maybeSingle() : null;
   const total = result.count;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const base=`/businesses/${businessId}`;
+  const list=base+"/customers";
+  const balances=isSetup&&result.data.length>0 ? await supabase.from("customer_opening_balances")
+    .select("customer_id").eq("business_id",businessId).in("customer_id",result.data.map(c=>c.id)) : null;
+  const recorded=balances&&!balances.error ? new Set(balances.data?.map(b=>b.customer_id)??[]) : null;
   return (
-    <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
-      <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
-      <header>
-        <p className="text-xs font-bold uppercase tracking-widest text-emerald-800">
-          {business.business_name} · {isSetup ? "Setup" : "Customers"}
-        </p>
-        <h1 className="mt-1 text-2xl font-extrabold text-stone-950">
-          {isSetup ? "Register your customers" : "Customers"}
-        </h1>
-        <p className="mt-2 text-sm leading-6 text-stone-600">
-          {isSetup
-            ? "Add the people or businesses you already sell to. Record previous debts, refundable deposits and unreturned empties separately."
-            : "Manage this depot's customer accounts and collect outstanding customer debt. Deposits and empty-container balances remain separate."}
-        </p>
+    <section className="mx-auto w-full max-w-3xl space-y-5 pb-8">
+      <Link href={isSetup?base+"/drinks":base} className="depot-flow-control -ml-3">
+        <CustomerIcon name="chevron" className="size-4 rotate-180"/>{isSetup?"Setup checklist":"Depot Home"}
+      </Link>
+      <header className="depot-identity-card flex items-start gap-3 rounded-2xl border p-4 sm:p-5">
+        <span aria-hidden="true" className="depot-identity-icon grid size-11 shrink-0 place-items-center rounded-xl"><CustomerIcon name="person" className="size-5"/></span>
+        <div className="min-w-0 flex-1">
+          <p className="depot-identity-eyebrow text-xs font-extrabold uppercase tracking-wide">{business.business_name} · {isSetup?"Setup":"Accounts"}</p>
+          <h1 className="mt-1 break-words text-2xl font-extrabold tracking-tight">Customers</h1>
+          <p className="mt-1 text-sm text-[var(--review-muted)]">{isSetup?
+            "Add customers, then record what was outstanding before DepotFlow. You can do one customer at a time."
+            :"Manage customer accounts for this depot."}</p>
+        </div>
       </header>
-      {query.added === "1" && (
-        <div className="rounded-xl bg-stone-100 p-3 text-sm font-semibold" role="status">
-          <p>Customer saved in this depot.</p>
-          {isSetup && created?.data && (
-            <Link className="quiet-link mt-2 inline-flex min-h-11 items-center"
-              href={`/businesses/${businessId}/customers/${created.data.id}/opening`}>
-              Record old balances for {created.data.name} →
-            </Link>
-          )}
+      {openingConfirmation?.data?.customer_id===openedId && !!openedId && <p role="status" className="flex items-center gap-2 rounded-xl border border-[var(--rule)] bg-[var(--surface-soft)] p-3 text-sm font-semibold"><CustomerIcon name="check" className="size-5"/> Opening balances saved.</p>}
+      {query.added === "1" && created?.data && (
+        <div className="space-y-2 rounded-xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4 text-sm" role="status">
+          <p className="flex items-center gap-2 font-semibold"><CustomerIcon name="check" className="size-5"/> Customer saved in this depot.</p>
+          {isSetup && <Link className="primary flex min-h-12 items-center justify-center gap-2" href={`${list}/${created.data.id}/opening`}>
+            Record old balances for {created.data.name} <CustomerIcon name="arrow" className="size-4"/>
+          </Link>}
         </div>
       )}
-      <section className="rounded-2xl bg-stone-100 p-4">
-        <h2 className="text-sm font-bold text-stone-950">Customers · {total}</h2>
-        <form className="mt-3 flex flex-wrap gap-2" action={`/businesses/${businessId}/customers`} method="get">
-          <label className="sr-only" htmlFor="business-customer-search">Find a customer</label>
-          <input className="min-w-0 flex-1" id="business-customer-search"
-            name="q" type="search" maxLength={120} defaultValue={search}
-            placeholder="Search name or phone" />
-          <button className="secondary min-h-11" type="submit">Search</button>
-          {search && <Link className="quiet-link self-center" href={customerListUrl(1).split("?")[0]}>Clear</Link>}
-        </form>
-        {result.data.length > 0 ? (
-          <ul className="mt-2 divide-y divide-stone-200">
-            {result.data.map((customer) => (
-              <li key={customer.id} className="flex items-center justify-between gap-3 py-2">
-                <span className="min-w-0">
-                  <strong className="block break-words text-sm">{customer.name}</strong>
-                  <span className="text-xs tabular-nums text-stone-600">{customer.phone}</span>
-                </span>
-                {isSetup ? (
-                  <Link href={`/businesses/${businessId}/customers/${customer.id}/opening`}
-                    className="secondary shrink-0 text-xs">Old balances</Link>
-                ) : (
-                  <Link href={`/businesses/${businessId}/customers/${customer.id}/pay`}
-                    className="secondary shrink-0 text-xs">Account / payment</Link>
-                )}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="mt-2 text-sm text-stone-600">
-            {search ? "No customers match that search." :
-              page > 1 ? "No customers on this page. Go to a previous page." :
-              "No customers registered yet. Add the first one below."}
-          </p>
-        )}
-        <nav className="mt-3 flex items-center justify-between gap-2 border-t border-stone-200 pt-3"
-          aria-label="Customer pages">
-          {page > 1 ? <Link className="secondary min-h-11" href={customerListUrl(page - 1)}>← Previous</Link> : <span />}
-          <span className="text-xs tabular-nums text-stone-600">Page {page} of {totalPages}</span>
-          {page < totalPages && <Link className="secondary min-h-11" href={customerListUrl(page + 1)}>Next →</Link>}
-        </nav>
-      </section>
-      <SetupNewCustomerForm businessId={businessId} requestId={randomUUID()} />
-      {isSetup ? (
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <Link href={`/businesses/${businessId}/stock`} className="secondary inline-flex min-h-12 items-center justify-center">
-            Back to starting stock
-          </Link>
-          <Link href={`/businesses/${businessId}/opening`} className="secondary inline-flex min-h-12 items-center justify-center">
-            Review opening balances →
-          </Link>
+      <section aria-label="Customer list" className="space-y-3 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4 sm:p-5">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-extrabold">{search?"Search results":"Customer list"} <span className="ml-1 text-xs tabular-nums text-[var(--review-muted)]">{total}</span></h2>
+          {total>0&&<a href="#add-customer" className="depot-flow-control text-sm">+ Add customer</a>}
         </div>
-      ) : canSell ? (
-        <Link href={`/businesses/${businessId}/sales`} className="primary inline-flex min-h-12 items-center justify-center">
-          Record a sale →
-        </Link>
-      ) : null}
+        <form className="flex flex-wrap items-center gap-2" action={list} method="get">
+          <label className="sr-only" htmlFor="business-customer-search">Find a customer</label>
+          <input className="min-h-11 min-w-0 flex-1" id="business-customer-search" name="q" type="search"
+            maxLength={120} defaultValue={search} placeholder="Search name or phone" />
+          <button className="secondary min-h-11 shrink-0" type="submit">Search</button>
+          {search&&<Link className="depot-flow-control self-center" href={list}>Clear</Link>}
+        </form>
+        {result.data.length>0 ? <ul className="space-y-2">
+            {result.data.map(customer=>{
+              const saved=recorded?.has(customer.id);
+              return <li key={customer.id} className="grid gap-2 rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-3 sm:grid-cols-[1fr_auto] sm:items-center">
+                <div className="flex min-w-0 items-start gap-2.5">
+                  <span aria-hidden="true" className="depot-identity-icon grid size-9 shrink-0 place-items-center rounded-lg"><CustomerIcon name="person" className="size-4"/></span>
+                  <div className="min-w-0">
+                    <strong className="block break-words text-sm">{customer.name}</strong>
+                    <p className="text-xs tabular-nums text-[var(--review-muted)]">{customer.phone}</p>
+                    {isSetup&&recorded&&<p className="mt-1 flex items-center gap-1 text-xs font-semibold">
+                      <CustomerIcon name={saved?"check":"history"} className="size-3.5"/> {saved?"Opening saved":"Not recorded"}
+                    </p>}
+                  </div>
+                </div>
+                {isSetup?<Link href={`${list}/${customer.id}/opening`} className="secondary min-h-11 justify-center gap-2 text-sm"
+                  aria-label={`${saved?"Review opening for":"Old balances for"} ${customer.name}`}>
+                  {saved?"Review opening":"Old balances"} <CustomerIcon name="chevron" className="size-4"/>
+                </Link>:<Link href={`${list}/${customer.id}/pay`} className="secondary min-h-11 justify-center text-sm">Account / payment</Link>}
+              </li>;
+            })}
+          </ul>:<p className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-3 text-sm text-[var(--review-muted)]">
+            {search?"No customers match that search.":page>1?"No customers on this page.":"No customers yet. Add your first customer below."}
+          </p>}
+        {(totalPages>1||page>1)&&<nav className="flex items-center justify-between gap-2 border-t border-[var(--rule)] pt-3" aria-label="Customer pages">
+          {page>1?<Link className="secondary min-h-11" href={customerListUrl(page-1)}>Previous</Link>:<span/>}
+          <span className="text-xs tabular-nums text-[var(--review-muted)]">Page {page} of {totalPages}</span>
+          {page<totalPages&&<Link className="secondary min-h-11" href={customerListUrl(page+1)}>Next</Link>}
+        </nav>}
+      </section>
+      <SetupNewCustomerForm businessId={businessId} requestId={randomUUID()}/>
+      {isSetup?<Link href={base+"/opening"} className="depot-flow-control gap-2">
+        <CustomerIcon name="clipboard" className="size-4"/> Review opening balances <CustomerIcon name="chevron" className="size-4"/>
+      </Link>:canSell?<Link href={base+"/sales"} className="primary inline-flex min-h-12 items-center justify-center gap-2">
+        Record a sale <CustomerIcon name="arrow" className="size-4"/>
+      </Link>:null}
     </section>
   );
 }
