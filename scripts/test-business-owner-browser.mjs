@@ -1533,7 +1533,11 @@ try {
   await guidePage.reload();
   await guidePage.getByText("1 full crate · 6 loose bottles · Saved", { exact: true }).waitFor();
   await staleCountPage.close();
-  await guidePage.getByRole("link", { name: "Count empty crates", exact: true }).click();
+  assert.equal(await guidePage.getByRole("link", { name: "Count empty crates", exact: true }).count(), 0,
+    "Finished drink counts must not lead directly into a different task");
+  await guidePage.getByRole("link", { name: "Finish drink counts", exact: true }).click();
+  await guidePage.waitForURL(APP + guideDepot + "/drinks");
+  await guidePage.getByRole("region", { name: "Next setup step" }).getByRole("link", { name: "Count empty crates", exact: true }).click();
   await guidePage.getByRole("heading", { name: "Count empty crates", exact: true }).waitFor();
   const oldEmpties = await guideContext.newPage();
   await oldEmpties.goto(guidePage.url());

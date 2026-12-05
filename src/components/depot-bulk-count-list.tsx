@@ -14,8 +14,8 @@ function watch(notify: () => void) {
 }
 const loading = () => null;
 
-export function DepotBulkCountList({ businessId, storageKey, results, catalogue, canCountEmpties }: {
-  canCountEmpties?: boolean; businessId: string; storageKey: string; results: BulkDrinkCount[]; catalogue: { id: string; name: string }[];
+export function DepotBulkCountList({ businessId, storageKey, results, catalogue }: {
+  businessId: string; storageKey: string; results: BulkDrinkCount[]; catalogue: { id: string; name: string }[];
 }) {
   const saved = useSyncExternalStore(watch, () => {
     try { return localStorage.getItem(storageKey) ?? ""; } catch { return ""; }
@@ -97,15 +97,15 @@ export function DepotBulkCountList({ businessId, storageKey, results, catalogue,
         {state.message && <p role="alert" className="text-sm text-red-700">{state.message}</p>}
         <button form={formId} className="primary min-h-12 w-full" disabled={pending}>{pending ? "Saving…" : "Save drink counts"}</button>
       </section>}
-      {saved !== null && open.length === 0 && (rows.length > 0 && canCountEmpties
-        ? <section aria-label="Next setup step" className="grid gap-2 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4">
+      {saved !== null && open.length === 0 && (rows.length > 0
+        ? <section aria-label="Finish drink counts" className="grid gap-2 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4">
             <p className="text-sm font-semibold">Your drink counts are saved.</p>
-            <p className="text-sm text-[var(--review-muted)]">Next, count shared empty crates by brewery.</p>
-            <Link href={`/businesses/${businessId}/drinks/opening-empties`} className="primary flex min-h-12 items-center justify-center gap-2">
-              Count empty crates <CustomerIcon name="arrow" className="size-4" />
+            <p className="text-sm text-[var(--review-muted)]">Return to the setup checklist to see what’s next.</p>
+            <Link href={`/businesses/${businessId}/drinks`} className="primary flex min-h-12 items-center justify-center gap-2">
+              Finish drink counts <CustomerIcon name="arrow" className="size-4" />
             </Link>
           </section>
-        : <p className="text-sm" role="status">{rows.length ? "Your drink counts are saved." : "Choose your drinks to start counting."}</p>)}
+        : <p className="text-sm" role="status">Choose your drinks to start counting.</p>)}
       {counted.length > 0 && <section className="space-y-4" aria-label="Saved counts">
         <h2 className="text-lg font-bold">Saved counts <span className="text-sm text-[var(--review-muted)]">({counted.length})</span></h2>
         {counted.map(renderDrink)}

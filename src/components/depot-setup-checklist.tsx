@@ -44,7 +44,7 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
   const doneIds = new Set(countList?.filter(r => r.looseBottles !== null).map(r => r.catalogueId));
   const showCountList = countList && (doneIds.size > 0 || savedChoices.length > 0) && deviceDraft?.businessBase;
   const showSharedEmpties = showCountList && deviceDraft?.emptyCratesCounted !== undefined &&
-    raw !== null && savedChoices.length > 0 && savedChoices.every(id => doneIds.has(id));
+    raw !== null && doneIds.size > 0 && savedChoices.every(id => doneIds.has(id));
   const preprice = deviceDraft?.preprice;
   const guided = preprice && deviceDraft?.businessBase &&
     (preprice.step !== "drink" || savedChoices.includes(preprice.catalogueId))
