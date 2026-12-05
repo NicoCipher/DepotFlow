@@ -569,11 +569,16 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await page.getByLabel("Phone number", { exact: true }).fill("08000000006");
   await page.getByRole("button", { name: "Save customer" }).click();
   await page.getByRole("link", { name: /Record old balances for E2E opening customer/ }).click();
+  assert.equal(await page.getByLabel("Customer owes depot").inputValue(), "");
+  assert.equal(await page.getByLabel("Refundable deposit held").inputValue(), "");
+  assert.equal(await page.getByRole("button", { name: "Confirm opening balances" }).isDisabled(), true);
   await page.getByLabel("Customer owes depot").fill("1200");
   await page.getByLabel("Refundable deposit held").fill("300");
   await page.getByLabel(/I checked these previous balances/).check();
   await page.getByRole("button", { name: "Confirm opening balances" }).click();
-  await page.waitForURL(`**${depot}/customers?opened=1`);
+  await page.waitForURL(url=>url.pathname===depot+"/customers" && url.searchParams.get("opened")==="1");
+  await page.getByRole("status").filter({hasText:"Opening balances saved."}).waitFor();
+  await page.getByRole("link",{name:"Review opening for E2E opening customer",exact:true}).waitFor();
 
   const foreignOpening = await otherOwnerPage.goto(APP + depot + "/opening");
   assert.equal(foreignOpening?.status(), 404, "Opening balances must stay private to their depot");

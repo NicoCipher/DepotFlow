@@ -6,6 +6,8 @@ import {
   type NewBusinessCustomerState,
 } from "@/app/businesses/[businessId]/customers/actions";
 
+import { CustomerIcon } from "./customer-icon";
+
 const initial: NewBusinessCustomerState = { message: "", saved: false };
 
 /** Owner-only tenant customer record. No payment/debt fields;
@@ -19,14 +21,15 @@ export function SetupNewCustomerForm({
 }) {
   const [state, action, pending] = useActionState(addBusinessCustomer, initial);
   return (
-    <form action={action} className="space-y-4 rounded-2xl border border-stone-200 bg-white p-4">
+    <form id="add-customer" action={action} className="scroll-mt-5 space-y-4 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4 sm:p-5">
       <input type="hidden" name="business_id" value={businessId} />
       <input type="hidden" name="request_id" value={requestId} />
-      <h2 className="text-base font-bold text-stone-950">Add a customer</h2>
-      <p className="text-sm leading-6 text-stone-600">
-        Record who this customer is. During setup, add any opening debt, deposit or
-        unreturned empties separately. New credit sales update their account later.
-      </p>
+      <div className="flex items-start gap-3">
+        <span aria-hidden="true" className="depot-identity-icon grid size-10 shrink-0 place-items-center rounded-xl"><CustomerIcon name="person" className="size-5" /></span>
+        <div><h2 className="font-extrabold">Add a customer</h2>
+        <p className="mt-1 text-sm text-[var(--review-muted)]">Start with a name and phone number. Old balances are recorded separately.</p></div>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
       <div>
         <label className="block text-sm font-semibold" htmlFor="setup-customer-name">
           Customer name
@@ -43,7 +46,8 @@ export function SetupNewCustomerForm({
           maxLength={40} autoComplete="tel" disabled={pending}
           placeholder="080..." className="mt-2 w-full" />
       </div>
-      <details className="rounded-xl bg-stone-100 px-3 py-2">
+      </div>
+      <details className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] px-3 py-2">
         <summary className="cursor-pointer text-sm font-semibold">
           More details (optional)
         </summary>
@@ -66,12 +70,12 @@ export function SetupNewCustomerForm({
         </div>
       </details>
       {state.message && (
-        <p className="rounded-xl bg-stone-100 p-3 text-sm" role="alert">
+        <p className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-3 text-sm" role="alert">
           {state.message}
         </p>
       )}
-      <button className="primary min-h-12 w-full" type="submit" disabled={pending}>
-        {pending ? "Saving customer…" : "Save customer"}
+      <button className="primary min-h-12 w-full gap-2" type="submit" disabled={pending}>
+        {pending ? "Saving customer…" : "Save customer"} <CustomerIcon name="arrow" className="size-4"/>
       </button>
     </form>
   );
