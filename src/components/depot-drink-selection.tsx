@@ -7,14 +7,14 @@ import { ProductImage } from "@/components/product-image";
 import { SuccessToast } from "@/components/success-toast";
 import { eligibleDrinkChoices, parseSavedDrinkChoices } from "@/domain/depot-drink-draft";
 
-type Drink = { id: string; name: string; manufacturer: string | null; image: string | null };
+type Drink = { id: string; name: string; manufacturer: string | null; image: string | null; packagingReady: boolean };
 type Draft = { ids: string[]; savedIds: string[]; reviewing: boolean; error: boolean };
 
 export function DepotDrinkSelection({
-  draftKey, base, name, catalogue, configuredIds, hasCrates, initialQuery, initialReview,
+  draftKey, base, name, catalogue, configuredIds, legacyPackaging, managedPackaging, initialQuery, initialReview,
 }: {
   draftKey: string; base: string; name: string; catalogue: Drink[];
-  configuredIds: (string | null)[]; hasCrates: boolean; initialQuery: string; initialReview: boolean;
+  configuredIds: (string | null)[]; legacyPackaging: boolean; managedPackaging: boolean; initialQuery: string; initialReview: boolean;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [query, setQuery] = useState(initialQuery);
@@ -42,6 +42,8 @@ export function DepotDrinkSelection({
   const selected = new Set(draft?.ids);
   const picks = catalogue.filter((item) => selected.has(item.id) && !configured.has(item.id));
   const count = picks.length;
+  const ready = picks.filter((item) => item.packagingReady);
+  const hasCrates = ready.length > 0;
   const saved = new Set(draft?.savedIds);
   const savedCount = catalogue.filter((item) => saved.has(item.id) && !configured.has(item.id)).length;
   const hasChanges = count !== savedCount || picks.some(({ id }) => !saved.has(id));
@@ -97,35 +99,37 @@ export function DepotDrinkSelection({
               <div className="space-y-1">
                 <h2 id="drink-selection-next" className="font-bold">
                   {!count ? "No new drinks selected." : !hasCrates ? "Packaging to verify" :
-                    count === 1 ? "Check packaging and set the price" : "Choose a drink to set up"}
+                    ready.length === 1 ? (legacyPackaging ? "Check packaging and set the price" : "Set the selling price") : "Choose a drink to set up"}
                 </h2>
                 <p className="text-sm leading-6 text-[var(--review-muted)]">
                   {!count ? "You can add drinks whenever you’re ready." : !hasCrates ?
                     "Pricing can start once the correct packaging is confirmed. You don’t have to set up crates here." :
-                    "Check the exact packaging for the drink before setting its selling price."}
+                    legacyPackaging ? "Check the exact packaging for the drink before setting its selling price." :
+                    "DepotFlow supplies the crate and pack size for verified drinks."}
                 </p>
               </div>
             </div>
-            {hasCrates && count === 1 ? (
-              <Link href={setupHref(picks[0].id)} className="primary w-full gap-2 sm:w-auto">
-                Set up {picks[0].name} <CustomerIcon name="arrow" className="size-4 shrink-0" />
+            {ready.length === 1 ? (
+              <Link href={setupHref(ready[0].id)} className="primary w-full gap-2 sm:w-auto">
+                Set up {ready[0].name} <CustomerIcon name="arrow" className="size-4 shrink-0" />
               </Link>
-            ) : (!hasCrates || !count) && (
+            ) : (!hasCrates || !count) && !managedPackaging && (
               <Link href={`${base}/drinks`} className="primary w-full gap-2 sm:w-auto">
                 Back to setup <CustomerIcon name="arrow" className="size-4" />
               </Link>
             )}
           </section>
           {count > 0 && (
-            <details open={hasCrates && count > 1}
+            <details open={ready.length > 1}
               className="rounded-xl border border-[var(--rule)] bg-[var(--surface)]">
               <summary className="min-h-11 cursor-pointer p-3 text-sm font-semibold">
-                {hasCrates && count > 1 ? "Drinks to set up" : "Review choices"}
+                {ready.length > 1 ? "Drinks to set up" : "Review choices"}
               </summary>
               <ul className="divide-y divide-[var(--rule)] border-t border-[var(--rule)] px-4">
                 {picks.map((item) => <li key={item.id} className="flex min-h-12 flex-wrap items-center justify-between gap-2 py-1">
                   <strong className="min-w-0 break-words text-sm">{item.name}</strong>
-                  {hasCrates && count > 1 && <Link href={setupHref(item.id)}
+                  {!item.packagingReady && managedPackaging && <span className="text-xs text-[var(--review-muted)]">Packaging pending</span>}
+                  {item.packagingReady && ready.length > 1 && <Link href={setupHref(item.id)}
                     className="depot-flow-control" aria-label={`Set up ${item.name}`}>
                     Set up <CustomerIcon name="chevron" className="size-4" />
                   </Link>}

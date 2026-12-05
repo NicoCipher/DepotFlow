@@ -43,3 +43,30 @@ export async function loadOwnerAssortment(businessId: string): Promise<BusinessS
   }
   return { state: "ready", snapshot, name: business.business_name, ownerId: user.id };
 }
+
+export async function loadDepotCrateReference(businessId: string) {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("read_depot_crate_reference", {
+    p_business_id: businessId,
+  });
+  // Permit the pre-migration flow only when the API does not have this RPC.
+  if (error?.code === "PGRST202") return { state: "not-installed" as const };
+  if (error || !data || typeof data !== "object" || Array.isArray(data) ||
+      typeof data.version !== "number" || !Number.isSafeInteger(data.version) ||
+      data.version < 1 || typeof data.hasPriorPackaging !== "boolean" ||
+      !Array.isArray(data.drinks)) return { state: "unavailable" as const };
+  const drinks = new Map<string, { label: string; brewery: string; pockets: number | null; ready: boolean }>();
+  for (const row of data.drinks) {
+    if (!row || typeof row !== "object" || Array.isArray(row) ||
+        typeof row.catalogueId !== "string" || !isUuid(row.catalogueId) ||
+        typeof row.label !== "string" || typeof row.brewery !== "string" ||
+        typeof row.setupReady !== "boolean" || drinks.has(row.catalogueId) ||
+        (row.pockets !== null && (typeof row.pockets !== "number" ||
+          !Number.isInteger(row.pockets) || row.pockets < 1 || row.pockets > 120)) ||
+        (row.setupReady && row.pockets === null)) return { state: "unavailable" as const };
+    drinks.set(row.catalogueId, {
+      label: row.label, brewery: row.brewery, pockets: row.pockets, ready: row.setupReady,
+    });
+  }
+  return { state: "ready" as const, version: data.version, drinks, hasPriorPackaging: data.hasPriorPackaging };
+}

@@ -3,7 +3,7 @@ import { CustomerIcon } from "@/components/customer-icon";
 import { DepotDrinkSelection } from "@/components/depot-drink-selection";
 import { depotDrinkDraftKey } from "@/domain/depot-drink-draft";
 import { catalogueImageUrl } from "@/domain/product-images";
-import { loadOwnerAssortment } from "@/lib/businesses/setup";
+import { loadOwnerAssortment, loadDepotCrateReference } from "@/lib/businesses/setup";
 import { isUuid } from "@/domain/ids";
 
 export default async function DepotDrinkCataloguePage({
@@ -31,6 +31,9 @@ export default async function DepotDrinkCataloguePage({
 
   const search = await searchParams;
   const { snapshot } = data;
+  const reference = await loadDepotCrateReference(businessId);
+  const legacyPackaging = snapshot.crateTypes.length > 0 && (reference.state === "not-installed" ||
+    (reference.state === "ready" && reference.hasPriorPackaging));
   return (
     <DepotDrinkSelection
       key={`${data.ownerId}:${businessId}:${search.review === "1" ? "review" : "edit"}`}
@@ -41,9 +44,12 @@ export default async function DepotDrinkCataloguePage({
       catalogue={snapshot.catalogue.map((item) => ({
         id: item.id, name: item.name, manufacturer: item.manufacturer,
         image: catalogueImageUrl(item.imagePath),
+        packagingReady: legacyPackaging || (reference.state === "ready" &&
+          reference.drinks.get(item.id)?.ready === true),
       }))}
       configuredIds={snapshot.configuredDrinks.map((item) => item.catalogueId)}
-      hasCrates={snapshot.crateTypes.length > 0}
+      legacyPackaging={legacyPackaging}
+      managedPackaging={reference.state === "ready" && !legacyPackaging}
       initialQuery={typeof search.q === "string" ? search.q.trim().slice(0, 100) : ""}
     />
   );

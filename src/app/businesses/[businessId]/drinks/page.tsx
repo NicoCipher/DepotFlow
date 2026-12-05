@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { setupOpeningSnapshot } from "@/domain/opening-readiness";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { loadOwnerAssortment } from "@/lib/businesses/setup";
+import { loadOwnerAssortment, loadDepotCrateReference } from "@/lib/businesses/setup";
 import { isUuid } from "@/domain/ids";
 
 export default async function NewDepotDrinksPage({
@@ -40,9 +40,10 @@ export default async function NewDepotDrinksPage({
   // Display progress from the existing read-only owner checks. Do not
   // change the existing sign-in route, setup forms, or transaction gates.
   const supabase = await createClient();
-  const [readiness, ownerReview] = await Promise.all([
+  const [readiness, ownerReview, reference] = await Promise.all([
     supabase.rpc("preview_business_opening_readiness", { p_business_id: businessId }),
     supabase.rpc("business_opening_review_status", { p_business_id: businessId }),
+    loadDepotCrateReference(businessId),
   ]);
   const opening = readiness.error ? null : setupOpeningSnapshot(readiness.data, businessId);
   const status = ownerReview.data;
@@ -73,9 +74,10 @@ export default async function NewDepotDrinksPage({
             data.snapshot.configuredDrinks.map(({ catalogueId }) => catalogueId)),
         }}
       />
+      {(reference.state === "not-installed" || (reference.state === "ready" && reference.hasPriorPackaging)) &&
       <Link href={`/businesses/${businessId}/drinks/packaging`} className="depot-flow-control -ml-3">
         <CustomerIcon name="crate" className="size-4" /> Packaging settings
-      </Link>
+      </Link>}
     </section>
   );
 }

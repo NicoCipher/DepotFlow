@@ -371,7 +371,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await saveChoices.click();
   await page.getByRole("heading", { name: "Your selected drinks" }).waitFor();
   await page.getByText("Drink choices saved on this device.", { exact: false }).first().waitFor();
-  await page.getByRole("heading", { name: "Packaging to verify" }).waitFor();
+  await page.getByRole("heading", { name: "Set the selling price" }).waitFor();
   for (const control of [
     page.getByRole("link", { name: "Setup checklist", exact: true }),
     page.getByRole("button", { name: "Edit choices", exact: true }),
@@ -382,13 +382,14 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     })), { decoration: "none", touchTarget: true });
   }
   assert.equal(await page.getByText("Price not set", { exact: true }).count(), 0);
-  assert.equal(await page.getByRole("link", { name: "Set up Goldberg" }).count(), 0);
+  assert.equal(await page.getByRole("link", { name: "Set up Goldberg" }).count(), 1);
+  assert.equal(await page.getByRole("link", { name: "Set up 33" }).count(), 0);
   assert.equal(await page.getByRole("button", { name: "Save crate type" }).count(), 0);
   for (const table of ["products", "crate_types", "stock"]) {
     assert.equal(sql(`select count(*) from public.${table} where business_id='${businessId}'`), "0",
       "Saving drink choices must not create records in " + table);
   }
-  await page.getByRole("link", { name: "Back to setup", exact: true }).click();
+  await page.getByRole("link", { name: "Setup checklist", exact: true }).click();
   await home.getByRole("heading", { name: "2 drink choices saved", exact: true }).waitFor();
   await home.getByText("0 of 4 complete", { exact: true }).waitFor();
   await home.getByText("In progress", { exact: true }).waitFor();
@@ -404,7 +405,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await secondDrink.uncheck();
   await saveChoices.click();
   await page.getByText("No new drinks selected.", { exact: true }).waitFor();
-  await page.getByRole("link", { name: "Back to setup", exact: true }).click();
+  await page.getByRole("link", { name: "Setup checklist", exact: true }).click();
   await home.getByRole("link", { name: "Choose your first drink", exact: true }).click();
   await chooseDrinks.waitFor();
   assert.equal(await page.getByRole("button", { name: "Review saved choices", exact: true }).count(), 0);
@@ -412,15 +413,18 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await secondDrink.check();
   console.log("PASS: the checklist resumes two saved choices without counting them as complete or replaying the save toast; clearing the last choice restores first-drink setup.");
   await saveChoices.click();
-  await page.getByRole("link", { name: "Back to setup", exact: true }).click();
+  await page.getByRole("link", { name: "Setup checklist", exact: true }).click();
   await home.waitFor();
   console.log("PASS: owners can choose and save actual catalogue drinks with no crate prerequisite or database writes.");
-  await page.getByRole("link", { name: "Packaging settings" }).click();
-  await page.getByRole("heading", { name: "Packaging settings" }).waitFor();
-  await page.getByLabel("Crate name").fill("E2E physical crate");
-  await page.getByLabel("Brewery").fill("NBL");
-  await page.getByLabel("Bottle pockets").fill("20");
-  await page.getByRole("button", { name: "Save crate type" }).click();
+  // Simulate a depot with pre-existing local packaging before testing its
+  // supported legacy setup and subsequent checkout/recovery assertions.
+  assert.equal(await page.getByRole("link", { name: "Packaging settings" }).count(), 0);
+  const openingOwner = sql(`select user_id from private.business_memberships where business_id='${businessId}'`);
+  sql(`begin; set local role authenticated;
+    select set_config('request.jwt.claim.sub','${openingOwner}',true);
+    select public.create_business_crate_type('${businessId}','${randomUUID()}','E2E physical crate','NBL',20,null);
+    commit;`);
+  await page.goto(APP + depot + "/drinks/catalogue");
   await chooseDrinks.waitFor();
   await selectGoldberg.and(page.locator(":checked")).waitFor();
   assert.equal(await selectGoldberg.isChecked(), true);
@@ -1414,6 +1418,43 @@ try {
     openingPage, ownerBPage, passwordSetupBusiness.businessId, passwordSetupBusinessName,
     passwordSetupEmail, recoveryPassword,
   );
+  // Separate, previously unconfigured owner: real catalogue and shared crate
+  // mapping, without a tenant crate or a custom packaging form.
+  const managedOwner = await admin.auth.admin.updateUserById(invited.data.user.id,
+    { password, email_confirm: true });
+  if (managedOwner.error) throw managedOwner.error;
+  const managedContext = await browser.newContext({
+    viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+  });
+  const managedPage = await managedContext.newPage();
+  await managedPage.goto(APP + "/sign-in");
+  await managedPage.getByLabel("Email").fill(invitationEmail);
+  await managedPage.getByLabel("Password").fill(password);
+  await managedPage.getByRole("button", { name: "Sign in", exact: true }).click();
+  const managedDepot = `/businesses/${provisionedInvite.businessId}`;
+  await managedPage.waitForURL(APP + managedDepot);
+  await managedPage.goto(APP + managedDepot + "/drinks/catalogue");
+  await managedPage.getByRole("checkbox", { name: "Select Goldberg", exact: true }).check();
+  await managedPage.getByRole("checkbox", { name: "Select Goldberg Black", exact: true }).check();
+  await managedPage.getByRole("button", { name: "Save choices" }).click();
+  await managedPage.getByRole("link", { name: "Set up Goldberg", exact: true }).click();
+  await managedPage.getByText("Regular NB crate · NB · 12 bottles per crate", { exact: true }).waitFor();
+  assert.equal(await managedPage.getByLabel("Exact physical crate").count(), 0);
+  await managedPage.getByLabel("Selling price per full crate").fill("12000");
+  await managedPage.getByRole("button", { name: "Save selling price" }).click();
+  await managedPage.waitForURL(`**${managedDepot}/drinks?priced=*`);
+  await managedPage.getByText("Selling price is set for Goldberg.", { exact: false }).waitFor();
+  assert.equal(sql(`select count(*) from public.products where business_id='${provisionedInvite.businessId}' and bottles_per_crate=12`), "1");
+  assert.equal(sql(`select count(*) from public.crate_types where business_id='${provisionedInvite.businessId}'`), "1");
+  assert.equal(sql(`select count(*) from public.stock where business_id='${provisionedInvite.businessId}'`), "0");
+  const sibling = sql("select id from public.product_catalogue where name='Goldberg Black'");
+  await managedPage.goto(APP + managedDepot + "/drinks/add?catalogue=" + sibling);
+  await managedPage.getByRole("heading", { name: "Packaging confirmation needed" }).waitFor();
+  assert.equal(await managedPage.getByRole("button", { name: "Save selling price" }).count(), 0);
+  await managedPage.goto(APP + managedDepot);
+  assert.equal(await managedPage.getByRole("link", { name: "Record a sale" }).count(), 0);
+  console.log("PASS: inherited Goldberg 12-pack prices without crate setup, sibling remains pending, no stock or sale.");
+  await managedContext.close();
   await openingContext.close();
   await ownerBContext.close();
 } finally {
