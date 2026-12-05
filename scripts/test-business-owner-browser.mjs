@@ -1497,10 +1497,11 @@ try {
   assert.equal(await thirtyThree.getByLabel("Full crates", { exact: true }).inputValue(), "2");
   await life.getByLabel("Loose bottles", { exact: true }).fill("13");
   assert.equal(await guidePage.getByLabel("Empty crates", { exact: true }).count(), 0);
+  await life.getByLabel("Loose bottles", { exact: true }).press("Enter");
   await guidePage.getByRole("heading", { name: /Still to count/ }).click();
   await stillToCount.getByRole("group", { name: "Life", exact: true }).waitFor();
   assert.equal(sql(`select count(*) from private.depot_bulk_drink_counts where business_id='${provisionedInvite.businessId}'`), "0",
-    "Typing and leaving a completed row must not save it automatically");
+    "Typing, pressing Enter in a count field, and leaving it must not save automatically");
   await guidePage.getByRole("button", { name: "Save drink counts", exact: true }).click();
   await guidePage.waitForURL(`**${guideDepot}/drinks/count-list?saved=1`);
   await guidePage.reload();

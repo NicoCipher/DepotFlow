@@ -24,6 +24,10 @@ export function DepotBulkCountList({ businessId, storageKey, results, catalogue 
   const [entries, setEntries] = useState<Record<string, string>>({});
   const field = (key: string) => ({
     value: entries[key] ?? "",
+    // Editing a number or finishing the phone keyboard must not submit the list.
+    onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => {
+      if (event.key === "Enter") event.preventDefault();
+    },
     onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
       const value = event.currentTarget.value;
       setEntries(current => ({ ...current, [key]: value }));
