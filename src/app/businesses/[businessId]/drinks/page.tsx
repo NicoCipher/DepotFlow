@@ -3,6 +3,7 @@ import { CustomerIcon } from "@/components/customer-icon";
 import { SuccessToast } from "@/components/success-toast";
 import { ExistingSchemaSetupHome } from "@/components/existing-schema-setup-home";
 import { createClient } from "@/lib/supabase/server";
+import { parseBulkDrinkCounts } from "@/domain/depot-bulk-counts";
 import { parsePrepriceOpening } from "@/domain/depot-preprice";
 import { setupOpeningSnapshot } from "@/domain/opening-readiness";
 import Link from "next/link";
@@ -41,11 +42,13 @@ export default async function NewDepotDrinksPage({
   // Display progress from the existing read-only owner checks. Do not
   // change the existing sign-in route, setup forms, or transaction gates.
   const supabase = await createClient();
-  const [readiness, ownerReview, preprice] = await Promise.all([
+  const [readiness, ownerReview, preprice, bulk] = await Promise.all([
     supabase.rpc("preview_business_opening_readiness", { p_business_id: businessId }),
     supabase.rpc("business_opening_review_status", { p_business_id: businessId }),
     supabase.rpc("read_depot_preprice_opening", { p_business_id: businessId }),
+    supabase.rpc("read_depot_bulk_drink_counts", { p_business_id: businessId }),
   ]);
+  const countList = bulk.error ? null : parseBulkDrinkCounts(bulk.data);
   const guided = preprice.error ? null : parsePrepriceOpening(preprice.data);
   const opening = readiness.error ? null : setupOpeningSnapshot(readiness.data, businessId);
   const status = ownerReview.data;
@@ -73,13 +76,14 @@ export default async function NewDepotDrinksPage({
         deviceDraft={{
           storageKey: depotDrinkDraftKey(data.ownerId, businessId),
           businessBase: `/businesses/${businessId}`,
-          preprice: guided ?? undefined,
+          preprice: countList ? undefined : guided ?? undefined,
+          countList: countList ?? undefined,
           canSetUpDrinks: data.snapshot.crateTypes.length > 0,
           eligibleIds: eligibleDrinkChoices(data.snapshot.catalogue.map(({ id }) => id),
             data.snapshot.configuredDrinks.map(({ catalogueId }) => catalogueId)),
         }}
       />
-      {(!guided || guided.step === "drink") && <Link href={`/businesses/${businessId}/drinks/packaging`} className="depot-flow-control -ml-3">
+      {!countList && (!guided || guided.step === "drink") && <Link href={`/businesses/${businessId}/drinks/packaging`} className="depot-flow-control -ml-3">
         <CustomerIcon name="crate" className="size-4" /> Packaging settings
       </Link>}
     </section>

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useSyncExternalStore } from "react";
 import { parseSavedDrinkChoices } from "@/domain/depot-drink-draft";
+import type { BulkDrinkCount } from "@/domain/depot-bulk-counts";
 import { prepriceAction, type PrepriceOpening } from "@/domain/depot-preprice";
 import { resolveSetupHero, type SetupAction } from "@/domain/depot-setup-next";
 import { CustomerIcon, type CustomerIconName } from "./customer-icon";
@@ -10,7 +11,7 @@ type SetupStatus = "Not started" | "Needs attention" | "Needs verification" | "I
 
 type Task = { icon: CustomerIconName; label: string; href: string; summary: string; status: SetupStatus };
 
-export type ChecklistDeviceDraft = { storageKey: string; eligibleIds: string[]; reviewHref: string; canSetUpDrinks: boolean; preprice?: PrepriceOpening; businessBase?: string };
+export type ChecklistDeviceDraft = { storageKey: string; eligibleIds: string[]; reviewHref: string; canSetUpDrinks: boolean; preprice?: PrepriceOpening; businessBase?: string; countList?: BulkDrinkCount[] };
 const noClientDraft = () => null;
 function subscribeToBrowserDraft(check: () => void) {
   window.addEventListener("storage", check);
@@ -39,11 +40,18 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
   }
   const choiceCount = savedChoices.length;
   const draftActive = !!deviceDraft && choiceCount > 0;
+  const countList = deviceDraft?.countList;
+  const showCountList = countList?.some(r => r.fullCrates !== null ||
+    (r.ready && savedChoices.includes(r.catalogueId))) && deviceDraft?.businessBase;
   const preprice = deviceDraft?.preprice;
   const guided = preprice && deviceDraft?.businessBase &&
     (preprice.step !== "drink" || savedChoices.includes(preprice.catalogueId))
     ? prepriceAction(preprice, deviceDraft.businessBase) : null;
-  const hero = guided ? { ...guided, mode: "action" as const } :
+  const hero = showCountList ? {
+    kind: "drinks" as const, mode: "stock" as const, icon: "bottle" as const, label: "Count drinks",
+    href: `${showCountList}/drinks/count-list`,
+    description: "Enter the amounts for your selected drinks together. Empties come later.",
+  } : guided ? { ...guided, mode: "action" as const } :
     resolveSetupHero(action, draftActive, deviceDraft?.canSetUpDrinks ?? false);
   const completed = tasks.filter(({ status }) => status === "Done").length;
   return (
