@@ -1474,6 +1474,12 @@ try {
   const life = guidePage.getByRole("group", { name: "Life", exact: true });
   const noMapping = guidePage.getByRole("group", { name: "Ice Black", exact: true });
   await guidePage.getByText("1 of 6 drinks counted", { exact: true }).waitFor();
+  const stillToCount = guidePage.getByRole("region", { name: "Still to count" });
+  const savedCounts = guidePage.getByRole("region", { name: "Saved counts" });
+  await stillToCount.getByRole("group", { name: "33", exact: true }).waitFor();
+  await savedCounts.getByRole("group", { name: "Goldberg", exact: true }).waitFor();
+  assert.deepEqual(await guidePage.locator('section[aria-label="Still to count"],section[aria-label="Saved counts"]').evaluateAll(
+    nodes => nodes.map(node => node.getAttribute("aria-label"))), ["Still to count", "Saved counts"]);
   assert.equal(await noMapping.getByLabel("Full crates", { exact: true }).count(), 0);
   await noMapping.getByLabel("Total bottles or cans", { exact: true }).fill("7");
   const gulder = guidePage.getByRole("group", { name: "Gulder", exact: true });
@@ -1491,6 +1497,11 @@ try {
   assert.equal(await thirtyThree.getByLabel("Full crates", { exact: true }).inputValue(), "2");
   await life.getByLabel("Loose bottles", { exact: true }).fill("13");
   assert.equal(await guidePage.getByLabel("Empty crates", { exact: true }).count(), 0);
+  await life.getByLabel("Loose bottles", { exact: true }).press("Enter");
+  await guidePage.getByRole("heading", { name: /Still to count/ }).click();
+  await stillToCount.getByRole("group", { name: "Life", exact: true }).waitFor();
+  assert.equal(sql(`select count(*) from private.depot_bulk_drink_counts where business_id='${provisionedInvite.businessId}'`), "0",
+    "Typing, pressing Enter in a count field, and leaving it must not save automatically");
   await guidePage.getByRole("button", { name: "Save drink counts", exact: true }).click();
   await guidePage.waitForURL(`**${guideDepot}/drinks/count-list?saved=1`);
   await guidePage.reload();
@@ -1499,6 +1510,8 @@ try {
   await carton.getByText("1 full carton · 6 loose cans · Saved", { exact: true }).waitFor();
   await gulder.getByText("2 full crates · 3 loose bottles · Saved", { exact: true }).waitFor();
   await guidePage.getByText("6 of 6 drinks counted", { exact: true }).waitFor();
+  assert.equal(await stillToCount.count(), 0);
+  await savedCounts.getByRole("group", { name: "Life", exact: true }).waitFor();
   assert.equal(sql(`select count(*) from private.depot_bulk_drink_counts where business_id='${provisionedInvite.businessId}'`), "5");
   assert.equal(sql(`select count(*) from public.stock where business_id='${provisionedInvite.businessId}'`), "0");
   console.log("PASS: several verified drinks count together while saved Goldberg and empties remain unchanged.");
