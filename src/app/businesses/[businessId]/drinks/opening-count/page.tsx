@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { CustomerIcon } from "@/components/customer-icon";
 import { DepotPrepriceForm } from "@/components/depot-preprice-form";
 import { loadOwnerAssortment } from "@/lib/businesses/setup";
+import { parseBulkDrinkCounts } from "@/domain/depot-bulk-counts";
 import { parsePrepriceOpening, prepriceAction } from "@/domain/depot-preprice";
 import { createClient } from "@/lib/supabase/server";
 
@@ -12,6 +13,8 @@ export default async function OpeningBeforePrice({ params }: { params: Promise<{
   if (setup.state !== "ready") notFound();
   const base = `/businesses/${businessId}`;
   const supabase = await createClient();
+  const bulk = await supabase.rpc("read_depot_bulk_drink_counts", { p_business_id: businessId });
+  if (!bulk.error && parseBulkDrinkCounts(bulk.data)) redirect(`${base}/drinks/count-list`);
   const read = await supabase.rpc("read_depot_preprice_opening", { p_business_id: businessId });
   const opening = read.error ? null : parsePrepriceOpening(read.data);
   if (!opening) redirect(`${base}/drinks`);

@@ -1453,6 +1453,8 @@ try {
   await guidePage.goto(APP + guideDepot + "/drinks/catalogue");
   await guidePage.getByRole("checkbox", { name: "Select Goldberg", exact: true }).check();
   await guidePage.getByRole("checkbox", { name: "Select Goldberg Black", exact: true }).check();
+  await guidePage.getByRole("checkbox", { name: "Select 33", exact: true }).check();
+  await guidePage.getByRole("checkbox", { name: "Select Life", exact: true }).check();
   await guidePage.getByRole("button", { name: "Save choices" }).click();
   await guidePage.getByRole("link", { name: "Setup checklist", exact: true }).click();
   await guidePage.getByRole("link", { name: "Count drinks", exact: true }).click();
@@ -1461,7 +1463,27 @@ try {
   await guidePage.getByLabel("Loose bottles", { exact: true }).fill("13");
   await guidePage.getByRole("button", { name: "Save drink count" }).click();
   await guidePage.waitForURL(APP + guideDepot + "/drinks");
+  // The bulk pilot is independent; switch routes only in this disposable depot.
+  sql(`update private.depot_bulk_drink_gate set enabled=true,business_id='${provisionedInvite.businessId}' where singleton`);
   await guidePage.reload();
+  await guidePage.getByRole("link", { name: "Count drinks", exact: true }).click();
+  await guidePage.getByText("0 full crates · 13 loose bottles · Saved", { exact: true }).waitFor();
+  const thirtyThree = guidePage.getByRole("group", { name: "33", exact: true });
+  const life = guidePage.getByRole("group", { name: "Life", exact: true });
+  await thirtyThree.getByLabel("Full crates", { exact: true }).fill("2");
+  await thirtyThree.getByLabel("Loose bottles", { exact: true }).fill("1");
+  await life.getByLabel("Full crates", { exact: true }).fill("0");
+  await life.getByLabel("Loose bottles", { exact: true }).fill("13");
+  assert.equal(await guidePage.getByLabel("Empty crates", { exact: true }).count(), 0);
+  await guidePage.getByRole("button", { name: "Save drink counts", exact: true }).click();
+  await guidePage.waitForURL(`**${guideDepot}/drinks/count-list?saved=1`);
+  await guidePage.reload();
+  await thirtyThree.getByText("2 full crates · 1 loose bottle · Saved", { exact: true }).waitFor();
+  assert.equal(sql(`select count(*) from private.depot_bulk_drink_counts where business_id='${provisionedInvite.businessId}'`), "2");
+  assert.equal(sql(`select count(*) from public.stock where business_id='${provisionedInvite.businessId}'`), "0");
+  console.log("PASS: several verified drinks count together while saved Goldberg and empties remain unchanged.");
+  sql("update private.depot_bulk_drink_gate set enabled=false where singleton");
+  await guidePage.goto(APP + guideDepot + "/drinks");
   await guidePage.getByRole("link", { name: "Count empties", exact: true }).click();
   await guidePage.getByText("0 full crates · 13 loose bottles", { exact: true }).waitFor();
   assert.equal(sql(`select count(*) from public.stock where business_id='${provisionedInvite.businessId}'`), "0");
