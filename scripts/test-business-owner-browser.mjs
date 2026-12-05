@@ -480,7 +480,10 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   assert.equal(await confirmCount.isEnabled(), false);
   await full.fill("2");
   await loose.fill("20");
-  await page.getByText("Loose bottles must be fewer than one full crate.", { exact: true }).waitFor();
+  await page.getByText("Total: 60 bottles", { exact: true }).waitFor();
+  assert.equal(await confirmCount.isEnabled(), true);
+  await loose.fill("2147483647");
+  await page.getByText("This count is too large to save.", { exact: true }).waitFor();
   assert.equal(await confirmCount.isEnabled(), false);
   await loose.fill("3");
   await page.getByText("Total: 43 bottles", { exact: true }).waitFor();
@@ -488,14 +491,19 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await drinkRow.click();
   assert.equal(await full.inputValue(), "", "Old quantities must not transfer to another drink selection");
   assert.equal(await loose.inputValue(), "");
-  await full.fill("2");
-  await loose.fill("3");
+  await full.fill("0");
+  await loose.fill("43");
+  await page.getByText("Total: 43 bottles", { exact: true }).waitFor();
   assert.equal(await page.getByRole("heading", { name: "Empty crates", exact: true }).count(), 0);
   assert.equal(await page.getByRole("heading", { name: "Empty bottles", exact: true }).count(), 0);
   await confirmCount.click();
   const receipt = page.getByRole("region", { name: "Saved starting count" });
   await receipt.getByRole("heading", { name: "Goldberg counted", exact: true }).waitFor();
   await receipt.getByText("43 bottles saved", { exact: true }).waitFor();
+  await receipt.getByText("0 full crates · 43 loose bottles", { exact: true }).waitFor();
+  assert.equal(sql(`select crates::text || '|' || loose_bottles::text
+    from private.business_product_stock_counts where business_id='${businessId}'`), "0|43");
+  console.log("PASS: opening count preserves a pile of loose bottles and does not invent full crates.");
   assert.equal(await confirmCount.count(), 0, "Do not advance until the owner acknowledges the receipt");
   assert.equal(sql(`select sum(total_bottles) from public.stock where business_id='${businessId}'`), "43");
   assert.equal(await receipt.getByRole("button", { name: "Count empty crates", exact: true }).count(), 0);

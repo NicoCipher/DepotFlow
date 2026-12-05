@@ -1134,6 +1134,10 @@ export type Database = {
         }
         Returns: Json
       }
+      supports_exact_opening_drink_count: {
+        Args: { p_business_id: string }
+        Returns: boolean
+      }
       record_business_physical_opening: {
         Args: {
           p_business_id: string

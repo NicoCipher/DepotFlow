@@ -114,7 +114,11 @@ export default async function NewDepotStockPage({
     );
   }
 
-  const owner = await loadOwnerAssortment(businessId);
+  const [owner, capability] = await Promise.all([
+    loadOwnerAssortment(businessId),
+    supabase.rpc("supports_exact_opening_drink_count", { p_business_id: businessId }),
+  ]);
+  const exactLooseCounts = !capability.error && capability.data === true;
   if (owner.state !== "ready") return (
     <section className="mx-auto max-w-2xl space-y-3">
       <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
@@ -180,6 +184,7 @@ export default async function NewDepotStockPage({
         </div>
       </header>
       <SetupOpeningStockForm
+        exactLooseCounts={exactLooseCounts}
         key={`${owner.ownerId}:${businessId}`}
         businessId={businessId}
         ownerId={owner.ownerId}

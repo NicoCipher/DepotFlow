@@ -18,9 +18,14 @@ test("reject negative, decimal, scientific or excessive counts", () => {
   assert.equal(parseOpeningQuantity("2147483647"), 2147483647);
 });
 
-test("reject full drink crates plus loose bottles that overflow a pack", () => {
+test("accept a crate-sized pile of loose bottles without changing the physical split", () => {
   assert.equal(isValidDrinkOpeningQuantity(3, 4, 20), true);
-  assert.equal(isValidDrinkOpeningQuantity(3, 20, 20), false);
+  assert.equal(isValidDrinkOpeningQuantity(3, 20, 20), true);
+  assert.equal(isValidDrinkOpeningQuantity(0, 13, 12), true);
+  assert.equal(isValidDrinkOpeningQuantity(1, 1, 12), true);
+  assert.equal(isValidDrinkOpeningQuantity(0, 2147483647, 12), true);
+  assert.equal(isValidDrinkOpeningQuantity(1, 2147483647, 12), false);
+  assert.equal(isValidDrinkOpeningQuantity(0, -1, 12), false);
   assert.equal(isValidDrinkOpeningQuantity(1, 1, 0), false);
   assert.equal(isValidDrinkOpeningQuantity(107374183, 0, 20), false);
   assert.equal(isValidDrinkOpeningQuantity(null, 1, 20), false);
