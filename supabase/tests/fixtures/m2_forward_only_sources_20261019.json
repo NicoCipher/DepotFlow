@@ -602,6 +602,11 @@
       "reason": "Shared opening choices; unapplied and disposable rehearsal only."
     },
     {
+      "filename": "20261205194500_add_nb_opening_return_crates.sql",
+      "git_blob_sha1": "76ce1151551c100f4562e0fa3dd050094403cd72",
+      "reason": "Unapplied physical NB crate return options; disposable rehearsal only."
+    },
+    {
       "filename": "docs/release-evidence/walnik-onboarding-gate-release-20261117.sql",
       "git_blob_sha1": "37daca9ee8fb35fc7f64c45fe31376d893460003",
       "reason": "Applied to production as migration 20261117100429; opens only owner-verified Walnik onboarding gates and leaves sales, customer payments, receiving, signup, business registration and cost-history gates OFF."
