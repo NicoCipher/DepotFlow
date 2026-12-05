@@ -11,7 +11,7 @@ type SetupStatus = "Not started" | "Needs attention" | "Needs verification" | "I
 
 type Task = { icon: CustomerIconName; label: string; href: string; summary: string; status: SetupStatus };
 
-export type ChecklistDeviceDraft = { storageKey: string; eligibleIds: string[]; reviewHref: string; canSetUpDrinks: boolean; preprice?: PrepriceOpening; businessBase?: string; countList?: BulkDrinkCount[] };
+export type ChecklistDeviceDraft = { storageKey: string; eligibleIds: string[]; reviewHref: string; canSetUpDrinks: boolean; preprice?: PrepriceOpening; businessBase?: string; countList?: BulkDrinkCount[]; emptyCratesCounted?: number };
 const noClientDraft = () => null;
 function subscribeToBrowserDraft(check: () => void) {
   window.addEventListener("storage", check);
@@ -41,13 +41,20 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
   const choiceCount = savedChoices.length;
   const draftActive = !!deviceDraft && choiceCount > 0;
   const countList = deviceDraft?.countList;
-  const showCountList = countList?.some(r => r.fullCrates !== null ||
-    (r.ready && savedChoices.includes(r.catalogueId))) && deviceDraft?.businessBase;
+  const doneIds = new Set(countList?.filter(r => r.looseBottles !== null).map(r => r.catalogueId));
+  const showCountList = countList && (doneIds.size > 0 || savedChoices.length > 0) && deviceDraft?.businessBase;
+  const showSharedEmpties = showCountList && deviceDraft?.emptyCratesCounted !== undefined &&
+    raw !== null && savedChoices.length > 0 && savedChoices.every(id => doneIds.has(id));
   const preprice = deviceDraft?.preprice;
   const guided = preprice && deviceDraft?.businessBase &&
     (preprice.step !== "drink" || savedChoices.includes(preprice.catalogueId))
     ? prepriceAction(preprice, deviceDraft.businessBase) : null;
-  const hero = showCountList ? {
+  const hero = showSharedEmpties ? {
+    kind: "grouped-empties" as const, mode: "stock" as const, icon: "crate" as const,
+    label: deviceDraft?.emptyCratesCounted === 3 ? "Review empty crate counts" : "Count empty crates",
+    href: `${showCountList}/drinks/opening-empties`,
+    description: "Count the empty crates once per brewery, not once per drink.",
+  } : showCountList ? {
     kind: "drinks" as const, mode: "stock" as const, icon: "bottle" as const, label: "Count drinks",
     href: `${showCountList}/drinks/count-list`,
     description: "Enter the amounts for your selected drinks together. Empties come later.",

@@ -1533,6 +1533,27 @@ try {
   await guidePage.reload();
   await guidePage.getByText("1 full crate · 6 loose bottles · Saved", { exact: true }).waitFor();
   await staleCountPage.close();
+  await guidePage.getByRole("link", { name: "Count empty crates", exact: true }).click();
+  await guidePage.getByRole("heading", { name: "Count empty crates", exact: true }).waitFor();
+  const oldEmpties = await guideContext.newPage();
+  await oldEmpties.goto(guidePage.url());
+  await oldEmpties.getByLabel("Nigerian Breweries", { exact: true }).fill("99");
+  await guidePage.getByLabel("Nigerian Breweries", { exact: true }).fill("7");
+  await guidePage.getByLabel("International Breweries", { exact: true }).fill("0");
+  await guidePage.getByLabel("International Breweries", { exact: true }).press("Enter");
+  assert.equal(sql(`select count(*) from private.depot_opening_brewery_empties where business_id='${provisionedInvite.businessId}'`), "0");
+  await guidePage.getByRole("button", { name: "Save empty crate counts" }).click();
+  await guidePage.waitForURL("**/opening-empties?saved=1");
+  await oldEmpties.getByRole("button", { name: "Save empty crate counts" }).click();
+  await oldEmpties.getByText("A crate count changed in another tab. Reload before saving.", { exact: true }).waitFor();
+  await oldEmpties.close();
+  await guidePage.reload();
+  assert.equal(await guidePage.getByLabel("Nigerian Breweries", { exact: true }).inputValue(), "7");
+  assert.equal(await guidePage.getByLabel("International Breweries", { exact: true }).inputValue(), "0");
+  assert.equal(await guidePage.getByLabel("Guinness", { exact: true }).inputValue(), "");
+  assert.equal(sql(`select count(*) from public.empty_crate_stock where business_id='${provisionedInvite.businessId}'`), "0");
+  console.log("PASS: shared crate counts save separately by brewery after the drink list, with stale tabs blocked.");
+
   assert.equal(sql(`select loose_bottles from private.depot_preprice_opening where business_id='${provisionedInvite.businessId}'`), "13");
   assert.equal(sql(`select count(*) from public.stock where business_id='${provisionedInvite.businessId}'`), "0");
   console.log("PASS: correction survives reload and stale tab cannot overwrite it; original count and stock unchanged.");

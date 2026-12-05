@@ -1144,6 +1144,8 @@ export type Database = {
         };
         Returns: Json;
       };
+      read_opening_brewery_empties: { Args: { p_business_id: string }; Returns: Json };
+      save_opening_brewery_empties: { Args: { p_business_id: string; p_lines: Json }; Returns: Json };
       read_depot_bulk_drink_counts: {
         Args: { p_business_id: string }
         Returns: Json

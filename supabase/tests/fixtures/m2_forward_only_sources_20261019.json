@@ -587,6 +587,11 @@
       "reason": "Unapplied opening corrections; disposable rehearsal only and excluded from production rollout."
     },
     {
+      "filename": "20261205162000_opening_brewery_empty_crates.sql",
+      "git_blob_sha1": "ff6af4d5686f720338b0233412cdfb5bbb8a0c5f",
+      "reason": "Unapplied grouped opening empty-crate counts; disposable rehearsal only."
+    },
+    {
       "filename": "docs/release-evidence/walnik-onboarding-gate-release-20261117.sql",
       "git_blob_sha1": "37daca9ee8fb35fc7f64c45fe31376d893460003",
       "reason": "Applied to production as migration 20261117100429; opens only owner-verified Walnik onboarding gates and leaves sales, customer payments, receiving, signup, business registration and cost-history gates OFF."
