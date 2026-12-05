@@ -1611,6 +1611,16 @@ try {
   await goldPrice.getByLabel("Selling price per bottle",{exact:true}).fill("1100");
   await threePrice.getByLabel("Selling price per crate",{exact:true}).fill("10000");
   await goldPrice.getByLabel("Selling price per bottle",{exact:true}).press("Enter");
+  const priceSearch=guidePage.getByRole("searchbox",{name:"Find a drink"});
+  await priceSearch.fill("33");
+  await guidePage.getByText("2 unsaved drinks",{exact:true}).waitFor();
+  assert.equal(await goldPrice.count(),0);
+  await guidePage.getByRole("button",{name:/^Saved/}).click();
+  await guidePage.getByText("No drinks match this view.",{exact:true}).waitFor();
+  await guidePage.getByRole("button",{name:/^All/}).click();
+  await priceSearch.clear();
+  assert.equal(await goldPrice.getByLabel("Selling price per bottle",{exact:true}).inputValue(),"1100");
+
   assert.equal(sql(`select count(*) from private.depot_opening_price_drafts where business_id='${provisionedInvite.businessId}'`),"0");
   await guidePage.getByRole("button",{name:"Save prices (2)",exact:true}).click();
   await guidePage.getByText("Prices saved for 2 drinks.",{exact:true}).waitFor();
