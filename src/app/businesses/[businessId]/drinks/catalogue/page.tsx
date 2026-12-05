@@ -5,7 +5,8 @@ import { parsePrepriceOpening } from "@/domain/depot-preprice";
 import { physicalOpeningAction } from "@/domain/depot-setup-next";
 import { setupOpeningSnapshot } from "@/domain/opening-readiness";
 import { createClient } from "@/lib/supabase/server";
-import { depotDrinkDraftKey } from "@/domain/depot-drink-draft";
+import { parseBulkDrinkCounts } from "@/domain/depot-bulk-counts";
+import { depotDrinkDraftKey, parseSharedDrinkSelection } from "@/domain/depot-drink-draft";
 import { catalogueImageUrl } from "@/domain/product-images";
 import { loadOwnerAssortment } from "@/lib/businesses/setup";
 import { isUuid } from "@/domain/ids";
@@ -34,10 +35,12 @@ export default async function DepotDrinkCataloguePage({
   );
 
   const supabase = await createClient();
-  const [search, readiness, preprice] = await Promise.all([
+  const [search, readiness, preprice, shared, counts] = await Promise.all([
     searchParams,
     supabase.rpc("preview_business_opening_readiness", { p_business_id: businessId }),
     supabase.rpc("read_depot_preprice_opening", { p_business_id: businessId }),
+    supabase.rpc("read_depot_opening_drink_selection", { p_business_id: businessId }),
+    supabase.rpc("read_depot_bulk_drink_counts", { p_business_id: businessId }),
   ]);
   const nextCount = physicalOpeningAction(
     readiness.error ? null : setupOpeningSnapshot(readiness.data, businessId),
@@ -47,6 +50,9 @@ export default async function DepotDrinkCataloguePage({
   return (
     <DepotDrinkSelection
       key={`${data.ownerId}:${businessId}:${search.review === "1" ? "review" : "edit"}`}
+      businessId={businessId}
+      shared={shared.error ? null : parseSharedDrinkSelection(shared.data)}
+      countedIds={(counts.error ? [] : parseBulkDrinkCounts(counts.data) ?? []).filter(row => row.looseBottles !== null).map(row => row.catalogueId)}
       draftKey={depotDrinkDraftKey(data.ownerId, businessId)}
       initialReview={search.review === "1"}
       base={`/businesses/${businessId}`}

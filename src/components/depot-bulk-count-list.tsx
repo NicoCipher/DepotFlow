@@ -14,12 +14,13 @@ function watch(notify: () => void) {
 }
 const loading = () => null;
 
-export function DepotBulkCountList({ businessId, storageKey, results, catalogue }: {
-  businessId: string; storageKey: string; results: BulkDrinkCount[]; catalogue: { id: string; name: string }[];
+export function DepotBulkCountList({ businessId, storageKey, sharedIds, results, catalogue }: {
+  businessId: string; storageKey: string; sharedIds?: string[]; results: BulkDrinkCount[]; catalogue: { id: string; name: string }[];
 }) {
-  const saved = useSyncExternalStore(watch, () => {
+  const local = useSyncExternalStore(watch, () => {
     try { return localStorage.getItem(storageKey) ?? ""; } catch { return ""; }
   }, loading);
+  const saved = sharedIds ? JSON.stringify(sharedIds) : local;
   const [state, action, pending] = useActionState(saveBulkDrinkCounts, { message: "" });
   const [entries, setEntries] = useState<Record<string, string>>({});
   const field = (key: string) => ({

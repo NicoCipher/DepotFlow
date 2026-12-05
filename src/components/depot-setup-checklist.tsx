@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useSyncExternalStore } from "react";
-import { parseSavedDrinkChoices } from "@/domain/depot-drink-draft";
+import { parseSavedDrinkChoices, type SharedDrinkSelection } from "@/domain/depot-drink-draft";
 import { openingPilotProgress } from "@/domain/depot-opening-progress";
 import type { BulkDrinkCount } from "@/domain/depot-bulk-counts";
 import { prepriceAction, type PrepriceOpening } from "@/domain/depot-preprice";
@@ -12,7 +12,7 @@ type SetupStatus = "Not started" | "Needs attention" | "Needs verification" | "I
 
 type Task = { icon: CustomerIconName; label: string; href?: string; summary: string; status: SetupStatus };
 
-export type ChecklistDeviceDraft = { storageKey: string; eligibleIds: string[]; reviewHref: string; canSetUpDrinks: boolean; preprice?: PrepriceOpening; businessBase?: string; countList?: BulkDrinkCount[]; emptyCratesCounted?: number };
+export type ChecklistDeviceDraft = { storageKey: string; shared?: SharedDrinkSelection | null; eligibleIds: string[]; reviewHref: string; canSetUpDrinks: boolean; preprice?: PrepriceOpening; businessBase?: string; countList?: BulkDrinkCount[]; emptyCratesCounted?: number };
 const noClientDraft = () => null;
 function subscribeToBrowserDraft(check: () => void) {
   window.addEventListener("storage", check);
@@ -29,10 +29,12 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
   identity?: { name: string; progressKnown: boolean };
   deviceDraft?: ChecklistDeviceDraft;
 }) {
-  const raw = useSyncExternalStore(subscribeToBrowserDraft, () => {
+  const local = useSyncExternalStore(subscribeToBrowserDraft, () => {
     if (!deviceDraft) return null;
     try { return localStorage.getItem(deviceDraft.storageKey) ?? ""; } catch { return null; }
   }, noClientDraft);
+  const shared = deviceDraft?.shared;
+  const raw = shared?.revision ? JSON.stringify(shared.ids) : local;
   let savedChoices: string[] = [];
   if (deviceDraft && raw) {
     try { savedChoices = parseSavedDrinkChoices(raw, deviceDraft.eligibleIds); } catch {
@@ -44,17 +46,26 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
   const countList = deviceDraft?.countList;
   const pilotBase = countList && deviceDraft?.businessBase;
   const pilotProgress = countList && deviceDraft ? openingPilotProgress(countList, raw, deviceDraft.eligibleIds) : null;
+  const hasSavedCounts = (pilotProgress?.countedTotal ?? 0) > 0;
+  const reviewRecovered = !!pilotBase && hasSavedCounts && !pilotProgress?.picked;
+  const confirmShared = !!pilotBase && !!shared && !shared.revision && (hasSavedCounts || !!pilotProgress?.picked);
   const showCountList = pilotBase && pilotProgress && !pilotProgress.done &&
     (pilotProgress.picked > 0 || pilotProgress.countedTotal > 0);
-  const showSharedEmpties = pilotBase && pilotProgress?.done && deviceDraft?.emptyCratesCounted !== undefined;
+  const showSharedEmpties = pilotBase && !confirmShared && pilotProgress?.done && deviceDraft?.emptyCratesCounted !== undefined;
   const emptyCount = deviceDraft?.emptyCratesCounted;
   const sellingPricesNext = showSharedEmpties && emptyCount === 3;
-  const nextHeld = pilotBase && pilotProgress?.done && emptyCount === undefined;
+  const nextHeld = pilotBase && !confirmShared && pilotProgress?.done && emptyCount === undefined;
   const preprice = deviceDraft?.preprice;
   const guided = preprice && deviceDraft?.businessBase &&
     (preprice.step !== "drink" || savedChoices.includes(preprice.catalogueId))
     ? prepriceAction(preprice, deviceDraft.businessBase) : null;
-  const hero = showSharedEmpties && !sellingPricesNext ? {
+  const hero = (confirmShared || reviewRecovered) ? {
+    kind: "setup-drink-list" as const, mode: "action" as const, icon: "bottle" as const,
+    label: confirmShared ? "Confirm drink choices" : "Review saved counts",
+    href: `${pilotBase}/drinks/${confirmShared ? "catalogue" : "count-list"}`,
+    description: confirmShared ? "Save one list for the depot so progress follows you to another device."
+      : "These counts are already saved. You don’t need to count the drinks again.",
+  } : showSharedEmpties && !sellingPricesNext ? {
     kind: "grouped-empties" as const, mode: "stock" as const, icon: "crate" as const,
     label: "Count returns",
     href: `${pilotBase}/drinks/opening-empties`,
@@ -68,8 +79,8 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
   const pilotTasks: Task[] | null = pilotBase && pilotProgress ? [
     { icon: "bottle", label: "Select drinks", href: `${pilotBase}/drinks/catalogue`,
       status: pilotProgress.picked > 0 ? "Done" : pilotProgress.countedTotal > 0 ? "Needs verification" : "Not started",
-      summary: pilotProgress.picked > 0 ? `${pilotProgress.picked} selected on this device.` :
-        pilotProgress.countedTotal > 0 ? "Your saved counts are still here. Check choices on this device." : "Choose the drinks you sell." },
+      summary: pilotProgress.picked > 0 ? `${pilotProgress.picked} selected ${shared?.revision ? "for this depot" : "on this device"}.` :
+        pilotProgress.countedTotal > 0 ? "Your saved counts are here. The drink list still needs confirmation." : "Choose the drinks you sell." },
     { icon: "bottle", label: "Count drinks", href: `${pilotBase}/drinks/count-list`,
       status: pilotProgress.done ? "Done" : pilotProgress.countedTotal > 0 ? "In progress" : "Not started",
       summary: pilotProgress.picked > 0 ? `${pilotProgress.countedPicked} of ${pilotProgress.picked} selected drinks counted.` :
@@ -100,10 +111,10 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
               <span className="text-stone-600">Setup progress</span>
               <strong className="tabular-nums">
-                {identity.progressKnown ? `${completed} of ${visibleTasks.length} complete` : "Progress unavailable"}
+                {identity.progressKnown ? reviewRecovered ? `${pilotProgress?.countedTotal} drink ${pilotProgress?.countedTotal === 1 ? "count" : "counts"} saved` : `${completed} of ${visibleTasks.length} complete` : "Progress unavailable"}
               </strong>
             </div>
-            {identity.progressKnown && <div aria-hidden="true" className="flex gap-1">
+            {identity.progressKnown && !reviewRecovered && <div aria-hidden="true" className="flex gap-1">
               {visibleTasks.map(({ label, status }) => <span key={label}
                 className="depot-progress-segment h-1 flex-1 rounded-full" data-done={status === "Done"} />)}
             </div>}

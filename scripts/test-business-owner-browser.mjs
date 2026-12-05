@@ -1468,6 +1468,22 @@ try {
   // The bulk pilot is independent; switch routes only in this disposable depot.
   sql(`update private.depot_bulk_drink_gate set enabled=true,business_id='${provisionedInvite.businessId}' where singleton`);
   await guidePage.reload();
+  const cleanState = await guideContext.storageState();
+  const cleanDevice = await browser.newContext({storageState:{cookies:cleanState.cookies,origins:[]}});
+  const cleanPage = await cleanDevice.newPage();
+  await cleanPage.goto(APP + guideDepot + "/drinks");
+  await cleanPage.getByText("1 drink count saved", {exact:true}).waitFor();
+  await cleanPage.getByRole("region",{name:"Next setup step"}).getByRole("link",{name:"Confirm drink choices"}).waitFor();
+  assert.equal(sql(`select count(*) from private.depot_opening_drink_selection where business_id='${provisionedInvite.businessId}'`),"0");
+  await guidePage.getByRole("region",{name:"Next setup step"}).getByRole("link",{name:"Confirm drink choices"}).click();
+  await guidePage.getByRole("button",{name:"Save for this depot"}).click();
+  await guidePage.getByText("6 drinks selected · Saved for this depot",{exact:true}).waitFor();
+  await guidePage.getByRole("link",{name:"Setup checklist",exact:true}).click();
+  await cleanPage.reload();
+  await cleanPage.getByText("6 selected for this depot.",{exact:true}).waitFor();
+  await cleanPage.getByRole("region",{name:"Next setup step"}).getByRole("link",{name:"Count drinks",exact:true}).click();
+  await cleanPage.getByText("1 of 6 drinks counted",{exact:true}).waitFor();
+  await cleanDevice.close();
   const remainingDrinks = guidePage.getByRole("region", { name: "Next setup step" }).getByRole("link", { name: "Count drinks", exact: true });
   await remainingDrinks.waitFor();
   assert.equal(await remainingDrinks.getAttribute("href"), guideDepot + "/drinks/count-list");
@@ -1596,6 +1612,7 @@ try {
   assert.equal(sql(`select count(*) from public.stock where business_id='${provisionedInvite.businessId}'`), "0");
   console.log("PASS: correction survives reload and stale tab cannot overwrite it; original count and stock unchanged.");
 
+  sql(`delete from private.depot_opening_drink_selection where business_id='${provisionedInvite.businessId}'`);
   sql(`delete from private.depot_opening_returns where business_id='${provisionedInvite.businessId}'`);
   sql(`delete from private.depot_opening_count_corrections where business_id='${provisionedInvite.businessId}'`);
   sql("update private.depot_bulk_drink_gate set enabled=false where singleton");

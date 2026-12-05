@@ -597,6 +597,11 @@
       "reason": "Unapplied detailed opening return observations; disposable rehearsal only."
     },
     {
+      "filename": "20261205175500_shared_opening_drink_selection.sql",
+      "git_blob_sha1": "be3df953dd13cc680ae8ef620a26dba34673e644",
+      "reason": "Shared opening choices; unapplied and disposable rehearsal only."
+    },
+    {
       "filename": "docs/release-evidence/walnik-onboarding-gate-release-20261117.sql",
       "git_blob_sha1": "37daca9ee8fb35fc7f64c45fe31376d893460003",
       "reason": "Applied to production as migration 20261117100429; opens only owner-verified Walnik onboarding gates and leaves sales, customer payments, receiving, signup, business registration and cost-history gates OFF."

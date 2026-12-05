@@ -1,4 +1,4 @@
-import { depotDrinkDraftKey, eligibleDrinkChoices } from "@/domain/depot-drink-draft";
+import { depotDrinkDraftKey, eligibleDrinkChoices, parseSharedDrinkSelection } from "@/domain/depot-drink-draft";
 import { CustomerIcon } from "@/components/customer-icon";
 import { SuccessToast } from "@/components/success-toast";
 import { ExistingSchemaSetupHome } from "@/components/existing-schema-setup-home";
@@ -43,12 +43,13 @@ export default async function NewDepotDrinksPage({
   // Display progress from the existing read-only owner checks. Do not
   // change the existing sign-in route, setup forms, or transaction gates.
   const supabase = await createClient();
-  const [readiness, ownerReview, preprice, bulk, empties] = await Promise.all([
+  const [readiness, ownerReview, preprice, bulk, empties, shared] = await Promise.all([
     supabase.rpc("preview_business_opening_readiness", { p_business_id: businessId }),
     supabase.rpc("business_opening_review_status", { p_business_id: businessId }),
     supabase.rpc("read_depot_preprice_opening", { p_business_id: businessId }),
     supabase.rpc("read_depot_bulk_drink_counts", { p_business_id: businessId }),
     supabase.rpc("read_depot_opening_returns", { p_business_id: businessId }),
+    supabase.rpc("read_depot_opening_drink_selection", { p_business_id: businessId }),
   ]);
   const countList = bulk.error ? null : parseBulkDrinkCounts(bulk.data);
   const emptyRows = empties.error ? null : parseOpeningReturns(empties.data);
@@ -77,6 +78,7 @@ export default async function NewDepotDrinksPage({
       </Link>
       <ExistingSchemaSetupHome id={businessId} name={data.name} snapshot={opening} recorded={reviewed}
         deviceDraft={{
+          shared: shared.error ? null : parseSharedDrinkSelection(shared.data),
           storageKey: depotDrinkDraftKey(data.ownerId, businessId),
           businessBase: `/businesses/${businessId}`,
           preprice: countList ? undefined : guided ?? undefined,

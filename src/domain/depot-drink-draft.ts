@@ -18,3 +18,14 @@ export function parseSavedDrinkChoices(raw: string | null, eligibleIds: readonly
   const eligible = new Set(eligibleIds);
   return [...new Set(data.filter((id): id is string => typeof id === "string" && eligible.has(id)))];
 }
+
+export type SharedDrinkSelection = {ids: string[]; revision: string | null};
+
+export function parseSharedDrinkSelection(data: unknown): SharedDrinkSelection | null {
+  if (data === null || typeof data !== "object" || !("ids" in data) || !("revision" in data)) return null;
+  const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+  const {ids, revision} = data;
+  if (!Array.isArray(ids) || ids.length > 250 || ids.some(id => typeof id !== "string" || !uuid.test(id)) ||
+    new Set(ids).size !== ids.length || (ids.length === 0 ? revision !== null : typeof revision !== "string" || !uuid.test(revision))) return null;
+  return {ids,revision} as SharedDrinkSelection;
+}

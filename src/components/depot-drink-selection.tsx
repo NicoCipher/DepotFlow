@@ -1,40 +1,52 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { CustomerIcon } from "@/components/customer-icon";
 import { ProductImage } from "@/components/product-image";
 import { SuccessToast } from "@/components/success-toast";
 import type { PrepriceOpening } from "@/domain/depot-preprice";
 import type { SetupAction } from "@/domain/depot-setup-next";
-import { eligibleDrinkChoices, parseSavedDrinkChoices } from "@/domain/depot-drink-draft";
+import { saveSharedDrinkSelection } from "@/app/businesses/[businessId]/drinks/catalogue/actions";
+import { eligibleDrinkChoices, parseSavedDrinkChoices, type SharedDrinkSelection } from "@/domain/depot-drink-draft";
 
 type Drink = { id: string; name: string; manufacturer: string | null; image: string | null };
 type Draft = { ids: string[]; savedIds: string[]; reviewing: boolean; error: boolean };
 
 export function DepotDrinkSelection({
-  draftKey, base, name, catalogue, configuredIds, hasCrates, nextCount, preprice, initialQuery, initialReview,
+  businessId, shared, countedIds, draftKey, base, name, catalogue, configuredIds, hasCrates, nextCount, preprice, initialQuery, initialReview,
 }: {
+  businessId: string; shared: SharedDrinkSelection | null; countedIds: string[];
   draftKey: string; base: string; name: string; catalogue: Drink[];
   configuredIds: (string | null)[]; hasCrates: boolean; nextCount: SetupAction | null; preprice: PrepriceOpening | null; initialQuery: string; initialReview: boolean;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [query, setQuery] = useState(initialQuery);
   const [showSaveToast, setShowSaveToast] = useState(false);
+  const restored = useRef(false);
+  const [revision, setRevision] = useState(shared?.revision ?? null);
+  const [errorMessage, setErrorMessage] = useState("");
+  const [pending, startTransition] = useTransition();
   const reviewTitle = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     function restore() {
-      try {
-        const savedIds = parseSavedDrinkChoices(localStorage.getItem(draftKey),
-          eligibleDrinkChoices(catalogue.map(({ id }) => id), configuredIds));
-        setDraft({ ids: savedIds, savedIds, reviewing: initialReview && savedIds.length > 0, error: false });
-      } catch {
-        setDraft({ ids: [], savedIds: [], reviewing: false, error: true });
+      if (restored.current) return;
+      restored.current = true;
+      const eligible = eligibleDrinkChoices(catalogue.map(({ id }) => id), configuredIds);
+      let local: string[] = [];
+      let localError = false;
+      if (!shared?.revision) {
+        try { local = parseSavedDrinkChoices(localStorage.getItem(draftKey), eligible); }
+        catch { localError = true; }
       }
+      const savedIds = shared?.revision ? shared.ids.filter(id => eligible.includes(id)) : local;
+      const ids = shared && !shared.revision && !local.length
+        ? countedIds.filter(id => eligible.includes(id)) : savedIds;
+      setDraft({ids, savedIds, reviewing: initialReview && savedIds.length > 0 && (!shared || !!shared.revision), error: localError && !shared});
     }
     restore();
-  }, [catalogue, configuredIds, draftKey, initialReview]);
+  }, [catalogue, configuredIds, countedIds, draftKey, initialReview, shared]);
 
   useEffect(() => {
     if (draft?.reviewing) reviewTitle.current?.focus();
@@ -50,7 +62,9 @@ export function DepotDrinkSelection({
   const saved = new Set(draft?.savedIds);
   const savedCount = catalogue.filter((item) => saved.has(item.id) && !configured.has(item.id)).length;
   const hasChanges = count !== savedCount || picks.some(({ id }) => !saved.has(id));
-  const canReview = count > 0 && !hasChanges && !draft?.error;
+  const needsConfirmation = !!shared && !revision;
+  const canSave = shared ? count > 0 && (hasChanges || needsConfirmation) : hasChanges;
+  const canReview = count > 0 && !hasChanges && !needsConfirmation && !draft?.error;
   const countLabel = `${count} ${count === 1 ? "drink" : "drinks"} selected`;
   const setupHref = (id: string) => `${base}/drinks/add?catalogue=${id}`;
   const needle = query.trim().toLocaleLowerCase("en-NG");
@@ -68,9 +82,20 @@ export function DepotDrinkSelection({
   }
 
   function save() {
-    if (!draft || !hasChanges) return;
+    if (!draft || !canSave || pending) return;
+    setErrorMessage("");
+    const ids = picks.map(item => item.id);
+    if (shared) {
+      startTransition(async () => {
+        const result = await saveSharedDrinkSelection(businessId, revision, ids);
+        if (!result.ok) {setErrorMessage(result.message);return;}
+        setRevision(result.selection.revision);
+        setDraft({ ids, savedIds: ids, reviewing: true, error: false });
+        setShowSaveToast(true);
+      });
+      return;
+    }
     try {
-      const ids = picks.map((item) => item.id);
       localStorage.setItem(draftKey, JSON.stringify(ids));
       setDraft({ ids, savedIds: ids, reviewing: true, error: false });
       setShowSaveToast(true);
@@ -86,13 +111,13 @@ export function DepotDrinkSelection({
       </Link>
       {draft?.reviewing ? (
         <>
-          {showSaveToast && <SuccessToast message="Drink choices saved on this device." />}
+          {showSaveToast && <SuccessToast message={revision ? "Drink choices saved for this depot." : "Drink choices saved on this device."} />}
           <header className="space-y-2">
             <p className="text-sm font-semibold text-[var(--review-muted)]">{name} · Depot setup</p>
             <h1 ref={reviewTitle} tabIndex={-1} className="text-3xl font-extrabold">Your selected drinks</h1>
             <p className="flex items-center gap-2 text-sm font-medium">
               <CustomerIcon name="check" className="size-5 shrink-0" />
-              {countLabel} · Saved on this device
+              {countLabel} · {revision ? "Saved for this depot" : "Saved on this device"}
             </p>
           </header>
           <section aria-labelledby="drink-selection-next" className="space-y-3 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4 sm:p-5">
@@ -152,7 +177,9 @@ export function DepotDrinkSelection({
           <header className="space-y-2">
             <p className="text-sm font-semibold text-[var(--review-muted)]">{name} · Depot setup</p>
             <h1 className="text-3xl font-extrabold sm:text-4xl">Choose the drinks you sell</h1>
-            <p className="text-sm leading-6 text-[var(--review-muted)]">Pick what you sell. You can set prices and count stock later.</p>
+            <p className="text-sm leading-6 text-[var(--review-muted)]">{needsConfirmation && countedIds.length
+              ? "Review the preselected list and add anything missing. Your saved counts won’t change."
+              : "Pick what you sell. You can set prices and count stock later."}</p>
           </header>
           {canReview && draft && (
             <button type="button" className="primary w-full gap-2 sm:w-auto" onClick={() => {
@@ -185,7 +212,7 @@ export function DepotDrinkSelection({
                     {isConfigured ?
                       <span className="flex shrink-0 items-center gap-1 text-xs"><CustomerIcon name="check" className="size-4" /> Already set up</span> :
                       <input type="checkbox" aria-label={`Select ${item.name}`} checked={checked}
-                        disabled={!draft} onChange={() => toggle(item.id)} className="mr-2 size-5 shrink-0 accent-emerald-700" />}
+                        disabled={!draft || pending} onChange={() => toggle(item.id)} className="mr-2 size-5 shrink-0 accent-emerald-700" />}
                   </label>
                 </li>
               );
@@ -193,16 +220,17 @@ export function DepotDrinkSelection({
           </ul>
           {visible.length === 0 && <p role="status" className="text-sm text-[var(--review-muted)]">No matching drinks. Try another name or brewery.</p>}
           <footer className="sticky bottom-0 space-y-2 border-t border-[var(--rule)] bg-[var(--background)] py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            {errorMessage && <p role="alert" className="text-sm font-semibold">{errorMessage}</p>}
             {draft?.error && <p role="alert" className="text-sm font-semibold text-red-700 dark:text-red-300">Couldn’t access choices saved on this device. Check browser storage and try saving again.</p>}
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <p role="status" className="text-sm font-bold">{countLabel}</p>
                 <p className="text-xs text-[var(--review-muted)]">
-                  {canReview ? "Saved on this device." : "Save a draft on this device."}
+                  {shared ? "Save choices for everyone with owner access to this depot." : canReview ? "Saved on this device." : "Save a draft on this device."}
                 </p>
               </div>
-              {!canReview && <button type="button" className="primary gap-2" disabled={!draft || !hasChanges}
-                onClick={save}>Save choices <CustomerIcon name="arrow" className="size-4" /></button>}
+              {!canReview && <button type="button" className="primary gap-2" disabled={!draft || !canSave || pending}
+                onClick={save}>{pending ? "Saving…" : shared ? "Save for this depot" : "Save choices"} <CustomerIcon name="arrow" className="size-4" /></button>}
             </div>
           </footer>
           {configuredIds.length > 0 && <Link href={`${base}/stock`} className="depot-flow-control -ml-3">Go to starting stock <CustomerIcon name="chevron" className="size-4" /></Link>}
