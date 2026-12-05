@@ -578,7 +578,7 @@
     },
     {
       "filename": "20261205153000_opening_count_pack_sizes.sql",
-      "git_blob_sha1": "db542aedfd4faeb1ae1d5c16e55adbfd458384db",
+      "git_blob_sha1": "c84b09666faed968ddc614018db2501b1f73d573",
       "reason": "Unapplied count-only pack sizes; pinned for disposable rehearsals, excluded from production release planning."
     },
     {

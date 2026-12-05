@@ -44,7 +44,14 @@ begin
   ('Maltina PET 33cl','NB','pack_bottles',12,'https://bottlesandglasses.com.ng/maltina-pet-33cl-pack-x12/'),
   ('Maltina PET 50cl','NB','pack_bottles',12,'https://www.classicmartng.com/products')
  ) v(name,manufacturer,kind,units,evidence)
- join public.product_catalogue p on p.name=v.name and p.manufacturer is not distinct from v.manufacturer;
+ join public.product_catalogue p on p.manufacturer is not distinct from v.manufacturer and (
+  p.name=v.name
+  -- The pre-merge disposable baseline has the two exact bottled rows from
+  -- 20261001022503; production has only the canonical plural NB row.
+  or (v.name='Desperados' and v.manufacturer='NB' and p.name='Desperado'
+    and not exists(select 1 from public.product_catalogue x where x.name='Desperados' and x.manufacturer='NB')
+    and exists(select 1 from public.product_catalogue x where x.name='Desperados' and x.manufacturer is null))
+ );
  get diagnostics n=row_count;
  if n<>25 then raise exception 'Expected 25 exact count-pack mappings, got %',n; end if;
 end;
