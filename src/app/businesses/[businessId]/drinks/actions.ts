@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { parseBusinessAssortment, validateDrinkSetup } from "@/domain/business-assortment";
 import { isUuid } from "@/domain/ids";
+import { loadDepotCrateReference } from "@/lib/businesses/setup";
 import { createClient } from "@/lib/supabase/server";
 
 export type SetupActionState = { message: string };
@@ -44,6 +45,11 @@ export async function addSetupCrate(
   }
   const verified = await verifiedSetup(businessId);
   if (!verified) return { message: unavailable };
+  const reference = await loadDepotCrateReference(businessId);
+  if (reference.state === "unavailable" ||
+      (reference.state === "ready" && !reference.hasPriorPackaging)) {
+    return { message: "DepotFlow supplies verified packaging for this depot." };
+  }
   const { error } = await verified.supabase.rpc("create_business_crate_type", {
     p_business_id: businessId,
     p_crate_type_id: requestId,
@@ -88,6 +94,11 @@ export async function addSetupDrink(
   if (!verified) return { message: unavailable };
   // No provisional stock is added here. Counts are an independent opening
   // step and must be saved as their own immutable physical records.
+  const reference = await loadDepotCrateReference(businessId);
+  if (reference.state === "unavailable" ||
+      (reference.state === "ready" && !reference.hasPriorPackaging)) {
+    return { message: "DepotFlow supplies verified packaging for this depot." };
+  }
   const { error } = await verified.supabase.rpc("add_business_catalogue_drink", {
     p_business_id: businessId,
     p_product_id: productId,
@@ -107,4 +118,31 @@ export async function addSetupDrink(
   };
   revalidatePath(`/businesses/${businessId}`);
   redirect(`/businesses/${businessId}/drinks?priced=${catalogueId}`);
+}
+
+export async function addReferenceDrink(
+  _prior: SetupActionState, form: FormData,
+): Promise<SetupActionState> {
+  const business = String(form.get("business_id") ?? "");
+  const request = String(form.get("product_id") ?? "");
+  const catalogue = String(form.get("catalogue_id") ?? "");
+  const version = Number(form.get("reference_version"));
+  const full = Number(form.get("full_price"));
+  const bottle = optionalPrice(form.get("bottle_price"));
+  if (![business, request, catalogue].every(isUuid) ||
+      !Number.isSafeInteger(version) || version < 1 || version > 2147483647 ||
+      !Number.isSafeInteger(full) || full < 50 || full > 2147483647 || full % 50 !== 0 ||
+      (bottle !== null && (!Number.isSafeInteger(bottle) || bottle < 0 ||
+        bottle > 2147483647 || bottle % 50 !== 0))) {
+    return { message: "Enter prices in ₦50 increments." };
+  }
+  const verified = await verifiedSetup(business);
+  if (!verified) return { message: unavailable };
+  const { error } = await verified.supabase.rpc("add_depot_reference_drink", {
+    p_business_id: business, p_request_id: request, p_catalogue_id: catalogue,
+    p_reference_version: version, p_full_price: full, p_bottle_price: bottle,
+  });
+  if (error) return { message: "Price wasn’t saved. Reload to check the packaging and try again." };
+  revalidatePath(`/businesses/${business}`);
+  redirect(`/businesses/${business}/drinks?priced=${catalogue}`);
 }

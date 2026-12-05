@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { CustomerIcon } from "@/components/customer-icon";
 import { SetupCrateForm } from "@/components/setup-crate-form";
-import { loadOwnerAssortment } from "@/lib/businesses/setup";
+import { loadOwnerAssortment, loadDepotCrateReference } from "@/lib/businesses/setup";
 
 export default async function PackagingSettings({ params }: {
   params: Promise<{ businessId: string }>;
@@ -11,6 +11,11 @@ export default async function PackagingSettings({ params }: {
   const { businessId } = await params;
   const result = await loadOwnerAssortment(businessId);
   if (result.state !== "ready") notFound();
+  const reference = await loadDepotCrateReference(businessId);
+  if (reference.state === "unavailable" ||
+      (reference.state === "ready" && !reference.hasPriorPackaging)) {
+    redirect(`/businesses/${businessId}/drinks/catalogue`);
+  }
   return (
     <section className="mx-auto max-w-2xl space-y-4 pb-8">
       <Link href={`/businesses/${businessId}/drinks`} className="depot-flow-control -ml-3">
