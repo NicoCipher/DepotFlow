@@ -3,12 +3,13 @@
 import Link from "next/link";
 import { useSyncExternalStore } from "react";
 import { parseSavedDrinkChoices } from "@/domain/depot-drink-draft";
+import { resolveSetupHero, type SetupAction } from "@/domain/depot-setup-next";
 import { CustomerIcon, type CustomerIconName } from "./customer-icon";
 type SetupStatus = "Not started" | "Needs attention" | "Needs verification" | "In progress" | "Done";
 
 type Task = { icon: CustomerIconName; label: string; href: string; summary: string; status: SetupStatus };
 
-export type ChecklistDeviceDraft = { storageKey: string; eligibleIds: string[]; reviewHref: string };
+export type ChecklistDeviceDraft = { storageKey: string; eligibleIds: string[]; reviewHref: string; canSetUpDrinks: boolean };
 const noClientDraft = () => null;
 function subscribeToBrowserDraft(check: () => void) {
   window.addEventListener("storage", check);
@@ -21,7 +22,7 @@ function subscribeToBrowserDraft(check: () => void) {
 
 export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
   tasks: Task[];
-  action?: { href: string; label: string } | null;
+  action?: SetupAction | null;
   identity?: { name: string; progressKnown: boolean };
   deviceDraft?: ChecklistDeviceDraft;
 }) {
@@ -36,6 +37,7 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
     }
   }
   const draftActive = !!deviceDraft && choiceCount > 0;
+  const hero = resolveSetupHero(action, draftActive, deviceDraft?.canSetUpDrinks ?? false);
   const completed = tasks.filter(({ status }) => status === "Done").length;
   return (
     <section aria-labelledby="depot-setup-checklist" className="grid gap-3">
@@ -70,36 +72,50 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
           ? "Setup complete. Your starting records are saved."
           : "See what’s left and return here as you finish each task."}</p>
       </header>
-      {draftActive ? (
-        <section aria-label="Saved drink choices"
-          className="grid gap-3 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4">
+      {hero.mode === "stock" || hero.mode === "action" || hero.mode === "setup-drinks" ? (
+        <section aria-label="Next setup step"
+          className="grid gap-2 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4">
           <div className="flex items-start gap-3">
-            <span className="depot-identity-icon grid size-9 shrink-0 place-items-center rounded-xl">
-              <CustomerIcon name="check" className="size-5" />
+            <span aria-hidden="true" className="depot-identity-icon grid size-9 shrink-0 place-items-center rounded-xl">
+              <CustomerIcon name={hero.icon} className="size-5" />
             </span>
+            <div>
+              <p className="text-xs font-semibold text-[var(--review-muted)]">Next step</p>
+              <h3 className="font-extrabold">{hero.kind === "drinks" ? "Drinks on hand" : hero.kind === "empties" ? "Empty crates and bottles" : hero.label}</h3>
+              {hero.description && <p className="mt-1 text-sm text-[var(--review-muted)]">{hero.description}</p>}
+            </div>
+          </div>
+          <Link href={hero.mode === "setup-drinks" ? (deviceDraft?.reviewHref ?? hero.href) : hero.href}
+            className="primary flex min-h-12 items-center justify-center gap-2 text-center">
+            {hero.label} <CustomerIcon name="arrow" className="size-4 shrink-0" />
+          </Link>
+        </section>
+      ) : null}
+      {draftActive && deviceDraft && (
+        <div aria-label="Saved drink choices" className="grid gap-1 rounded-xl border border-[var(--rule)] p-3">
+          <div className="flex items-start gap-3">
+            <CustomerIcon name={hero.mode === "blocked" ? "attention" : "check"} className="mt-0.5 size-5 shrink-0" />
             <div>
               <h3 className="text-sm font-extrabold">
                 {choiceCount} {choiceCount === 1 ? "drink choice" : "drink choices"} saved
               </h3>
-              <p className="mt-1 text-xs font-semibold text-[var(--review-muted)]">On this device · Packaging to verify</p>
+              <p className="mt-1 text-sm text-[var(--review-muted)]">
+                {hero.mode === "blocked"
+                  ? "Waiting for DepotFlow to confirm packaging. You don’t need to pick your drinks again."
+                  : "Saved on this device."}
+              </p>
             </div>
           </div>
-          <p className="text-sm leading-6 text-[var(--review-muted)]">
-            Once packaging is confirmed for a drink, you can set its selling price and count what’s on hand.
-          </p>
-          <Link href={deviceDraft.reviewHref} className="primary flex min-h-12 items-center justify-center gap-2 text-center">
-            Review saved choices <CustomerIcon name="arrow" className="size-4 shrink-0" />
+          <Link href={deviceDraft.reviewHref} className="depot-flow-control justify-self-start gap-2">
+            Review saved choices <CustomerIcon name="chevron" className="size-4 shrink-0" />
           </Link>
-        </section>
-      ) : action && <Link href={action.href} className="primary flex min-h-12 items-center justify-center gap-2 text-center">
-        {action.label}
-        <CustomerIcon name="arrow" className="size-4 shrink-0" />
-      </Link>}
+        </div>
+      )}
       <ul className="divide-y divide-stone-200 rounded-2xl border border-stone-200 bg-white">
         {tasks.map(({ icon, label, href, summary, status }) => {
-          if (draftActive && icon === "bottle" && status === "Not started") {
+          if (draftActive && deviceDraft && icon === "bottle" && status === "Not started") {
             status = "In progress";
-            summary = "Choices saved. Pricing and starting stock are still pending.";
+            summary = "Choices saved. Starting stock is still pending.";
             href = deviceDraft.reviewHref;
           }
           const done = status === "Done";

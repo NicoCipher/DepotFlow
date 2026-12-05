@@ -1,6 +1,9 @@
 import Link from "next/link";
 import { CustomerIcon } from "@/components/customer-icon";
 import { DepotDrinkSelection } from "@/components/depot-drink-selection";
+import { physicalOpeningAction } from "@/domain/depot-setup-next";
+import { setupOpeningSnapshot } from "@/domain/opening-readiness";
+import { createClient } from "@/lib/supabase/server";
 import { depotDrinkDraftKey } from "@/domain/depot-drink-draft";
 import { catalogueImageUrl } from "@/domain/product-images";
 import { loadOwnerAssortment } from "@/lib/businesses/setup";
@@ -29,7 +32,15 @@ export default async function DepotDrinkCataloguePage({
     </section>
   );
 
-  const search = await searchParams;
+  const supabase = await createClient();
+  const [search, readiness] = await Promise.all([
+    searchParams,
+    supabase.rpc("preview_business_opening_readiness", { p_business_id: businessId }),
+  ]);
+  const nextCount = physicalOpeningAction(
+    readiness.error ? null : setupOpeningSnapshot(readiness.data, businessId),
+    `/businesses/${businessId}`,
+  );
   const { snapshot } = data;
   return (
     <DepotDrinkSelection
@@ -43,6 +54,7 @@ export default async function DepotDrinkCataloguePage({
         image: catalogueImageUrl(item.imagePath),
       }))}
       configuredIds={snapshot.configuredDrinks.map((item) => item.catalogueId)}
+      nextCount={nextCount}
       hasCrates={snapshot.crateTypes.length > 0}
       initialQuery={typeof search.q === "string" ? search.q.trim().slice(0, 100) : ""}
     />
