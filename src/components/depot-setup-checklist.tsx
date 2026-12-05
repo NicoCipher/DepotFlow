@@ -3,13 +3,14 @@
 import Link from "next/link";
 import { useSyncExternalStore } from "react";
 import { parseSavedDrinkChoices } from "@/domain/depot-drink-draft";
+import { openingPilotProgress } from "@/domain/depot-opening-progress";
 import type { BulkDrinkCount } from "@/domain/depot-bulk-counts";
 import { prepriceAction, type PrepriceOpening } from "@/domain/depot-preprice";
 import { resolveSetupHero, type SetupAction } from "@/domain/depot-setup-next";
 import { CustomerIcon, type CustomerIconName } from "./customer-icon";
 type SetupStatus = "Not started" | "Needs attention" | "Needs verification" | "In progress" | "Done";
 
-type Task = { icon: CustomerIconName; label: string; href: string; summary: string; status: SetupStatus };
+type Task = { icon: CustomerIconName; label: string; href?: string; summary: string; status: SetupStatus };
 
 export type ChecklistDeviceDraft = { storageKey: string; eligibleIds: string[]; reviewHref: string; canSetUpDrinks: boolean; preprice?: PrepriceOpening; businessBase?: string; countList?: BulkDrinkCount[]; emptyCratesCounted?: number };
 const noClientDraft = () => null;
@@ -30,7 +31,7 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
 }) {
   const raw = useSyncExternalStore(subscribeToBrowserDraft, () => {
     if (!deviceDraft) return null;
-    try { return localStorage.getItem(deviceDraft.storageKey); } catch { return null; }
+    try { return localStorage.getItem(deviceDraft.storageKey) ?? ""; } catch { return null; }
   }, noClientDraft);
   let savedChoices: string[] = [];
   if (deviceDraft && raw) {
@@ -41,10 +42,13 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
   const choiceCount = savedChoices.length;
   const draftActive = !!deviceDraft && choiceCount > 0;
   const countList = deviceDraft?.countList;
-  const doneIds = new Set(countList?.filter(r => r.looseBottles !== null).map(r => r.catalogueId));
-  const showCountList = countList && (doneIds.size > 0 || savedChoices.length > 0) && deviceDraft?.businessBase;
-  const showSharedEmpties = showCountList && deviceDraft?.emptyCratesCounted !== undefined &&
-    raw !== null && doneIds.size > 0 && savedChoices.every(id => doneIds.has(id));
+  const pilotBase = countList && deviceDraft?.businessBase;
+  const pilotProgress = countList && deviceDraft ? openingPilotProgress(countList, raw, deviceDraft.eligibleIds) : null;
+  const showCountList = pilotBase && pilotProgress && !pilotProgress.done &&
+    (pilotProgress.picked > 0 || pilotProgress.countedTotal > 0);
+  const showSharedEmpties = pilotBase && pilotProgress?.done && deviceDraft?.emptyCratesCounted !== undefined;
+  const emptyCount = deviceDraft?.emptyCratesCounted;
+  const nextHeld = pilotBase && pilotProgress?.done && emptyCount === undefined;
   const preprice = deviceDraft?.preprice;
   const guided = preprice && deviceDraft?.businessBase &&
     (preprice.step !== "drink" || savedChoices.includes(preprice.catalogueId))
@@ -52,15 +56,32 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
   const hero = showSharedEmpties ? {
     kind: "grouped-empties" as const, mode: "stock" as const, icon: "crate" as const,
     label: deviceDraft?.emptyCratesCounted === 3 ? "Review empty crate counts" : "Count empty crates",
-    href: `${showCountList}/drinks/opening-empties`,
+    href: `${pilotBase}/drinks/opening-empties`,
     description: "Count the empty crates once per brewery, not once per drink.",
   } : showCountList ? {
     kind: "drinks" as const, mode: "stock" as const, icon: "bottle" as const, label: "Count drinks",
-    href: `${showCountList}/drinks/count-list`,
+    href: `${pilotBase}/drinks/count-list`,
     description: "Enter the amounts for your selected drinks together. Empties come later.",
   } : guided ? { ...guided, mode: "action" as const } :
     resolveSetupHero(action, draftActive, deviceDraft?.canSetUpDrinks ?? false);
-  const completed = tasks.filter(({ status }) => status === "Done").length;
+  const pilotTasks: Task[] | null = pilotBase && pilotProgress ? [
+    { icon: "bottle", label: "Select drinks", href: `${pilotBase}/drinks/catalogue`,
+      status: pilotProgress.picked > 0 ? "Done" : pilotProgress.countedTotal > 0 ? "Needs verification" : "Not started",
+      summary: pilotProgress.picked > 0 ? `${pilotProgress.picked} selected on this device.` :
+        pilotProgress.countedTotal > 0 ? "Your saved counts are still here. Check choices on this device." : "Choose the drinks you sell." },
+    { icon: "bottle", label: "Count drinks", href: `${pilotBase}/drinks/count-list`,
+      status: pilotProgress.done ? "Done" : pilotProgress.countedTotal > 0 ? "In progress" : "Not started",
+      summary: pilotProgress.picked > 0 ? `${pilotProgress.countedPicked} of ${pilotProgress.picked} selected drinks counted.` :
+        pilotProgress.countedTotal > 0 ? `${pilotProgress.countedTotal} drink counts saved.` : "Count the drinks you have on hand." },
+    { icon: "crate", label: "Count empty crates",
+      href: showSharedEmpties ? `${pilotBase}/drinks/opening-empties` : undefined,
+      status: emptyCount === 3 ? "Done" : emptyCount ? "In progress" : nextHeld ? "Needs attention" : "Not started",
+      summary: nextHeld ? "Not available yet. Your drink counts are saved." :
+        emptyCount ? `${emptyCount} of 3 brewery counts saved.` : "Count crates by brewery after counting drinks." },
+    ...tasks.filter(task => task.label !== "Drinks & stock" && task.label !== "Empty crates & bottles"),
+  ] : null;
+  const visibleTasks = pilotTasks ?? tasks;
+  const completed = visibleTasks.filter(({ status }) => status === "Done").length;
   return (
     <section aria-labelledby="depot-setup-checklist" className="grid gap-3">
       {identity && (
@@ -78,23 +99,29 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
               <span className="text-stone-600">Setup progress</span>
               <strong className="tabular-nums">
-                {identity.progressKnown ? `${completed} of ${tasks.length} complete` : "Progress unavailable"}
+                {identity.progressKnown ? `${completed} of ${visibleTasks.length} complete` : "Progress unavailable"}
               </strong>
             </div>
             {identity.progressKnown && <div aria-hidden="true" className="flex gap-1">
-              {tasks.map(({ label }, i) => <span key={label}
-                className="depot-progress-segment h-1 flex-1 rounded-full" data-done={i < completed} />)}
+              {visibleTasks.map(({ label, status }) => <span key={label}
+                className="depot-progress-segment h-1 flex-1 rounded-full" data-done={status === "Done"} />)}
             </div>}
           </div>
         </div>
       )}
       <header>
         <h2 id="depot-setup-checklist" className="text-xl font-bold">Set up your depot</h2>
-        <p className="text-sm text-stone-600">{completed === tasks.length
+        <p className="text-sm text-stone-600">{completed === visibleTasks.length
           ? "Setup complete. Your starting records are saved."
           : "See what’s left and return here as you finish each task."}</p>
       </header>
-      {hero.mode === "stock" || hero.mode === "action" || hero.mode === "setup-drinks" ? (
+      {nextHeld ? (
+        <section aria-label="Next setup step" className="grid gap-1 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4">
+          <p className="text-xs font-semibold text-[var(--review-muted)]">Next step</p>
+          <h3 className="font-extrabold">Count empty crates</h3>
+          <p className="text-sm text-[var(--review-muted)]">Not available yet. Your drink counts are already saved.</p>
+        </section>
+      ) : hero.mode === "stock" || hero.mode === "action" || hero.mode === "setup-drinks" ? (
         <section aria-label="Next setup step"
           className="grid gap-2 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4">
           <div className="flex items-start gap-3">
@@ -113,7 +140,7 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
           </Link>
         </section>
       ) : null}
-      {draftActive && deviceDraft && (
+      {!pilotTasks && draftActive && deviceDraft && (
         <div aria-label="Saved drink choices" className="grid gap-1 rounded-xl border border-[var(--rule)] p-3">
           <div className="flex items-start gap-3">
             <CustomerIcon name={hero.mode === "blocked" ? "attention" : "check"} className="mt-0.5 size-5 shrink-0" />
@@ -134,18 +161,16 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
         </div>
       )}
       <ul className="divide-y divide-stone-200 rounded-2xl border border-stone-200 bg-white">
-        {tasks.map(({ icon, label, href, summary, status }) => {
-          if (draftActive && deviceDraft && icon === "bottle" && status === "Not started") {
+        {visibleTasks.map(({ icon, label, href, summary, status }) => {
+          if (!pilotTasks && draftActive && deviceDraft && icon === "bottle" && status === "Not started") {
             status = "In progress";
             summary = "Choices saved. Starting stock is still pending.";
             href = deviceDraft.reviewHref;
           }
           const done = status === "Done";
           const pending = status === "Not started" || status === "In progress";
-          return (
-            <li key={label}>
-              <Link href={href}
-                className="flex min-h-16 items-start gap-3 rounded-lg p-3 hover:bg-stone-50 focus-visible:outline-2 focus-visible:outline-offset-[-3px]">
+          const contents = (
+              <>
                 <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-stone-100 text-emerald-700">
                   <CustomerIcon name={icon} className="size-[22px]" />
                 </span>
@@ -158,10 +183,12 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
                   </span>
                   <span className="block text-sm text-stone-600">{summary}</span>
                 </span>
-                <CustomerIcon name="chevron" className="size-4 shrink-0 self-center text-stone-600" />
-              </Link>
-            </li>
+                {href && <CustomerIcon name="chevron" className="size-4 shrink-0 self-center text-stone-600" />}
+              </>
           );
+          const layout = "flex min-h-16 items-start gap-3 rounded-lg p-3";
+          return <li key={label}>{href ? <Link href={href} className={`${layout} hover:bg-stone-50 focus-visible:outline-2 focus-visible:outline-offset-[-3px]`}>{contents}</Link>
+            : <div className={layout}>{contents}</div>}</li>;
         })}
       </ul>
     </section>
