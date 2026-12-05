@@ -55,7 +55,7 @@ begin
  data:=public.read_depot_opening_returns(depot);
  if data->'counts' is distinct from '{}'::jsonb or data->>'legacyNeedsRecount' is distinct from 'true'
  then raise exception 'Legacy totals were treated as detailed returns'; end if;
- payload:=jsonb_build_object('NB',jsonb_build_object('crate:nb12',1,'crate:nb-radler20',1,gold,6),'IB','{}'::jsonb);
+ payload:=jsonb_build_object('NB',jsonb_build_object('complete:nb',2,'crate:nb12',1,'crate:nb-radler20',1,gold,6),'IB','{}'::jsonb);
  data:=public.save_depot_opening_returns(depot,1,null,payload);
  if data->'counts' is distinct from payload or data->>'revision' is null then raise exception 'Return save failed'; end if;
  begin
@@ -69,6 +69,15 @@ begin
  begin
   perform public.save_depot_opening_returns(depot,1,(data->>'revision')::uuid,'{"NB":{"crate:nb12":1.5},"IB":{}}');
   raise exception 'Fractional crates accepted';
+ exception when invalid_parameter_value then null; end;
+ begin
+  perform public.save_depot_opening_returns(depot,1,(data->>'revision')::uuid,
+   jsonb_build_object('NB',jsonb_build_object('complete:'||current_setting('bulk.gold'),6),'IB','{}'::jsonb));
+  raise exception 'Per-drink complete return accepted';
+ exception when invalid_parameter_value then null; end;
+ begin
+  perform public.save_depot_opening_returns(depot,1,(data->>'revision')::uuid,'{"NB":{"complete:ib":2},"IB":{}}');
+  raise exception 'Wrong brewery complete return accepted';
  exception when invalid_parameter_value then null; end;
  if public.read_depot_opening_returns(depot)->'counts' is distinct from payload then raise exception 'Invalid write changed counts'; end if;
  perform set_config('request.jwt.claim.sub','ab940000-0000-4000-8000-000000000003',true);

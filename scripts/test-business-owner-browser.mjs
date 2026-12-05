@@ -1550,6 +1550,7 @@ try {
   await oldEmpties.goto(emptiesUrl);
   for (const page of [guidePage,oldEmpties]) {
     await page.getByRole("heading", {name:"Count returns", exact:true}).waitFor();
+    await page.getByLabel("Complete crates",{exact:true}).fill(page === oldEmpties ? "99" : "2");
     await page.getByLabel("Add extra crates").selectOption({label:"Regular NB crate · 12 pockets"});
     await page.getByLabel("Regular NB crate · 12 pockets", {exact:true}).fill(page === oldEmpties ? "99" : "1");
   }
@@ -1561,7 +1562,7 @@ try {
   }
   await guidePage.getByLabel("Goldberg", {exact:true}).press("Enter");
   assert.equal(sql(`select count(*) from private.depot_opening_returns where business_id='${provisionedInvite.businessId}'`), "0");
-  await guidePage.getByText("0 complete returns · 2 extra crates · 16 extra bottles",{exact:true}).waitFor();
+  await guidePage.getByText("2 complete returns · 2 extra crates · 16 extra bottles",{exact:true}).waitFor();
   await guidePage.getByRole("button",{name:"Save count"}).click();
   await guidePage.getByText("Return counts saved.",{exact:true}).waitFor();
   await oldEmpties.getByRole("button",{name:"Save count"}).click();
@@ -1569,11 +1570,17 @@ try {
   await oldEmpties.close();
   await guidePage.reload();
   await guidePage.getByLabel("Brewery",{exact:true}).selectOption("NB");
-  await guidePage.getByText("0 complete returns · 2 extra crates · 16 extra bottles",{exact:true}).waitFor();
+  await guidePage.getByText("2 complete returns · 2 extra crates · 16 extra bottles",{exact:true}).waitFor();
   assert.equal(await guidePage.getByRole("link",{name:"Finish",exact:true}).count(),0);
   for (const brewery of ["IB","GN"]) {
     await guidePage.getByLabel("Brewery",{exact:true}).selectOption(brewery);
-    await guidePage.getByRole("button",{name:"I checked: none here"}).click();
+    if (brewery === "IB") {
+      await guidePage.getByLabel("Complete crates",{exact:true}).fill("3");
+      await guidePage.getByText("3 complete returns · 0 extra crates · 0 extra bottles",{exact:true}).waitFor();
+      await guidePage.getByRole("button",{name:"Save count"}).click();
+    } else {
+      await guidePage.getByRole("button",{name:"I checked: none here"}).click();
+    }
     await guidePage.getByText("Return counts saved.",{exact:true}).waitFor();
   }
   await guidePage.getByRole("link",{name:"Finish",exact:true}).click();

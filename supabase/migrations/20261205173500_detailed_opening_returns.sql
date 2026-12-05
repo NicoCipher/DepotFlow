@@ -25,7 +25,7 @@ as $options$
     join private.depot_opening_count_packs p on p.catalogue_id=d.catalogue_id and p.kind='crate'
     where d.version=c.version and d.crate_code=c.code
     having count(distinct p.units)=1
-   )) pockets, c.pockets as reference_pockets
+   )) pockets
   from private.crate_reference_types c where c.version=p_version
  ), mapped as (
   select c.*,d.catalogue_id,p.name
@@ -45,10 +45,10 @@ as $options$
  union all
  select 'bottle:'||l.catalogue_id,l.brewery,'bottle',case l.name when 'Radler' then 'Star Radler' else l.name end from loose l
  union all
- -- Do not infer complete-set eligibility from a count-only pack size.
- select 'complete:'||m.catalogue_id,m.brewery,'complete',case m.name when 'Radler' then 'Star Radler' else m.name end
-  ||' · '||m.pockets||' bottles'
- from mapped m where m.reference_pockets is not null
+ -- One observed complete-crate total per brewery. It says nothing about
+ -- pack sizes, individual bottle identity, or operational exchange eligibility.
+ select 'complete:'||lower(b.code),b.code,'complete',b.label
+ from (values ('NB','Nigerian Breweries'),('IB','International Breweries'),('GN','Guinness')) b(code,label)
 $options$;
 revoke all on function private.opening_return_options(integer) from public,anon,authenticated,service_role;
 
