@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { CustomerIcon } from "@/components/customer-icon";
 import { ProductImage } from "@/components/product-image";
 import { SuccessToast } from "@/components/success-toast";
+import type { PrepriceOpening } from "@/domain/depot-preprice";
 import type { SetupAction } from "@/domain/depot-setup-next";
 import { eligibleDrinkChoices, parseSavedDrinkChoices } from "@/domain/depot-drink-draft";
 
@@ -12,10 +13,10 @@ type Drink = { id: string; name: string; manufacturer: string | null; image: str
 type Draft = { ids: string[]; savedIds: string[]; reviewing: boolean; error: boolean };
 
 export function DepotDrinkSelection({
-  draftKey, base, name, catalogue, configuredIds, hasCrates, nextCount, initialQuery, initialReview,
+  draftKey, base, name, catalogue, configuredIds, hasCrates, nextCount, preprice, initialQuery, initialReview,
 }: {
   draftKey: string; base: string; name: string; catalogue: Drink[];
-  configuredIds: (string | null)[]; hasCrates: boolean; nextCount: SetupAction | null; initialQuery: string; initialReview: boolean;
+  configuredIds: (string | null)[]; hasCrates: boolean; nextCount: SetupAction | null; preprice: PrepriceOpening | null; initialQuery: string; initialReview: boolean;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [query, setQuery] = useState(initialQuery);
@@ -43,6 +44,8 @@ export function DepotDrinkSelection({
   const selected = new Set(draft?.ids);
   const picks = catalogue.filter((item) => selected.has(item.id) && !configured.has(item.id));
   const count = picks.length;
+  const guidedHere = preprice && (preprice.step !== "drink" ||
+    picks.some(item => item.id === preprice.catalogueId));
   const countAction = nextCount?.kind === "drinks" || (nextCount?.kind === "empties" && count === 0) ? nextCount : null;
   const saved = new Set(draft?.savedIds);
   const savedCount = catalogue.filter((item) => saved.has(item.id) && !configured.has(item.id)).length;
@@ -99,11 +102,13 @@ export function DepotDrinkSelection({
               <div className="space-y-1">
                 {countAction && <p className="text-xs font-semibold text-[var(--review-muted)]">Next step</p>}
                 <h2 id="drink-selection-next" className="font-bold">
-                  {countAction?.label ?? (!count ? "No new drinks selected." : !hasCrates ? "Waiting for packaging confirmation" :
+                  {countAction?.label ?? (guidedHere ? preprice.step === "drink" ? "Goldberg is ready to count" :
+                    "Continue opening setup from the checklist" : !count ? "No new drinks selected." : !hasCrates ? "Waiting for packaging confirmation" :
                     count === 1 ? "Check packaging and set the price" : "Choose a drink to set up")}
                 </h2>
                 <p className="text-sm leading-6 text-[var(--review-muted)]">
-                  {countAction?.description ?? (!count ? "You can add drinks whenever you’re ready." : !hasCrates ?
+                  {countAction?.description ?? (guidedHere ?
+                    "Your next action is on the setup checklist. Other drinks without verified packaging stay pending." : !count ? "You can add drinks whenever you’re ready." : !hasCrates ?
                     "Your choices are saved. DepotFlow needs to confirm the right packaging before you can continue." :
                     "Check the exact packaging for the drink before setting its selling price.")}
                 </p>
@@ -113,22 +118,22 @@ export function DepotDrinkSelection({
               <Link href={countAction.href} className="primary w-full gap-2 sm:w-auto">
                 {countAction.label} <CustomerIcon name="arrow" className="size-4 shrink-0" />
               </Link>
-            ) : hasCrates && count === 1 ? (
+            ) : !guidedHere && hasCrates && count === 1 ? (
               <Link href={setupHref(picks[0].id)} className="primary w-full gap-2 sm:w-auto">
                 Set up {picks[0].name} <CustomerIcon name="arrow" className="size-4 shrink-0" />
               </Link>
             ) : null}
           </section>
           {count > 0 && (
-            <details open={!countAction && hasCrates && count > 1}
+            <details open={!guidedHere && !countAction && hasCrates && count > 1}
               className="rounded-xl border border-[var(--rule)] bg-[var(--surface)]">
               <summary className="min-h-11 cursor-pointer p-3 text-sm font-semibold">
-                {!countAction && hasCrates && count > 1 ? "Drinks to set up" : "Review choices"}
+                {!guidedHere && !countAction && hasCrates && count > 1 ? "Drinks to set up" : "Review choices"}
               </summary>
               <ul className="divide-y divide-[var(--rule)] border-t border-[var(--rule)] px-4">
                 {picks.map((item) => <li key={item.id} className="flex min-h-12 flex-wrap items-center justify-between gap-2 py-1">
                   <strong className="min-w-0 break-words text-sm">{item.name}</strong>
-                  {hasCrates && (count > 1 || countAction) && <Link href={setupHref(item.id)}
+                  {!guidedHere && hasCrates && (count > 1 || countAction) && <Link href={setupHref(item.id)}
                     className="depot-flow-control" aria-label={`Set up ${item.name}`}>
                     Set up <CustomerIcon name="chevron" className="size-4" />
                   </Link>}

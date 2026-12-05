@@ -2,7 +2,7 @@ import { setupNeedsPhysicalCount, type OpeningReadinessSnapshot } from "./openin
 import type { CustomerIconName } from "../components/customer-icon";
 
 export type SetupAction = {
-  kind: "choose" | "drinks" | "empties" | "packaging" | "customers";
+  kind: "choose" | "drinks" | "empties" | "packaging" | "customers" | "pricing";
   label: string; href: string; icon: CustomerIconName; description?: string;
 };
 

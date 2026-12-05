@@ -1436,6 +1436,53 @@ try {
     openingPage, ownerBPage, passwordSetupBusiness.businessId, passwordSetupBusinessName,
     passwordSetupEmail, recoveryPassword,
   );
+  // Rehearse the guided sequence on the separate clean invited depot.
+  // Opt in only on this disposable stack and leave production gates unchanged.
+  sql("update private.depot_preprice_gate set enabled=true where singleton");
+  const guideAccount = await admin.auth.admin.updateUserById(invited.data.user.id,
+    { password, email_confirm: true });
+  if (guideAccount.error) throw guideAccount.error;
+  const guideContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const guidePage = await guideContext.newPage();
+  await guidePage.goto(APP + "/sign-in");
+  await guidePage.getByLabel("Email").fill(invitationEmail);
+  await guidePage.getByLabel("Password").fill(password);
+  await guidePage.getByRole("button", { name: "Sign in", exact: true }).click();
+  const guideDepot = `/businesses/${provisionedInvite.businessId}`;
+  await guidePage.waitForURL(APP + guideDepot);
+  await guidePage.goto(APP + guideDepot + "/drinks/catalogue");
+  await guidePage.getByRole("checkbox", { name: "Select Goldberg", exact: true }).check();
+  await guidePage.getByRole("checkbox", { name: "Select Goldberg Black", exact: true }).check();
+  await guidePage.getByRole("button", { name: "Save choices" }).click();
+  await guidePage.getByRole("link", { name: "Setup checklist", exact: true }).click();
+  await guidePage.getByRole("link", { name: "Count drinks", exact: true }).click();
+  await guidePage.getByText("Goldberg · NB · 12 bottles per crate", { exact: true }).waitFor();
+  await guidePage.getByLabel("Full crates", { exact: true }).fill("0");
+  await guidePage.getByLabel("Loose bottles", { exact: true }).fill("13");
+  await guidePage.getByRole("button", { name: "Save drink count" }).click();
+  await guidePage.waitForURL(APP + guideDepot + "/drinks");
+  await guidePage.reload();
+  await guidePage.getByRole("link", { name: "Count empties", exact: true }).click();
+  await guidePage.getByText("0 full crates · 13 loose bottles", { exact: true }).waitFor();
+  assert.equal(sql(`select count(*) from public.stock where business_id='${provisionedInvite.businessId}'`), "0");
+  await guidePage.getByLabel("Empty crates", { exact: true }).fill("0");
+  await guidePage.getByLabel("Empty Goldberg bottles", { exact: true }).fill("5");
+  await guidePage.getByRole("button", { name: "Save empties" }).click();
+  await guidePage.waitForURL(APP + guideDepot + "/drinks");
+  await guidePage.getByRole("link", { name: "Set selling price", exact: true }).click();
+  await guidePage.getByText("0 empty crates · 5 empty bottles", { exact: true }).waitFor();
+  await guidePage.getByLabel("Selling price per full crate").fill("12000");
+  await guidePage.getByRole("button", { name: "Save selling price" }).click();
+  await guidePage.waitForURL(`**${guideDepot}/drinks?priced=*`);
+  assert.equal(sql(`select sum(total_bottles) from public.stock where business_id='${provisionedInvite.businessId}'`), "13");
+  assert.equal(sql(`select count(*) from public.products where business_id='${provisionedInvite.businessId}'`), "1");
+  assert.equal(sql(`select count(*) from public.sales where business_id='${provisionedInvite.businessId}'`), "0");
+  await guidePage.getByRole("link", { name: "Review saved choices", exact: true }).click();
+  await guidePage.locator("details").first().evaluate((el) => { el.open = true; });
+  await guidePage.getByText("Goldberg Black", { exact: true }).waitFor();
+  console.log("PASS: clean depot saved exact Goldberg stock and empties before price; only one SKU finalized and no sales opened.");
+  await guideContext.close();
+  sql("update private.depot_preprice_gate set enabled=false where singleton");
   await openingContext.close();
   await ownerBContext.close();
 } finally {

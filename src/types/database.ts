@@ -1134,6 +1134,14 @@ export type Database = {
         }
         Returns: Json
       }
+      read_depot_preprice_opening: {
+        Args: { p_business_id: string }
+        Returns: Json
+      }
+      save_depot_preprice_opening: {
+        Args: { p_business_id: string; p_catalogue_id: string; p_step: string; p_first: number; p_second: number | null }
+        Returns: Json
+      }
       supports_exact_opening_drink_count: {
         Args: { p_business_id: string }
         Returns: boolean
