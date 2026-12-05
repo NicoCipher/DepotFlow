@@ -1602,7 +1602,21 @@ try {
   await guidePage.getByRole("link",{name:"Finish",exact:true}).click();
   await guidePage.waitForURL(APP + guideDepot + "/drinks");
   await nextSetup.getByRole("heading",{name:"Set selling prices",exact:true}).waitFor();
-  assert.equal(await nextSetup.getByRole("link").count(),0);
+  await nextSetup.getByRole("link",{name:"Set prices",exact:true}).click();
+  await guidePage.getByRole("heading",{level:1,name:"Set prices",exact:true}).waitFor();
+  await guidePage.getByRole("button",{name:"Set prices for Goldberg",exact:true}).click();
+  await guidePage.getByLabel("Cost per crate",{exact:true}).fill("11000");
+  await guidePage.getByLabel("Selling price per crate",{exact:true}).fill("12000");
+  await guidePage.getByLabel("Selling price per bottle",{exact:true}).fill("1100");
+  await guidePage.getByLabel("Selling price per bottle",{exact:true}).press("Enter");
+  assert.equal(sql(`select count(*) from private.depot_opening_price_drafts where business_id='${provisionedInvite.businessId}'`),"0");
+  await guidePage.getByRole("button",{name:"Save prices",exact:true}).click();
+  await guidePage.getByText("Prices saved for Goldberg.",{exact:true}).waitFor();
+  await guidePage.reload();
+  await guidePage.getByText("1 of 6 drinks priced",{exact:true}).waitFor();
+  await guidePage.getByRole("region",{name:"Saved prices"}).getByRole("heading",{name:"Goldberg",exact:true}).waitFor();
+  await guidePage.getByRole("link",{name:"Back to setup",exact:true}).click();
+  await guidePage.waitForURL(APP + guideDepot + "/drinks");
   await guidePage.getByText("3 of 3 brewery return counts saved.",{exact:true}).waitFor();
 
   assert.equal(sql(`select count(*) from public.empty_crate_stock where business_id='${provisionedInvite.businessId}'`), "0");
@@ -1612,6 +1626,7 @@ try {
   assert.equal(sql(`select count(*) from public.stock where business_id='${provisionedInvite.businessId}'`), "0");
   console.log("PASS: correction survives reload and stale tab cannot overwrite it; original count and stock unchanged.");
 
+  sql(`delete from private.depot_opening_price_drafts where business_id='${provisionedInvite.businessId}'`);
   sql(`delete from private.depot_opening_drink_selection where business_id='${provisionedInvite.businessId}'`);
   sql(`delete from private.depot_opening_returns where business_id='${provisionedInvite.businessId}'`);
   sql(`delete from private.depot_opening_count_corrections where business_id='${provisionedInvite.businessId}'`);

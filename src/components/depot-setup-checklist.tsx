@@ -12,7 +12,7 @@ type SetupStatus = "Not started" | "Needs attention" | "Needs verification" | "I
 
 type Task = { icon: CustomerIconName; label: string; href?: string; summary: string; status: SetupStatus };
 
-export type ChecklistDeviceDraft = { storageKey: string; shared?: SharedDrinkSelection | null; eligibleIds: string[]; reviewHref: string; canSetUpDrinks: boolean; preprice?: PrepriceOpening; businessBase?: string; countList?: BulkDrinkCount[]; emptyCratesCounted?: number };
+export type ChecklistDeviceDraft = { storageKey: string; shared?: SharedDrinkSelection | null; eligibleIds: string[]; reviewHref: string; canSetUpDrinks: boolean; preprice?: PrepriceOpening; businessBase?: string; countList?: BulkDrinkCount[]; emptyCratesCounted?: number; prices?: {saved:number; total:number} };
 const noClientDraft = () => null;
 function subscribeToBrowserDraft(check: () => void) {
   window.addEventListener("storage", check);
@@ -53,6 +53,9 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
     (pilotProgress.picked > 0 || pilotProgress.countedTotal > 0);
   const showSharedEmpties = pilotBase && !confirmShared && pilotProgress?.done && deviceDraft?.emptyCratesCounted !== undefined;
   const emptyCount = deviceDraft?.emptyCratesCounted;
+  const pricing = deviceDraft?.prices;
+  const pricingDone = !!pricing && pricing.saved === pricing.total;
+  const customerTask = tasks.find(t=>t.label === "Customers & balances");
   const sellingPricesNext = showSharedEmpties && emptyCount === 3;
   const nextHeld = pilotBase && !confirmShared && pilotProgress?.done && emptyCount === undefined;
   const preprice = deviceDraft?.preprice;
@@ -90,6 +93,9 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
       status: emptyCount === 3 ? "Done" : emptyCount ? "In progress" : nextHeld ? "Needs attention" : "Not started",
       summary: nextHeld ? "Not available yet. Your drink counts are saved." :
         emptyCount ? `${emptyCount} of 3 brewery return counts saved.` : "Count complete returns, extra crates and empty bottles." },
+    ...(pricing ? [{icon:"money" as const,label:"Set prices",href:`${pilotBase}/drinks/opening-prices`,
+      status:pricingDone?"Done" as const:pricing.saved?"In progress" as const:"Not started" as const,
+      summary:`${pricing.saved} of ${pricing.total} drinks priced.`}] : []),
     ...tasks.filter(task => task.label !== "Drinks & stock" && task.label !== "Empty crates & bottles"),
   ] : null;
   const visibleTasks = pilotTasks ?? tasks;
@@ -130,8 +136,15 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
       {sellingPricesNext ? (
         <section aria-label="Next setup step" className="grid gap-1 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4">
           <p className="text-xs font-semibold text-[var(--review-muted)]">Next step</p>
-          <h3 className="font-extrabold">Set selling prices</h3>
-          <p className="text-sm text-[var(--review-muted)]">Not available yet. Your drink and return counts are saved.</p>
+          <h3 className="font-extrabold">{pricingDone ? "Customers & balances" : "Set selling prices"}</h3>
+          <p className="text-sm text-[var(--review-muted)]">{pricingDone
+            ? "Your price drafts are saved. Review customers and any opening balances."
+            : pricing ? "Add the cost and selling prices for the drinks you sell. Sales stay off."
+            : "Not available yet. Your drink and return counts are saved."}</p>
+          {pricingDone && customerTask?.href && customerTask.status!=="Done" &&
+            <Link href={customerTask.href} className="primary mt-2 flex min-h-12 items-center justify-center">Set up customers</Link>}
+          {pricing && !pricingDone && <Link href={`${pilotBase}/drinks/opening-prices`}
+            className="primary mt-2 flex min-h-12 items-center justify-center gap-2">Set prices <CustomerIcon name="arrow" className="size-4" /></Link>}
         </section>
       ) : nextHeld ? (
         <section aria-label="Next setup step" className="grid gap-1 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4">
