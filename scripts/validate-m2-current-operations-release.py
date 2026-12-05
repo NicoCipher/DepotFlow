@@ -50,6 +50,7 @@ STAGED_OPERATIONS: list[str] = []
 # Explicitly named and hash-pinned. Only disposable CI can opt to rehearse
 # this candidate. The default validator still blocks production planning.
 REHEARSAL_ONLY_CHECKOUT = "20261203012324_tenant_sale_uncertain_recovery.sql"
+REHEARSAL_ONLY_SHARED_CRATES = "20261205085000_shared_crate_catalogue.sql"
 STAMP = re.compile(r"^(\d{14})_[a-z][a-z0-9_]*\.sql$")
 
 
@@ -60,7 +61,7 @@ def git_blob_sha1(path: Path) -> str:
     ).hexdigest()
 
 
-def validate(*, rehearse_checkout: bool = False) -> dict:
+def validate(*, rehearse_checkout: bool = False, rehearse_shared_crates: bool = False) -> dict:
     snapshot = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
     lock = json.loads(SOURCE_LOCK.read_text(encoding="utf-8"))
 
@@ -104,11 +105,13 @@ def validate(*, rehearse_checkout: bool = False) -> dict:
         pinned[filename] = (blob, reason)
 
     replay_sources = [source for _version, _name, source in APPLIED_AFTER_PHASE_A]
-    rehearsal_only = [REHEARSAL_ONLY_CHECKOUT] if rehearse_checkout else []
-    if rehearsal_only and (not STAMP.fullmatch(REHEARSAL_ONLY_CHECKOUT) or
-                           REHEARSAL_ONLY_CHECKOUT[:14] <= LIVE_TIP or
-                           REHEARSAL_ONLY_CHECKOUT in STAGED_OPERATIONS):
-        raise ValueError("Checkout candidate must be new and rehearsal-only")
+    checkout_candidates = [REHEARSAL_ONLY_CHECKOUT] if rehearse_checkout else []
+    crate_candidates = [REHEARSAL_ONLY_SHARED_CRATES] if rehearse_shared_crates else []
+    rehearsal_only = checkout_candidates + crate_candidates
+    for candidate in rehearsal_only:
+        if (not STAMP.fullmatch(candidate) or candidate[:14] <= LIVE_TIP
+                or candidate in STAGED_OPERATIONS):
+            raise ValueError("Candidate must be new and rehearsal-only: " + candidate)
     expected_files = replay_sources + STAGED_OPERATIONS + rehearsal_only
     for filename in expected_files:
         is_documented_release = filename.startswith("docs/")
@@ -149,7 +152,8 @@ def validate(*, rehearse_checkout: bool = False) -> dict:
         "post_phase_a_applied_sources": len(APPLIED_AFTER_PHASE_A),
         "staged_operations_sources": len(STAGED_OPERATIONS),
         "staged_operations": STAGED_OPERATIONS,
-        "checkout_candidate_for_disposable_rehearsal_only": rehearsal_only,
+        "checkout_candidate_for_disposable_rehearsal_only": checkout_candidates,
+        "shared_crates_for_disposable_rehearsal_only": crate_candidates,
         "release_authorized": False,
     }
 
@@ -158,9 +162,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rehearse-unapplied-checkout", action="store_true",
                         help="Validate the pinned checkout candidate for disposable CI, not a release")
+    parser.add_argument("--rehearse-unapplied-shared-crates", action="store_true",
+                        help="Validate the pinned shared crate reference for disposable CI only")
     args = parser.parse_args()
     try:
-        result = validate(rehearse_checkout=args.rehearse_unapplied_checkout)
+        result = validate(rehearse_checkout=args.rehearse_unapplied_checkout,
+                          rehearse_shared_crates=args.rehearse_unapplied_shared_crates)
     except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
         print("CURRENT OPERATIONS RELEASE BLOCKED: " + str(exc), file=sys.stderr)
         return 2
