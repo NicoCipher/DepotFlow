@@ -41,14 +41,16 @@ export function DepotBulkCountList({ businessId, storageKey, results, catalogue 
       {saved !== null && rows.length > 0 && <p className="text-sm font-semibold">{savedCount} of {rows.length} drinks counted</p>}
       {rows.map((r) => {
         const label = catalogue.find(x => x.id === r.catalogueId)?.name ?? "Saved drink";
+        const pack = r.countPackKind === "carton_cans" ? "carton" : r.countPackKind === "pack_bottles" ? "pack" : "crate";
+        const unit = r.countPackKind === "carton_cans" ? "can" : "bottle";
         return (
           <fieldset key={r.catalogueId} className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] p-4">
             <legend className="px-2 text-lg font-bold">{label}</legend>
-            <p className="text-sm text-[var(--review-muted)]">{r.pockets === null ? "Count each bottle or can individually." : `${r.pockets} bottles per crate`}</p>
+            <p className="text-sm text-[var(--review-muted)]">{r.pockets === null ? "Count each bottle or can individually." : `${r.pockets} ${unit}s per ${pack}`}</p>
             {r.looseBottles !== null ? (
               <div className="mt-2 flex items-start gap-2 text-sm">
                 <CustomerIcon name={r.needsMappingReview ? "attention" : "check"} className="size-5 shrink-0" />
-                <p>{r.fullCrates === null ? `${r.looseBottles} counted · Saved` : <>{r.fullCrates} full {r.fullCrates === 1 ? "crate" : "crates"} · {r.looseBottles} loose {r.looseBottles === 1 ? "bottle" : "bottles"} · {r.needsMappingReview ? "Packaging needs review" : "Saved"}</>}</p>
+                <p>{r.fullCrates === null ? `${r.looseBottles} counted · Saved` : <>{r.fullCrates} full {r.fullCrates === 1 ? pack : pack + "s"} · {r.looseBottles} loose {r.looseBottles === 1 ? unit : unit + "s"} · {r.needsMappingReview ? "Packaging needs review" : "Saved"}</>}</p>
               </div>
             ) : r.pockets === null ? (
               <div className="mt-3">
@@ -59,12 +61,16 @@ export function DepotBulkCountList({ businessId, storageKey, results, catalogue 
             ) : (
               <div className="mt-3 grid grid-cols-2 gap-3">
                 <input type="hidden" value={r.catalogueId} name="drink" />
+                {r.countPackKind && <>
+                  <input type="hidden" name={`packKind:${r.catalogueId}`} value={r.countPackKind} />
+                  <input type="hidden" name={`packSize:${r.catalogueId}`} value={r.pockets} />
+                </>}
                 <div>
-                  <label className="text-sm" htmlFor={`full-${r.catalogueId}`}>Full crates</label>
+                  <label className="text-sm" htmlFor={`full-${r.catalogueId}`}>Full {pack}s</label>
                   <input id={`full-${r.catalogueId}`} name={`full:${r.catalogueId}`} {...field(`full:${r.catalogueId}`)} type="number" inputMode="numeric" min={0} max={2147483647} step={1} className="w-full" />
                 </div>
                 <div>
-                  <label className="text-sm" htmlFor={`loose-${r.catalogueId}`}>Loose bottles</label>
+                  <label className="text-sm" htmlFor={`loose-${r.catalogueId}`}>Loose {unit}s</label>
                   <input id={`loose-${r.catalogueId}`} name={`loose:${r.catalogueId}`} {...field(`loose:${r.catalogueId}`)} type="number" inputMode="numeric" min={0} max={2147483647} step={1} className="w-full" />
                 </div>
               </div>

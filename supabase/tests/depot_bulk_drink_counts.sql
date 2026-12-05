@@ -33,7 +33,7 @@ select set_config('bulk.three',(select id::text from public.product_catalogue wh
 select set_config('bulk.life',(select id::text from public.product_catalogue where name='Life'),true);
 select set_config('bulk.trophy',(select id::text from public.product_catalogue where name='Trophy'),true);
 select set_config('bulk.malta',(select id::text from public.product_catalogue where name='Malta'),true);
-select set_config('bulk.black',(select id::text from public.product_catalogue where name='Goldberg Black'),true);
+select set_config('bulk.black',(select id::text from public.product_catalogue where name='Chamdor'),true);
 set local role authenticated;
 select set_config('request.jwt.claim.sub','ab940000-0000-4000-8000-000000000002',true);
 select public.save_depot_preprice_opening('ab940000-0000-4000-9000-000000000001',
