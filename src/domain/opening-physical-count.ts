@@ -15,6 +15,7 @@ export function isValidDrinkOpeningQuantity(
 ): boolean {
   return fullCrates !== null && looseBottles !== null &&
     Number.isInteger(packSize) && packSize > 0 && packSize <= 120 &&
-    looseBottles < packSize &&
+    Number.isSafeInteger(fullCrates) && fullCrates >= 0 &&
+    Number.isSafeInteger(looseBottles) && looseBottles >= 0 &&
     fullCrates * packSize + looseBottles <= 2147483647;
 }

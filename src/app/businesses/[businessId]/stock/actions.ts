@@ -12,6 +12,7 @@ export type OpeningCountState = {
   message: string;
   receipt?: {
     kind: OpeningKind; resource: string; name: string; total: number;
+    split?: { fullCrates: number; looseBottles: number };
     nextRequestId: string; nextBusinessDate: string;
   };
 };
@@ -62,7 +63,7 @@ export async function recordBusinessOpeningCount(
     const readLoose = parseOpeningQuantity(form.get("loose_bottles"));
     if (quantity === null || readLoose === null ||
       !isValidDrinkOpeningQuantity(quantity, readLoose, pack)) {
-      return { message: "Enter whole crates and loose bottles below one full crate." };
+      return { message: "Enter whole numbers of crates and loose bottles within the stock limit." };
     }
     loose = readLoose;
   } else {
@@ -83,6 +84,12 @@ export async function recordBusinessOpeningCount(
   // per-item first-only rule, live product metadata, exact request UUID,
   // snapshot setup status and all currently disabled permissions.
   const supabase = await createClient();
+  if (kind === "drink" && loose >= pack) {
+    const capability = await supabase.rpc("supports_exact_opening_drink_count", { p_business_id: businessId });
+    if (capability.error || capability.data !== true) {
+      return { message: "This depot can’t yet save a crate-sized loose count unchanged. No count was saved." };
+    }
+  }
   const { data, error } = await supabase.rpc("record_business_physical_opening", {
     p_business_id: businessId,
     p_request_id: requestId,
@@ -94,7 +101,11 @@ export async function recordBusinessOpeningCount(
     p_business_date: capturedBusinessDate,
   });
 
-  if (error || !data || typeof data !== "object" || Array.isArray(data) ||
+  const total = kind === "drink" ? quantity * pack + loose : quantity;
+  const count = data && typeof data === "object" && !Array.isArray(data) ? data.count : null;
+  if (error || !count || typeof count !== "object" || Array.isArray(count) ||
+    (kind === "drink" ? count.total : count.quantity) !== total ||
+    !data || typeof data !== "object" || Array.isArray(data) ||
     data.businessId !== businessId || data.requestId !== requestId ||
     data.kind !== kind || data.resource !== resource) {
     return {
@@ -108,7 +119,8 @@ export async function recordBusinessOpeningCount(
   return {
     message: "",
     receipt: {
-      kind, resource, name, total: kind === "drink" ? quantity * pack + loose : quantity,
+      kind, resource, name, total,
+      ...(kind === "drink" ? { split: { fullCrates: quantity, looseBottles: loose } } : {}),
       nextRequestId: randomUUID(), nextBusinessDate: businessDateInLagos(),
     },
   };

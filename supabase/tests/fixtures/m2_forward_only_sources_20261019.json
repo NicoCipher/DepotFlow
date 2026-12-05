@@ -557,6 +557,11 @@
       "reason": "Unapplied forward-only tenant sale recovery migration. Excluded from the frozen 2026-10-19 historical rehearsal; not part of the hosted ledger, does not enable sales, and requires separate review and approval before any production application."
     },
     {
+      "filename": "20261205092000_exact_loose_opening_counts.sql",
+      "git_blob_sha1": "f5023e5c06e8ca9c29b346e2d23330c1cc404b5f",
+      "reason": "Unapplied exact loose bottle openings; hash-pinned for disposable rehearsal only. Excluded from frozen production history and release bundles. Separate approval required for hosted application."
+    },
+    {
       "filename": "docs/release-evidence/walnik-onboarding-gate-release-20261117.sql",
       "git_blob_sha1": "37daca9ee8fb35fc7f64c45fe31376d893460003",
       "reason": "Applied to production as migration 20261117100429; opens only owner-verified Walnik onboarding gates and leaves sales, customer payments, receiving, signup, business registration and cost-history gates OFF."

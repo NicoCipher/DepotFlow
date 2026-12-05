@@ -26,10 +26,10 @@ function watchSavedChoices(update: () => void) {
 }
 
 export function SetupOpeningStockForm({
-  businessId, ownerId, requestId, businessDate, setup, recorded,
+  businessId, ownerId, requestId, businessDate, setup, recorded, exactLooseCounts,
 }: {
   businessId: string; ownerId: string; requestId: string; businessDate: string;
-  setup: AssortmentSetup; recorded: Line[];
+  exactLooseCounts: boolean; setup: AssortmentSetup; recorded: Line[];
 }) {
   // Pin request identity and opening date to this mounted form. A Server
   // Action rerender after midnight must not silently replace either one.
@@ -100,7 +100,8 @@ export function SetupOpeningStockForm({
   const crates = parseOpeningQuantity(fullCrates);
   const loose = parseOpeningQuantity(looseBottles);
   const pack = selected?.pack ?? 0;
-  const canCountDrink = crates !== null && loose !== null && isValidDrinkOpeningQuantity(crates, loose, pack);
+  const canCountDrink = crates !== null && loose !== null && isValidDrinkOpeningQuantity(crates, loose, pack)
+    && (exactLooseCounts || loose < pack);
   const total = canCountDrink ? crates * pack + loose : null;
 
   if (receipt) {
@@ -112,6 +113,10 @@ export function SetupOpeningStockForm({
           <div className="min-w-0">
             <h2 className="break-words font-extrabold">{receipt.name} counted</h2>
             <p className="text-sm">{receipt.total.toLocaleString("en-NG")} {unit}{receipt.total === 1 ? "" : "s"} saved</p>
+            {receipt.split && (
+              <p className="text-xs">{receipt.split.fullCrates} full {receipt.split.fullCrates === 1 ? "crate" : "crates"}
+                {" · "}{receipt.split.looseBottles} loose {receipt.split.looseBottles === 1 ? "bottle" : "bottles"}</p>
+            )}
           </div>
         </div>
         {next ? (
@@ -250,14 +255,14 @@ export function SetupOpeningStockForm({
                   <div>
                     <label htmlFor="opening-loose-bottles" className="text-sm font-semibold">Loose bottles</label>
                     <input id="opening-loose-bottles" name="loose_bottles" type="number" inputMode="numeric"
-                      min={0} max={pack - 1} step={1} placeholder="0" value={looseBottles} required disabled={pending}
+                      min={0} max={exactLooseCounts ? 2147483647 : pack - 1} step={1} placeholder="0" value={looseBottles} required disabled={pending}
                       onChange={(e) => setLooseBottles(e.target.value)} className="mt-2 w-full" />
                   </div>
                 </div>
                 <p className="text-xs leading-5 text-stone-600">Enter 0 only if you checked and found none.</p>
                 <output className="block rounded-xl bg-stone-100 px-3 py-2 text-sm font-semibold" aria-live="polite">
                   {total !== null ? `Total: ${total.toLocaleString("en-NG")} ${total === 1 ? "bottle" : "bottles"}` :
-                    loose !== null && loose >= pack ? "Loose bottles must be fewer than one full crate." :
+                    !exactLooseCounts && loose !== null && loose >= pack ? "This depot can’t yet save a crate-sized loose count unchanged." :
                     crates !== null && loose !== null ? "This count is too large to save." :
                     "Enter both numbers to see the total."}
                 </output>

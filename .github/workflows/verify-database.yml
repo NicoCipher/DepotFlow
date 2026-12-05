@@ -779,11 +779,12 @@ jobs:
           # The normal release guard must still reject the unapplied candidate.
           # Verify that exact failure before using the hash-pinned rehearsal mode.
           if python3 scripts/validate-m2-current-operations-release.py > "$work/release-guard.log" 2>&1; then
-            echo "::error::Release guard unexpectedly accepted the unapplied checkout migration"
+            echo "::error::Release guard unexpectedly accepted unapplied migrations"
             exit 1
           fi
-          grep -Fq "Unreviewed migrations newer than the live production tip: ['20261203012324_tenant_sale_uncertain_recovery.sql']" "$work/release-guard.log"
-          python3 scripts/validate-m2-current-operations-release.py --rehearse-unapplied-checkout
+          grep -Fq "Unreviewed migrations newer than the live production tip: ['20261203012324_tenant_sale_uncertain_recovery.sql', '20261205092000_exact_loose_opening_counts.sql']" "$work/release-guard.log"
+          python3 scripts/validate-m2-current-operations-release.py \
+            --rehearse-unapplied-checkout --rehearse-unapplied-exact-loose-opening
           createdb -h /tmp -p 55439 -T "$db" depotflow_current_132_replay
           current_phase_a_passed=0
           for current_sql in "${staged[@]}"; do
@@ -863,6 +864,15 @@ jobs:
               -X -v ON_ERROR_STOP=1 -f "$test_sql"
           done
           echo "### Current 132-entry production-history reconstruction + 4 Walnik workflow migrations: PASS" >> "$GITHUB_STEP_SUMMARY"
+          # Rehearse exact loose openings independently against that reconstructed baseline:
+          # do not apply the held checkout or cutover candidate in this lane.
+          createdb -h /tmp -p 55439 -T depotflow_current_132_replay depotflow_exact_loose_opening_replay
+          psql -h /tmp -p 55439 -d depotflow_exact_loose_opening_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/20261205092000_exact_loose_opening_counts.sql
+          psql -h /tmp -p 55439 -d depotflow_exact_loose_opening_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/tests/tenant_business_physical_opening.sql
+          echo "PASS: exact loose bottle opening rehearsed independently without checkout recovery"
+
           echo "Replayed the seven later production-applied SQL sources, then the three new Walnik workflow migrations. All 31 tenant FKs validated; all business feature gates remained OFF. Rollback-only tenant tests passed. Production release remains unauthorized." >> "$GITHUB_STEP_SUMMARY"
           # Apply the candidate only after matching the actual hosted baseline.
           # This is the disposable DB, not the production migration ledger.
