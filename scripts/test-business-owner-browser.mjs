@@ -371,7 +371,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await saveChoices.click();
   await page.getByRole("heading", { name: "Your selected drinks" }).waitFor();
   await page.getByText("Drink choices saved on this device.", { exact: false }).first().waitFor();
-  await page.getByRole("heading", { name: "Packaging to verify" }).waitFor();
+  await page.getByRole("heading", { name: "Waiting for packaging confirmation" }).waitFor();
   for (const control of [
     page.getByRole("link", { name: "Setup checklist", exact: true }),
     page.getByRole("button", { name: "Edit choices", exact: true }),
@@ -388,8 +388,12 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     assert.equal(sql(`select count(*) from public.${table} where business_id='${businessId}'`), "0",
       "Saving drink choices must not create records in " + table);
   }
-  await page.getByRole("link", { name: "Back to setup", exact: true }).click();
+  await page.getByRole("link", { name: "Setup checklist", exact: true }).click();
   await home.getByRole("heading", { name: "2 drink choices saved", exact: true }).waitFor();
+  const reviewChoices = home.getByRole("link", { name: "Review saved choices", exact: true });
+  assert.equal(await reviewChoices.evaluate(el => el.classList.contains("primary")), false);
+  assert.equal(await home.getByRole("link", { name: "Count drinks", exact: true }).count(), 0);
+  console.log("PASS: saved choices are secondary and missing packaging does not create a fake count action or loop.");
   await home.getByText("0 of 4 complete", { exact: true }).waitFor();
   await home.getByText("In progress", { exact: true }).waitFor();
   assert.equal(await home.getByRole("link", { name: "Choose your first drink", exact: true }).count(), 0);
@@ -404,7 +408,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await secondDrink.uncheck();
   await saveChoices.click();
   await page.getByText("No new drinks selected.", { exact: true }).waitFor();
-  await page.getByRole("link", { name: "Back to setup", exact: true }).click();
+  await page.getByRole("link", { name: "Setup checklist", exact: true }).click();
   await home.getByRole("link", { name: "Choose your first drink", exact: true }).click();
   await chooseDrinks.waitFor();
   assert.equal(await page.getByRole("button", { name: "Review saved choices", exact: true }).count(), 0);
@@ -412,7 +416,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await secondDrink.check();
   console.log("PASS: the checklist resumes two saved choices without counting them as complete or replaying the save toast; clearing the last choice restores first-drink setup.");
   await saveChoices.click();
-  await page.getByRole("link", { name: "Back to setup", exact: true }).click();
+  await page.getByRole("link", { name: "Setup checklist", exact: true }).click();
   await home.waitFor();
   console.log("PASS: owners can choose and save actual catalogue drinks with no crate prerequisite or database writes.");
   await page.getByRole("link", { name: "Packaging settings" }).click();
@@ -443,7 +447,17 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     "Saving the price must not create stock");
   assert.equal(sql(`select status from private.businesses where id='${businessId}'`), "setup");
   assert.equal(await page.getByRole("link", { name: "Record a sale" }).count(), 0);
-  await home.getByRole("link", { name: "Count what’s on hand", exact: true }).waitFor();
+  await home.getByRole("link", { name: "Count drinks", exact: true }).waitFor();
+  const nextSetup = home.getByRole("region", { name: "Next setup step" });
+  assert.equal(await nextSetup.getByRole("link", { name: "Count drinks", exact: true }).getAttribute("href"), depot + "/stock");
+  assert.equal(await nextSetup.getByRole("link", { name: /Review|Check starting records/ }).count(), 0);
+  console.log("PASS: actionable drink count leads the setup checklist ahead of review.");
+  await page.goto(APP + depot + "/drinks/catalogue?review=1");
+  const savedNext = page.getByRole("region", { name: "Count drinks", exact: true });
+  assert.equal(await savedNext.getByRole("link", { name: "Count drinks", exact: true }).getAttribute("href"), depot + "/stock");
+  assert.equal(await page.getByRole("link", { name: "Back to setup", exact: true }).count(), 0);
+  console.log("PASS: saved choices direct ready owners to the same count without a review loop.");
+  await page.getByRole("link", { name: "Setup checklist", exact: true }).click();
   await page.getByRole("link", { name: "Depot Home", exact: true }).click();
   await page.waitForURL(APP + depot);
   const countNext = page.getByRole("link", { name: "Count what’s on hand", exact: true });
@@ -516,7 +530,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await page.getByLabel("Your selling price per full crate").fill("5000");
   await page.getByRole("button", { name: "Add drink to this depot" }).click();
   await page.waitForURL(`**${depot}/drinks?priced=*`);
-  await home.getByRole("link", { name: "Count what’s on hand", exact: true }).click();
+  await home.getByRole("link", { name: "Count drinks", exact: true }).click();
   await page.getByText("1 of 2 counted", { exact: true }).waitFor();
   assert.equal(await drinkRow.count(), 0, "A recorded drink must not offer another opening count");
   await page.getByRole("button", { name: /^33 / }).click();
