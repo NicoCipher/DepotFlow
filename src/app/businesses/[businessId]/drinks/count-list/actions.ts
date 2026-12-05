@@ -9,12 +9,19 @@ import { createClient } from "@/lib/supabase/server";
 export async function saveBulkDrinkCounts(_: { message: string }, form: FormData) {
   const id = String(form.get("business") ?? "");
   const ids = form.getAll("drink").map(String);
-  if (!isUuid(id) || ids.length > 20 || new Set(ids).size !== ids.length || !ids.every(isUuid)) {
+  if (!isUuid(id) || ids.length > 250 || new Set(ids).size !== ids.length || !ids.every(isUuid)) {
     return { message: "Reload the drink list and try again." };
   }
-  const lines: { id: string; full: number; loose: number }[] = [];
+  const lines: { id: string; full: number | null; loose: number }[] = [];
   for (const drink of ids) {
     const a = form.get(`full:${drink}`), b = form.get(`loose:${drink}`);
+    if (a === null) {
+      if (b === "") continue;
+      const bottles = parseOpeningQuantity(b);
+      if (bottles === null) return { message: "Enter a whole number of bottles, or leave it blank for later." };
+      lines.push({ id: drink, full: null, loose: bottles });
+      continue;
+    }
     if (a === "" && b === "") continue;
     const full = parseOpeningQuantity(a), loose = parseOpeningQuantity(b);
     if (full === null || loose === null) return { message: "Enter both numbers for a drink, or leave both blank for later." };
