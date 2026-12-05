@@ -1452,7 +1452,7 @@ try {
   await guidePage.waitForURL(APP + guideDepot);
   await guidePage.goto(APP + guideDepot + "/drinks/catalogue");
   await guidePage.getByRole("checkbox", { name: "Select Goldberg", exact: true }).check();
-  await guidePage.getByRole("checkbox", { name: "Select Goldberg Black", exact: true }).check();
+  await guidePage.getByRole("checkbox", { name: "Select Goldberg Can", exact: true }).check();
   await guidePage.getByRole("checkbox", { name: "Select 33", exact: true }).check();
   await guidePage.getByRole("checkbox", { name: "Select Life", exact: true }).check();
   await guidePage.getByRole("button", { name: "Save choices" }).click();
@@ -1470,16 +1470,16 @@ try {
   await guidePage.getByText("0 full crates · 13 loose bottles · Saved", { exact: true }).waitFor();
   const thirtyThree = guidePage.getByRole("group", { name: "33", exact: true });
   const life = guidePage.getByRole("group", { name: "Life", exact: true });
-  const noMapping = guidePage.getByRole("group", { name: "Goldberg Black", exact: true });
+  const noMapping = guidePage.getByRole("group", { name: "Goldberg Can", exact: true });
   await guidePage.getByText("1 of 4 drinks counted", { exact: true }).waitFor();
   assert.equal(await noMapping.getByLabel("Full crates", { exact: true }).count(), 0);
-  await noMapping.getByLabel("Total bottles", { exact: true }).fill("7");
+  await noMapping.getByLabel("Total bottles or cans", { exact: true }).fill("7");
   await thirtyThree.getByLabel("Full crates", { exact: true }).fill("2");
   await thirtyThree.getByLabel("Loose bottles", { exact: true }).fill("1");
   await life.getByLabel("Full crates", { exact: true }).fill("0");
   await guidePage.getByRole("button", { name: "Save drink counts", exact: true }).click();
   await guidePage.getByText("Enter both numbers for a drink, or leave both blank for later.", { exact: true }).waitFor();
-  assert.equal(await noMapping.getByLabel("Total bottles", { exact: true }).inputValue(), "7");
+  assert.equal(await noMapping.getByLabel("Total bottles or cans", { exact: true }).inputValue(), "7");
   assert.equal(await thirtyThree.getByLabel("Full crates", { exact: true }).inputValue(), "2");
   await life.getByLabel("Loose bottles", { exact: true }).fill("13");
   assert.equal(await guidePage.getByLabel("Empty crates", { exact: true }).count(), 0);
@@ -1487,7 +1487,7 @@ try {
   await guidePage.waitForURL(`**${guideDepot}/drinks/count-list?saved=1`);
   await guidePage.reload();
   await thirtyThree.getByText("2 full crates · 1 loose bottle · Saved", { exact: true }).waitFor();
-  await noMapping.getByText("7 bottles total · Saved", { exact: true }).waitFor();
+  await noMapping.getByText("7 counted · Saved", { exact: true }).waitFor();
   await guidePage.getByText("4 of 4 drinks counted", { exact: true }).waitFor();
   assert.equal(sql(`select count(*) from private.depot_bulk_drink_counts where business_id='${provisionedInvite.businessId}'`), "3");
   assert.equal(sql(`select count(*) from public.stock where business_id='${provisionedInvite.businessId}'`), "0");
@@ -1511,7 +1511,7 @@ try {
   assert.equal(sql(`select count(*) from public.sales where business_id='${provisionedInvite.businessId}'`), "0");
   await guidePage.getByRole("link", { name: "Review saved choices", exact: true }).click();
   await guidePage.locator("details").first().evaluate((el) => { el.open = true; });
-  await guidePage.getByText("Goldberg Black", { exact: true }).waitFor();
+  await guidePage.getByText("Goldberg Can", { exact: true }).waitFor();
   console.log("PASS: clean depot saved exact Goldberg stock and empties before price; only one SKU finalized and no sales opened.");
   await guideContext.close();
   sql("update private.depot_preprice_gate set enabled=false where singleton");

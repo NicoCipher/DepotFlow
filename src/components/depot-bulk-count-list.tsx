@@ -44,16 +44,16 @@ export function DepotBulkCountList({ businessId, storageKey, results, catalogue 
         return (
           <fieldset key={r.catalogueId} className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] p-4">
             <legend className="px-2 text-lg font-bold">{label}</legend>
-            <p className="text-sm text-[var(--review-muted)]">{r.pockets === null ? "Count bottles individually for now." : `${r.pockets} bottles per crate`}</p>
+            <p className="text-sm text-[var(--review-muted)]">{r.pockets === null ? "Count each bottle or can individually." : `${r.pockets} bottles per crate`}</p>
             {r.looseBottles !== null ? (
               <div className="mt-2 flex items-start gap-2 text-sm">
                 <CustomerIcon name={r.needsMappingReview ? "attention" : "check"} className="size-5 shrink-0" />
-                <p>{r.fullCrates === null ? `${r.looseBottles} bottles total · Saved` : <>{r.fullCrates} full {r.fullCrates === 1 ? "crate" : "crates"} · {r.looseBottles} loose {r.looseBottles === 1 ? "bottle" : "bottles"} · {r.needsMappingReview ? "Packaging needs review" : "Saved"}</>}</p>
+                <p>{r.fullCrates === null ? `${r.looseBottles} counted · Saved` : <>{r.fullCrates} full {r.fullCrates === 1 ? "crate" : "crates"} · {r.looseBottles} loose {r.looseBottles === 1 ? "bottle" : "bottles"} · {r.needsMappingReview ? "Packaging needs review" : "Saved"}</>}</p>
               </div>
             ) : r.pockets === null ? (
               <div className="mt-3">
                 <input type="hidden" value={r.catalogueId} name="drink" />
-                <label className="text-sm" htmlFor={`loose-${r.catalogueId}`}>Total bottles</label>
+                <label className="text-sm" htmlFor={`loose-${r.catalogueId}`}>Total bottles or cans</label>
                 <input id={`loose-${r.catalogueId}`} name={`loose:${r.catalogueId}`} {...field(`loose:${r.catalogueId}`)} type="number" inputMode="numeric" min={0} max={2147483647} step={1} className="w-full" />
               </div>
             ) : (

@@ -18,7 +18,7 @@ export async function saveBulkDrinkCounts(_: { message: string }, form: FormData
     if (a === null) {
       if (b === "") continue;
       const bottles = parseOpeningQuantity(b);
-      if (bottles === null) return { message: "Enter a whole number of bottles, or leave it blank for later." };
+      if (bottles === null) return { message: "Enter a whole number of bottles or cans, or leave it blank for later." };
       lines.push({ id: drink, full: null, loose: bottles });
       continue;
     }
