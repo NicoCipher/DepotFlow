@@ -48,14 +48,15 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
     (pilotProgress.picked > 0 || pilotProgress.countedTotal > 0);
   const showSharedEmpties = pilotBase && pilotProgress?.done && deviceDraft?.emptyCratesCounted !== undefined;
   const emptyCount = deviceDraft?.emptyCratesCounted;
+  const sellingPricesNext = showSharedEmpties && emptyCount === 3;
   const nextHeld = pilotBase && pilotProgress?.done && emptyCount === undefined;
   const preprice = deviceDraft?.preprice;
   const guided = preprice && deviceDraft?.businessBase &&
     (preprice.step !== "drink" || savedChoices.includes(preprice.catalogueId))
     ? prepriceAction(preprice, deviceDraft.businessBase) : null;
-  const hero = showSharedEmpties ? {
+  const hero = showSharedEmpties && !sellingPricesNext ? {
     kind: "grouped-empties" as const, mode: "stock" as const, icon: "crate" as const,
-    label: deviceDraft?.emptyCratesCounted === 3 ? "Review empty crate counts" : "Count empty crates",
+    label: "Count empty crates",
     href: `${pilotBase}/drinks/opening-empties`,
     description: "Count the empty crates once per brewery, not once per drink.",
   } : showCountList ? {
@@ -115,7 +116,13 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
           ? "Setup complete. Your starting records are saved."
           : "See what’s left and return here as you finish each task."}</p>
       </header>
-      {nextHeld ? (
+      {sellingPricesNext ? (
+        <section aria-label="Next setup step" className="grid gap-1 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4">
+          <p className="text-xs font-semibold text-[var(--review-muted)]">Next step</p>
+          <h3 className="font-extrabold">Set selling prices</h3>
+          <p className="text-sm text-[var(--review-muted)]">Not available yet. Your drink and empty crate counts are saved.</p>
+        </section>
+      ) : nextHeld ? (
         <section aria-label="Next setup step" className="grid gap-1 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4">
           <p className="text-xs font-semibold text-[var(--review-muted)]">Next step</p>
           <h3 className="font-extrabold">Count empty crates</h3>

@@ -1564,6 +1564,22 @@ try {
   assert.equal(await guidePage.getByLabel("Nigerian Breweries", { exact: true }).inputValue(), "7");
   assert.equal(await guidePage.getByLabel("International Breweries", { exact: true }).inputValue(), "0");
   assert.equal(await guidePage.getByLabel("Guinness", { exact: true }).inputValue(), "");
+  assert.equal(await guidePage.getByRole("link", { name: "Finish empty crate counts", exact: true }).count(), 0);
+  await guidePage.getByRole("link", { name: "Drink counts", exact: true }).click();
+  await guidePage.waitForURL(APP + guideDepot + "/drinks/count-list");
+  await guidePage.getByRole("link", { name: "Finish drink counts", exact: true }).click();
+  await guidePage.waitForURL(APP + guideDepot + "/drinks");
+  const nextSetup = guidePage.getByRole("region", { name: "Next setup step" });
+  await nextSetup.getByRole("link", { name: "Count empty crates", exact: true }).click();
+  await guidePage.waitForURL(emptiesUrl);
+  await guidePage.getByLabel("Guinness", { exact: true }).fill("3");
+  await guidePage.getByRole("button", { name: "Save empty crate counts" }).click();
+  await guidePage.getByRole("link", { name: "Finish empty crate counts", exact: true }).click();
+  await guidePage.waitForURL(APP + guideDepot + "/drinks");
+  await nextSetup.getByRole("heading", { name: "Set selling prices", exact: true }).waitFor();
+  assert.equal(await nextSetup.getByRole("link").count(), 0);
+  await guidePage.getByText("3 of 3 brewery counts saved.", { exact: true }).waitFor();
+
   assert.equal(sql(`select count(*) from public.empty_crate_stock where business_id='${provisionedInvite.businessId}'`), "0");
   console.log("PASS: shared crate counts save separately by brewery after the drink list, with stale tabs blocked.");
 
