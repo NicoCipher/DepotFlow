@@ -82,7 +82,7 @@ export function OpeningPricesForm({businessId,initial,checklist}:{businessId:str
               <span className="relative block">
                 <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-[var(--review-muted)]">₦</span>
                 <input id={`${key}-${r.id}`} aria-label={label} type="text" inputMode="numeric" autoComplete="off" maxLength={10}
-                  value={d[key]} placeholder="Amount" className="min-h-11 w-full min-w-0 pl-8 tabular-nums" onChange={e=>{
+                  value={d[key]} placeholder="Amount" className="min-h-11 w-full min-w-0 tabular-nums" style={{paddingInlineStart:"2rem"}} onChange={e=>{
                     const value=e.target.value;setDrafts(x=>({...x,[r.id]:{...d,[key]:value}}));setNotice("");setError("");setFocusId(null);
                   }}/></span>
             </label>)}
