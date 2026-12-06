@@ -154,7 +154,7 @@ export default async function BusinessCustomersPage({
                 </Link>:<div className="flex flex-wrap gap-2">
                   <Link href={`${list}/${customer.id}/pay`} className="secondary min-h-11 justify-center text-sm">Account / payment</Link>
                   {returns?.data===true&&!returns.error&&<Link href={`${list}/${customer.id}/returns`}
-                    className="depot-flow-control text-sm" aria-label={`Deposit receipts for ${customer.name}`}>Deposit receipts</Link>}
+                    className="depot-flow-control text-sm" aria-label={`Empty returns for ${customer.name}`}>Empty returns</Link>}
                 </div>}
               </li>;
             })}

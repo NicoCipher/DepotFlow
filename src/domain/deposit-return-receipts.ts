@@ -1,6 +1,6 @@
 import { isUuid } from "./ids.ts";
 
-type ReceiptRow = {
+export type ReceiptRow = {
   saleId: string; saleDate: string; productId: string; productName: string;
   kind: "complete-set" | "bare-crate" | "loose-bottle"; unitAmount: number;
   originalUnits: number; pockets: number; cratesStillOwed: number; bottlesStillOwed: number;

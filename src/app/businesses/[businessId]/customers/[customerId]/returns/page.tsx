@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { GuidedDepositReturn } from "@/components/guided-deposit-return";
 import { CustomerIcon } from "@/components/customer-icon";
 import { isUuid } from "@/domain/ids";
 import { parseDepositReturnReceipts } from "@/domain/deposit-return-receipts";
@@ -36,10 +37,14 @@ export default async function CustomerReturnsPage({params,searchParams}:{
     </Link>
     <header className="depot-identity-card rounded-2xl border p-4 sm:p-5">
       <p className="depot-identity-eyebrow text-xs font-extrabold uppercase">Customer account</p>
-      <h1 className="mt-1 text-2xl font-extrabold">Deposit receipts</h1>
+      <h1 className="mt-1 text-2xl font-extrabold">Empty returns</h1>
       <p className="mt-2 break-words text-sm font-medium">{receipts.customerName}</p>
     </header>
-    <p className="text-sm text-[var(--review-muted)]">Match each return to its original sale. This view doesn’t record returns or send refunds.</p>
+    <GuidedDepositReturn rows={receipts.items} moreReceipts={receipts.hasMore||page>1} />
+    <details className="group rounded-2xl border border-[var(--rule)] p-4">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 font-bold [&::-webkit-details-marker]:hidden">
+        Deposit receipt history <CustomerIcon name="chevron" className="size-4 group-open:rotate-90" />
+      </summary>
     {!receipts.items.length && <p className="rounded-2xl border border-[var(--rule)] p-4 text-sm">No deposit receipts on this page.</p>}
     <ul className="grid gap-3">
       {receipts.items.map(row=>{
@@ -66,5 +71,6 @@ export default async function CustomerReturnsPage({params,searchParams}:{
       {page>1 && <Link className="depot-flow-control" href={`${receiptsPath}?page=${page-1}`}>Previous</Link>}
       {receipts.hasMore && page<3334 && <Link className="depot-flow-control" href={`${receiptsPath}?page=${page+1}`}>Next</Link>}
     </nav>}
+    </details>
   </section>;
 }
