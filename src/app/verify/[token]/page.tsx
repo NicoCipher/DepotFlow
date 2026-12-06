@@ -4,7 +4,7 @@ import { formatBusinessDate, formatStoredQuantity } from "@/domain/sales";
 import { methodLabel } from "@/lib/receipts";
 import { CustomerIcon } from "@/components/customer-icon";
 import { DepositReceiptSummary } from "@/components/deposit-receipt-summary";
-import { readDepositReceiptPayment } from "@/domain/deposit-receipt-payment";
+import { readDepositReceiptPayment, readReceiptEmpties } from "@/domain/deposit-receipt-payment";
 import { readAccountReceipt } from "@/domain/account-receipt";
 
 export const dynamic = "force-dynamic";
@@ -122,7 +122,7 @@ export default async function VerifyPage({
           </p>
         </header>
         {!isValid&&<p className="rounded-xl border border-red-300 bg-red-50 p-3 text-sm font-medium text-red-950">This receipt was voided. The amounts below are from the original checkout.</p>}
-        <DepositReceiptSummary payment={depositPayment} voided={!isValid} />
+        <DepositReceiptSummary payment={depositPayment} voided={!isValid} empties={readReceiptEmpties(result.refundable_deposit)} />
         <section className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] px-4 py-3 sm:px-5">
           <div className="flex items-baseline justify-between gap-3">
             <h2 className="text-sm font-extrabold">Drinks purchased</h2>

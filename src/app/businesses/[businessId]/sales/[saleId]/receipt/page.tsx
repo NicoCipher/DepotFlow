@@ -7,7 +7,7 @@ import { formatNaira } from "@/domain/products";
 import { formatBusinessDate, formatStoredQuantity } from "@/domain/sales";
 import { methodLabel, receiptUrl } from "@/lib/receipts";
 import { DepositReceiptSummary } from "@/components/deposit-receipt-summary";
-import { readDepositReceiptPayment } from "@/domain/deposit-receipt-payment";
+import { readDepositReceiptPayment, readReceiptEmpties, receiptEmptyPieces } from "@/domain/deposit-receipt-payment";
 import { ShareReceipt } from "@/components/share-receipt";
 
 type ReceiptBusiness = { name: string; address: string; phone: string };
@@ -69,6 +69,9 @@ export default async function BusinessSaleReceiptPage({
     publicDeposit?.drinksTotal===deposit.drinksTotal && publicDeposit?.drinksPaid===deposit.drinksPaid &&
     publicDeposit.deposit.amount===deposit.deposit.amount && publicDeposit.deposit.method===deposit.deposit.method);
 
+  const empties=shareAllowed&&verified&&typeof verified==="object"&&!Array.isArray(verified)
+    ? readReceiptEmpties(verified.refundable_deposit) : [];
+  const details=empties.map(row=>`${receiptEmptyPieces(row)} · ${row.drink}`);
   const business = sale.receipt_business as ReceiptBusiness | null;
   if (!business?.name) throw new Error("The saved depot receipt details are incomplete.");
   const url = receiptUrl(sale.verification_token);
@@ -82,7 +85,7 @@ export default async function BusinessSaleReceiptPage({
         <Link href={`/businesses/${businessId}/sales`} className="depot-flow-control">← Back to sales</Link>
         <span className="text-xs font-bold uppercase tracking-wider text-emerald-800">Saved depot receipt</span>
       </nav>
-      {deposit && <DepositReceiptSummary payment={deposit} voided={sale.receipt_status==="voided"} />}
+      {deposit && <DepositReceiptSummary payment={deposit} voided={sale.receipt_status==="voided"} empties={empties} />}
       {!shareAllowed && <p role="status" className="rounded-xl border border-[var(--rule)] p-4 text-sm">Sharing is unavailable until the deposit can be verified on the customer’s copy.</p>}
       {shareAllowed && <ShareReceipt
         url={url}
@@ -99,7 +102,7 @@ export default async function BusinessSaleReceiptPage({
           tenders: [],
           amount: formatNaira(collected),
           ...(deposit?{deposit:{amount:formatNaira(deposit.deposit.amount),method:methodLabel(deposit.deposit.method),
-            totalReceived:formatNaira(deposit.totalReceived)}}:{}),
+            totalReceived:formatNaira(deposit.totalReceived),empties:details}}:{}),
           total: formatNaira(sale.total_amount),
           balanceLabel: "Balance on this sale",
           balance: formatNaira(sale.total_amount - sale.paid_amount),

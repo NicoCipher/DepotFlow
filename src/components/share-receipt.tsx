@@ -21,7 +21,7 @@ type ReceiptImageData = {
   total?: string;
   balanceLabel: string;
   balance: string;
-  deposit?: { amount: string; method: string; totalReceived: string };
+  deposit?: { amount: string; method: string; totalReceived: string; empties?: string[] };
   account?: {
     bd: string;
     saleTotal: string;
@@ -141,7 +141,7 @@ async function createReceiptPng(
 ) {
   const staging = document.createElement("canvas");
   staging.width = receiptWidth;
-  staging.height = (data.account ? 2600 : data.deposit ? 2200 : 1900) + data.items.length * 190;
+  staging.height = (data.account ? 2600 : data.deposit ? 2550 : 1900) + data.items.length * 190;
   const context = staging.getContext("2d");
   if (!context) throw new Error("Receipt image generation is unavailable.");
 
@@ -151,11 +151,18 @@ async function createReceiptPng(
   context.fillRect(0, 0, staging.width, 20);
 
   let y = 96;
+  if (data.deposit) {
+    context.textAlign = "center";
+    context.fillStyle = "#065f46";
+    context.font = "700 32px Arial, sans-serif";
+    context.fillText("DEPOTFLOW", receiptWidth / 2, y);
+    y += 62;
+  }
   context.fillStyle = "#1c1917";
   context.font = "700 50px Arial, sans-serif";
   y = drawCenteredText(context, data.businessName, y, contentWidth, 60);
 
-  if (data.businessAddress.trim()) {
+  if (!data.deposit && data.businessAddress.trim()) {
     context.fillStyle = "#57534e";
     context.font = "400 27px Arial, sans-serif";
     y = drawCenteredText(
@@ -167,7 +174,7 @@ async function createReceiptPng(
     );
   }
 
-  if (data.businessPhone.trim()) {
+  if (!data.deposit && data.businessPhone.trim()) {
     context.fillStyle = "#57534e";
     context.font = "500 27px Arial, sans-serif";
     y = drawCenteredText(
@@ -179,61 +186,104 @@ async function createReceiptPng(
     );
   }
 
-  y += 28;
-  drawDivider(context, y);
-  y += 58;
+  if (data.deposit) {
+    context.fillStyle="#36594d";
+    context.font="600 25px Arial, sans-serif";
+    context.textAlign="center";
+    context.fillText(`Sale receipt · ${number}`,receiptWidth/2,y+10);
+    y += 66;
+    if (data.status==="voided") {
+      context.fillStyle="#991b1b";
+      context.font="700 29px Arial, sans-serif";
+      context.fillText("VOIDED RECEIPT",receiptWidth/2,y-12);
+      y += 36;
+    }
+  } else {
+    y += 28;
+    drawDivider(context, y);
+    y += 58;
 
-  context.fillStyle = "#065f46";
-  context.font = "700 30px Arial, sans-serif";
-  context.textAlign = "center";
-  context.fillText(data.title.toUpperCase(), receiptWidth / 2, y);
-  y += 52;
+    context.fillStyle = "#065f46";
+    context.font = "700 30px Arial, sans-serif";
+    context.textAlign = "center";
+    context.fillText(data.title.toUpperCase(), receiptWidth / 2, y);
+    y += 52;
 
-  context.fillStyle = "#1c1917";
-  context.font = "700 38px Arial, sans-serif";
-  context.fillText(number, receiptWidth / 2, y);
-  y += 52;
+    context.fillStyle = "#1c1917";
+    context.font = "700 38px Arial, sans-serif";
+    context.fillText(number, receiptWidth / 2, y);
+    y += 52;
 
-  const statusLabel =
-    data.status === "voided"
-      ? "VOIDED RECEIPT"
-      : data.status === "unpaid"
-        ? "SALE RECORDED · PAYMENT PENDING"
-        : data.status === "partial"
-          ? "BALANCE OUTSTANDING"
-          : "PAID IN FULL";
-  context.fillStyle =
-    data.status === "voided"
-      ? "#991b1b"
-      : data.status === "partial" || data.status === "unpaid"
-        ? "#92400e"
-        : "#065f46";
-  context.font = "700 27px Arial, sans-serif";
-  context.fillText(statusLabel, receiptWidth / 2, y);
-  y += 58;
+    const statusLabel =
+      data.status === "voided"
+        ? "VOIDED RECEIPT"
+        : data.status === "unpaid"
+          ? "SALE RECORDED · PAYMENT PENDING"
+          : data.status === "partial"
+            ? "BALANCE OUTSTANDING"
+            : "PAID IN FULL";
+    context.fillStyle =
+      data.status === "voided"
+        ? "#991b1b"
+        : data.status === "partial" || data.status === "unpaid"
+          ? "#92400e"
+          : "#065f46";
+    context.font = "700 27px Arial, sans-serif";
+    context.fillText(statusLabel, receiptWidth / 2, y);
+    y += 58;
+
+  }
 
   if (data.deposit) {
-    context.fillStyle = "#edf5ef";
-    context.fillRect(sidePadding, y - 18, contentWidth, 242);
-    const left = sidePadding + 28;
-    const right = receiptWidth - sidePadding - 28;
-    const depositRows = [
-      [data.status === "voided" ? "Originally received" : "Total received", data.deposit.totalReceived],
-      ["Paid for drinks", data.amount],
-      ["Refundable deposit", data.deposit.amount],
-      [data.status === "voided" ? "Original drinks balance" : "Drinks still owed", data.balance],
-    ];
-    for (const [index,[label,amount]] of depositRows.entries()) {
-      const line = y + 30 + index * 52;
-      context.fillStyle = "#173129";
-      context.textAlign = "left";
-      context.font = index === 0 ? "700 36px Arial, sans-serif" : "500 29px Arial, sans-serif";
-      context.fillText(label, left, line);
-      context.textAlign = "right";
-      context.font = index === 0 ? "700 46px Arial, sans-serif" : "700 30px Arial, sans-serif";
-      context.fillText(amount, right, line);
+    const left=sidePadding+32, right=receiptWidth-sidePadding-32;
+    const voided=data.status==="voided";
+    context.fillStyle="#073d32";
+    context.fillRect(sidePadding,y-20,contentWidth,158);
+    context.textAlign="left";
+    context.fillStyle="#c4e7ce";
+    context.font="600 30px Arial, sans-serif";
+    context.fillText(voided?"Originally received":"Total received",left,y+28);
+    context.fillStyle="#ffffff";
+    context.font="800 72px Arial, sans-serif";
+    context.fillText(data.deposit.totalReceived,left,y+108);
+    context.lineWidth=2;
+    context.strokeStyle="#397862";
+    for(let offset=0;offset<4;offset++){
+      context.beginPath();
+      context.arc(right+6,y+140,34+offset*19,Math.PI,Math.PI*1.5);
+      context.stroke();
     }
-    y += 260;
+    y+=185;
+    y=drawSummaryRow(context,"Paid for drinks",data.amount,y);
+    y=drawSummaryRow(context,voided?"Original drinks balance":"Still owed for drinks",data.balance,y);
+    const limit=contentWidth-64;
+    context.font="500 24px Arial, sans-serif";
+    const detail=!voided&&data.deposit.empties?.length===1
+      ? wrapLines(context,data.deposit.empties[0],limit).slice(0,3)
+      : !voided&&data.deposit.empties?.length ? ["See the verified receipt for the empties covered."] : [];
+    const stubHeight=123+detail.length*34;
+    context.fillStyle="#eaf3eb";
+    context.fillRect(sidePadding,y-17,contentWidth,stubHeight);
+    context.strokeStyle="#8fb4a2";
+    context.setLineDash([11,9]);
+    context.beginPath();
+    context.moveTo(sidePadding,y-17);
+    context.lineTo(receiptWidth-sidePadding,y-17);
+    context.stroke();
+    context.setLineDash([]);
+    context.textAlign="left";
+    context.fillStyle="#173129";
+    context.font="700 33px Arial, sans-serif";
+    context.fillText("Refundable deposit",left,y+30);
+    context.textAlign="right";
+    context.fillText(data.deposit.amount,right,y+30);
+    context.textAlign="left";
+    context.font="500 24px Arial, sans-serif";
+    let detailY=y+68;
+    for(const line of detail){ context.fillText(line,left,detailY); detailY+=34; }
+    context.fillStyle="#36594d";
+    context.fillText("Deposit paid at checkout. Later refunds aren’t shown.",left,detailY+4);
+    y+=stubHeight+10;
   }
 
   drawDivider(context, y);
@@ -357,11 +407,6 @@ async function createReceiptPng(
     y += 14;
   } else if (data.deposit) {
     if (data.total) y = drawSummaryRow(context, "Drinks total", data.total, y);
-    context.textAlign = "left";
-    context.fillStyle = "#57534e";
-    context.font = "400 24px Arial, sans-serif";
-    context.fillText("Deposit paid at checkout. Later refunds aren’t shown here.", sidePadding, y + 5);
-    y += 52;
   } else {
     if (data.total) {
       y = drawSummaryRow(context, "Sale total", data.total, y);
@@ -376,14 +421,27 @@ async function createReceiptPng(
 
   try {
     const qr = await loadImage(qrDataUrl);
-    const qrSize = 270;
-    context.drawImage(qr, (receiptWidth - qrSize) / 2, y, qrSize, qrSize);
-    y += qrSize + 38;
-    context.fillStyle = "#1c1917";
-    context.font = "700 27px Arial, sans-serif";
-    context.textAlign = "center";
-    context.fillText("Scan to verify this receipt", receiptWidth / 2, y);
-    y += 40;
+    if (data.deposit) {
+      const qrSize=198;
+      context.drawImage(qr,sidePadding,y,qrSize,qrSize);
+      context.textAlign="left";
+      context.fillStyle="#173129";
+      context.font="700 29px Arial, sans-serif";
+      context.fillText("Scan to verify this receipt",sidePadding+qrSize+28,y+78);
+      context.fillStyle="#57534e";
+      context.font="500 24px Arial, sans-serif";
+      context.fillText("See the saved sale on DepotFlow.",sidePadding+qrSize+28,y+119);
+      y+=qrSize+28;
+    } else {
+      const qrSize = 270;
+      context.drawImage(qr, (receiptWidth - qrSize) / 2, y, qrSize, qrSize);
+      y += qrSize + 38;
+      context.fillStyle = "#1c1917";
+      context.font = "700 27px Arial, sans-serif";
+      context.textAlign = "center";
+      context.fillText("Scan to verify this receipt", receiptWidth / 2, y);
+      y += 40;
+    }
   } catch {
     context.fillStyle = "#57534e";
     context.font = "500 26px Arial, sans-serif";
