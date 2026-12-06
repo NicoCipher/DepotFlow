@@ -35,6 +35,7 @@ try{
 // The production depot picker is already enabled. The historical migration
 // baseline defaults it off, so stage that already-shipped setup flag here.
 sql("update private.business_selection_gate set enabled=true where singleton");
+const clients=new Map();
 for(const [expected,email] of [[depot,"rehearsal-owner-a@example.test"],[second,"rehearsal-owner-b@example.test"]]){
  const auth=createClient(api,process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
  const result=await auth.auth.signInWithPassword({email,password});
@@ -42,6 +43,7 @@ for(const [expected,email] of [[depot,"rehearsal-owner-a@example.test"],[second,
  const own=await auth.rpc("list_my_businesses_for_setup");
  assert.ifError(own.error);
  assert.deepEqual(own.data.map(row=>row.business_id),[expected]);
+ clients.set(expected,auth);
 }
 const before=Number(sql("select count(*) from public.sales where business_id='"+depot+"'"));
 const route="/businesses/"+depot+"/sales";
@@ -68,6 +70,16 @@ try{
  const p=await signIn("rehearsal-owner-a@example.test");
  // Existing replay proved an audited handoff stays paused. Enable only on synthetic fixture.
  sql("update private.full_checkout_pilot set enabled=true where singleton and business_id='"+depot+"'");
+ const customer="a7300000-0000-4000-9000-000000000051";
+ const storedOpening=Number(sql("select amount from public.money_owed where business_id='"+depot+"' and customer_id='"+customer+"'"));
+ assert.ok(Number.isSafeInteger(storedOpening) && storedOpening>1000,"fixture has no usable previous balance");
+ const cap=await clients.get(depot).rpc("can_record_business_customer_payment",{p_business_id:depot});
+ assert.equal(cap.error?.code,undefined,"customer-payment capability RPC denied");
+ assert.equal(cap.data,true,"pilot owner customer-payment capability missing");
+ const quoted=await clients.get(depot).rpc("owner_checkout_previous_balance",{p_business_id:depot,p_customer_id:customer});
+ assert.equal(quoted.error?.code,undefined,"owner balance RPC failed");
+ assert.equal(quoted.data,storedOpening,"authenticated balance API disagreed with ledger or returned wrong type");
+ console.log("PASS: real Supabase API returned the synthetic owner's matching previous balance.");
  const check=await p.goto(app+route);
  assert.equal(check.status(),200);
  const bPage=await signIn("rehearsal-owner-b@example.test");
@@ -87,7 +99,13 @@ try{
  await p.getByLabel("How was the deposit paid?").selectOption("transfer");
  await p.getByText("Pay a previous balance",{exact:true}).click();
  await p.getByRole("button",{name:"Check previous balance"}).click();
- await p.getByText("₦1,900",{exact:true}).waitFor();
+ await p.getByLabel("Pay toward old balance (₦)").waitFor({timeout:10000}).catch(async e=>{
+   const reports=await p.getByRole("status").allTextContents();
+   const alerts=await p.getByRole("alert").allTextContents();
+   throw new Error("Browser previous balance missing; app reports "+[...reports,...alerts].join(" | "),{cause:e});
+  });
+ const shownOpening=new Intl.NumberFormat("en-NG").format(storedOpening);
+ await p.locator("p").filter({hasText:"Previous balance (B/D)"}).getByText("₦"+shownOpening,{exact:true}).waitFor();
  await p.getByLabel("Pay toward old balance (₦)").fill("1000");
  await p.getByLabel("Old balance payment method").selectOption("pos");
  await p.getByRole("checkbox",{name:/I collected/}).check();
@@ -98,7 +116,7 @@ try{
  assert.match(info.id,/^[0-9a-f-]{36}$/);
  assert.equal(sql("select count(*) from private.sale_deposit_liabilities where sale_id='"+info.id+"'"),"1");
  assert.equal(sql("select total_bottles from public.stock where product_id='a7300000-0000-4000-9000-000000000041'"),"0");
- assert.equal(sql("select amount from public.money_owed where business_id='"+depot+"' and customer_id='a7300000-0000-4000-9000-000000000051'"),"1400");
+ assert.equal(sql("select amount from public.money_owed where business_id='"+depot+"' and customer_id='a7300000-0000-4000-9000-000000000051'"),String(storedOpening-500));
  sql("update private.full_checkout_pilot set enabled=false where singleton");
  await p.goto(app+route+"/"+info.id+"/receipt");
  await p.getByRole("region",{name:"Payment breakdown"}).getByText("₦14,500",{exact:true}).waitFor();
