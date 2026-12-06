@@ -33,7 +33,7 @@ insert into public.products(id,business_id,name,size,bottles_per_crate,full_crat
 insert into public.customers(id,name,phone,business_id,empties_deposit_required)
  values ('a7300000-0000-4000-9000-000000000051','Demo Customer','08000000051','a7300000-0000-4000-9000-000000000001',false);
 insert into public.stock(product_id,total_bottles,business_id)
- values ('a7300000-0000-4000-9000-000000000041',80,'a7300000-0000-4000-9000-000000000001');
+ values ('a7300000-0000-4000-9000-000000000041',800,'a7300000-0000-4000-9000-000000000001');
 alter table public.crate_types enable trigger legacy_scope_business_write;
 alter table public.products enable trigger legacy_scope_business_write;
 alter table public.customers enable trigger legacy_scope_business_write;
@@ -55,7 +55,7 @@ begin
   '[{"crateTypeId":"a7300000-0000-4000-9000-000000000031","completeAmount":3000,"crateOnlyAmount":1000}]');
  q:=public.save_business_sale_v2(
   d,req,'a7300000-0000-4000-9000-000000000051',current_date,7500,'cash',
-  '[{"productId":"a7300000-0000-4000-9000-000000000041","quantity":{"crates":1,"fraction":0,"bottles":0},"expected":{"full":8000,"half":4000,"quarter":2000,"bottle":500,"size":20,"crate":"a7300000-0000-4000-9000-000000000031","returnable":true,"bottleType":"A return bottle","stock":80},"cratesTaken":1,"returnedCrates":0,"returnedBottles":0}]',
+  '[{"productId":"a7300000-0000-4000-9000-000000000041","quantity":{"crates":1,"fraction":0,"bottles":0},"expected":{"full":8000,"half":4000,"quarter":2000,"bottle":500,"size":20,"crate":"a7300000-0000-4000-9000-000000000031","returnable":true,"bottleType":"A return bottle","stock":800},"cratesTaken":1,"returnedCrates":0,"returnedBottles":0}]',
   '[]','[]');
  sale:=(q->>'id')::uuid;
  begin
