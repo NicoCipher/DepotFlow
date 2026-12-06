@@ -8,6 +8,7 @@ declare
  wrong_owner constant uuid:='a7300000-0000-4000-8000-000000000003';
  crate constant uuid:='a7300000-0000-4000-9000-000000000031';
  product constant uuid:='a7300000-0000-4000-9000-000000000041';
+ partial_req constant uuid:='a7300000-0000-4000-9000-000000000098';
  receipt constant uuid:='a7300000-0000-4000-9000-000000000099';
  sale uuid;
 begin
@@ -46,19 +47,45 @@ begin
   if sqlerrm is distinct from 'Late intake fixture failure' then raise; end if;
  end;
  drop trigger reject_test_bottle on public.empty_bottle_stock;
- if exists(select from private.deposit_return_credits) or exists(select from public.empty_crate_stock where business_id=d)
+ if exists(select from private.deposit_return_credits) or exists(select from private.deposit_return_intakes) or exists(select from public.empty_crate_stock where business_id=d)
   or (select quantity from public.crate_obligations where business_id=d and crate_type_id=crate) is distinct from 1
   or (select quantity from public.bottle_obligations where business_id=d and bottle_type='A return bottle') is distinct from 20
  then raise exception 'Failed intake changed stock or obligations'; end if;
 
- if private.accept_exact_deposit_return(d,sale,receipt,product,'complete-set',1,crate,1,'A return bottle',20)<>3000
-  or private.accept_exact_deposit_return(d,sale,receipt,product,'complete-set',1,crate,1,'A return bottle',20)<>3000
- then raise exception 'Refund credit or its exact replay was wrong'; end if;
+ if private.accept_exact_deposit_return(d,sale,partial_req,product,'complete-set',0,crate,1,'A return bottle',8)<>0
+  or private.accept_exact_deposit_return(d,sale,partial_req,product,'complete-set',0,crate,1,'A return bottle',8)<>0
+ then raise exception 'Partial return unexpectedly earned a credit'; end if;
+ if private.read_complete_deposit_return_progress(d,sale,product) is distinct from
+  '{"cratesStillOwed":0,"bottlesStillOwed":12,"creditEarned":0}'::jsonb
+  or exists(select from private.deposit_return_credits)
+  or (select quantity from public.empty_crate_stock where business_id=d and crate_type_id=crate) is distinct from 1
+  or (select quantity from public.empty_bottle_stock where business_id=d and bottle_type='A return bottle') is distinct from 8
+  or (select quantity from public.bottle_obligations where business_id=d and bottle_type='A return bottle') is distinct from 12
+ then raise exception 'Partial stock, owed quantities, or credit are incorrect'; end if;
+ begin
+  perform private.record_owner_deposit_refund_payout(d,partial_req,gen_random_uuid(),3000,'cash');
+  raise exception 'A partial-return receipt was payable';
+ exception when insufficient_privilege then null; end;
+ -- A rate edit after the first return must leave the original rate intact.
+ perform private.save_owner_depot_deposit_terms(d,1,200,jsonb_build_array(jsonb_build_object(
+  'crateTypeId',crate,'completeAmount',4500,'crateOnlyAmount',1500)));
+ begin
+  perform private.accept_exact_deposit_return(d,sale,receipt,product,'complete-set',0,null,0,'A return bottle',13);
+  raise exception 'An excess bottle was accepted against this charge';
+ exception when invalid_parameter_value then null; end;
+ if private.accept_exact_deposit_return(d,sale,receipt,product,'complete-set',0,null,0,'A return bottle',12)<>3000
+  or private.accept_exact_deposit_return(d,sale,receipt,product,'complete-set',0,null,0,'A return bottle',12)<>3000
+ then raise exception 'The final bottles did not earn the original credit exactly once'; end if;
+ if private.read_complete_deposit_return_progress(d,sale,product) is distinct from
+   '{"cratesStillOwed":0,"bottlesStillOwed":0,"creditEarned":3000}'::jsonb
+ then raise exception 'Progress did not show the completed matching return'; end if;
  begin
   perform private.accept_exact_deposit_return(d,sale,gen_random_uuid(),product,'complete-set',1,crate,1,'A return bottle',20);
   raise exception 'A second request exceeded the charged units';
  exception when invalid_parameter_value then null; end;
- if (select count(*) from private.deposit_return_credits where business_id=d and amount=3000 and crate_audit is not null and bottle_audit is not null)<>1
+ if (select count(*) from private.deposit_return_credits where business_id=d and amount=3000 and crate_audit is null and bottle_audit is not null)<>1
+  or not exists(select from private.deposit_return_intakes where business_id=d and request_id=partial_req and crate_audit is not null and bottle_audit is not null)
+  or (select count(*) from private.deposit_return_intakes where business_id=d)<>2
   or (select quantity from public.empty_crate_stock where business_id=d and crate_type_id=crate) is distinct from 1
   or (select quantity from public.empty_bottle_stock where business_id=d and bottle_type='A return bottle') is distinct from 20
   or (select quantity from public.crate_obligations where business_id=d and crate_type_id=crate) is distinct from 0
