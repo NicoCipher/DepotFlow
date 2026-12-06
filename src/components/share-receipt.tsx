@@ -165,8 +165,8 @@ function wrapReceiptLabel(c: CanvasRenderingContext2D, value: string, width: num
 
 async function createShareCard(number: string, qrDataUrl: string, data: ReceiptImageData) {
   const width = 1080, edge = 44, right = width - edge;
-  const ink = "#122a21", muted = "#52675e", rule = "#dee6df";
-  const moss = "#173e30", sage = "#d5e8dc", paper = "#fcfbf6";
+  const ink = "#202b25", muted = "#53615a", rule = "#dce3dd";
+  const moss = "#183c30", paper = "#fcfcf9";
   const canvas = document.createElement("canvas");
   canvas.width = width;
   const context = canvas.getContext("2d");
@@ -205,9 +205,9 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
   const pad = edge + 39, end = right - 39;
   const center = pad + 541, nameWidth = 390, quantityWidth = 254, amountWidth = end - center - quantityWidth / 2 - 16;
   const rows = data.items.map(item => {
-    c.font = "700 33px Arial, sans-serif";
+    c.font = "500 33px Arial, sans-serif";
     const names = wrapReceiptLabel(c, item.name, nameWidth);
-    c.font = "600 29px Arial, sans-serif";
+    c.font = "400 29px Arial, sans-serif";
     const quantities = wrapReceiptLabel(c, item.quantity, quantityWidth);
     return { item, names, quantities, height: 55 + (Math.max(names.length, quantities.length, 1) - 1) * 33 };
   });
@@ -222,47 +222,45 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
   const deposit = data.deposit;
   const account = data.account;
   box(0, 0, width, canvas.height, 0, paper);
-  box(edge, 36, 49, 49, 15, moss);
-  text("D", edge + 24.5, 71, { color: sage, size: 32, weight: 800, align: "center" });
-  text("DepotFlow", edge + 64, 71, { size: 33, weight: 800 });
-  text(data.date, right, 71, { color: muted, align: "right", size: 28, max: 300 });
+  text("DepotFlow", pad, 68, { size: 31, color: moss, weight: 750 });
+  text(data.date, end, 68, { color: muted, align: "right", size: 27, max: 300 });
+  line(pad, end, 94);
 
   const hero = 108;
-  // Unlike the in-app view, the shared copy reads as one sheet of paper.
-  line(edge, right, hero, "#94ada0");
-  const badge = voided ? "VOIDED" : "SALE RECEIPT";
-  box(end - 198, hero + 39, 198, 41, 20, voided ? "#ffdbd0" : "#e9eee5");
-  text(badge, end - 99, hero + 67, { color: voided ? "#751d16" : "#335a46", size: 21, weight: 800, align: "center" });
-  text(data.businessName, pad, hero + 68, { size: 44, weight: 800, max: end - pad - 220, shorten: true });
-  text(voided ? "Not a valid payment" : number, pad, hero + 106, { size: 25, color: voided ? "#751d16" : muted, max: end - pad - 180, shorten: true });
-  if (voided) text(number, end, hero + 106, { size: 25, color: muted, align: "right", max: 325, shorten: true });
-  text(voided ? (deposit ? "Originally received" : "Original balance (C/D)") : deposit ? "Total received" : "Balance after this sale (C/D)", pad, hero + 166, { color: muted, size: 30, weight: 650 });
-  text(deposit?.totalReceived ?? account?.cd ?? "", pad, hero + 260, { size: 95, weight: 800, color: moss, max: end - pad });
-  line(pad, end, hero + 283, "#94ada0");
+  text(data.businessName, pad, hero + 46, { size: 37, weight: 700, max: end - pad, shorten: true });
+  text(`Sale receipt · ${number}`, pad, hero + 82, { size: 25, color: muted, max: end - pad, shorten: true });
+  if (voided) {
+    box(pad, hero + 99, end - pad, 46, 8, "#f8e5e0");
+    text("VOIDED · Not a valid payment", pad + 14, hero + 130, { size: 25, color: "#751d16", weight: 750 });
+  } else {
+    text(`For ${data.customer}`, pad, hero + 119, { size: 26, color: muted, max: end - pad, shorten: true });
+  }
 
-  let y = hero + 299;
+  text(voided ? (deposit ? "Originally received" : "Original balance (C/D)") : deposit ? "Total received" : "Balance after this sale (C/D)", pad, hero + 188, { color: muted, size: 28, weight: 550 });
+  text(deposit?.totalReceived ?? account?.cd ?? "", pad, hero + 283, { size: 100, weight: 800, color: moss, max: end - pad });
+
+  let y = hero + 293;
   function row(label: string, value: string, baseline: number, emphasis = false) {
-    text(label, pad, baseline, { color: emphasis ? ink : muted, size: 30, weight: emphasis ? 750 : 550, max: 565 });
-    text(value, end, baseline, { align: "right", size: 34, weight: 800, max: 305 });
+    text(label, pad, baseline, { color: emphasis ? ink : muted, size: 29, weight: emphasis ? 650 : 450, max: 565 });
+    text(value, end, baseline, { align: "right", size: 31, weight: emphasis ? 650 : 500, max: 305 });
   }
 
   if (deposit) {
-    // A separate return stub keeps a refundable deposit out of the drinks balance.
-    const mid = width / 2;
-    c.fillStyle = rule;
-    c.fillRect(mid, y + 21, 2, 62);
-    text("Paid for drinks", pad, y + 36, { color: muted, size: 28 });
-    text(data.amount, pad, y + 79, { size: 36, weight: 800, max: mid - pad - 20 });
-    text(voided ? "Original drinks balance" : "Still owed for drinks", mid + 29, y + 36, { color: muted, size: 28, max: end - mid - 29 });
-    text(data.balance, mid + 29, y + 79, { size: 36, weight: 800, max: end - mid - 29 });
-    y += 118;
-    box(pad, y, end - pad, 120, 13, "#edf2e8");
-    line(pad + 18, end - 18, y + 16, "#96ad9d", true);
-    text(voided ? "Original deposit" : "Refundable deposit", pad + 18, y + 60, { size: 32, weight: 750 });
-    text(deposit.amount, end - 18, y + 60, { size: 34, weight: 800, align: "right", max: 305 });
+    // Show exactly how the headline adds up, without counting the deposit as drinks paid.
+    const funding = `${data.amount} for drinks + ${deposit.amount} ${voided ? "original deposit" : "refundable deposit"}`;
+    c.font = "500 32px Arial, sans-serif";
+    const parts = wrapReceiptLabel(c, funding, end - pad);
+    parts.forEach((part, index) => text(part, pad, y + 43 + index * 37, { size: 32, weight: 500, max: end - pad }));
+    y += 38 + (parts.length - 1) * 37;
+    text(voided ? `${data.balance} original drinks balance` : `${data.balance} still owed for drinks`, pad, y + 47, { size: 29, weight: 550, color: muted, max: end - pad });
     const empties = !voided && deposit.empties?.length === 1 ? deposit.empties[0] : null;
-    text(empties ?? (voided ? "Original payment only" : "Empties covered on the full receipt"), pad + 18, y + 97, { color: "#39574a", size: 25, max: end - pad - 36, shorten: true });
-    y += 139;
+    if (empties) {
+      c.font = "400 25px Arial, sans-serif";
+      const covered = wrapReceiptLabel(c, `Deposit covers ${empties}`, end - pad);
+      covered.forEach((part, index) => text(part, pad, y + 83 + index * 31, { size: 25, weight: 400, color: muted, max: end - pad }));
+      y += covered.length * 31;
+    }
+    y += 77;
   } else if (account) {
     row("Previous balance (B/D)", account.bd, y + 43);
     row("This sale", account.saleTotal, y + 88);
@@ -274,21 +272,24 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
     const cardY = y;
     let baseline = cardY + 137;
     const sectionHeight = 127 + rowsHeight;
-    line(pad, end, cardY + 6, "#94ada0");
-    text("Drinks", pad, cardY + 47, { size: 37, weight: 800 });
-    if (deposit && data.total) text(data.total, end, cardY + 47, { align: "right", size: 34, weight: 800, max: 296 });
+    line(pad, end, cardY + 6);
+    text("Drinks", pad, cardY + 47, { size: 33, weight: 700 });
     text("Drink", pad, cardY + 89, { color: muted, size: 25 });
     text("Quantity", center, cardY + 89, { color: muted, size: 25, align: "center" });
     text("Amount", end, cardY + 89, { color: muted, size: 25, align: "right" });
     line(pad, end, cardY + 102);
-    for (const [index, { item, names, quantities, height }] of rows.entries()) {
-      names.forEach((name, i) => text(name, pad, baseline + i * 33, { size: 33, weight: 700, max: nameWidth }));
-      quantities.forEach((qty, i) => text(qty, center, baseline + i * 33, { size: 29, color: muted, align: "center", max: quantityWidth }));
-      text(item.amount, end, baseline, { size: 33, weight: 800, align: "right", max: amountWidth });
-      if (index < rows.length - 1) line(pad, end, baseline + height - 41);
+    for (const { item, names, quantities, height } of rows) {
+      names.forEach((name, i) => text(name, pad, baseline + i * 33, { size: 33, weight: 500, max: nameWidth }));
+      quantities.forEach((qty, i) => text(qty, center, baseline + i * 33, { size: 29, weight: 400, color: muted, align: "center", max: quantityWidth }));
+      text(item.amount, end, baseline, { size: 32, weight: 500, align: "right", max: amountWidth });
       baseline += height;
     }
     y += sectionHeight + 16;
+    if (deposit && data.total) {
+      line(pad, end, y - 16);
+      row("Drinks total", data.total, y + 20, true);
+      y += 42;
+    }
   }
 
   const tenders = data.tenders ?? [];
@@ -299,17 +300,17 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
   if (deposit) paymentRows.push(["Deposit paid by", deposit.method]);
   if (paymentRows.length) {
     const h = 65 + paymentRows.length * 44;
-    line(pad, end, y + 6, "#94ada0");
-    text("Payment methods", pad, y + 47, { size: 34, weight: 800 });
+    line(pad, end, y + 6);
+    text("Payment methods", pad, y + 47, { size: 30, weight: 650 });
     paymentRows.forEach(([label, value], index) => {
-      text(label, pad, y + 88 + index * 44, { color: muted, size: 29 });
-      text(value, end, y + 88 + index * 44, { align: "right", size: 30, weight: 750, max: 360 });
+      text(label, pad, y + 88 + index * 44, { color: muted, size: 28, weight: 450 });
+      text(value, end, y + 88 + index * 44, { align: "right", size: 28, weight: 550, max: 360 });
     });
     y += h + 16;
   }
 
   // A real quiet zone and nearest-neighbour expansion keep the QR scannable.
-  line(pad, end, y + 5, "#94ada0", true);
+  line(pad, end, y + 5);
   const qr = await loadImage(qrDataUrl).catch(() => null);
   if (qr) {
     box(pad, y + 12, 252, 252, 18, "#fff");
@@ -318,9 +319,8 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
     c.imageSmoothingEnabled = true;
   }
   const linkX = qr ? pad + 286 : pad;
-  text(qr ? "Scan to verify this receipt" : "Open the link sent with this image", linkX, y + 112, { size: 37, weight: 800, max: end - linkX });
-  text(`For ${data.customer}`, linkX, y + 158, { size: 29, color: muted, max: end - linkX, shorten: true });
-  text(deposit ? "Refunds after checkout aren’t shown here." : "Balance shown at the time of this sale.", linkX, y + 190, { size: 24, color: muted, max: end - linkX });
+  text(qr ? "Scan to verify this receipt" : "Open the link sent with this image", linkX, y + 123, { size: 28, weight: 550, color: muted, max: end - linkX });
+  text(deposit ? "Returns and later refunds are not shown here." : "Balance shown at the time of this sale.", linkX, y + 159, { size: 24, weight: 400, color: muted, max: end - linkX });
   y += 314;
 
   const output = document.createElement("canvas");
