@@ -29,6 +29,77 @@ update private.business_physical_opening_gate set enabled=true;
 update private.business_product_stock_count_gate set enabled=true;
 update private.business_cost_history_gate set enabled=true;
 update private.depot_bulk_drink_gate set enabled=true,business_id='ab94c000-0000-4000-9000-000000000001';
+-- Rehearse one atomic mixed opening before the independent carton checkout.
+-- A deliberate abort discards this synthetic run and restores its setup.
+update private.depot_goldberg_handoff_gate set enabled=true,business_id='ab94c000-0000-4000-9000-000000000001';
+select set_config('carton.crate_sku',(select id::text from public.product_catalogue where name='Goldberg'),true);
+create function private.test_mixed_carton_failure() returns trigger language plpgsql
+security definer set search_path='' as $$
+begin
+ if current_setting('depotflow.test_mixed_failure',true)='yes' and exists(
+  select from public.products where business_id=new.business_id and id=new.product_id and held_packaging_kind='crate'
+ ) then
+  if not exists(select from public.stock x join public.products p on p.id=x.product_id
+       where x.business_id=new.business_id and p.held_packaging_kind='carton_cans')
+  then raise exception 'Carton had not posted before injected crate failure'; end if;
+  raise exception 'Injected mixed crate write failure' using errcode='23514';
+ end if;
+ return new;
+end;
+$$;
+create trigger test_mixed_carton_failure before insert on public.stock for each row
+execute function private.test_mixed_carton_failure();
+set local role authenticated;
+do $mixed$
+declare d constant uuid:='ab94c000-0000-4000-9000-000000000001';
+ carton uuid:=current_setting('carton.catalogue_a')::uuid;
+ crate uuid:=current_setting('carton.crate_sku')::uuid;
+ sel uuid; plan jsonb; posted jsonb;
+begin
+ begin
+  perform set_config('request.jwt.claim.sub','ab94c000-0000-4000-8000-000000000002',true);
+  perform public.save_depot_bulk_drink_counts(d,jsonb_build_array(
+   jsonb_build_object('id',crate,'full',2,'loose',1),
+   jsonb_build_object('id',carton,'full',3,'loose',4,'packKind','carton_cans','packSize',24)));
+  sel:=(public.save_depot_opening_drink_selection(d,null,array[crate,carton])->>'revision')::uuid;
+  perform public.save_depot_opening_returns(d,1,null,'{"NB":{},"IB":{},"GN":{}}');
+  perform public.save_depot_opening_price_drafts(d,sel,jsonb_build_array(
+   jsonb_build_object('id',crate,'revision',null,'kind','crate','units',12,'cost',8600,'selling',12000,'loose',null),
+   jsonb_build_object('id',carton,'revision',null,'kind','carton_cans','units',24,'cost',12500,'selling',13000,'loose',550)));
+  plan:=public.rehearse_depot_bulk_stock(d,null);
+  if not plan @> '{"state":"ready","count":2}' then raise exception 'Mixed plan not ready: %',plan; end if;
+  perform set_config('depotflow.test_mixed_failure','yes',true);
+  begin
+   perform public.rehearse_depot_bulk_stock(d,plan->>'reviewToken');
+   raise exception 'Mixed failure was not exercised';
+  exception when check_violation then
+   if sqlerrm <> 'Injected mixed crate write failure' then raise; end if;
+  end;
+  if exists(select from public.products where business_id=d) or exists(select from public.stock where business_id=d)
+   or exists(select from public.product_cost_history where business_id=d)
+  then raise exception 'Mixed failure left stock, products or costs'; end if;
+  perform set_config('depotflow.test_mixed_failure','no',true);
+  posted:=public.rehearse_depot_bulk_stock(d,plan->>'reviewToken');
+  if posted->>'state' is distinct from 'posted'
+   or jsonb_array_length(posted->'posted') is distinct from 2
+   or public.rehearse_depot_bulk_stock(d,plan->>'reviewToken') is distinct from posted
+   or (select x.total_bottles from public.stock x join public.products p on p.id=x.product_id
+       where x.business_id=d and p.catalogue_product_id=carton) is distinct from 76
+   or (select x.total_bottles from public.stock x join public.products p on p.id=x.product_id
+       where x.business_id=d and p.catalogue_product_id=crate) is distinct from 25
+   or public.can_record_business_sale(d)
+   or (select count(*) from public.crate_types where business_id=d)<>1
+   or (select count(*) from public.product_cost_history where business_id=d)<>2
+   or exists(select from public.products where business_id=d and catalogue_product_id=carton and crate_type_id is not null)
+  then raise exception 'Mixed stock, cost or replay verification failed'; end if;
+  raise exception using errcode='PT231',message='Discard mixed test changes';
+ exception when sqlstate 'PT231' then null; end;
+end;
+$mixed$;
+reset role;
+drop trigger test_mixed_carton_failure on public.stock;
+drop function private.test_mixed_carton_failure();
+
 set local role authenticated;
 do $stage$ declare
  depot constant uuid:='ab94c000-0000-4000-9000-000000000001';

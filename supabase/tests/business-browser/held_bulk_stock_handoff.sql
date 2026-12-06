@@ -26,7 +26,7 @@ $$;
 -- Do not accept count metadata as physical crate/return evidence.
 create function private.read_held_bulk_stock_plan(p_business_id uuid) returns jsonb
 language plpgsql volatile set search_path='' as $$
-declare s jsonb; d jsonb; p jsonb; r jsonb; lines jsonb;
+declare s jsonb; d jsonb; p jsonb; r jsonb; lines jsonb; carton_id uuid; carton jsonb;
 begin
  s:=public.read_depot_opening_drink_selection(p_business_id);
  d:=public.read_depot_bulk_drink_counts(p_business_id);
@@ -37,7 +37,7 @@ begin
   or not coalesce((r->'counts') ?& array['NB','IB','GN'],false)
   or d is null then return null; end if;
  select jsonb_agg(jsonb_build_object(
-  'catalogueId',c->>'catalogueId','version',ref.version,'crateCode',ref.crate_code,
+  'kind','crate','catalogueId',c->>'catalogueId','version',ref.version,'crateCode',ref.crate_code,
   'bottleSize',ref.bottle_size,'bottleGroup',ref.bottle_group,'exchangeGroup',ref.exchange_group,
   'brewery',type.brewery,'crateLabel',type.label,
   'pack',type.pockets,'full',(c->>'fullCrates')::integer,'loose',(c->>'looseBottles')::integer,
@@ -59,7 +59,20 @@ begin
   and (price->>'selling')::integer>0
   -- A missing loose price is a crate-only SKU, not an incomplete opening.
   and (price->>'loose' is null or (price->>'loose')::integer>0);
- if lines is null or jsonb_array_length(lines) is distinct from jsonb_array_length(s->'ids')
+ -- Only the transaction-local carton adapter can approve a carton line.
+ -- No implicit classification from a missing crate or a false return flag.
+ lines:=coalesce(lines,'[]'::jsonb);
+ if to_regprocedure('public.held_stage_carton(uuid,uuid,text)') is not null then
+  for carton_id in select value::uuid from jsonb_array_elements_text(s->'ids')
+   where exists(select from private.depot_opening_count_packs x where x.catalogue_id=value::uuid and x.kind='carton_cans')
+   order by value
+  loop
+   execute 'select public.held_stage_carton($1,$2,null)' into carton using p_business_id,carton_id;
+   if carton->>'state' is distinct from 'ready' then return null; end if;
+   lines:=lines||jsonb_build_array(carton||jsonb_build_object('kind','carton_cans','catalogueId',carton_id));
+  end loop;
+ end if;
+ if jsonb_array_length(lines)=0 or jsonb_array_length(lines) is distinct from jsonb_array_length(s->'ids')
   or (select count(distinct value->>'catalogueId') from jsonb_array_elements(lines))<>jsonb_array_length(lines)
  then return null; end if;
  return jsonb_build_object('selection',s,'counts',d,'prices',p,'returns',r,'lines',lines);
@@ -70,7 +83,7 @@ revoke all on function private.read_held_bulk_stock_plan(uuid) from public,anon,
 create function public.rehearse_depot_bulk_stock(p_business_id uuid,p_token text default null) returns jsonb
 language plpgsql volatile security definer set search_path='' as $$
 declare plan jsonb; token text; prior private.held_bulk_stock_handoff%rowtype; line jsonb; product uuid; result jsonb:='[]';
- day date:=(now() at time zone 'Africa/Lagos')::date; cost_event jsonb;
+ day date:=(now() at time zone 'Africa/Lagos')::date; cost_event jsonb; carton_post jsonb;
 begin
  perform 1 from private.business_memberships m join private.businesses b on b.id=m.business_id
   where m.business_id=p_business_id and m.user_id=auth.uid() and m.member_kind='owner' and m.status='active'
@@ -99,7 +112,19 @@ begin
  token:=encode(sha256(convert_to(plan::text,'UTF8')),'hex');
  if p_token is null then return jsonb_build_object('state','ready','businessId',p_business_id,'reviewToken',token,'count',jsonb_array_length(plan->'lines')); end if;
  if p_token is distinct from token then raise exception 'The reviewed setup changed' using errcode='40001'; end if;
- for line in select value from jsonb_array_elements(plan->'lines') loop
+ -- Publish cartons while the selected-draft reader still sees the same
+ -- assortment. Registering a returnable through the existing writer changes
+ -- that read model; both legs still commit or roll back together.
+ for line in select value from jsonb_array_elements(plan->'lines') with ordinality t(value,seq) order by (value->>'kind'='carton_cans') desc,seq loop
+  if line->>'kind'='carton_cans' then
+   execute 'select public.held_stage_carton($1,$2,$3)' into carton_post
+    using p_business_id,(line->>'catalogueId')::uuid,line->>'reviewToken';
+   if carton_post->>'state' is distinct from 'posted' or carton_post->>'productId' is null then
+    raise exception 'Carton handoff did not post the reviewed line' using errcode='23514';
+   end if;
+   result:=result||jsonb_build_array((line-'reviewToken')||carton_post);
+   continue;
+  end if;
   -- The reference is read again by the existing writer. Lock and compare all
   -- physical identity fields, including in-place corrections at the same version.
   perform 1 from private.crate_reference_drinks rd
