@@ -93,12 +93,35 @@ begin
 end;
 $physical$;
 reset role;
+-- Missing cost gate must roll back product creation without discarding the draft.
+set local role authenticated;
+do $cost_gate$
+declare d constant uuid:='ab960000-0000-4000-9000-000000000001';
+ p jsonb:=public.rehearse_depot_bulk_stock(d,null);
+begin
+ begin
+  perform public.rehearse_depot_bulk_stock(d,p->>'reviewToken');
+  raise exception 'Saved cost was silently discarded';
+ exception when insufficient_privilege then
+  if sqlerrm not like '%buying-cost history is not available%' then raise; end if;
+ end;
+end;
+$cost_gate$;
+reset role;
+do $cost_held$ begin
+ if exists(select from public.products where business_id='ab960000-0000-4000-9000-000000000001')
+  or exists(select from public.product_cost_history where business_id='ab960000-0000-4000-9000-000000000001')
+  or exists(select from public.stock where business_id='ab960000-0000-4000-9000-000000000001')
+ then raise exception 'Cost gate failure left partial data'; end if;
+end $cost_held$;
+update private.business_cost_history_gate set enabled=true;
+
 -- Inject a second-write failure to prove the whole batch is atomic, not
 -- merely idempotent per drink.
 create function private.test_held_fail_second_stock() returns trigger language plpgsql
 security definer set search_path='' as $$
 begin
- if exists(select from public.stock where business_id=new.business_id) then
+ if (select count(*) from public.products where business_id=new.business_id)>=2 then
   raise exception 'Test second write failure' using errcode='23514';
  end if;
  return new;
@@ -130,6 +153,7 @@ begin
   or exists(select from public.products where business_id=d)
   or exists(select from public.crate_types where business_id=d)
   or exists(select from private.business_physical_opening_lines where business_id=d)
+  or exists(select from public.product_cost_history where business_id=d)
   or exists(select from private.held_bulk_stock_handoff where business_id=d)
  then raise exception 'Second write failure partially posted stock'; end if;
 end;
@@ -146,6 +170,8 @@ begin
  r:=public.rehearse_depot_bulk_stock(d,p->>'reviewToken');
  if r->>'state' is distinct from 'posted' or jsonb_array_length(r->'posted') is distinct from 2
   or public.rehearse_depot_bulk_stock(d,p->>'reviewToken') is distinct from r
+  or not exists(select from jsonb_array_elements(r->'posted') entry
+   where entry->>'catalogueId'=current_setting('bulk.gold') and entry#>>'{costEvent,costPrice}'='8600')
   or r#>>'{returns,counts,NB,complete:nb}' is distinct from '7'
  then raise exception 'Batch receipt or retry lost evidence'; end if;
 end;
@@ -159,6 +185,10 @@ begin
   or not exists(select from public.stock where business_id=d and total_bottles=0)
   or (select count(*) from public.crate_types where business_id=d)<>1
   or not exists(select from public.products where business_id=d and name='Goldberg' and bottle_price is null and full_crate_price=12000)
+  or (select count(*) from public.product_cost_history where business_id=d)<>1
+  or not exists(select from public.product_cost_history where business_id=d and
+   catalogue_product_id=current_setting('bulk.gold')::uuid and cost_price=8600
+   and effective_on=(now() at time zone 'Africa/Lagos')::date)
   or exists(select from public.sales where business_id=d)
   or exists(select from public.empty_crate_stock where business_id=d)
  then raise exception 'Shared crate, checked zero or ledger separation failed'; end if;

@@ -29,6 +29,7 @@ alter table public.sale_items add constraint held_carton_no_empties check (
 create function public.held_stage_carton(p_business_id uuid, p_catalogue_id uuid,p_review_token text default null)
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare v_actor uuid:=auth.uid(); v_selection jsonb; v_draft jsonb; v_raw jsonb;
+ v_day date:=(now() at time zone 'Africa/Lagos')::date;
  r record; v_plan jsonb; v_token text; v_previous jsonb; v_product uuid;
 begin
   perform 1 from private.businesses b join private.business_memberships m on m.business_id=b.id
@@ -52,7 +53,7 @@ begin
   v_raw:=public.read_depot_bulk_drink_counts(p_business_id);
   select p.name, pack.units, c->>'editRevision' revision, d->>'revision' price_revision,
          (c->>'fullCrates')::integer full_packs,(c->>'looseBottles')::integer loose_cans,
-         (d->>'selling')::integer selling,(d->>'loose')::integer loose_selling
+         (d->>'selling')::integer selling,(d->>'loose')::integer loose_selling,(d->>'cost')::integer cost
    into r
    from private.depot_opening_count_packs pack join public.product_catalogue p on p.id=pack.catalogue_id
    cross join lateral jsonb_array_elements(v_draft->'rows') d
@@ -72,7 +73,7 @@ begin
   if not found then return jsonb_build_object('state','blocked'); end if;
 
   v_plan:=jsonb_build_object('business',p_business_id,'sku',p_catalogue_id,'selectionRevision',v_selection->>'revision',
-    'pack',r.units,'full',r.full_packs,'loose',r.loose_cans,'price',r.selling,'loosePrice',r.loose_selling,
+    'pack',r.units,'effectiveOn',v_day,'cost',r.cost,'full',r.full_packs,'loose',r.loose_cans,'price',r.selling,'loosePrice',r.loose_selling,
     'countRevision',r.revision,'priceRevision',r.price_revision);
   v_token:=encode(sha256(convert_to(v_plan::text,'UTF8')),'hex');
   if p_review_token is null then return v_plan || jsonb_build_object('state','ready','reviewToken',v_token); end if;
@@ -83,10 +84,14 @@ begin
     values(p_business_id,p_catalogue_id,r.name,'carton_cans',r.units,r.selling,r.loose_selling,false,null)
     returning id into v_product;
   perform public.record_business_physical_opening(p_business_id,gen_random_uuid(),'drink',v_product::text,
-    r.full_packs,r.loose_cans,r.units,(now() at time zone 'Africa/Lagos')::date);
+    r.full_packs,r.loose_cans,r.units,v_day);
   if (select total_bottles from public.stock where product_id=v_product and business_id=p_business_id)
      is distinct from r.full_packs::bigint*r.units+r.loose_cans then
     raise exception 'Carton stock did not match the reviewed count' using errcode='23514';
+  end if;
+  if r.cost is not null then
+    perform public.record_business_buying_cost(p_business_id,gen_random_uuid(),p_catalogue_id,
+      r.cost,v_day);
   end if;
   v_previous:=v_plan||jsonb_build_object('state','posted','productId',v_product);
   insert into private.held_carton_receipts values(p_business_id,p_catalogue_id,v_actor,v_token,v_previous);

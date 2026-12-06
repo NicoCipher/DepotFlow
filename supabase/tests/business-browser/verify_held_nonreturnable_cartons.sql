@@ -27,6 +27,7 @@ select set_config('carton.catalogue_b',(select id::text from public.product_cata
 update private.business_assortment_setup_gate set enabled=true;
 update private.business_physical_opening_gate set enabled=true;
 update private.business_product_stock_count_gate set enabled=true;
+update private.business_cost_history_gate set enabled=true;
 update private.depot_bulk_drink_gate set enabled=true,business_id='ab94c000-0000-4000-9000-000000000001';
 set local role authenticated;
 do $stage$ declare
@@ -41,7 +42,7 @@ begin
  line:=jsonb_build_object('id',sku,'revision',null,'kind','carton_cans','units',24,'cost',12500,'selling',13000,'loose',550);
  perform public.save_depot_opening_price_drafts(depot,sel,jsonb_build_array(line));
  plan:=public.held_stage_carton(depot,sku);
- if not plan @> '{"state":"ready","pack":24,"full":2,"loose":30,"price":13000,"loosePrice":550}'::jsonb then
+ if not plan @> '{"state":"ready","pack":24,"full":2,"loose":30,"cost":12500,"price":13000,"loosePrice":550}'::jsonb then
    raise exception 'Wrong carton plan: %',plan;
  end if;
  begin
@@ -72,7 +73,7 @@ begin
  line:=jsonb_build_object('id',sku,'revision',null,'kind','carton_cans','units',24,'cost',null,'selling',13000,'loose',null);
  perform public.save_depot_opening_price_drafts(depot,sel,jsonb_build_array(line));
  plan:=public.held_stage_carton(depot,sku);
- if not plan @> '{"state":"ready","pack":24,"full":2,"loose":0,"price":13000,"loosePrice":null}'::jsonb then
+ if not plan @> '{"state":"ready","pack":24,"full":2,"loose":0,"cost":null,"price":13000,"loosePrice":null}'::jsonb then
    raise exception 'Wrong carton plan: %',plan;
  end if;
  posted:=public.held_stage_carton(depot,sku,plan->>'reviewToken');
@@ -84,6 +85,9 @@ reset role;
 do $pre$ begin
  if (select total_bottles from public.stock where product_id=current_setting('carton.a')::uuid) is distinct from 78
  or (select total_bottles from public.stock where product_id=current_setting('carton.b')::uuid) is distinct from 48
+ or not exists(select 1 from public.product_cost_history where business_id='ab94c000-0000-4000-9000-000000000001'
+    and catalogue_product_id=current_setting('carton.catalogue_a')::uuid and cost_price=12500)
+ or exists(select 1 from public.product_cost_history where business_id='ab94c000-0000-4000-9000-000000000002')
  or exists(select 1 from public.sales) then raise exception 'Opening exact-count/no-sale invariant failed'; end if;
 end $pre$;
 
@@ -104,11 +108,22 @@ begin
  begin
    perform public.save_business_sale_v2(depot,gen_random_uuid(),customer,sale_date,14100,'cash',jsonb_build_array(line||'{"cratesTaken":1}'::jsonb),'[]','[]');
    raise exception 'Phantom returnable crate accepted';
- exception when invalid_parameter_value then null; end;
+ exception when invalid_parameter_value then
+  if sqlerrm <> 'Cartons do not accept crate or bottle returns or partial crate prices.' then raise; end if;
+ end;
  begin
    perform public.save_business_sale_v2(depot,gen_random_uuid(),customer,sale_date,14100,'cash',jsonb_build_array(line||'{"returnedBottles":1}'::jsonb),'[]','[]');
    raise exception 'Phantom returnable can accepted';
- exception when invalid_parameter_value then null; end;
+ exception when invalid_parameter_value then
+  if sqlerrm <> 'Cartons do not accept crate or bottle returns or partial crate prices.' then raise; end if;
+ end;
+ begin
+   perform public.save_business_sale_v2(depot,gen_random_uuid(),customer,sale_date,14100,'cash',
+     jsonb_build_array(jsonb_set(line,'{quantity,fraction}','1')),'[]','[]');
+   raise exception 'Partial-crate pricing applied to carton';
+ exception when invalid_parameter_value then
+  if sqlerrm <> 'Cartons do not accept crate or bottle returns or partial crate prices.' then raise; end if;
+ end;
  result:=public.save_business_sale_v2(depot,token,customer,sale_date,14100,'cash',jsonb_build_array(line),'[]','[]');
  replay:=public.save_business_sale_v2(depot,token,customer,sale_date,14100,'cash',jsonb_build_array(line),'[]','[]');
  if result->>'id' is null or result->>'id' is distinct from replay->>'id' then
@@ -126,7 +141,9 @@ begin
  begin
    perform public.save_business_sale_v2(depot,gen_random_uuid(),customer,sale_date,13550,'cash',jsonb_build_array(line),'[]','[]');
    raise exception 'Unsupplied loose price synthesized';
- exception when invalid_parameter_value then null; end;
+ exception when invalid_parameter_value then
+  if sqlerrm <> 'A price is missing. Review the sale.' then raise; end if;
+ end;
  line:=jsonb_set(line,'{quantity,bottles}','0');
  perform public.save_business_sale_v2(depot,gen_random_uuid(),customer,sale_date,13000,'cash',jsonb_build_array(line),'[]','[]');
 end $checkout$;
@@ -137,7 +154,7 @@ do $post$ begin
  or (select count(*) from public.sale_items where crate_type_id is null and crates_out=0
      and crates_returned=0 and bottles_returned=0 and whole_crates=1 and total_bottles in (24,26))<>2
  or exists(select 1 from public.crate_obligations) or exists(select 1 from public.bottle_obligations)
- or exists(select 1 from public.empty_crate_stock) then
+ or exists(select 1 from public.empty_crate_stock) or (select count(*) from public.sales)<>2 then
    raise exception 'Wrong stock, sale lines or unintended return/deposit obligations';
  end if;
 end $post$;

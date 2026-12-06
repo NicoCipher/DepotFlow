@@ -42,7 +42,7 @@ begin
   'brewery',type.brewery,'crateLabel',type.label,
   'pack',type.pockets,'full',(c->>'fullCrates')::integer,'loose',(c->>'looseBottles')::integer,
   'total',(c->>'fullCrates')::bigint*type.pockets+(c->>'looseBottles')::bigint,
-  'selling',(price->>'selling')::integer,'looseSelling',(price->>'loose')::integer
+  'cost',(price->>'cost')::integer,'selling',(price->>'selling')::integer,'looseSelling',(price->>'loose')::integer
  ) order by c->>'catalogueId') into lines
  from jsonb_array_elements(d)c join jsonb_array_elements(p->'rows')price on price->>'id'=c->>'catalogueId'
  join private.crate_reference_drinks ref on ref.catalogue_id=(c->>'catalogueId')::uuid
@@ -70,6 +70,7 @@ revoke all on function private.read_held_bulk_stock_plan(uuid) from public,anon,
 create function public.rehearse_depot_bulk_stock(p_business_id uuid,p_token text default null) returns jsonb
 language plpgsql volatile security definer set search_path='' as $$
 declare plan jsonb; token text; prior private.held_bulk_stock_handoff%rowtype; line jsonb; product uuid; result jsonb:='[]';
+ day date:=(now() at time zone 'Africa/Lagos')::date; cost_event jsonb;
 begin
  perform 1 from private.business_memberships m join private.businesses b on b.id=m.business_id
   where m.business_id=p_business_id and m.user_id=auth.uid() and m.member_kind='owner' and m.status='active'
@@ -93,6 +94,8 @@ begin
  then raise exception 'Existing opening needs reconciliation' using errcode='22023'; end if;
  plan:=private.read_held_bulk_stock_plan(p_business_id);
  if plan is null then return jsonb_build_object('state','blocked','businessId',p_business_id); end if;
+ -- Pricing history is effective on the reviewed local date, including across midnight.
+ plan:=plan||jsonb_build_object('effectiveOn',day);
  token:=encode(sha256(convert_to(plan::text,'UTF8')),'hex');
  if p_token is null then return jsonb_build_object('state','ready','businessId',p_business_id,'reviewToken',token,'count',jsonb_array_length(plan->'lines')); end if;
  if p_token is distinct from token then raise exception 'The reviewed setup changed' using errcode='40001'; end if;
@@ -110,11 +113,16 @@ begin
   if not found then raise exception 'Physical reference changed' using errcode='40001'; end if;
   product:=public.add_depot_reference_drink(p_business_id,gen_random_uuid(),(line->>'catalogueId')::uuid,
    (line->>'version')::integer,(line->>'selling')::integer,(line->>'looseSelling')::integer);
+  cost_event:=null;
+  if line->>'cost' is not null then
+   cost_event:=public.record_business_buying_cost(p_business_id,gen_random_uuid(),(line->>'catalogueId')::uuid,
+    (line->>'cost')::integer,day);
+  end if;
   perform public.record_business_physical_opening(p_business_id,gen_random_uuid(),'drink',product::text,
-   (line->>'full')::integer,(line->>'loose')::integer,(line->>'pack')::integer,(now() at time zone 'Africa/Lagos')::date);
+   (line->>'full')::integer,(line->>'loose')::integer,(line->>'pack')::integer,day);
   if (select total_bottles from public.stock where business_id=p_business_id and product_id=product) is distinct from (line->>'total')::integer then
    raise exception 'Posted stock differs from the reviewed count' using errcode='23514'; end if;
-  result:=result||jsonb_build_array(line||jsonb_build_object('productId',product));
+  result:=result||jsonb_build_array(line||jsonb_build_object('productId',product,'costEvent',cost_event));
  end loop;
  -- No brewery totals are split, no empties or customer balances posted,
  -- and no owner attestation or sales permission manufactured.
