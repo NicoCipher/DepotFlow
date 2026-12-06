@@ -127,7 +127,12 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
             </div>
           </div>
           <div className="depot-identity-progress grid gap-2 border-t pt-3">
-            {launch && identity.progressKnown ? <DepotLaunchMeter progress={launch} /> : <>
+            {launch && identity.progressKnown ? <>
+              <DepotLaunchMeter progress={launch} />
+              {reviewRecovered && <p className="text-xs font-semibold text-[var(--review-muted)]">
+                {`${pilotProgress?.countedTotal} drink ${pilotProgress?.countedTotal === 1 ? "count" : "counts"} saved`}
+              </p>}
+            </> : <>
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
                 <span className="text-stone-600">Setup progress</span>
                 <strong className="tabular-nums">
