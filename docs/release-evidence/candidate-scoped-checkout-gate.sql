@@ -9,6 +9,14 @@ begin
  if not exists(select from private.business_sales_gate where singleton and not enabled) then
   raise exception 'Expected a disabled sales gate';
  end if;
+ if md5(pg_get_functiondef(to_regprocedure(
+      'private.save_business_sale_v2(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb)')))
+      is distinct from '1e01d49aa0b5c6aa6cc48cf1e775441f'
+   or md5(pg_get_functiondef(to_regprocedure('private.business_sale_write_allowed(uuid,uuid)')))
+      is distinct from 'f83eaf65c57b23dc5bd834b573f6b790'
+   or not exists(select from pg_trigger where tgrelid='public.sales'::regclass
+      and tgname='reject_closed_business_sale_request' and tgenabled='O' and not tgisinternal)
+ then raise exception 'Checkout baseline changed; re-review writer, preflight and recovery'; end if;
 end $require_disabled$;
 
 alter table private.business_sales_gate

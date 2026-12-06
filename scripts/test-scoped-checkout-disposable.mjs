@@ -17,6 +17,20 @@ for(const file of fs.readdirSync("supabase/migrations").filter(f=>f.endsWith(".s
  if(file.startsWith("20261018124000")) await db.exec("update private.legacy_creation_cutover_gate set authorized=true,authorized_at=now() where singleton; begin; set local depotflow.legacy_creation_cutover_attempt='confirmed'");
  await go("supabase/migrations/"+file);
 }
+// The candidate must stop rather than patch an unreviewed hosted writer.
+const candidate=fs.readFileSync("docs/release-evidence/candidate-scoped-checkout-gate.sql","utf8");
+const {rows:[{source}]}=await db.query(
+  "select pg_get_functiondef('private.business_sale_write_allowed(uuid,uuid)'::regprocedure) source");
+await db.exec("begin");
+try {
+  await db.exec(source.replace("select p_business_id", "select  p_business_id"));
+  await db.exec(candidate.replace(/^begin;/m,"").replace(/commit;\s*$/,""));
+  throw new Error("Candidate did not reject changed baseline");
+} catch (error) {
+  if (!String(error.message).includes("Checkout baseline changed")) throw error;
+} finally {
+  await db.exec("rollback");
+}
 await go("docs/release-evidence/candidate-scoped-checkout-gate.sql");
 await go("supabase/tests/business-browser/verify_scoped_checkout_gate.sql");
 console.log("PASS: scoped gate defaults off, another owner cannot sell, exact retry records one sale and empty return");

@@ -20,7 +20,12 @@ for(const file of fs.readdirSync("supabase/migrations").filter(f=>f.endsWith(".s
 for(const file of ["candidate-confirm-saved-opening-crates.sql","candidate-invited-depot-setup.sql","candidate-owner-starting-stock.sql"]) await go("docs/release-evidence/"+file);
 await go("docs/release-evidence/candidate-post-on-hand-opening-stock.sql");
 await go("docs/release-evidence/candidate-owner-empty-return-handoff.sql");
-await go("supabase/tests/business-browser/verify_owner_starting_stock.sql");
+await go("docs/release-evidence/candidate-reconcile-verified-bare-crates.sql");
+const postingFixture=fs.readFileSync("supabase/tests/business-browser/verify_owner_starting_stock.sql","utf8");
+if (!/\nrollback;\s*$/.test(postingFixture)) throw new Error("Posting fixture must roll back");
+const reconcile=fs.readFileSync("supabase/tests/business-browser/verify_reconcile_bare_crates.sql","utf8");
+await db.exec(postingFixture.replace(/\nrollback;\s*$/,()=>`\n${reconcile}\nrollback;`));
+console.log("PASS: verified bare-crate reconciliation, audit replay and stock conflict protection");
 await go("docs/release-evidence/candidate-auto-link-exact-opening-crates.sql");
 await go("supabase/tests/business-browser/verify_auto_link_exact_opening_crates.sql");
 console.log("PASS: exact crate publication preserves counts and leaves other matches for review");
