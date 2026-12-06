@@ -1,4 +1,12 @@
 -- Disposable fixture only. Never use hosted data or enable a real gate.
+-- PostgREST selects a read-only transaction for a STABLE routine. The
+-- authorization chain takes a row lock, so the endpoint must stay VOLATILE.
+do $balance_endpoint$
+begin
+ if (select provolatile from pg_proc
+     where oid='public.owner_checkout_previous_balance(uuid,uuid)'::regprocedure) <> 'v'
+ then raise exception 'Previous-balance RPC must support a POST transaction with row locks'; end if;
+end $balance_endpoint$;
 create function pg_temp.fail_previous_checkout() returns trigger language plpgsql as $fail$
 begin raise exception 'Forced checkout deposit failure' using errcode='23514'; end $fail$;
 do $test$
