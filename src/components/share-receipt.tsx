@@ -24,12 +24,8 @@ type ReceiptImageData = {
   account?: {
     bd: string;
     saleTotal: string;
-    due: string;
-    paidOld: string;
-    paidSale: string;
     collected: string;
     cd: string;
-    debtPaymentReference: string | null;
   };
   status: "paid" | "partial" | "unpaid" | "voided";
   note?: string;
@@ -69,6 +65,18 @@ function wrapLines(
   }
 
   return lines;
+}
+
+function fitLabel(context:CanvasRenderingContext2D, value:string, width:number, forceEllipsis=false) {
+  if(!forceEllipsis && context.measureText(value).width<=width) return value;
+  const chars=Array.from(value);
+  let lo=0,hi=chars.length;
+  while(lo<hi){
+    const mid=Math.ceil((lo+hi)/2);
+    if(context.measureText(chars.slice(0,mid).join("")+"…").width<=width) lo=mid;
+    else hi=mid-1;
+  }
+  return chars.slice(0,lo).join("").trimEnd()+"…";
 }
 
 function drawCenteredText(
@@ -133,14 +141,190 @@ function canvasToPng(canvas: HTMLCanvasElement) {
   });
 }
 
+const longReceiptMessage = "This order is too long for one image. Open the full receipt to see every drink.";
+class ReceiptTooLongError extends Error {}
+
+function wrapReceiptLabel(c: CanvasRenderingContext2D, value: string, width: number) {
+  // Wrap even unusually long unbroken names; never replace any part with an ellipsis.
+  return wrapLines(c, value, width).flatMap((line) => {
+    if (c.measureText(line).width <= width) return [line];
+    const parts: string[] = [];
+    let current = "";
+    for (const character of line) {
+      if (current && c.measureText(current + character).width > width) {
+        parts.push(current);
+        current = "";
+      }
+      current += character;
+    }
+    if (current) parts.push(current);
+    return parts;
+  });
+}
+
+async function createShareCard(number: string, qrDataUrl: string, data: ReceiptImageData) {
+  const width = 1080, edge = 44, right = width - edge;
+  const ink = "#202b25", muted = "#53615a", rule = "#dce3dd";
+  const moss = "#183c30", paper = "#fcfcf9";
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Receipt image generation is unavailable.");
+  const c = context;
+
+  function box(x: number, y: number, w: number, h: number, radius: number, colour: string) {
+    c.fillStyle = colour;
+    c.beginPath();
+    c.roundRect(x, y, w, h, radius);
+    c.fill();
+  }
+  function text(value: string, x: number, y: number, options: {
+    size?: number; weight?: number; color?: string;
+    align?: CanvasTextAlign; max?: number; shorten?: boolean;
+  } = {}) {
+    const { size = 31, weight = 600, color = ink, align = "left", max, shorten = false } = options;
+    c.textAlign = align;
+    c.textBaseline = "alphabetic";
+    c.font = `${weight} ${size}px Arial, sans-serif`;
+    c.fillStyle = color;
+    if (max == null) c.fillText(value, x, y);
+    else if (shorten) c.fillText(fitLabel(c, value, max), x, y);
+    else c.fillText(value, x, y, max);
+  }
+  function line(x: number, leftEnd: number, y: number, color = rule, dashed = false) {
+    c.strokeStyle = color;
+    c.lineWidth = 2;
+    c.setLineDash(dashed ? [9, 8] : []);
+    c.beginPath();
+    c.moveTo(x, y);
+    c.lineTo(leftEnd, y);
+    c.stroke();
+    c.setLineDash([]);
+  }
+  const pad = edge + 39, end = right - 39;
+  const center = pad + 541, nameWidth = 390, quantityWidth = 254, amountWidth = end - center - quantityWidth / 2 - 16;
+  const rows = data.items.map(item => {
+    c.font = "500 33px Arial, sans-serif";
+    const names = wrapReceiptLabel(c, item.name, nameWidth);
+    c.font = "400 29px Arial, sans-serif";
+    const quantities = wrapReceiptLabel(c, item.quantity, quantityWidth);
+    return { item, names, quantities, height: 55 + (Math.max(names.length, quantities.length, 1) - 1) * 33 };
+  });
+  const rowsHeight = rows.reduce((sum, item) => sum + item.height, 0);
+  // Keep the surface within conservative mobile canvas dimensions.
+  // The verified link, not a partial PNG, is the fallback for a very long order.
+  const heightBudget = 1500 + rowsHeight;
+  if (heightBudget > 4000) throw new ReceiptTooLongError(longReceiptMessage);
+  canvas.height = heightBudget;
+
+  const voided = data.status === "voided";
+  const account = data.account;
+  box(0, 0, width, canvas.height, 0, paper);
+  text("DepotFlow", pad, 68, { size: 31, color: moss, weight: 750 });
+  text(data.date, end, 68, { color: muted, align: "right", size: 27, max: 300 });
+  line(pad, end, 94);
+
+  const hero = 108;
+  text(data.businessName, pad, hero + 46, { size: 37, weight: 700, max: end - pad, shorten: true });
+  text(`Sale receipt · ${number}`, pad, hero + 82, { size: 25, color: muted, max: end - pad, shorten: true });
+  if (voided) {
+    box(pad, hero + 99, end - pad, 46, 8, "#f8e5e0");
+    text("VOIDED · Not a valid payment", pad + 14, hero + 130, { size: 25, color: "#751d16", weight: 750 });
+  } else {
+    text(`For ${data.customer}`, pad, hero + 119, { size: 26, color: muted, max: end - pad, shorten: true });
+  }
+
+  text(account ? (voided ? "Original balance (C/D)" : "Balance after this sale (C/D)") : (voided ? "Originally received" : "Total received"), pad, hero + 188, { color: muted, size: 28, weight: 550 });
+  text(account?.cd ?? data.amount, pad, hero + 283, { size: 100, weight: 800, color: moss, max: end - pad });
+
+  let y = hero + 293;
+  function row(label: string, value: string, baseline: number, emphasis = false) {
+    text(label, pad, baseline, { color: emphasis ? ink : muted, size: 29, weight: emphasis ? 650 : 450, max: 565 });
+    text(value, end, baseline, { align: "right", size: 31, weight: emphasis ? 650 : 500, max: 305 });
+  }
+
+  if (account) {
+    row("Previous balance (B/D)", account.bd, y + 43);
+    row("This sale", account.saleTotal, y + 88);
+    row("Payment received", data.status === "unpaid" ? account.collected : "−" + account.collected, y + 133);
+    y += 180;
+  } else {
+    if (data.total) row("Drinks total", data.total, y + 50);
+    row(voided ? "Original drinks balance" : "Still owed for drinks", data.balance, y + 94);
+    y += 122;
+  }
+
+  if (rows.length) {
+    const cardY = y;
+    let baseline = cardY + 137;
+    const sectionHeight = 127 + rowsHeight;
+    line(pad, end, cardY + 6);
+    text("Drinks", pad, cardY + 47, { size: 33, weight: 700 });
+    text("Drink", pad, cardY + 89, { color: muted, size: 25 });
+    text("Quantity", center, cardY + 89, { color: muted, size: 25, align: "center" });
+    text("Amount", end, cardY + 89, { color: muted, size: 25, align: "right" });
+    line(pad, end, cardY + 102);
+    for (const { item, names, quantities, height } of rows) {
+      names.forEach((name, i) => text(name, pad, baseline + i * 33, { size: 33, weight: 500, max: nameWidth }));
+      quantities.forEach((qty, i) => text(qty, center, baseline + i * 33, { size: 29, weight: 400, color: muted, align: "center", max: quantityWidth }));
+      text(item.amount, end, baseline, { size: 32, weight: 500, align: "right", max: amountWidth });
+      baseline += height;
+    }
+    y += sectionHeight + 16;
+
+  }
+
+  const tenders = data.tenders ?? [];
+  const paymentRows = tenders.length
+    ? tenders.map(t => [t.method, t.amount])
+    : data.status !== "unpaid" && data.amount !== "₦0" ? [["Paid by", data.method]] : [];
+  if (paymentRows.length) {
+    const h = 65 + paymentRows.length * 44;
+    line(pad, end, y + 6);
+    text("Payment methods", pad, y + 47, { size: 30, weight: 650 });
+    paymentRows.forEach(([label, value], index) => {
+      text(label, pad, y + 88 + index * 44, { color: muted, size: 28, weight: 450 });
+      text(value, end, y + 88 + index * 44, { align: "right", size: 28, weight: 550, max: 360 });
+    });
+    y += h + 16;
+  }
+
+  // A real quiet zone and nearest-neighbour expansion keep the QR scannable.
+  line(pad, end, y + 5);
+  const qr = await loadImage(qrDataUrl).catch(() => null);
+  if (qr) {
+    box(pad, y + 12, 252, 252, 18, "#fff");
+    c.imageSmoothingEnabled = false;
+    c.drawImage(qr, pad + 14, y + 26, 224, 224);
+    c.imageSmoothingEnabled = true;
+  }
+  const linkX = qr ? pad + 286 : pad;
+  text(qr ? "Scan to verify this receipt" : "Open the link sent with this image", linkX, y + 123, { size: 28, weight: 550, color: muted, max: end - linkX });
+  text("Amounts shown at the time of this sale.", linkX, y + 159, { size: 24, weight: 400, color: muted, max: end - linkX });
+  y += 314;
+
+  const output = document.createElement("canvas");
+  output.width = width;
+  output.height = y;
+  const out = output.getContext("2d");
+  if (!out || y > canvas.height) throw new Error("Receipt image generation is unavailable.");
+  out.drawImage(canvas, 0, 0);
+  return canvasToPng(output);
+}
+
 async function createReceiptPng(
   number: string,
   qrDataUrl: string,
   data: ReceiptImageData,
 ) {
+  if (data.total !== undefined || data.account) return createShareCard(number, qrDataUrl, data);
+  return createLegacyReceiptPng(number, qrDataUrl, data);
+}
+
+async function createLegacyReceiptPng(number: string, qrDataUrl: string, data: ReceiptImageData) {
   const staging = document.createElement("canvas");
   staging.width = receiptWidth;
-  staging.height = (data.account ? 2600 : 1900) + data.items.length * 190;
+  staging.height = 1900 + data.items.length * 190;
   const context = staging.getContext("2d");
   if (!context) throw new Error("Receipt image generation is unavailable.");
 
@@ -237,16 +421,15 @@ async function createReceiptPng(
   context.fillText(data.date, receiptWidth - sidePadding, y);
   y += 54;
 
-  context.textAlign = "left";
-  context.fillStyle = "#78716c";
-  context.font = "600 24px Arial, sans-serif";
-  context.fillText("PAYMENT METHOD", sidePadding, y);
-  context.textAlign = "right";
-  context.fillStyle = "#1c1917";
-  context.font = "700 28px Arial, sans-serif";
-  context.fillText(data.method, receiptWidth - sidePadding, y);
-  y += 64;
+  if (!data.tenders?.length && data.status !== "unpaid") {
+    y = drawSummaryRow(context, "Paid by", data.method, y);
+  }
   if (data.tenders?.length) {
+    context.textAlign="left";
+    context.fillStyle="#173129";
+    context.font="700 25px Arial, sans-serif";
+    context.fillText("HOW PAYMENT WAS MADE",sidePadding,y+8);
+    y+=50;
     for (const tender of data.tenders) {
       y = drawSummaryRow(context, tender.method, tender.amount, y);
     }
@@ -307,40 +490,17 @@ async function createReceiptPng(
 
   drawDivider(context, y);
   y += 62;
-
-  if (data.account) {
-    y = drawSummaryRow(context, "Previous balance (B/D)", data.account.bd, y);
-    y = drawSummaryRow(context, "Today's sale", data.account.saleTotal, y);
-    y = drawSummaryRow(context, "Total amount due", data.account.due, y);
-    y = drawSummaryRow(context, "Paid toward old debt", "−" + data.account.paidOld, y);
-    y = drawSummaryRow(context, "Paid toward today's sale", "−" + data.account.paidSale, y);
-    y += 10;
-    drawDivider(context, y);
-    y += 54;
-    y = drawSummaryRow(context, "Total collected now", data.account.collected, y, true);
-    y = drawSummaryRow(context, "Balance C/D", data.account.cd, y, true);
-    if (data.account.debtPaymentReference) {
-      context.textAlign = "left";
-      context.fillStyle = "#57534e";
-      context.font = "500 22px Arial, sans-serif";
-      context.fillText("Old-debt payment ref: " + data.account.debtPaymentReference, sidePadding, y + 4);
-      y += 50;
-    }
-    y += 14;
-  } else {
-    if (data.total) {
-      y = drawSummaryRow(context, "Sale total", data.total, y);
-    }
-    y = drawSummaryRow(context, "Amount received", data.amount, y, true);
-    y = drawSummaryRow(context, data.balanceLabel, data.balance, y);
-    y += 14;
-  }
+  if (data.total) y = drawSummaryRow(context, "Sale total", data.total, y);
+  y = drawSummaryRow(context, "Amount received", data.amount, y, true);
+  y = drawSummaryRow(context, data.balanceLabel, data.balance, y);
+  y += 14;
 
   drawDivider(context, y);
   y += 56;
 
   try {
     const qr = await loadImage(qrDataUrl);
+
     const qrSize = 270;
     context.drawImage(qr, (receiptWidth - qrSize) / 2, y, qrSize, qrSize);
     y += qrSize + 38;
@@ -419,7 +579,7 @@ export function ShareReceipt({
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (!feedback) return;
+    if (!feedback || feedback === longReceiptMessage) return;
     const timeout = window.setTimeout(() => setFeedback(""), 5500);
     return () => window.clearTimeout(timeout);
   }, [feedback]);
@@ -481,6 +641,10 @@ export function ShareReceipt({
       }
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
+      if (error instanceof ReceiptTooLongError) {
+        setFeedback(longReceiptMessage);
+        return;
+      }
       try {
         await fallbackToText();
       } catch (fallbackError) {
@@ -505,8 +669,8 @@ export function ShareReceipt({
       const blob = await createReceiptPng(number, qrDataUrl, receipt);
       downloadBlob(blob, receiptFilename(number));
       setFeedback("Receipt PNG saved.");
-    } catch {
-      setFeedback("Could not create the receipt image.");
+    } catch (error) {
+      setFeedback(error instanceof ReceiptTooLongError ? longReceiptMessage : "Could not create the receipt image.");
     } finally {
       setBusy(false);
     }
@@ -542,7 +706,8 @@ export function ShareReceipt({
       </div>
       {feedback && (
         <p role="status" aria-live="polite" className="rounded-lg bg-white/80 px-3 py-2 text-sm leading-5 text-emerald-900">
-          {feedback}
+          {feedback}{" "}
+          {feedback === longReceiptMessage && <a href={`${url}#all-drinks`} className="mt-1 flex min-h-11 items-center font-bold no-underline">Open full receipt <span aria-hidden="true" className="ml-2">→</span></a>}
         </p>
       )}
     </div>
