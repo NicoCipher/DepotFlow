@@ -53,7 +53,7 @@ begin
    raise exception 'Returns were available before starting stock';
   end if;
   perform public.save_depot_opening_returns(d,1,null,jsonb_build_object(
-   'NB',jsonb_build_object('complete:nb',2,'crate:nb12',3,'bottle:'||gold,4),
+   'NB',jsonb_build_object('complete:nb',2,'crate:nb12',3,'bottle:'||gold,4,'crate:nb-medium-heineken20',1,'crate:nb-general24',1),
    'IB',jsonb_build_object('bottle:'||z,5),'GN','{}'::jsonb));
   v_patch:=jsonb_build_object('id',gold,'revision',null,'kind','crate','units',12,'cost',8600,'selling',10000,'loose',null);
   if public.owner_starting_stock(d)->>'state' is distinct from 'blocked' then
@@ -197,9 +197,9 @@ begin
  if (select sum(quantity) from public.empty_crate_stock where business_id=a) is distinct from 3::bigint
  or (select sum(quantity) from public.empty_bottle_stock where business_id=a) is distinct from 4::bigint
  or (select sum(total_bottles) from public.stock where business_id=a) is distinct from 15::bigint
- or (select count(*) from private.owner_opening_return_reserve where business_id=a)<>2
+ or (select count(*) from private.owner_opening_return_reserve where business_id=a)<>4
  or (select observed_quantity from private.owner_opening_return_reserve where business_id=a and disposition='brewery_pool') is distinct from 2
- or (select observed_quantity from private.owner_opening_return_reserve where business_id=a and disposition='unlinked') is distinct from 5
+ or (select observed_quantity from private.owner_opening_return_reserve where business_id=a and disposition='unlinked' and source_key like 'bottle:%') is distinct from 5
  or exists(select from public.empty_crate_stock where business_id=b)
  or exists(select from public.empty_bottle_stock where business_id=b)
  or exists(select from public.sales where business_id in(a,b))
