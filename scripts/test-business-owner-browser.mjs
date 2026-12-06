@@ -660,7 +660,8 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     await page.getByRole("button", { name: /Yes, all empty returns received/ }).click();
     if (await enterPayment.isVisible()) await enterPayment.click();
     await page.getByLabel("Paying now for drinks (₦)").fill("8000");
-    await page.getByLabel("Payment method").selectOption("cash");
+    await page.getByRole("button", { name: "One method", exact: true }).click();
+    await page.getByRole("combobox", { name: "Method", exact: true }).selectOption("cash");
   }
   await prepareOpeningCheckout();
   const recordSale = page.getByRole("button", { name: "Record sale", exact: true });
@@ -1402,7 +1403,8 @@ try {
   await page.getByRole("button", { name: "Record what happened" }).click();
   await page.getByRole("button", { name: "Next: Enter payment" }).click();
   await page.getByLabel("Paying now for drinks (₦)").fill("3000");
-  await page.getByLabel("Payment method").selectOption("cash");
+  await page.getByRole("button", { name: "One method", exact: true }).click();
+  await page.getByRole("combobox", { name: "Method", exact: true }).selectOption("cash");
   await page.getByRole("button", { name: "Record sale" }).click();
   await page.waitForFunction(() =>
     document.body.innerText.includes("Sale recorded") ||
