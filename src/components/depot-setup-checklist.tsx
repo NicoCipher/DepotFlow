@@ -8,7 +8,7 @@ import type { BulkDrinkCount } from "@/domain/depot-bulk-counts";
 import { prepriceAction, type PrepriceOpening } from "@/domain/depot-preprice";
 import { resolveSetupHero, type SetupAction } from "@/domain/depot-setup-next";
 import { CustomerIcon, type CustomerIconName } from "./customer-icon";
-type SetupStatus = "Not started" | "Needs attention" | "Needs verification" | "In progress" | "Done";
+type SetupStatus = "Not started" | "Needs attention" | "Needs verification" | "In progress" | "Done" | "Balances later";
 
 type Task = { icon: CustomerIconName; label: string; href?: string; summary: string; status: SetupStatus };
 
@@ -55,8 +55,9 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
   const emptyCount = deviceDraft?.emptyCratesCounted;
   const pricing = deviceDraft?.prices;
   const pricingDone = !!pricing && pricing.saved === pricing.total;
-  const customerTask = tasks.find(t=>t.label === "Customers & balances");
   const sellingPricesNext = showSharedEmpties && emptyCount === 3;
+  const stockDraftsSaved = Boolean(sellingPricesNext && pricingDone);
+  const draftReviewHref = `${pilotBase}/opening?view=drafts`;
   const nextHeld = pilotBase && !confirmShared && pilotProgress?.done && emptyCount === undefined;
   const preprice = deviceDraft?.preprice;
   const guided = preprice && deviceDraft?.businessBase &&
@@ -96,10 +97,19 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
     ...(pricing ? [{icon:"money" as const,label:"Set prices",href:`${pilotBase}/drinks/opening-prices`,
       status:pricingDone?"Done" as const:pricing.saved?"In progress" as const:"Not started" as const,
       summary:`${pricing.saved} of ${pricing.total} drinks priced.`}] : []),
-    ...tasks.filter(task => task.label !== "Drinks & stock" && task.label !== "Empty crates & bottles"),
+    ...tasks.filter(task => task.label !== "Drinks & stock" && task.label !== "Empty crates & bottles" &&
+      (!stockDraftsSaved || task.label !== "Review opening setup")).map(task =>
+      shared?.revision && task.label === "Review opening setup" ?
+        { ...task, label: "View saved progress", href: draftReviewHref,
+          summary: "See what is saved and what still needs doing." } :
+      stockDraftsSaved && task.label === "Customers & balances" && task.status !== "Needs verification" ?
+        { ...task, label: "Customers", status: task.status === "Done" ? "Done" as const : "Balances later" as const,
+          summary: "Add customers whenever you need to." } : task),
   ] : null;
   const visibleTasks = pilotTasks ?? tasks;
-  const completed = visibleTasks.filter(({ status }) => status === "Done").length;
+  const progressTasks = stockDraftsSaved ? visibleTasks.filter(task =>
+    ["Select drinks", "Count drinks", "Count returns", "Set prices"].includes(task.label)) : visibleTasks;
+  const completed = progressTasks.filter(({ status }) => status === "Done").length;
   return (
     <section aria-labelledby="depot-setup-checklist" className="grid gap-3">
       {identity && (
@@ -115,13 +125,13 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
           </div>
           <div className="depot-identity-progress grid gap-2 border-t pt-3">
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
-              <span className="text-stone-600">Setup progress</span>
+              <span className="text-stone-600">{stockDraftsSaved ? "Stock & prices" : "Setup progress"}</span>
               <strong className="tabular-nums">
-                {identity.progressKnown ? reviewRecovered ? `${pilotProgress?.countedTotal} drink ${pilotProgress?.countedTotal === 1 ? "count" : "counts"} saved` : `${completed} of ${visibleTasks.length} complete` : "Progress unavailable"}
+                {identity.progressKnown ? reviewRecovered ? `${pilotProgress?.countedTotal} drink ${pilotProgress?.countedTotal === 1 ? "count" : "counts"} saved` : stockDraftsSaved ? "Saved" : `${completed} of ${progressTasks.length} complete` : "Progress unavailable"}
               </strong>
             </div>
             {identity.progressKnown && !reviewRecovered && <div aria-hidden="true" className="flex gap-1">
-              {visibleTasks.map(({ label, status }) => <span key={label}
+              {progressTasks.map(({ label, status }) => <span key={label}
                 className="depot-progress-segment h-1 flex-1 rounded-full" data-done={status === "Done"} />)}
             </div>}
           </div>
@@ -129,20 +139,22 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
       )}
       <header>
         <h2 id="depot-setup-checklist" className="text-xl font-bold">Set up your depot</h2>
-        <p className="text-sm text-stone-600">{completed === visibleTasks.length
+        <p className="text-sm text-stone-600">{stockDraftsSaved ? "Your counts and prices are saved. Review them before opening." : completed === progressTasks.length
           ? "Setup complete. Your starting records are saved."
           : "See what’s left and return here as you finish each task."}</p>
       </header>
       {sellingPricesNext ? (
         <section aria-label="Next setup step" className="grid gap-1 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4">
-          <p className="text-xs font-semibold text-[var(--review-muted)]">Next step</p>
-          <h3 className="font-extrabold">{pricingDone ? "Customers & balances" : "Set selling prices"}</h3>
+          <p className="text-xs font-semibold text-[var(--review-muted)]">{pricingDone ? "Review" : "Next step"}</p>
+          <h3 className="font-extrabold">{pricingDone ? "Check your starting records" : "Set selling prices"}</h3>
           <p className="text-sm text-[var(--review-muted)]">{pricingDone
-            ? "Your price drafts are saved. Review customers and any opening balances."
+            ? "See what you counted and priced. Reviewing doesn’t start sales."
             : pricing ? "Add the cost and selling prices for the drinks you sell. Sales stay off."
             : "Not available yet. Your drink and return counts are saved."}</p>
-          {pricingDone && customerTask?.href && customerTask.status!=="Done" &&
-            <Link href={customerTask.href} className="primary mt-2 flex min-h-12 items-center justify-center">Set up customers</Link>}
+          {pricingDone &&
+            <Link href={draftReviewHref} className="primary mt-2 flex min-h-12 items-center justify-center gap-2">
+              Review saved setup <CustomerIcon name="arrow" className="size-4" />
+            </Link>}
           {pricing && !pricingDone && <Link href={`${pilotBase}/drinks/opening-prices`}
             className="primary mt-2 flex min-h-12 items-center justify-center gap-2">Set prices <CustomerIcon name="arrow" className="size-4" /></Link>}
         </section>
@@ -199,7 +211,7 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
             href = deviceDraft.reviewHref;
           }
           const done = status === "Done";
-          const pending = status === "Not started" || status === "In progress";
+          const pending = status === "Not started" || status === "In progress" || status === "Balances later";
           const contents = (
               <>
                 <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-stone-100 text-emerald-700">

@@ -1638,6 +1638,21 @@ try {
   await priceCheck.getByText("6 of 6 selected drinks counted.",{exact:true}).waitFor();
   await priceCheck.getByText("3 of 3 brewery return counts saved.",{exact:true}).waitFor();
   await priceCheck.getByText("2 of 6 drinks priced.",{exact:true}).waitFor();
+  assert.equal(await priceCheck.getByRole("link",{name:"Review saved setup",exact:true}).count(),0);
+  const draftReviewPath = APP + guideDepot + "/opening?view=drafts";
+  await priceCheck.getByRole("link",{name:/View saved progress/}).click();
+  await priceCheck.waitForURL(draftReviewPath);
+  await priceCheck.getByRole("heading",{name:"A drink’s pack needs checking",exact:true}).waitFor();
+  assert.equal(await priceCheck.getByRole("link",{name:"Check drink counts",exact:true}).getAttribute("href"), guideDepot+"/drinks/count-list");
+  await priceCheck.getByText("2 / 6",{exact:true}).waitFor();
+  assert.equal(await priceCheck.getByText(/Goldberg/).count(),0, "Incomplete data must not render a misleading summary");
+  assert.equal(await priceCheck.getByRole("button",{name:/activate|sign off/i}).count(),0);
+  const wrongOwnerDraft = await ownerBContext.newPage();
+  const deniedDraft = await wrongOwnerDraft.goto(draftReviewPath);
+  assert.equal(deniedDraft?.status(),404);
+  assert.equal(await wrongOwnerDraft.getByRole("heading",{name:"Review saved setup",exact:true}).count(),0);
+  await wrongOwnerDraft.close();
+
   await priceCheck.goto(APP + guideDepot + "/drinks/count-list");
   await priceCheck.getByText("6 of 6 drinks counted",{exact:true}).waitFor();
   await priceCheck.reload();
@@ -1657,6 +1672,29 @@ try {
   assert.equal(sql(`select loose_bottles from private.depot_preprice_opening where business_id='${provisionedInvite.businessId}'`), "13");
   assert.equal(sql(`select count(*) from public.stock where business_id='${provisionedInvite.businessId}'`), "0");
   console.log("PASS: correction survives reload and stale tab cannot overwrite it; original count and stock unchanged.");
+
+  // Narrow the disposable fixture to the two already priced drinks; no operational setup is performed.
+  sql(`update private.depot_opening_drink_selection s
+    set catalogue_ids = array(select p.catalogue_id from private.depot_opening_price_drafts p
+      where p.business_id=s.business_id order by p.catalogue_id), revision=gen_random_uuid()
+    where s.business_id='${provisionedInvite.businessId}'`);
+  await guidePage.reload();
+  await guidePage.getByText("Balances later", {exact:true}).waitFor();
+  assert.equal(await guidePage.getByRole("link", {name:"Review saved setup",exact:true}).count(),1);
+  await nextSetup.getByRole("link",{name:"Review saved setup",exact:true}).click();
+  await guidePage.waitForURL(draftReviewPath);
+  await guidePage.getByRole("heading",{name:"Review saved setup",exact:true}).waitFor();
+  await guidePage.getByText("Drinks counted",{exact:true}).waitFor();
+  await guidePage.locator("summary").filter({hasText:"Drinks & prices"}).click();
+  await guidePage.getByText("1 full crate + 6 loose bottles",{exact:true}).waitFor();
+  await guidePage.locator("summary").filter({hasText:"Empty returns"}).click();
+  await guidePage.getByText("Checked: no returns on hand.",{exact:true}).waitFor();
+  assert.equal(await guidePage.getByRole("region",{name:"Review saved setup",exact:true}).locator("form").count(),0,"Draft review must be read-only.");
+  await guidePage.getByRole("link",{name:"Return to setup",exact:true}).click();
+  await guidePage.waitForURL(APP + guideDepot + "/drinks");
+  assert.equal(sql(`select count(*) from public.products where business_id='${provisionedInvite.businessId}'`),"0");
+  assert.equal(sql(`select count(*) from public.customer_opening_balances where business_id='${provisionedInvite.businessId}'`),"0");
+  assert.equal(sql(`select count(*) from public.sales where business_id='${provisionedInvite.businessId}'`),"0");
 
   sql(`delete from private.depot_opening_price_drafts where business_id='${provisionedInvite.businessId}'`);
   sql(`delete from private.depot_opening_drink_selection where business_id='${provisionedInvite.businessId}'`);
