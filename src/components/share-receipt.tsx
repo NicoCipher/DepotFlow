@@ -21,6 +21,7 @@ type ReceiptImageData = {
   total?: string;
   balanceLabel: string;
   balance: string;
+  deposit?: { amount: string; method: string; totalReceived: string };
   account?: {
     bd: string;
     saleTotal: string;
@@ -140,7 +141,7 @@ async function createReceiptPng(
 ) {
   const staging = document.createElement("canvas");
   staging.width = receiptWidth;
-  staging.height = (data.account ? 2600 : 1900) + data.items.length * 190;
+  staging.height = (data.account ? 2600 : data.deposit ? 2200 : 1900) + data.items.length * 190;
   const context = staging.getContext("2d");
   if (!context) throw new Error("Receipt image generation is unavailable.");
 
@@ -240,7 +241,7 @@ async function createReceiptPng(
   context.textAlign = "left";
   context.fillStyle = "#78716c";
   context.font = "600 24px Arial, sans-serif";
-  context.fillText("PAYMENT METHOD", sidePadding, y);
+  context.fillText(data.deposit ? "DRINKS PAYMENT METHOD" : "PAYMENT METHOD", sidePadding, y);
   context.textAlign = "right";
   context.fillStyle = "#1c1917";
   context.font = "700 28px Arial, sans-serif";
@@ -326,6 +327,13 @@ async function createReceiptPng(
       context.fillText("Old-debt payment ref: " + data.account.debtPaymentReference, sidePadding, y + 4);
       y += 50;
     }
+    y += 14;
+  } else if (data.deposit) {
+    if (data.total) y = drawSummaryRow(context, "Drinks total", data.total, y);
+    y = drawSummaryRow(context, "Paid for drinks", data.amount, y);
+    y = drawSummaryRow(context, "Refundable deposit · " + data.deposit.method, data.deposit.amount, y);
+    y = drawSummaryRow(context, "Total received", data.deposit.totalReceived, y, true);
+    y = drawSummaryRow(context, "Drinks still owed", data.balance, y);
     y += 14;
   } else {
     if (data.total) {

@@ -2,6 +2,8 @@ import { createClient } from "@/lib/supabase/server";
 import { formatNaira } from "@/domain/products";
 import { formatBusinessDate, formatStoredQuantity } from "@/domain/sales";
 import { methodLabel } from "@/lib/receipts";
+import { DepositReceiptSummary } from "@/components/deposit-receipt-summary";
+import { readDepositReceiptPayment } from "@/domain/deposit-receipt-payment";
 import { readAccountReceipt } from "@/domain/account-receipt";
 
 export const dynamic = "force-dynamic";
@@ -43,6 +45,7 @@ type PublicReceipt = {
   total?: number | null;
   balance?: number;
   account?: unknown;
+  refundable_deposit?: unknown;
   business_snapshot?: boolean;
   business?: PublicBusiness | null;
   items?: PublicReceiptItem[];
@@ -97,7 +100,12 @@ export default async function VerifyPage({
   const hasBusinessSnapshot =
     result.business_snapshot ?? Boolean(business?.name);
   const account = isSale ? readAccountReceipt(result.account) : null;
-  const amountCollected = account ? account.collected : result.amount;
+  const depositPayment=readDepositReceiptPayment({
+    total:result.total,paid:result.amount,balance:result.balance,deposit:result.refundable_deposit,
+  });
+  if (result.refundable_deposit!=null && (!depositPayment || !isSale || account || result.method==="mixed"))
+    throw new Error("Could not verify the saved deposit.");
+  const amountCollected = account ? account.collected : depositPayment?.totalReceived ?? result.amount;
   // RPC-provided amounts are trusted only after validating the exact total.
   const tenderRows = Array.isArray(result.tenders) ? result.tenders : [];
   const validTenders = tenderRows.length >= 2 && tenderRows.length <= 3 &&
@@ -175,7 +183,7 @@ export default async function VerifyPage({
           </ul>
         )}
 
-        {isSale && typeof result.total === "number" && (
+        {isSale && !depositPayment && typeof result.total === "number" && (
           <p className="mt-5 flex justify-between font-semibold">
             <span>Sale total</span>
             <span>{formatNaira(result.total)}</span>
@@ -206,6 +214,8 @@ export default async function VerifyPage({
             )}
             <p className="mt-2 text-xs text-emerald-900">Balances shown are frozen as of this transaction, not the customer&apos;s current balance.</p>
           </section>
+        ) : depositPayment ? (
+          <div className="mt-5"><DepositReceiptSummary payment={depositPayment} /></div>
         ) : (
           <div className="mt-5 rounded-xl bg-emerald-50 p-4">
             <p className="text-sm text-emerald-900">{result.amount === 0 ? "No payment recorded" : "Amount received"}</p>
@@ -233,11 +243,11 @@ export default async function VerifyPage({
             ["Customer", result.customer],
             ["Business date", formatBusinessDate(result.date)],
             [
-              "Method",
+              depositPayment ? "Drinks payment method" : "Method",
               result.method ? methodLabel(result.method) : "Not recorded",
             ],
             ["Reference", result.number],
-            ...(!account && hasBalance
+            ...(!account && !depositPayment && hasBalance
               ? [
                   [
                     isSale ? "Balance on this sale" : "Customer balance after",
