@@ -26,7 +26,7 @@
       "marketBottleMl": 600,
       "marketSource": "https://www.shopperswarehouse.com/products/658/guinness-foreign-extra-stout-fes-large-600-ml",
       "operatorRule": "Guinness 12; keep Orijin out of this bottle mix.",
-      "remainingCheck": "Verify the large 60 cl bottle; don’t infer acceptance of Big Ice.",
+      "remainingCheck": "Verify the large 60 cl bottle; don\u2019t infer acceptance of Big Ice.",
       "state": "unreleased_reference"
     },
     {
@@ -34,13 +34,13 @@
       "storedManufacturer": null,
       "brewery": "IB",
       "confirmedPockets": 12,
-      "referenceCrate": null,
+      "referenceCrate": "ib-trophy12",
       "referenceBottleGroup": null,
       "marketBottleMl": 600,
       "marketSource": "https://www.thedrinkshop.com.ng/product-category/beer/",
-      "operatorRule": "Operator confirmed 12 pockets; exact crate identity and bottle fit are not recorded.",
-      "remainingCheck": "Check 60 cl versus the separately listed 37 cl, and physical crate markings.",
-      "state": "count_only",
+      "operatorRule": "Operator confirmed the same 12-pocket crate as Trophy. This does not confirm that loose Budweiser bottles mix with Trophy.",
+      "remainingCheck": "Match the stocked bottle variant (60 cl versus 37 cl); leave loose bottle compatibility unassigned.",
+      "state": "owner_confirmed_crate",
       "brewerySource": "https://www.ab-inbev.com/assets/pressreleases/2023/ABI%202022%20Form%2020-F%20%282a5c3bfd-d726-41b2-a045-bc14ab88e326%29.pdf#page=51"
     },
     {
@@ -62,13 +62,13 @@
       "storedManufacturer": "NB",
       "brewery": "NB",
       "confirmedPockets": 20,
-      "referenceCrate": null,
+      "referenceCrate": "nb-radler20",
       "referenceBottleGroup": null,
       "marketBottleMl": 450,
       "marketSource": "https://www.shopperswarehouse.com/products/391/desperados-original-beer-45cl-bottle",
-      "operatorRule": "Operator confirmed 20 pockets, not that the bottle fits another NB 20 crate.",
-      "remainingCheck": "Verify 45 cl glass and actual crate markings; do not infer Radler fit.",
-      "state": "count_only"
+      "operatorRule": "Operator confirmed the shared NB 20-pocket crate used by Star Radler and Goldberg Black.",
+      "remainingCheck": "Match the stocked glass bottle to the listed 45 cl variant, not the can; leave loose bottle compatibility unassigned.",
+      "state": "owner_confirmed_crate"
     },
     {
       "catalogueName": "Flying Fish",
@@ -79,7 +79,7 @@
       "referenceBottleGroup": "ib-flying-fish",
       "marketBottleMl": 420,
       "marketSource": "https://addide.com/products/flying-fish-zesty-lemon-420ml",
-      "operatorRule": "Operator confirmed Flying Fish 20; complete sets may exchange with Trophy 12, loose bottles don’t inherit Trophy fit.",
+      "operatorRule": "Operator confirmed Flying Fish 20; complete sets may exchange with Trophy 12, loose bottles don\u2019t inherit Trophy fit.",
       "remainingCheck": "Match current stock to the listed 420 ml bottle.",
       "state": "unreleased_reference",
       "brewerySource": "https://www.ab-inbev.com/assets/pressreleases/2023/ABI%202022%20Form%2020-F%20%282a5c3bfd-d726-41b2-a045-bc14ab88e326%29.pdf#page=51"
@@ -102,13 +102,13 @@
       "storedManufacturer": "NB",
       "brewery": "NB",
       "confirmedPockets": 12,
-      "referenceCrate": null,
+      "referenceCrate": "nb-heineken12",
       "referenceBottleGroup": null,
       "marketBottleMl": 600,
       "marketSource": "https://www.omacart.com/store/next-cash-and-carry?category=beer&itemType=lager&view=all",
-      "operatorRule": "Operator confirmed 12 pockets; Medium Heineken is a different catalogue row and pack.",
-      "remainingCheck": "Match 60 cl versus the brewery’s official 45 cl variant; check crate markings and fit.",
-      "state": "count_only",
+      "operatorRule": "Operator confirmed a distinct crate for the regular 12-pocket Heineken, not the 20-pocket Medium Heineken.",
+      "remainingCheck": "Match the stocked regular bottle variant; the distinct crate needs a new reference type. Leave loose bottle compatibility unassigned.",
+      "state": "owner_confirmed_crate",
       "alternateBottleSource": "https://www.nbplc.com/heineken-launches-the-45cl-bottle-and-45-collection-at-lagos-fashion-week-2024/"
     },
     {
@@ -116,13 +116,13 @@
       "storedManufacturer": "NB",
       "brewery": "NB",
       "confirmedPockets": 12,
-      "referenceCrate": null,
+      "referenceCrate": "nb12",
       "referenceBottleGroup": null,
       "marketBottleMl": 600,
       "marketSource": "https://www.nbplc.com/storage/2023/04/NB-Plc-2022-Annual-Report-and-Account.pdf#page=46",
-      "operatorRule": "Operator said big Legend uses NB 12; do not infer loose bottle interchange from the common shell. No reference row.",
-      "remainingCheck": "Confirm crate identity is regular NB 12 and bottle size is 60 cl, not medium 45 cl or small 24-pocket.",
-      "state": "count_only"
+      "operatorRule": "Operator confirmed regular NB 12 for Legend, not Medium Legend or Small Legend.",
+      "remainingCheck": "Match the stocked bottle variant and leave loose bottle compatibility unassigned.",
+      "state": "owner_confirmed_crate"
     },
     {
       "catalogueName": "Malta",
@@ -209,13 +209,23 @@
       "storedManufacturer": "NB",
       "brewery": "NB",
       "confirmedPockets": 12,
-      "referenceCrate": null,
+      "referenceCrate": "nb12",
       "referenceBottleGroup": null,
       "marketBottleMl": 600,
       "marketSource": "https://www.nbplc.com/storage/2025/04/NB-Plc-2024-Annual-Report-and-Accounts_-Final-.pdf#page=142",
-      "operatorRule": "Operator said big Turbo uses NB 12 and Small Turbo uses 20; no reference row for the big SKU.",
-      "remainingCheck": "Confirm regular NB 12 shell for the 60 cl Turbo King and keep loose bottle fit unassigned.",
-      "state": "count_only"
+      "operatorRule": "Operator confirmed regular NB 12 for Turbo, not Small Turbo.",
+      "remainingCheck": "Match the stocked bottle variant and leave loose bottle compatibility unassigned.",
+      "state": "owner_confirmed_crate"
+    }
+  ],
+  "relatedCrateEvidence": [
+    {
+      "catalogueName": "Goldberg Black",
+      "brewery": "NB",
+      "confirmedPockets": 20,
+      "referenceCrate": "nb-radler20",
+      "referenceBottleGroup": null,
+      "state": "owner_confirmed_crate"
     }
   ]
 }
