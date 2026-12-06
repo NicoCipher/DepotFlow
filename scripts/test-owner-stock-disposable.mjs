@@ -34,6 +34,11 @@ await go("supabase/tests/business-browser/verify_auto_link_exact_opening_crates.
 console.log("PASS: exact crate publication preserves counts and leaves other matches for review");
 console.log("PASS: two normal invited-depot flows with stock posting");
 await go("docs/release-evidence/candidate-sale-deposit-liability.sql");
-await go("supabase/tests/business-browser/verify_sale_deposit_liability.sql");
+await go("docs/release-evidence/candidate-exact-deposit-returns.sql");
+const chargeFixture=fs.readFileSync("supabase/tests/business-browser/verify_sale_deposit_liability.sql","utf8");
+if (!/\nrollback;\s*$/.test(chargeFixture)) throw new Error("Deposit fixture must roll back");
+const exactReturns=fs.readFileSync("supabase/tests/business-browser/verify_exact_deposit_returns.sql","utf8");
+await db.exec(chargeFixture.replace(/\nrollback;\s*$/,()=>`\n${exactReturns}\nrollback;`));
+console.log("PASS: exact deposit return credits once, rejects wrong or incomplete sets, and rolls back on a late write failure");
 console.log("PASS: exact deposit payment posts once and does not alter drink revenue or credit");
 } finally {await db.close();}
