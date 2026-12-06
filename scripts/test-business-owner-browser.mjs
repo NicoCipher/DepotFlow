@@ -1704,7 +1704,11 @@ try {
   await countedStock.getByText("Not posted to live stock or available for sale.",{exact:true}).waitFor();
   await countedStock.getByRole("list",{name:"Saved drink counts"}).getByText("Goldberg",{exact:true}).waitFor();
   assert.equal(await countedStock.getByRole("link",{name:"Record a sale",exact:true}).count(),0);
-  assert.equal(await countedStock.locator("form").count(),0);
+  // The shared layout legitimately has a Sign out form. Assert that the
+  // opening inventory itself has no form, not that the whole page has none.
+  const inventoryPanel = countedStock.getByRole("heading",{name:"Opening inventory",exact:true})
+    .locator("xpath=ancestor::section[1]");
+  assert.equal(await inventoryPanel.locator("form").count(),0,"Opening inventory must be read-only.");
   assert.equal(sql(`select count(*) from public.stock where business_id='${provisionedInvite.businessId}'`),"0");
   await countedStock.close();
   await guidePage.getByText("Balances later", {exact:true}).waitFor();
