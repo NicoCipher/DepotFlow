@@ -55,8 +55,8 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
   const emptyCount = deviceDraft?.emptyCratesCounted;
   const pricing = deviceDraft?.prices;
   const pricingDone = !!pricing && pricing.saved === pricing.total;
-  const customerTask = tasks.find(t=>t.label === "Customers & balances");
   const sellingPricesNext = showSharedEmpties && emptyCount === 3;
+  const draftReviewHref = `${pilotBase}/opening?view=drafts`;
   const nextHeld = pilotBase && !confirmShared && pilotProgress?.done && emptyCount === undefined;
   const preprice = deviceDraft?.preprice;
   const guided = preprice && deviceDraft?.businessBase &&
@@ -96,7 +96,14 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
     ...(pricing ? [{icon:"money" as const,label:"Set prices",href:`${pilotBase}/drinks/opening-prices`,
       status:pricingDone?"Done" as const:pricing.saved?"In progress" as const:"Not started" as const,
       summary:`${pricing.saved} of ${pricing.total} drinks priced.`}] : []),
-    ...tasks.filter(task => task.label !== "Drinks & stock" && task.label !== "Empty crates & bottles"),
+    ...tasks.filter(task => task.label !== "Drinks & stock" && task.label !== "Empty crates & bottles").map(task => {
+      if (!(sellingPricesNext && pricingDone)) return task;
+      if (task.label === "Customers & balances") return { ...task, label: "Customers",
+        summary: "Add customers as needed. Opening balances can wait." };
+      if (task.label === "Review opening setup") return { ...task, label: "Review saved setup",
+        href: draftReviewHref, status: "Needs attention" as const, summary: "Check saved counts and prices. No sales or final approval." };
+      return task;
+    }),
   ] : null;
   const visibleTasks = pilotTasks ?? tasks;
   const completed = visibleTasks.filter(({ status }) => status === "Done").length;
@@ -136,13 +143,15 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
       {sellingPricesNext ? (
         <section aria-label="Next setup step" className="grid gap-1 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4">
           <p className="text-xs font-semibold text-[var(--review-muted)]">Next step</p>
-          <h3 className="font-extrabold">{pricingDone ? "Customers & balances" : "Set selling prices"}</h3>
+          <h3 className="font-extrabold">{pricingDone ? "Review saved setup" : "Set selling prices"}</h3>
           <p className="text-sm text-[var(--review-muted)]">{pricingDone
-            ? "Your price drafts are saved. Review customers and any opening balances."
+            ? "Check your starting counts and prices. Customer balances can wait."
             : pricing ? "Add the cost and selling prices for the drinks you sell. Sales stay off."
             : "Not available yet. Your drink and return counts are saved."}</p>
-          {pricingDone && customerTask?.href && customerTask.status!=="Done" &&
-            <Link href={customerTask.href} className="primary mt-2 flex min-h-12 items-center justify-center">Set up customers</Link>}
+          {pricingDone &&
+            <Link href={draftReviewHref} className="primary mt-2 flex min-h-12 items-center justify-center gap-2">
+              Review saved setup <CustomerIcon name="arrow" className="size-4" />
+            </Link>}
           {pricing && !pricingDone && <Link href={`${pilotBase}/drinks/opening-prices`}
             className="primary mt-2 flex min-h-12 items-center justify-center gap-2">Set prices <CustomerIcon name="arrow" className="size-4" /></Link>}
         </section>

@@ -1,3 +1,9 @@
+import { DepotDraftReview } from "@/components/depot-draft-review";
+import { depotDraftReview } from "@/domain/depot-draft-review";
+import { parseBulkDrinkCounts } from "@/domain/depot-bulk-counts";
+import { parseSharedDrinkSelection } from "@/domain/depot-drink-draft";
+import { parseOpeningPriceDrafts } from "@/domain/depot-opening-prices";
+import { parseOpeningReturns } from "@/domain/opening-returns";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { OnboardingOpeningReview } from "@/components/onboarding-opening-review";
@@ -12,9 +18,10 @@ import { createClient } from "@/lib/supabase/server";
  * owner's gated list on EVERY request, never via a cookie/localStorage role.
  */
 export default async function BusinessOpeningReviewPage({
-  params,
+  params, searchParams,
 }: {
   params: Promise<{ businessId: string }>;
+  searchParams: Promise<{ view?: string }>;
 }) {
   const { businessId } = await params;
   if (!isUuid(businessId)) notFound();
@@ -44,6 +51,22 @@ export default async function BusinessOpeningReviewPage({
       business.business_status === "setup",
   );
   if (!matched) notFound();
+
+  // Viewing drafts is deliberately separate from preparing or signing off a
+  // live opening. These existing readers enforce the depot's owner scope.
+  if ((await searchParams).view === "drafts") {
+    const args = { p_business_id: matched.business_id };
+    const [selection, counts, prices, returns] = await Promise.all([
+      supabase.rpc("read_depot_opening_drink_selection", args),
+      supabase.rpc("read_depot_bulk_drink_counts", args),
+      supabase.rpc("read_depot_opening_price_drafts", args),
+      supabase.rpc("read_depot_opening_returns", args),
+    ]);
+    const draft = [selection, counts, prices, returns].some(result => result.error) ? null :
+      depotDraftReview(parseSharedDrinkSelection(selection.data), parseBulkDrinkCounts(counts.data),
+        parseOpeningPriceDrafts(prices.data), parseOpeningReturns(returns.data));
+    return <DepotDraftReview base={`/businesses/${matched.business_id}`} name={matched.business_name} draft={draft} />;
+  }
 
   const { data: rawSnapshot, error: previewError } = await supabase.rpc(
     "preview_business_opening_readiness",

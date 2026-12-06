@@ -1638,6 +1638,18 @@ try {
   await priceCheck.getByText("6 of 6 selected drinks counted.",{exact:true}).waitFor();
   await priceCheck.getByText("3 of 3 brewery return counts saved.",{exact:true}).waitFor();
   await priceCheck.getByText("2 of 6 drinks priced.",{exact:true}).waitFor();
+  assert.equal(await priceCheck.getByRole("link",{name:"Review saved setup",exact:true}).count(),0);
+  const draftReviewPath = APP + guideDepot + "/opening?view=drafts";
+  await priceCheck.goto(draftReviewPath);
+  await priceCheck.getByRole("heading",{name:"Saved setup isn’t ready to review",exact:true}).waitFor();
+  assert.equal(await priceCheck.getByText(/Goldberg/).count(),0, "Incomplete data must not render a misleading summary");
+  assert.equal(await priceCheck.getByRole("button",{name:/activate|sign off/i}).count(),0);
+  const wrongOwnerDraft = await ownerBContext.newPage();
+  const deniedDraft = await wrongOwnerDraft.goto(draftReviewPath);
+  assert.equal(deniedDraft?.status(),404);
+  assert.equal(await wrongOwnerDraft.getByRole("heading",{name:"Review saved setup",exact:true}).count(),0);
+  await wrongOwnerDraft.close();
+
   await priceCheck.goto(APP + guideDepot + "/drinks/count-list");
   await priceCheck.getByText("6 of 6 drinks counted",{exact:true}).waitFor();
   await priceCheck.reload();
