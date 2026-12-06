@@ -30,6 +30,7 @@ type Props = {
   update: (patch: Partial<SaleDraft>) => void;
   onBack: () => void;
   businessId?: string;
+  allowDepositCheckout?: (result: EmptiesMatchResult) => boolean;
 };
 
 function add(map: Record<string, string>, key: string, amount: number) {
@@ -41,7 +42,7 @@ function selectDefaultZero(event: { currentTarget: HTMLInputElement }) {
   if (event.currentTarget.value === "0") event.currentTarget.select();
 }
 
-export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId }: Props) {
+export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, allowDepositCheckout }: Props) {
   const state = draft.emptiesV2;
   const [choice, setChoice] = useState({
     productId: "",
@@ -227,7 +228,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId }: 
     result?.lines.filter((line) => line.cratesOwed || line.bottlesOwed) ?? [];
   const crateIssues = result ? crateReturnIssues(result, catalog) : [];
   const depositBlocked =
-    Boolean(customer?.empties_deposit_required) && shortages.length > 0;
+    Boolean(customer?.empties_deposit_required) && shortages.length > 0 && !(result && allowDepositCheckout?.(result));
   const missingDepositSetup =
     depositBlocked && result ? depositSetupIssues(result, catalog) : [];
 
@@ -894,7 +895,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId }: 
               ))}
               {businessId ? (
                 <p className="mt-2 text-sm text-stone-700">
-                  Deposit prices for this depot are not configurable in this checkout yet. Do not record a sale with missing empties until the depot&apos;s deposit process is set up.
+                  Check this depot&apos;s deposit prices before collecting payment.
                 </p>
               ) : (
                 <Link

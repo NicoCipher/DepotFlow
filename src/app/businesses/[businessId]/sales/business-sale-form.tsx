@@ -1,5 +1,8 @@
 "use client";
 import { useMemo, useState, useTransition } from "react";
+import { checkoutDeposit, type CheckoutDepositRates } from "@/domain/checkout-deposit";
+import { matchSaleEmpties } from "@/domain/sale-empties";
+import { CustomerIcon } from "@/components/customer-icon";
 import { formatNaira } from "@/domain/products";
 import { emptySaleDraft, reviewedLine, type SaleCatalog, type SaleDraft } from "@/domain/sale-builder";
 import { SaleEmptiesStep } from "@/components/sale-empties-step";
@@ -17,8 +20,8 @@ function emptyEmptiesState(): SaleDraft["emptiesV2"] {
   };
 }
 
-export function BusinessSaleForm({businessId,businessDate,catalog,onSubmit}:{
-  businessId:string; businessDate:string; catalog:SaleCatalog;
+export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,onSubmit}:{
+  businessId:string; businessDate:string; catalog:SaleCatalog; depositRates:CheckoutDepositRates|null;
   onSubmit: (input: Omit<Parameters<typeof saveBusinessSale>[0], "requestId" | "sessionOwnerId">) => Promise<string | null>;
 }) {
   const products=catalog.products;
@@ -28,7 +31,8 @@ export function BusinessSaleForm({businessId,businessDate,catalog,onSubmit}:{
   const [crates,setCrates]=useState("1");
   const [bottles,setBottles]=useState("0");
   const [lines,setLines]=useState<Line[]>([]);
-  const [paid,setPaid]=useState("0");
+  const [paid,setPaid]=useState("");
+  const [depositCollected,setDepositCollected]=useState(false);
   const [method,setMethod]=useState<"cash"|"transfer"|"pos">("cash");
   const [step,setStep]=useState<SaleDraft["step"]>("drinks");
   const [emptiesV2,setEmptiesV2]=useState<SaleDraft["emptiesV2"]>(emptyEmptiesState);
@@ -57,7 +61,19 @@ export function BusinessSaleForm({businessId,businessDate,catalog,onSubmit}:{
     emptiesV2,
   };
 
+  const requiresDeposit=Boolean(customers.find(c=>c.id===customerId)?.empties_deposit_required);
+  const deposit=(()=>{
+    if (step!=="payment" || !requiresDeposit) return {state:"none"} as const;
+    try { return checkoutDeposit(true,matchSaleEmpties(emptiesDraft,catalog),depositRates); }
+    catch { return {state:"blocked"} as const; }
+  })();
+  const paidValid=/^\d+$/.test(paid)&&Number.isSafeInteger(Number(paid))&&Number(paid)<=total;
+  const received=paidValid?Number(paid):0;
+  const depositAmount=deposit.state==="ready"?deposit.amount:0;
+
   function resetEmpties() {
+    setPaid("");
+    setDepositCollected(false);
     setEmptiesV2(emptyEmptiesState());
     setStep("drinks");
   }
@@ -92,6 +108,9 @@ export function BusinessSaleForm({businessId,businessDate,catalog,onSubmit}:{
     if(!/^\d+$/.test(paid)||!Number.isSafeInteger(Number(paid))||Number(paid)<0||Number(paid)>total) {
       setMessage("Enter an amount received between ₦0 and the sale total.");return;
     }
+    if (deposit.state==="blocked" || (deposit.state==="ready" && !depositCollected)) {
+      setMessage("Confirm the refundable deposit was collected before recording the sale.");return;
+    }
     const reviewedLines=lines.flatMap((line,index)=>{
       const expected=draftLines[index]?.reviewExpected;
       if(!expected||draftLines[index].productId!==line.productId) return [];
@@ -105,6 +124,7 @@ export function BusinessSaleForm({businessId,businessDate,catalog,onSubmit}:{
       const outcome=await onSubmit({
         businessId,customerId,businessDate,paid:Number(paid),
         paymentMethod:method,lines:reviewedLines,emptiesV2,
+        ...(deposit.state==="ready"?{deposit:{amount:deposit.amount,revision:deposit.revision}}:{}),
       });
       if(outcome) setMessage(outcome);
     });
@@ -134,7 +154,7 @@ export function BusinessSaleForm({businessId,businessDate,catalog,onSubmit}:{
       <button type="button" className="secondary min-h-11 w-full" onClick={addLine}>Add drink to sale</button>
     </section>}
 
-    {lines.length>0&&<section className="rounded-2xl bg-stone-100 p-4">
+    {step!=="payment"&&lines.length>0&&<section className="rounded-2xl bg-stone-100 p-4">
       <h2 className="font-bold">Sale summary</h2>
       <ul className="mt-2 divide-y divide-stone-200">
         {lines.map(line=>{
@@ -143,7 +163,7 @@ export function BusinessSaleForm({businessId,businessDate,catalog,onSubmit}:{
           return <li key={line.productId} className="flex items-start justify-between gap-3 py-2 text-sm">
             <span className="min-w-0">{p.name} · {line.crates} crates + {line.bottles} bottles</span>
             <strong className="shrink-0 tabular-nums">{formatNaira(amount)}</strong>
-            {step==="drinks"&&<button type="button" className="quiet-link" onClick={()=>{setLines(old=>old.filter(x=>x.productId!==line.productId));resetEmpties();}}>Remove</button>}
+            {step==="drinks"&&<button type="button" className="depot-flow-control" onClick={()=>{setLines(old=>old.filter(x=>x.productId!==line.productId));resetEmpties();}}>Remove</button>}
           </li>;
         })}
       </ul>
@@ -158,6 +178,7 @@ export function BusinessSaleForm({businessId,businessDate,catalog,onSubmit}:{
       businessId={businessId}
       draft={emptiesDraft}
       catalog={catalog}
+      allowDepositCheckout={result=>checkoutDeposit(requiresDeposit,result,depositRates).state==="ready"}
       update={patch=>{
         if(patch.emptiesV2) setEmptiesV2(patch.emptiesV2);
         if(patch.step) setStep(patch.step);
@@ -165,13 +186,48 @@ export function BusinessSaleForm({businessId,businessDate,catalog,onSubmit}:{
       onBack={()=>setStep("drinks")}
     />}
 
-    {step==="payment"&&<section className="space-y-3 rounded-2xl border border-stone-200 p-4">
-      <h2 className="font-bold">Payment</h2>
-      <button type="button" className="quiet-link" onClick={()=>setStep("empties")}>← Back to returned empties</button>
-      <label className="block text-sm">Amount received (₦)<input className="mt-1 w-full" type="number" inputMode="numeric" min="0" step="1" value={paid} onChange={e=>setPaid(e.target.value)}/></label>
-      <label className="block text-sm">Payment method<select className="mt-1 w-full" value={method} onChange={e=>setMethod(e.target.value as typeof method)}><option value="cash">Cash</option><option value="transfer">Transfer</option><option value="pos">POS</option></select></label>
-      <p className="text-sm text-stone-600">Any unpaid amount becomes this customer&apos;s debt. Collect old debt separately.</p>
-      <button type="button" disabled={busy||!lines.length} className="primary min-h-12 w-full disabled:opacity-50" onClick={submit}>{busy?"Recording sale…":"Record sale"}</button>
+    {step==="payment"&&<section className="grid gap-4 rounded-[1.5rem] border border-[var(--rule)] bg-[var(--surface)] p-4 shadow-sm sm:p-6">
+      <header className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5">
+          <span className="depot-identity-icon grid size-9 shrink-0 place-items-center rounded-xl"><CustomerIcon name="money" className="size-5"/></span>
+          <h2 className="text-lg font-extrabold tracking-tight">Payment</h2>
+        </div>
+        <button type="button" className="depot-flow-control" onClick={()=>{setDepositCollected(false);setStep("empties");}}>
+          <CustomerIcon name="chevron" className="size-4 rotate-180"/> Empties
+        </button>
+      </header>
+      <div className="grid gap-3 rounded-2xl bg-[var(--surface-soft)] p-4">
+        <dl className="grid gap-2 text-sm">
+          <div className="flex justify-between gap-2"><dt>Drinks</dt><dd className="font-bold tabular-nums">{formatNaira(total)}</dd></div>
+          {deposit.state==="ready"&&<div className="flex justify-between gap-2"><dt>Refundable deposit</dt><dd className="font-bold tabular-nums">{formatNaira(depositAmount)}</dd></div>}
+          {paidValid&&total>received&&<div className="flex justify-between gap-2"><dt>Drinks still owed</dt><dd className="font-bold tabular-nums">{formatNaira(total-received)}</dd></div>}
+        </dl>
+        <div className="flex items-baseline justify-between gap-2 border-t border-[var(--rule)] pt-3">
+          <p className="text-sm font-bold">Total to collect now</p>
+          <p className="break-words text-xl font-extrabold tracking-tight tabular-nums">
+            {paidValid&&deposit.state!=="blocked"?formatNaira(received+depositAmount):"—"}
+          </p>
+        </div>
+      </div>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <label className="m-0 grid gap-1 text-sm font-bold">Paying now for drinks (₦)
+          <input className="w-full" type="number" inputMode="numeric" min="0" step="1" value={paid} onChange={e=>{setPaid(e.target.value);setDepositCollected(false);}}/>
+        </label>
+        <label className="m-0 grid gap-1 text-sm font-bold">Payment method
+          <select className="w-full" value={method} onChange={e=>{setMethod(e.target.value as typeof method);setDepositCollected(false);}}>
+            <option value="cash">Cash</option><option value="transfer">Bank transfer</option><option value="pos">POS</option>
+          </select>
+        </label>
+      </div>
+      {deposit.state==="ready"&&<label className="m-0 flex min-h-12 items-center gap-2.5 rounded-xl border border-[var(--rule)] px-3 py-2 text-sm font-semibold">
+        <span className="flex items-center gap-2.5">
+          <input className="shrink-0" type="checkbox" checked={depositCollected} onChange={event=>setDepositCollected(event.target.checked)} />
+          <span>I collected the {formatNaira(depositAmount)} deposit</span>
+        </span>
+      </label>}
+      {deposit.state==="blocked"&&<p role="alert" className="text-sm font-semibold">A deposit price is missing or needs review. Don’t collect payment yet.</p>}
+      <button type="button" disabled={busy||!lines.length||!paidValid||deposit.state==="blocked"||(deposit.state==="ready"&&!depositCollected)}
+        className="primary min-h-12 w-full" onClick={submit}>{busy?"Recording sale…":"Record sale"}</button>
     </section>}
 
     {message&&<p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{message}</p>}

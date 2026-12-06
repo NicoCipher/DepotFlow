@@ -46,9 +46,11 @@ const payout=fs.readFileSync("supabase/tests/business-browser/verify_deposit_ref
 const receiptView=fs.readFileSync("supabase/tests/business-browser/verify_customer_deposit_return_receipts.sql","utf8");
 const recordReturn=fs.readFileSync("supabase/tests/business-browser/verify_record_customer_deposit_return.sql","utf8");
 const atomicCheckout=fs.readFileSync("docs/release-evidence/candidate-atomic-deposit-checkout.sql","utf8").replace(/^begin;$/m,"").replace(/^commit;\s*$/m,"");
+const checkoutRates=fs.readFileSync("docs/release-evidence/candidate-checkout-deposit-rates.sql","utf8").replace(/^begin;$/m,"").replace(/^commit;\s*$/m,"");
+const checkoutRatesTest=fs.readFileSync("supabase/tests/business-browser/verify_checkout_deposit_rates.sql","utf8");
 const atomicTest=fs.readFileSync("supabase/tests/business-browser/verify_atomic_deposit_checkout.sql","utf8");
 const confirmRefund=fs.readFileSync("supabase/tests/business-browser/verify_customer_refund_paid.sql","utf8");
-await db.exec(chargeFixture.replace(/\nrollback;\s*$/,()=>`\n${exactReturns}\n${payout}\n${receiptView}\n${recordReturn}\n${confirmRefund}\n${atomicCheckout}\n${atomicTest}\ncommit;`));
+await db.exec(chargeFixture.replace(/\nrollback;\s*$/,()=>`\n${exactReturns}\n${payout}\n${receiptView}\n${recordReturn}\n${confirmRefund}\n${atomicCheckout}\n${atomicTest}\n${checkoutRates}\n${checkoutRatesTest}\ncommit;`));
 // This process-local database is discarded below. Use a new transaction to
 // simulate a later browser request after the checkout actually committed.
 await db.exec(`do $committed$

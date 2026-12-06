@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useState, useSyncExternalStore } from "react";
+import type { CheckoutDepositRates, SavedDeposit } from "@/domain/checkout-deposit";
 import { isUuid } from "@/domain/ids";
 import { formatNaira } from "@/domain/products";
 import type { SaleCatalog } from "@/domain/sale-builder";
@@ -14,7 +15,7 @@ const unavailable = "storage-unavailable";
 const serverSnapshot = () => undefined;
 type Status = Awaited<ReturnType<typeof checkBusinessSale>>;
 type Inputs = Omit<Parameters<typeof saveBusinessSale>[0], "requestId" | "sessionOwnerId">;
-type Amounts = { total: number; paid: number; owing: number };
+type Amounts = { total: number; paid: number; owing: number; deposit?: SavedDeposit };
 type Observation = { id: string; status: Status; note?: string; amounts?: Amounts };
 
 function snapshot(key: string): string | null {
@@ -32,7 +33,7 @@ function publish() {
 
 export function BusinessCheckout({ businessId, sessionOwnerId, form }: {
   businessId: string; sessionOwnerId: string;
-  form?: { businessDate: string; catalog: SaleCatalog };
+  form?: { businessDate: string; catalog: SaleCatalog; depositRates: CheckoutDepositRates | null };
 }) {
   // Persist only a random request reference per account/depot, never the
   // checkout details. Web Locks serialize claiming the reference across tabs.
@@ -102,7 +103,7 @@ export function BusinessCheckout({ businessId, sessionOwnerId, form }: {
     setChecking(true);
     try {
       const status = await checkBusinessSale({ businessId, requestId, sessionOwnerId, close });
-      setObservation({ id: requestId, status });
+      setObservation({ id: requestId, status, ...(status.kind==="saved"?{amounts:status.amounts}:{}) });
     } catch {
       setObservation({ id: requestId, status: { kind: "unavailable" } });
     } finally {
@@ -133,8 +134,12 @@ export function BusinessCheckout({ businessId, sessionOwnerId, form }: {
     {id && id !== unavailable && <section aria-label="Last sale status" className="space-y-3 rounded-xl bg-stone-100 p-4">
       {inFlight === id ? <p role="status">Recording sale…</p> : status?.kind === "saved" ? <>
         <p className="font-bold" role="status">Sale recorded</p>
-        {current?.amounts && <p>Total: {formatNaira(current.amounts.total)} · Received: {formatNaira(current.amounts.paid)} · Owing: {formatNaira(current.amounts.owing)}</p>}
-        <Link className="primary inline-flex min-h-11 items-center" href={`/businesses/${businessId}/sales/${status.saleId}/receipt`}>View and share receipt →</Link>
+        {current?.amounts && <dl className="grid gap-2 rounded-xl bg-[var(--surface)] p-3 text-sm">
+          <div className="flex justify-between gap-2"><dt>Drinks paid</dt><dd className="font-bold">{formatNaira(current.amounts.paid)}</dd></div>
+          {current.amounts.deposit && <div className="flex justify-between gap-2"><dt>Refundable deposit</dt><dd className="font-bold">{formatNaira(current.amounts.deposit.amount)}</dd></div>}
+          <div className="flex justify-between gap-2"><dt>Drinks still owed</dt><dd className="font-bold">{formatNaira(current.amounts.owing)}</dd></div>
+        </dl>}
+        {!current?.amounts?.deposit && <Link className="primary inline-flex min-h-11 items-center" href={`/businesses/${businessId}/sales/${status.saleId}/receipt`}>View and share receipt →</Link>}
         <button type="button" className="secondary min-h-11" onClick={() => void continueCheckout(id)}>Start another sale</button>
       </> : status?.kind === "closed" ? <>
         <p role="status">Sale was not saved. The original request is closed and cannot save later.</p>
@@ -146,7 +151,6 @@ export function BusinessCheckout({ businessId, sessionOwnerId, form }: {
             ? "Could not verify this sale. Sign in to the same depot account and check again."
             : "No receipt confirmed yet. The original request might still save. Do not enter it again.")}
         </p>
-        <p className="break-all text-xs">Request reference: {id}</p>
         <button type="button" className="secondary min-h-11" disabled={checking} onClick={() => void check(id, false)}>Check sale status</button>
         {status?.kind === "unknown" && (confirmClose ? <div className="space-y-2">
           <p>If there’s no saved receipt, this stops the original request from saving later. If it already saved, you’ll get the original receipt.</p>

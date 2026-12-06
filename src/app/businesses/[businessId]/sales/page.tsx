@@ -5,6 +5,7 @@ import { depotSalesReadiness } from "@/lib/businesses/sales-availability";
 import { isUuid } from "@/domain/ids";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import type { SaleCatalog } from "@/domain/sale-builder";
+import { readCheckoutDepositRates } from "@/domain/checkout-deposit";
 import { BusinessCheckout } from "./business-checkout";
 
 export default async function BusinessSalesPage({params}:{params:Promise<{businessId:string}>}) {
@@ -62,17 +63,19 @@ export default async function BusinessSalesPage({params}:{params:Promise<{busine
   if(pr.error||cr.error||pr.data?.some(p=>p.business_id!==businessId)||cr.data?.some(c=>c.business_id!==businessId))
     return checkoutUnavailable("Could not verify this depot's sales catalogue. New checkout is unavailable.");
 
-  const [crateResult,swapResult]=await Promise.all([
+  const [crateResult,swapResult,depositRateResult]=await Promise.all([
     supabase.from("crate_types").select("id,business_id,name,is_legacy,pocket_count")
       .eq("business_id",businessId).eq("is_legacy",false).order("name").order("id"),
     supabase.from("crate_swap_rules").select("business_id,owed_crate_type_id,returned_crate_type_id")
       .eq("business_id",businessId).order("owed_crate_type_id").order("returned_crate_type_id"),
+    supabase.rpc("owner_checkout_deposit_rates",{p_business_id:businessId}),
   ]);
   if(crateResult.error||swapResult.error||
     crateResult.data?.some(row=>row.business_id!==businessId)||
     swapResult.data?.some(row=>row.business_id!==businessId))
     return checkoutUnavailable("Could not verify this depot's empty-container rules. New checkout is unavailable.");
 
+  const depositRates=depositRateResult.error?null:readCheckoutDepositRates(depositRateResult.data);
   const crateIds=new Set((crateResult.data??[]).map(crate=>crate.id));
   const catalog:SaleCatalog={
     products:(pr.data??[]).flatMap(p=>{
@@ -117,7 +120,7 @@ export default async function BusinessSalesPage({params}:{params:Promise<{busine
       <Link href={"/businesses/" + businessId + "/drinks"} className="secondary mt-3 inline-flex min-h-11 items-center">Review drinks and stock</Link>
     </div>:null}
     <BusinessCheckout key={accountDepotKey} businessId={businessId} sessionOwnerId={sessionOwnerId}
-      form={catalog.products.length>0&&catalog.customers.length>0?{businessDate:businessDateInLagos(),catalog}:undefined} />
-    <p className="text-xs leading-5 text-stone-500">First version limitations: full crates and loose bottles only; no partial crates, refundable deposit collection for shortages, mixed payment or old-debt collection in the same checkout. Crate swaps follow this depot&apos;s configured rules. Different bottle types require an explicit accept or hold decision.</p>
+      form={catalog.products.length>0&&catalog.customers.length>0?{businessDate:businessDateInLagos(),catalog,depositRates}:undefined} />
+    <p className="text-xs leading-5 text-stone-500">First version limitations: full crates and loose bottles only; no partial crates, mixed payment or old-debt collection in the same checkout. Crate swaps follow this depot&apos;s configured rules. Different bottle types require an explicit accept or hold decision.</p>
   </section>;
 }
