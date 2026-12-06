@@ -13,6 +13,42 @@ begin
 end;
 $guard$;
 
+-- Disposable pilot rehearsal only: a global enable without a named depot must
+-- fail. Use the same scoped row for preflight and the authoritative locked write.
+alter table private.business_sales_gate
+  add column pilot_business_id uuid references private.businesses(id) on delete restrict,
+  add constraint held_business_sales_must_be_scoped check (not enabled or pilot_business_id is not null);
+
+do $scope_writer$
+declare
+  v text:=pg_get_functiondef('private.save_business_sale_v2(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb)'::regprocedure);
+  anchor constant text:='perform 1 from private.business_sales_gate where enabled is true for share;';
+begin
+  if (length(v)-length(replace(v,anchor,'')))/length(anchor) <> 1 then
+    raise exception 'Sale writer drifted; re-review the gate before testing';
+  end if;
+  execute replace(v,anchor,
+    'perform 1 from private.business_sales_gate where singleton is true and enabled is true and pilot_business_id=p_business_id for share;');
+  begin
+    update private.business_sales_gate set enabled=true where singleton;
+    raise exception 'Unscoped release unexpectedly succeeded';
+  exception when check_violation then null; end;
+end;
+$scope_writer$;
+
+create or replace function private.business_sale_write_allowed(p_business_id uuid,p_actor uuid)
+returns boolean language sql stable security definer set search_path=''
+as $scope_preflight$
+ select p_business_id is not null and p_actor is not null
+   and exists(select 1 from private.legacy_write_scope_gate g where g.singleton and g.enabled)
+   and exists(select 1 from private.business_sales_gate g
+              where g.singleton and g.enabled and g.pilot_business_id=p_business_id)
+   and exists(select 1 from private.business_memberships m
+    join private.businesses b on b.id=m.business_id
+    where m.business_id=p_business_id and m.user_id=p_actor and m.member_kind='owner'
+      and m.status='active' and b.status='active' and b.legacy_singleton is null);
+$scope_preflight$;
+
 insert into auth.users(id) values
  ('a7300000-0000-4000-8000-000000000001'),
  ('a7300000-0000-4000-8000-000000000002'),
@@ -85,14 +121,30 @@ $paused$;
 reset role;
 
 -- Only this rollback-only fixture opens the gate for a synthetic cash sale.
-update private.business_sales_gate set enabled=true where singleton;
+update private.business_sales_gate set enabled=true,
+ pilot_business_id='a7300000-0000-4000-9000-000000000001' where singleton;
 set local role authenticated;
+do $other_depot$
+declare d constant uuid:='a7300000-0000-4000-9000-000000000002';
+begin
+ perform set_config('request.jwt.claim.sub','a7300000-0000-4000-8000-000000000003',true);
+ if public.can_record_business_sale(d) then raise exception 'Other active depot was offered checkout'; end if;
+ begin
+  perform public.save_business_sale_v2(d,gen_random_uuid(),gen_random_uuid(),current_date,1,'cash','[]','[]','[]');
+  raise exception 'Other active depot passed the sale gate';
+ exception when insufficient_privilege then
+  if sqlerrm is distinct from 'Business sales are not available' then raise; end if;
+ end;
+ perform set_config('request.jwt.claim.sub','a7300000-0000-4000-8000-000000000002',true);
+end;
+$other_depot$;
 do $saved$
 declare d constant uuid:='a7300000-0000-4000-9000-000000000001';
         kept constant uuid:='a7300000-0000-4000-9000-000000000061';
         closed constant uuid:='a7300000-0000-4000-9000-000000000062';
         original jsonb;
 begin
+ if not public.can_record_business_sale(d) then raise exception 'Selected depot was not offered checkout'; end if;
  begin
    perform pg_temp.checkout_fixture_sale(closed);
    raise exception 'Closed request left a sale' using errcode='PT001';
