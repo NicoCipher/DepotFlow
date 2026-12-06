@@ -6,7 +6,7 @@ The acceptance test is a newly invited depot owner reaching their first authoriz
 |---|---|---|
 | Accept invite and confirm depot details | Owner can continue setup for their own depot only | Explain what to fix in the app |
 | Select drinks and save counts, returns and prices | Store drafts against the selected depot | Keep incomplete work; don't treat blank as zero |
-| Confirm crate matches, when shown | Link existing counts to verified catalogue entries of exactly the same pack size | Keep unverified or differently sized drinks saved but pending; do not guess compatibility |
+| Review crate matches only when uncertain | A published exact match links automatically when the same catalogue item and pack size were already counted | Keep unverified or differently sized drinks saved but pending; do not guess compatibility |
 | Review and post starting stock | Atomically post the agreed quantities once and return a safe-to-reopen receipt | Explain the exact blocker; never silently omit positive stock |
 | Review and open sales | Server checks the posted inventory, remaining returns and checkout prerequisites; activates this depot only | Keep sales off and direct the owner to the blocking step |
 
@@ -19,3 +19,7 @@ Remaining release work: replace singleton onboarding eligibility with explicit p
 The separate invite candidate recognizes an existing successfully provisioned invitation, together with active owner membership and setup status. It does not turn on public signup or give an owner permission to invite someone else. It leaves the prior explicitly scoped pilot path intact. The disposable test uses the approval, Auth guard, and provisioning functions for two invitations without setting the singleton drink setup gate.
 
 The owner’s stock action rechecks the entire review and its token, posts supported verified crates atomically, and resumes from the saved receipt on reload. It deliberately rejects pending, loose-only, and unsupported pack lines rather than dropping them. The verified count and any saved cost are preserved through the existing stock and cost writers. The receipt preserves grouped empty-return quantities separately from the operational ledger. The draft has a visible sales hold, not an activation shortcut. It needs a supported carton/PET path and an owner-facing way to resolve empty-return inventory and open sales per depot after checkout is cleared. No candidate SQL is in the production migration directory.
+
+## Automatic crate matching
+
+Publishers explicitly mark a mapping as the exact variant for the existing catalogue ID. A same-size legacy count with no previous crate identity can then be linked centrally without an owner click. The audit records the prior pack basis and effective quantities, including corrections; it does not attribute an action to the owner. Unselected drinks, different pack sizes, and catalogue entries without that exact-variant designation are not silently linked. New counts already using the published mapping need no migration. A busy stock/count transaction causes the publication to fail atomically rather than posting from a half-updated reference. This candidate is not in the production migration chain and never posts inventory or changes sales.
