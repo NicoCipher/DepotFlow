@@ -21,11 +21,14 @@ type ReceiptImageData = {
   total?: string;
   balanceLabel: string;
   balance: string;
+  deposit?: { amount: string; method: string; totalReceived: string; empties?: string[] };
   account?: {
     bd: string;
     saleTotal: string;
     collected: string;
     cd: string;
+    priorPaid?: string;
+    priorMethod?: string;
   };
   status: "paid" | "partial" | "unpaid" | "voided";
   note?: string;
@@ -213,11 +216,16 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
   const rowsHeight = rows.reduce((sum, item) => sum + item.height, 0);
   // Keep the surface within conservative mobile canvas dimensions.
   // The verified link, not a partial PNG, is the fallback for a very long order.
-  const heightBudget = 1500 + rowsHeight;
+  const coverageLines = data.status !== "voided" ? (data.deposit?.empties ?? []).flatMap(value => {
+    c.font = "400 26px Arial, sans-serif";
+    return wrapReceiptLabel(c, value, end - pad - 40);
+  }) : [];
+  const heightBudget = (data.deposit ? (data.account ? 1700 : 1470) + coverageLines.length * 34 : 1560) + rowsHeight;
   if (heightBudget > 4000) throw new ReceiptTooLongError(longReceiptMessage);
   canvas.height = heightBudget;
 
   const voided = data.status === "voided";
+  const deposit = data.deposit;
   const account = data.account;
   box(0, 0, width, canvas.height, 0, paper);
   text("DepotFlow", pad, 68, { size: 31, color: moss, weight: 750 });
@@ -234,8 +242,11 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
     text(`For ${data.customer}`, pad, hero + 119, { size: 26, color: muted, max: end - pad, shorten: true });
   }
 
-  text(account ? (voided ? "Original balance (C/D)" : "Balance after this sale (C/D)") : (voided ? "Originally received" : "Total received"), pad, hero + 188, { color: muted, size: 28, weight: 550 });
-  text(account?.cd ?? data.amount, pad, hero + 283, { size: 100, weight: 800, color: moss, max: end - pad });
+  const headline = deposit || !account
+    ? voided ? "Originally received" : "Total received"
+    : voided ? "Original balance (C/D)" : "Balance after this sale (C/D)";
+  text(headline, pad, hero + 188, { color: muted, size: 28, weight: 550 });
+  text(deposit?.totalReceived ?? account?.cd ?? data.amount, pad, hero + 283, { size: 100, weight: 800, color: moss, max: end - pad });
 
   let y = hero + 293;
   function row(label: string, value: string, baseline: number, emphasis = false) {
@@ -243,13 +254,36 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
     text(value, end, baseline, { align: "right", size: 31, weight: emphasis ? 650 : 500, max: 305 });
   }
 
-  if (account) {
+  if (deposit) {
+    const amounts = [
+      ["Drinks payment", data.amount],
+      ...(account?.priorPaid ? [["Previous balance payment", account.priorPaid]] : []),
+      [voided ? "Original deposit" : "Refundable deposit", deposit.amount],
+    ];
+    y += 35;
+    amounts.forEach(([label, value], index) => row(label, value, y + index * 44));
+    y += (amounts.length - 1) * 44 + 32;
+    if (account) {
+      box(pad, y - 3, end - pad, 101, 15, "#ebf2ed");
+      text(voided ? "Original balance (C/D)" : "Balance after sale (C/D)", pad + 20, y + 41, { size: 28, weight: 675, max: 580 });
+      text(account.cd, end - 20, y + 41, { size: 34, color: moss, weight: 750, align: "right", max: 275 });
+      text(`Previous balance (B/D) ${account.bd} · ${data.balance} owed for these drinks`, pad + 20, y + 76, { size: 24, weight: 500, color: muted, max: end - pad - 40 });
+      y += 115;
+    } else if (data.balance !== "₦0") {
+      row(voided ? "Original drinks balance" : "Still owed for these drinks", data.balance, y + 9, true);
+      y += 28;
+    }
+  } else if (account) {
     row("Previous balance (B/D)", account.bd, y + 43);
     row("This sale", account.saleTotal, y + 88);
     row("Payment received", data.status === "unpaid" ? account.collected : "−" + account.collected, y + 133);
     y += 180;
+    if (account.priorPaid) {
+      row("Of that, paid toward previous balance",account.priorPaid,y+2);
+      y += 41;
+    }
   } else {
-    if (data.total) row("Drinks total", data.total, y + 50);
+    if (data.total !== undefined) row("Drinks total", data.total, y + 50);
     row(voided ? "Original drinks balance" : "Still owed for drinks", data.balance, y + 94);
     y += 122;
   }
@@ -271,22 +305,39 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
       baseline += height;
     }
     y += sectionHeight + 16;
-
+    if (deposit && data.total) {
+      line(pad, end, y - 16);
+      row("Drinks total", data.total, y + 20, true);
+      y += 42;
+    }
   }
 
   const tenders = data.tenders ?? [];
+  const drinkPaid = data.amount !== "₦0";
   const paymentRows = tenders.length
     ? tenders.map(t => [t.method, t.amount])
-    : data.status !== "unpaid" && data.amount !== "₦0" ? [["Paid by", data.method]] : [];
-  if (paymentRows.length) {
-    const h = 65 + paymentRows.length * 44;
+    : data.status !== "unpaid" && (drinkPaid) ? [[deposit || account?.priorMethod ? "Drinks paid by" : "Paid by", deposit ? `${data.method} · ${data.amount}` : data.method]] : [];
+  const otherPayments = [
+    ...(account?.priorMethod ? [["Previous balance paid by", deposit ? `${account.priorMethod} · ${account.priorPaid}` : account.priorMethod]] : []),
+    ...(deposit ? [["Deposit paid by", `${deposit.method} · ${deposit.amount}`]] : []),
+  ];
+  for (const [title, entries] of [[tenders.length ? "Drinks payment methods" : "Payment method", paymentRows], ["Other payments", otherPayments]] as const) {
+    if (!entries.length) continue;
     line(pad, end, y + 6);
-    text("Payment methods", pad, y + 47, { size: 30, weight: 650 });
-    paymentRows.forEach(([label, value], index) => {
-      text(label, pad, y + 88 + index * 44, { color: muted, size: 28, weight: 450 });
-      text(value, end, y + 88 + index * 44, { align: "right", size: 28, weight: 550, max: 360 });
+    text(title, pad, y + 47, { size: 30, weight: 650 });
+    entries.forEach(([label, value], index) => {
+      text(label, pad, y + 86 + index * 41, { color: muted, size: 27, weight: 450, max: 480 });
+      text(value, end, y + 86 + index * 41, { align: "right", size: 27, weight: 550, max: 410 });
     });
-    y += h + 16;
+    y += 71 + entries.length * 41;
+  }
+  if (coverageLines.length) {
+    y += 9;
+    const height = 58 + coverageLines.length * 34;
+    box(pad, y, end - pad, height, 15, "#ebf2ed");
+    text("Empties covered by deposit", pad + 20, y + 36, { size: 26, weight: 700 });
+    coverageLines.forEach((part, index) => text(part, pad + 20, y + 68 + index * 34, { size: 26, color: muted, weight: 400, max: end - pad - 40 }));
+    y += height + 16;
   }
 
   // A real quiet zone and nearest-neighbour expansion keep the QR scannable.
@@ -300,7 +351,7 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
   }
   const linkX = qr ? pad + 286 : pad;
   text(qr ? "Scan to verify this receipt" : "Open the link sent with this image", linkX, y + 123, { size: 28, weight: 550, color: muted, max: end - linkX });
-  text("Amounts shown at the time of this sale.", linkX, y + 159, { size: 24, weight: 400, color: muted, max: end - linkX });
+  text(deposit ? "Returns and later refunds are not shown here." : "Amounts shown at the time of this sale.", linkX, y + 159, { size: 24, weight: 400, color: muted, max: end - linkX });
   y += 314;
 
   const output = document.createElement("canvas");
@@ -317,7 +368,7 @@ async function createReceiptPng(
   qrDataUrl: string,
   data: ReceiptImageData,
 ) {
-  if (data.total !== undefined || data.account) return createShareCard(number, qrDataUrl, data);
+  if (data.deposit || data.account || data.total !== undefined) return createShareCard(number, qrDataUrl, data);
   return createLegacyReceiptPng(number, qrDataUrl, data);
 }
 

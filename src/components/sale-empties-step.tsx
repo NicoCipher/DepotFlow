@@ -30,6 +30,9 @@ type Props = {
   update: (patch: Partial<SaleDraft>) => void;
   onBack: () => void;
   businessId?: string;
+  allowDepositCheckout?: (result: EmptiesMatchResult) => boolean;
+  describeDepositIssue?: (result: EmptiesMatchResult) => { message: string; canOpenPrices: boolean } | null;
+  refreshDepositPrices?: () => void;
 };
 
 function add(map: Record<string, string>, key: string, amount: number) {
@@ -41,7 +44,7 @@ function selectDefaultZero(event: { currentTarget: HTMLInputElement }) {
   if (event.currentTarget.value === "0") event.currentTarget.select();
 }
 
-export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId }: Props) {
+export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, allowDepositCheckout, describeDepositIssue, refreshDepositPrices }: Props) {
   const state = draft.emptiesV2;
   const [choice, setChoice] = useState({
     productId: "",
@@ -227,9 +230,10 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId }: 
     result?.lines.filter((line) => line.cratesOwed || line.bottlesOwed) ?? [];
   const crateIssues = result ? crateReturnIssues(result, catalog) : [];
   const depositBlocked =
-    Boolean(customer?.empties_deposit_required) && shortages.length > 0;
+    Boolean(customer?.empties_deposit_required) && shortages.length > 0 && !(result && allowDepositCheckout?.(result));
+  const scopedDepositIssue = depositBlocked && result ? describeDepositIssue?.(result) : null;
   const missingDepositSetup =
-    depositBlocked && result ? depositSetupIssues(result, catalog) : [];
+    depositBlocked && !describeDepositIssue && result ? depositSetupIssues(result, catalog) : [];
 
   const actualCratesDiffer = [...expectedCrates].some(
     ([type, count]) => Number(state.returnedCrates[type] ?? "0") !== count,
@@ -881,7 +885,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId }: 
           )}
 
           {hasUnmatchedSaleEmpties(result) && <p role="alert" className="mt-4 rounded-lg bg-amber-50 p-3 text-amber-950">Some different empties still need attention above. When they belong to another sale, choose “Leave out of this sale” instead of applying them here.</p>}
-          {depositBlocked && missingDepositSetup.length > 0 && (
+          {depositBlocked && !describeDepositIssue && missingDepositSetup.length > 0 && (
             <div
               role="alert"
               className="mt-4 border-l-4 border-amber-700 pl-3 text-amber-950"
@@ -894,7 +898,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId }: 
               ))}
               {businessId ? (
                 <p className="mt-2 text-sm text-stone-700">
-                  Deposit prices for this depot are not configurable in this checkout yet. Do not record a sale with missing empties until the depot&apos;s deposit process is set up.
+                  Check this depot&apos;s deposit prices before collecting payment.
                 </p>
               ) : (
                 <Link
@@ -906,7 +910,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId }: 
               )}
             </div>
           )}
-          {depositBlocked && missingDepositSetup.length === 0 && (
+          {depositBlocked && !describeDepositIssue && missingDepositSetup.length === 0 && (
             <p role="alert" className="mt-4 text-amber-900">
               This customer requires a deposit for the missing empty crates or empty bottles. The
               prices are configured, but collecting the refundable deposit in
@@ -927,6 +931,12 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId }: 
           Resolve the different {unmatchedCrateTypes.length ? "empty crates" : "empty bottles"} above before payment. Your sale is still saved as a draft.
         </p>
       )}
+      {scopedDepositIssue && <section role="alert" className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-amber-950">
+        <p className="text-sm font-extrabold">Check the deposit before taking payment</p>
+        <p className="text-sm leading-5">{scopedDepositIssue.message}</p>
+        {businessId && scopedDepositIssue.canOpenPrices && <Link href={`/businesses/${businessId}/deposit-prices`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-white px-3 text-sm font-bold text-[#104e3a] no-underline">Open deposit prices <SaleIcon name="arrow" className="size-4"/></Link>}
+        {scopedDepositIssue.canOpenPrices && refreshDepositPrices && <button type="button" onClick={refreshDepositPrices} className="ml-2 inline-flex min-h-11 items-center rounded-lg px-2 text-sm font-bold">Refresh prices</button>}
+      </section>}
       <div className="sale-sticky-actions sticky z-10 -mx-4 flex items-center gap-3 border-t border-stone-200 bg-background px-4 pb-4 pt-3 sm:mx-0 sm:px-0">
         <button
           type="button"

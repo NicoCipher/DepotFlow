@@ -659,7 +659,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     await page.getByRole("button", { name: "Review returned empties" }).click();
     await page.getByRole("button", { name: /Yes, all empty returns received/ }).click();
     if (await enterPayment.isVisible()) await enterPayment.click();
-    await page.getByLabel("Amount received (₦)").fill("8000");
+    await page.getByLabel("Paying now for drinks (₦)").fill("8000");
     await page.getByLabel("Payment method").selectOption("cash");
   }
   await prepareOpeningCheckout();
@@ -673,12 +673,13 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     await page.getByText("Sale recovery is unavailable. This attempt did not send a sale to the writer.", { exact: true }).waitFor();
     assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "0");
     assert.equal(sql(`select total_bottles from public.stock where product_id='${openingProductId}' and business_id='${businessId}'`), "43");
-    const interruptedReference = await page.getByText("Request reference:", { exact: false }).innerText();
-    // A fresh page load must not offer a new sale, but the unresolved
-    // reference remains visible for recovery when the service returns.
+    const interruptedReference = await page.evaluate(id => Object.entries(localStorage).find(([key])=>key.startsWith("depotflow:checkout:v1:")&&key.endsWith(":"+id))?.[1],businessId);
+    // A fresh page load must preserve the local reference without exposing it in the UI.
+    assert.match(interruptedReference, /^[0-9a-f-]{36}$/);
     await page.reload();
     await page.getByRole("heading", { name: "New checkout is paused" }).waitFor();
-    assert.equal(await page.getByText("Request reference:", { exact: false }).innerText(), interruptedReference);
+    assert.equal(await page.evaluate(id => Object.entries(localStorage).find(([key])=>key.startsWith("depotflow:checkout:v1:")&&key.endsWith(":"+id))?.[1],businessId), interruptedReference);
+    assert.equal(await page.getByText(interruptedReference, {exact:false}).count(),0);
     await page.getByRole("button", { name: "Check sale status" }).waitFor();
     assert.equal(await page.getByRole("button", { name: "Add drink to sale", includeHidden: true }).count(), 0);
     const homeDuringRecoveryOutage = await page.context().newPage();
@@ -842,7 +843,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await page.getByRole("button", { name: "Review returned empties" }).click();
   await page.getByRole("button", { name: /Yes, all empty returns received/ }).click();
   if (await enterPayment.isVisible()) await enterPayment.click();
-  await page.getByLabel("Amount received (₦)").fill("8000");
+  await page.getByLabel("Paying now for drinks (₦)").fill("8000");
   sql("update private.business_sales_gate set enabled=false where singleton");
   await recordSale.click();
   await page.getByText("Sales for this depot have not been enabled yet.", { exact: true }).waitFor();
@@ -853,8 +854,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await page.getByRole("heading", { name: "Business sales are not enabled yet" }).waitFor();
   await page.getByRole("button", { name: "Check sale status" }).click();
   await page.getByRole("button", { name: "Close if not saved", exact: true }).click();
-  const requestText = await page.getByText("Request reference:", { exact: false }).innerText();
-  const pendingId = requestText.split(": ")[1].trim();
+  const pendingId = await page.evaluate(id => Object.entries(localStorage).find(([key])=>key.startsWith("depotflow:checkout:v1:")&&key.endsWith(":"+id))?.[1],businessId);
   assert.match(pendingId, /^[0-9a-f-]{36}$/);
   assert.equal(sql(`select count(*) from private.business_sale_request_fences where business_id='${businessId}' and request_id='${pendingId}'`), "0",
     "A status check must not cancel a late write");
@@ -1401,7 +1401,7 @@ try {
   await page.getByRole("button", { name: /Accepted as replacement/ }).click();
   await page.getByRole("button", { name: "Record what happened" }).click();
   await page.getByRole("button", { name: "Next: Enter payment" }).click();
-  await page.getByLabel("Amount received (₦)").fill("3000");
+  await page.getByLabel("Paying now for drinks (₦)").fill("3000");
   await page.getByLabel("Payment method").selectOption("cash");
   await page.getByRole("button", { name: "Record sale" }).click();
   await page.waitForFunction(() =>

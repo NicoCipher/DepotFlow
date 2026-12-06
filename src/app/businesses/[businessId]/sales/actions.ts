@@ -1,6 +1,9 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { checkoutDeposit, depositCheckoutIssueText, readCheckoutDepositRates, readSavedDeposit, type ReviewedDeposit, type SavedDeposit } from "@/domain/checkout-deposit";
+import { isDrinkMethod, readSplitDrinkPayment, type DrinkMethod, type DrinkTender } from "@/domain/tenant-split-payment";
+import { readAccountReceipt, type AccountReceipt } from "@/domain/account-receipt";
 import { isUuid } from "@/domain/ids";
 import { emptySaleDraft, reviewedLine, saleProductSetupIssue, type SaleCatalog, type SaleDraft, type DraftLine } from "@/domain/sale-builder";
 import { actualSaleEmpties, assertSaleEmptiesResolved, cratesTakenFor, hasConfirmedAllReturned, matchSaleEmpties } from "@/domain/sale-empties";
@@ -9,23 +12,34 @@ type ReviewedTerms = Omit<NonNullable<DraftLine["reviewExpected"]>, "stock">;
 type Line = { productId: string; crates: number; bottles: number; reviewed: ReviewedTerms };
 type Input = {
   businessId: string; requestId: string; sessionOwnerId: string; customerId: string; businessDate: string;
-  paid: number; paymentMethod: "cash" | "transfer" | "pos"; lines: Line[];
+  paid: number; paymentMethod: DrinkMethod | "mixed"; tenders?: DrinkTender[]; lines: Line[];
   emptiesV2: SaleDraft["emptiesV2"];
+  deposit?: ReviewedDeposit & { method: DrinkMethod };
+  previous?: { opening: number; amount: number; method: DrinkMethod };
 };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-type SavedSale = { id: string; total: number; paid: number; owing: number; customer: string };
+type SavedSale = { id: string; total: number; paid: number; owing: number; customer: string; deposit?: SavedDeposit; account?: AccountReceipt };
+type SavedAmounts = Pick<SavedSale,"total"|"paid"|"owing"|"deposit"|"account">;
 type SaleSaveResponse =
   | { kind: "rejected"; message: string }
   | { kind: "unknown"; message: string }
   | { kind: "saved"; sale: SavedSale };
 const unresolved = (message: string): SaleSaveResponse => ({ kind: "unknown", message });
 
+export async function getCheckoutPreviousBalance(businessId: string, customerId: string) {
+  if (!isUuid(businessId) || !isUuid(customerId)) return null;
+  const supabase=await createClient();
+  const {data,error}=await supabase.rpc("owner_checkout_previous_balance",{p_business_id:businessId,p_customer_id:customerId});
+  return !error && typeof data==="number" && Number.isSafeInteger(data) && data>=0 ? data : null;
+}
+
 export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> {
   if (!input || !isUuid(input.businessId) || !uuid.test(input.requestId) ||
       !isUuid(input.sessionOwnerId) || !uuid.test(input.customerId) || !/^\d{4}-\d{2}-\d{2}$/.test(input.businessDate) ||
       !Number.isSafeInteger(input.paid) || input.paid < 0 ||
-      !["cash", "transfer", "pos"].includes(input.paymentMethod) ||
+      (!isDrinkMethod(input.paymentMethod) && input.paymentMethod !== "mixed") ||
+      (input.deposit !== undefined && (!input.deposit || !isDrinkMethod(input.deposit.method))) ||
       !Array.isArray(input.lines) || input.lines.length < 1 || input.lines.length > 100 ||
       input.lines.some((line) => !line || !uuid.test(line.productId) ||
         !Number.isSafeInteger(line.crates) || line.crates < 0 ||
@@ -35,6 +49,14 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
       !input.emptiesV2 || !["exact","actual"].includes(input.emptiesV2.mode)) {
     return unresolved("Check the customer, quantities, returned empties and payment details.");
   }
+
+  if (input.previous !== undefined && (!input.previous || !Number.isSafeInteger(input.previous.opening) ||
+      input.previous.opening > 2147483647 || !Number.isSafeInteger(input.previous.amount) ||
+      input.previous.amount <= 0 || input.previous.amount > input.previous.opening || !isDrinkMethod(input.previous.method)))
+    return unresolved("Check the previous-balance payment before recording this sale.");
+  const split = input.paymentMethod === "mixed" ? readSplitDrinkPayment(input.tenders,input.paid) : null;
+  if ((input.paymentMethod === "mixed" && !split) || (input.paymentMethod !== "mixed" && input.tenders !== undefined))
+    return unresolved("Check that the split payments add up to the amount paid for drinks.");
 
   const supabase = await createClient();
   const { data: { user }, error: authError } = await supabase.auth.getUser();
@@ -162,11 +184,32 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
     if(draft.emptiesV2.mode==="exact"&&!hasConfirmedAllReturned(draft,empties))
       return rejectBeforeWrite("Confirm that all expected empty crates and bottles came back, or enter the actual amounts returned.");
     assertSaleEmptiesResolved(empties);
-    if(customerResult.data.empties_deposit_required&&empties.hasShortage)
-      return rejectBeforeWrite("This customer requires all expected empties to be returned. Deposit collection for shortages is not enabled yet.");
     actual=actualSaleEmpties(draft,fresh);
   }catch(cause){
     return rejectBeforeWrite(cause instanceof Error?cause.message:"Check the returned empty containers.");
+  }
+
+  const required=customerResult.data.empties_deposit_required;
+  const latest=required&&empties.hasShortage
+    ? await supabase.rpc("owner_checkout_deposit_rates",{p_business_id:input.businessId}) : null;
+  const quote=checkoutDeposit(required,empties,latest&&!latest.error?readCheckoutDepositRates(latest.data):null);
+  if (quote.state==="blocked") return rejectBeforeWrite(depositCheckoutIssueText(quote,
+    "crateTypeId" in quote ? fresh.crateTypes.find(crate=>crate.id===quote.crateTypeId)?.name : undefined));
+  if ((quote.state==="ready" && (input.deposit?.amount!==quote.amount || input.deposit.revision!==quote.revision)) ||
+      (quote.state==="none" && input.deposit!==undefined))
+    return rejectBeforeWrite("The deposit changed. Refresh and review what to collect.");
+
+  if (input.previous) {
+    const current=await supabase.rpc("owner_checkout_previous_balance",{p_business_id:input.businessId,p_customer_id:input.customerId});
+    if (current.error || current.data!==input.previous.opening)
+      return rejectBeforeWrite("The previous balance could not be confirmed. Check it again before taking payment.");
+  }
+
+  if (quote.state==="ready" || input.previous) {
+    const recovery=await supabase.rpc("check_business_deposit_sale_request",{...statusArgs,p_close:false});
+    if (recovery.error || !recovery.data || typeof recovery.data!=="object" || Array.isArray(recovery.data))
+      return rejectBeforeWrite("Deposit checkout is unavailable. No payment was recorded for this request.");
+    if (recovery.data.status!=="unknown") return unresolved("Check the original sale status before starting another.");
   }
 
   const resolutions=new Map(empties.lines.map(line=>[line.productId,line]));
@@ -187,14 +230,28 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
     };
   });
 
-  const { data, error } = await supabase.rpc("save_business_sale_v2", {
+  const saleArgs = {
     p_business_id: input.businessId, p_request_id: input.requestId,
     p_customer_id: input.customerId, p_business_date: input.businessDate,
     p_paid: input.paid, p_payment_method: input.paid > 0 ? input.paymentMethod : "not_recorded",
     p_lines: rpcLines,
     p_returned_crates: actual.crates,
     p_returned_bottles: actual.bottles,
-  });
+  };
+  const {p_payment_method: paymentMethodForRpc, ...commonSaleArgs} = saleArgs;
+  const {data,error}=input.previous
+    ? await supabase.rpc("save_business_sale_with_previous_balance",{...commonSaleArgs,p_payment_method:paymentMethodForRpc,
+      p_opening:input.previous.opening,p_old_amount:input.previous.amount,p_old_method:input.previous.method,
+      p_tenders:split,p_deposit_revision:quote.state==="ready"?quote.revision:null,
+      p_deposit_received:quote.state==="ready"?quote.amount:null,p_deposit_method:input.deposit?.method??null})
+    : split
+    ? await supabase.rpc("save_business_split_sale",{...commonSaleArgs,p_tenders:split,
+      p_deposit_revision:quote.state==="ready"?quote.revision:null,
+      p_deposit_received:quote.state==="ready"?quote.amount:null,p_deposit_method:input.deposit?.method??null})
+    : quote.state==="ready" && input.deposit
+      ? await supabase.rpc("save_business_sale_with_deposit",{...commonSaleArgs,p_payment_method:paymentMethodForRpc,
+        p_deposit_revision:quote.revision,p_deposit_received:quote.amount,p_deposit_method:input.deposit.method})
+      : await supabase.rpc("save_business_sale_v2",saleArgs);
   if (error) {
     if (process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY === "I_VERIFY_DISPOSABLE_LOOPBACK_ONLY") {
       console.error("[business-sale-e2e] RPC rejected", { code: error.code, message: error.message });
@@ -213,14 +270,27 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
   if (!data || typeof data !== "object" || Array.isArray(data) ||
       typeof data.id !== "string" || !isUuid(data.id) || data.businessId !== input.businessId || data.requestId !== input.requestId)
     return { kind: "unknown", message: "The save response could not be verified." };
+  const deposit=readSavedDeposit(data.deposit);
+  if (quote.state==="ready" && (!deposit || deposit.amount!==quote.amount || deposit.method!==input.deposit?.method))
+    return unresolved("The deposit receipt could not be verified. Check the last sale before recording another.");
+  if (split) {
+    const savedSplit=readSplitDrinkPayment(data.tenders,input.paid);
+    if (JSON.stringify(savedSplit)!==JSON.stringify(split))
+      return unresolved("The split payment receipt could not be verified. Check the last sale before recording another.");
+  }
+  const account=readAccountReceipt(data.account);
+  if (input.previous && (!account || account.bd!==input.previous.opening || account.paidOld!==input.previous.amount ||
+    account.paidSale!==input.paid || account.saleTotal!==data.total || account.oldDebtMethod!==input.previous.method))
+    return unresolved("The previous-balance receipt could not be verified. Check the last sale before recording another.");
   revalidatePath("/businesses/" + input.businessId + "/sales");
-  return { kind: "saved", sale: data as SavedSale };
+  if (account) revalidatePath(`/businesses/${input.businessId}/customers/${input.customerId}`);
+  return { kind: "saved", sale: {...(data as SavedSale),...(deposit?{deposit}:{}),...(account?{account}:{})} };
 }
 
 export async function checkBusinessSale(input: {
   businessId: string; requestId: string; sessionOwnerId: string; close: boolean;
 }): Promise<
-  | { kind: "saved"; saleId: string }
+  | { kind: "saved"; saleId: string; amounts?: SavedAmounts }
   | { kind: "closed" }
   | { kind: "unknown" }
   | { kind: "unavailable" }
@@ -232,12 +302,22 @@ export async function checkBusinessSale(input: {
   const { data: { user }, error: authError } = await supabase.auth.getUser();
   // A stale tab from another owner cannot check/close with the new session.
   if (authError || !user || user.id !== input.sessionOwnerId) return { kind: "unavailable" };
-  const { data, error } = await supabase.rpc("check_business_sale_request", {
-    p_business_id: input.businessId, p_request_id: input.requestId, p_close: input.close,
-  });
+  const args={p_business_id:input.businessId,p_request_id:input.requestId,p_close:input.close};
+  const rich=await supabase.rpc("check_business_deposit_sale_request",args);
+  const {data,error}=rich.error&&["PGRST202","42883"].includes(rich.error.code)
+    ? await supabase.rpc("check_business_sale_request",args) : rich;
   if (error || !data || typeof data !== "object" || Array.isArray(data)) return { kind: "unavailable" };
   if (data.status === "saved" && typeof data.saleId === "string" && isUuid(data.saleId)) {
-    return { kind: "saved", saleId: data.saleId };
+    const deposit=readSavedDeposit(data.deposit);
+    if (data.deposit!=null&&!deposit) return {kind:"unavailable"};
+    const account=readAccountReceipt(data.account);
+    if (data.account!=null && (!account || account.paidSale!==data.paid || account.saleTotal!==data.total)) return {kind:"unavailable"};
+    const {total,paid,owing}=data;
+    const amounts=typeof total==="number"&&typeof paid==="number"&&typeof owing==="number"&&
+      [total,paid,owing].every(n=>Number.isSafeInteger(n)&&n>=0)&&total===paid+owing
+      ? {total,paid,owing,...(deposit?{deposit}:{}),...(account?{account}:{})}:undefined;
+    if (deposit&&!amounts) return {kind:"unavailable"};
+    return { kind: "saved", saleId: data.saleId, amounts };
   }
   if (data.status === "closed") return { kind: "closed" };
   return data.status === "unknown" ? { kind: "unknown" } : { kind: "unavailable" };
