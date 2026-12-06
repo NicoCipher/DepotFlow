@@ -28,7 +28,26 @@ if (!/\nrollback;\s*$/.test(postingFixture)) throw new Error("Posting fixture mu
 const reconcile=fs.readFileSync("supabase/tests/business-browser/verify_reconcile_bare_crates.sql","utf8");
 const depositTerms=fs.readFileSync("supabase/tests/business-browser/verify_depot_deposit_terms.sql","utf8");
 const depositSettings=fs.readFileSync("supabase/tests/business-browser/verify_depot_deposit_price_settings.sql","utf8");
-await db.exec(postingFixture.replace(/\nrollback;\s*$/,()=>`\n${reconcile}\n${depositTerms}\n${depositSettings}\nrollback;`));
+// Run the same result-only preflight used for the live read. Keep its
+// statements inside the existing disposable opening fixture transaction.
+const preflight=fs.readFileSync("docs/release-evidence/read-only-opening-handoff-preflight.sql","utf8")
+ .replace(/^begin isolation level repeatable read read only;$/m,"").replace(/rollback;\s*$/,"")
+ .replace("'__DEPOT_UUID__'::uuid","current_setting('test.handoff_depot')::uuid");
+await db.exec(postingFixture.replace(/\nrollback;\s*$/,""));
+await db.exec("select set_config('test.handoff_depot',current_setting('test.depot_a'),true)");
+const opened=(await db.query(preflight)).rows[0];
+if(opened.depot_status!=="setup"||!opened.drinks_posted||!opened.empties_posted||
+  Number(opened.posted_drink_rows)!==1||Number(opened.checked_zero_rows)!==1||
+  Number(opened.unlinked_lines)!==3||Number(opened.brewery_pool_lines)!==1||
+  ["drink_quantity_differences","pack_or_active_differences","crate_price_differences","exact_empty_differences",
+   "held_receipt_differences","repeated_posted_identities","saved_sales"].some(key=>Number(opened[key])!==0)||
+   opened.broad_sales||opened.broad_customer_payments) throw new Error("Opening review misreported ledger or held stock");
+await db.exec("select set_config('test.handoff_depot',current_setting('test.depot_b'),true)");
+const second=(await db.query(preflight)).rows[0];
+if(second.depot_status!=="setup"||!second.drinks_posted||second.empties_posted||Number(second.unlinked_lines)!==0)
+ throw new Error("Preflight mixed the two depots' saved empty counts");
+await db.exec(`${reconcile}\n${depositTerms}\n${depositSettings}\nrollback;`);
+console.log("PASS: per-depot opening preflight distinguishes exact stock, checked zeros, held empties and missing handoff");
 console.log("PASS: tenant-owned deposit rates, exact packaging, isolated settings saves and stale-write protection");
 console.log("PASS: verified bare-crate reconciliation, audit replay and stock conflict protection");
 await go("docs/release-evidence/candidate-auto-link-exact-opening-crates.sql");
