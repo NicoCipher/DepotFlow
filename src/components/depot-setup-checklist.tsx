@@ -156,7 +156,7 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
       {sellingPricesNext ? (
         <section aria-label="Next setup step" className="grid gap-1 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4">
           <p className="text-xs font-semibold text-[var(--review-muted)]">{pricingDone ? "Review" : "Next step"}</p>
-          <h3 className="font-extrabold">{pricingDone ? "Check your starting records" : "Set selling prices"}</h3>
+          <h3 className="font-extrabold">{pricingDone ? "Review starting stock" : "Set selling prices"}</h3>
           <p className="text-sm text-[var(--review-muted)]">{pricingDone
             ? "See what you counted and priced. Reviewing doesn’t start sales."
             : pricing ? "Add the cost and selling prices for the drinks you sell. Sales stay off."
