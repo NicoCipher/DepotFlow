@@ -59,7 +59,7 @@ begin
  sel:=(public.save_depot_opening_drink_selection(d,null,array[a,b])->>'revision')::uuid;
  perform public.save_depot_opening_returns(d,1,null,'{"NB":{"complete:nb":7},"IB":{},"GN":{}}');
  perform public.save_depot_opening_price_drafts(d,sel,jsonb_build_array(
-  jsonb_build_object('id',a,'revision',null,'kind','crate','units',12,'cost',8600,'selling',12000,'loose',1100),
+  jsonb_build_object('id',a,'revision',null,'kind','crate','units',12,'cost',8600,'selling',12000,'loose',null),
   jsonb_build_object('id',b,'revision',null,'kind','crate','units',12,'cost',null,'selling',10000,'loose',1000)
  ));
  if public.rehearse_depot_bulk_stock(d,null)->>'state' is distinct from 'blocked'
@@ -158,6 +158,7 @@ begin
   or (select sum(total_bottles) from public.stock where business_id=d)<>246
   or not exists(select from public.stock where business_id=d and total_bottles=0)
   or (select count(*) from public.crate_types where business_id=d)<>1
+  or not exists(select from public.products where business_id=d and name='Goldberg' and bottle_price is null and full_crate_price=12000)
   or exists(select from public.sales where business_id=d)
   or exists(select from public.empty_crate_stock where business_id=d)
  then raise exception 'Shared crate, checked zero or ledger separation failed'; end if;
@@ -167,4 +168,71 @@ begin
  exception when insufficient_privilege then null; end;
 end;
 $final$;
+
+-- Test the exact staged crate-only SKU at checkout. The production hold above
+-- has already been asserted. This one rollback-only fixture simulates operator
+-- activation with local gates; no change to the real release policy or app.
+alter table private.businesses disable trigger guard_goldberg_handoff_activation;
+update private.businesses set status='active' where id='ab960000-0000-4000-9000-000000000001';
+alter table private.businesses enable trigger guard_goldberg_handoff_activation;
+insert into public.business_profiles(business_id,name,address,phone) values
+ ('ab960000-0000-4000-9000-000000000001','Crate-only checkout fixture','Lagos test road','08080000449');
+alter table public.customers disable trigger legacy_scope_business_write;
+insert into public.customers(id,name,phone,business_id,empties_deposit_required) values
+ ('ab960000-0000-4000-9000-000000000050','Deposit fixture','08000000450',
+ 'ab960000-0000-4000-9000-000000000001',true);
+alter table public.customers enable trigger legacy_scope_business_write;
+update private.business_sales_gate set enabled=true where singleton;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','ab960000-0000-4000-8000-000000000002',true);
+do $crate_sale$
+declare
+ d constant uuid:='ab960000-0000-4000-9000-000000000001';
+ c constant uuid:='ab960000-0000-4000-9000-000000000050';
+ request uuid:=gen_random_uuid();
+ product public.products%rowtype;
+ day date:=(now() at time zone 'Africa/Lagos')::date;
+ line jsonb; crates jsonb; bottles jsonb; sale jsonb;
+begin
+ select * into strict product from public.products where business_id=d and name='Goldberg';
+ line:=jsonb_build_object('productId',product.id,'quantity',jsonb_build_object('crates',1,'fraction',0,'bottles',0),
+  'expected',jsonb_build_object('full',12000,'half',null,'quarter',null,'bottle',null,'size',12,
+    'crate',product.crate_type_id,'returnable',true,'bottleType',product.bottle_type,'stock',246),
+  'cratesTaken',1,'returnedCrates',1,'returnedBottles',12);
+ crates:=jsonb_build_array(jsonb_build_object('crateTypeId',product.crate_type_id,'quantity',1));
+ bottles:=jsonb_build_array(jsonb_build_object('bottleType',product.bottle_type,'quantity',12));
+ begin
+  perform public.save_business_sale_v2(d,gen_random_uuid(),c,day,12000,'cash',
+   jsonb_build_array(line||'{"returnedCrates":0,"returnedBottles":0}'),'[]','[]');
+  raise exception 'Paid drink-only amount did not stop deposit-required shortage';
+ exception when invalid_parameter_value then
+  if sqlerrm not like '%requires an empties deposit%' then raise; end if;
+ end;
+ begin
+  perform public.save_business_sale_v2(d,gen_random_uuid(),c,day,100,'cash',jsonb_build_array(line||
+   '{"quantity":{"crates":0,"fraction":0,"bottles":1},"cratesTaken":0,"returnedCrates":0,"returnedBottles":1}'),
+   '[]',jsonb_build_array(jsonb_build_object('bottleType',product.bottle_type,'quantity',1)));
+  raise exception 'A loose price was manufactured';
+ exception when invalid_parameter_value then
+  if sqlerrm not like '%price is missing%' then raise; end if;
+ end;
+ if (select total_bottles from public.stock where product_id=product.id and business_id=d) is distinct from 246
+ then raise exception 'Blocked checkout changed stock'; end if;
+ sale:=public.save_business_sale_v2(d,request,c,day,12000,'cash',jsonb_build_array(line),crates,bottles);
+ if sale is null or public.save_business_sale_v2(d,request,c,day,12000,'cash',jsonb_build_array(line),crates,bottles) is distinct from sale
+ then raise exception 'Exact-empties crate-only checkout could not replay'; end if;
+end;
+$crate_sale$;
+reset role;
+do $sale_effect$
+declare d constant uuid:='ab960000-0000-4000-9000-000000000001';
+begin
+ if (select count(*) from public.sales where business_id=d and total_amount=12000 and paid_amount=12000)<>1
+  or (select sum(total_bottles) from public.stock where business_id=d)<>234
+  or exists(select from public.money_owed where business_id=d)
+  or exists(select from public.deposits where business_id=d)
+  or exists(select from public.customer_opening_balances where business_id=d)
+ then raise exception 'Unexpected sale, stock, or customer effects'; end if;
+end;
+$sale_effect$;
 rollback;

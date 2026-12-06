@@ -53,3 +53,10 @@ physical crate ID, no return obligation and no manufactured loose price. Its
 schema and writer changes run in a single rollback-only local transaction.
 It does not provide the production app catalogue projection or compose carton,
 returnable-drink and grouped empties posting into a production handoff yet.
+
+A blank per-bottle price is a legitimate crate-only offer. The held bulk proof
+preserves null, then tests the exact staged product through a rollback-only
+checkout. A paid crate with its exact empties succeeds once, a loose sale
+without a price fails, and a deposit-required customer's shortage fails
+without changing stock or balances. This proves neither deposit collection
+nor inherited cross-pocket complete-set swaps. Keep both on the launch checklist.

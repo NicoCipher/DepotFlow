@@ -57,9 +57,8 @@ begin
   and price->>'kind'='crate' and price->>'units'=c->>'pockets'
   and price->>'needsReview'='false' and price->>'basisChanged'='false'
   and (price->>'selling')::integer>0
-  -- Optional in the draft UI; the existing returnable-product writer needs a
-  -- positive loose price. Do not invent one or silently enable bottle sales.
-  and (price->>'loose')::integer>0;
+  -- A missing loose price is a crate-only SKU, not an incomplete opening.
+  and (price->>'loose' is null or (price->>'loose')::integer>0);
  if lines is null or jsonb_array_length(lines) is distinct from jsonb_array_length(s->'ids')
   or (select count(distinct value->>'catalogueId') from jsonb_array_elements(lines))<>jsonb_array_length(lines)
  then return null; end if;
