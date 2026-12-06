@@ -1,4 +1,5 @@
 "use server";
+import { parseOwnerEmptyReturnHandoff } from "@/domain/owner-empty-returns";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { parseOwnerStartingStock } from "@/domain/owner-starting-stock";
@@ -170,4 +171,22 @@ export async function postOwnerStartingStock(_: { message: string; stale?: boole
   const base = `/businesses/${business}`;
   revalidatePath(base,"layout");
   redirect(`${base}/stock`);
+}
+
+export async function postOwnerEmptyReturns(_: { message: string; stale: boolean }, form: FormData) {
+  const business = String(form.get("business") ?? "");
+  const token = String(form.get("token") ?? "");
+  if (!isUuid(business) || !/^[a-f0-9]{64}$/.test(token)) {
+    return { message: "Reload the saved return counts before posting.", stale: true };
+  }
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("owner_empty_return_handoff", {
+    p_business_id: business, p_review_token: token,
+  });
+  if (error?.code === "40001") return { message: "The returns review changed. Reload before you try again.", stale: true };
+  if (error || parseOwnerEmptyReturnHandoff(data, business)?.state !== "posted") {
+    return { message: "Couldn’t verify that returns posted. Reload the review before trying again.", stale: true };
+  }
+  revalidatePath(`/businesses/${business}`,"layout");
+  redirect(`/businesses/${business}/stock?returns=posted#empty-returns-handoff-heading`);
 }

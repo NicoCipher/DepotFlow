@@ -27,3 +27,7 @@ Publishers explicitly mark a mapping as the exact variant for the existing catal
 ### Checked-zero opening stock
 
 The owner reviews only the verified drinks currently on hand. Explicit zeros are retained as setup drafts and listed in the receipt, not posted as fake products. A missing count or an unverified positive count blocks the whole review, and a stale review cannot silently skip a newly positive drink. The same transaction preserves each reviewed purchase cost using the existing authenticated owner cost writer and a one-line private transaction scope; the general buying-cost gate remains off. No sales or return balances are opened. The owner must reconcile movements since counting before submitting the reviewed quantities.
+
+### Empty returns after filled-drink posting
+
+Use the frozen saved returns observation. The owner sees one review on Stock, with verified extras routed to the existing audited empty-stock writer. Whole grouped returns stay as brewery lots and unlinked extras stay under their exact saved keys in a protected reserve; nothing in either reserve is converted into crate/bottle stock, deposits, a customer settlement or checkout credit. A stale observation, ambiguous ledger key, or prior external opening is not silently overwritten. Failed writes roll back the entire handoff. This is not the sales release: checkout still needs a depot-specific release and explicitly verified treatment of the remaining reserve.
