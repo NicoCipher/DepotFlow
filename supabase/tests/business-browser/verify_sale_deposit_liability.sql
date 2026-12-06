@@ -28,12 +28,12 @@ insert into public.crate_types(id,business_id,name,empty_family,pocket_count)
  values ('a7300000-0000-4000-9000-000000000031','a7300000-0000-4000-9000-000000000001','A return crate','NBL',20);
 insert into public.products(id,business_id,name,size,bottles_per_crate,full_crate_price,half_crate_price,quarter_crate_price,
  bottle_price,bottles_returnable,empty_family,crate_type,bottle_type,crate_type_id,is_active)
- values ('a7300000-0000-4000-9000-000000000041','a7300000-0000-4000-9000-000000000001','A Lager','50cl',20,8000,4000,2000,
+ values ('a7300000-0000-4000-9000-000000000041','a7300000-0000-4000-9000-000000000001','Star Radler','45 cl',20,8000,4000,2000,
  500,true,'NBL','A return crate','A return bottle','a7300000-0000-4000-9000-000000000031',true);
 insert into public.customers(id,name,phone,business_id,empties_deposit_required)
- values ('a7300000-0000-4000-9000-000000000051','A customer','08000000051','a7300000-0000-4000-9000-000000000001',false);
+ values ('a7300000-0000-4000-9000-000000000051','Demo Customer','08000000051','a7300000-0000-4000-9000-000000000001',false);
 insert into public.stock(product_id,total_bottles,business_id)
- values ('a7300000-0000-4000-9000-000000000041',40,'a7300000-0000-4000-9000-000000000001');
+ values ('a7300000-0000-4000-9000-000000000041',80,'a7300000-0000-4000-9000-000000000001');
 alter table public.crate_types enable trigger legacy_scope_business_write;
 alter table public.products enable trigger legacy_scope_business_write;
 alter table public.customers enable trigger legacy_scope_business_write;
@@ -55,7 +55,7 @@ begin
   '[{"crateTypeId":"a7300000-0000-4000-9000-000000000031","completeAmount":3000,"crateOnlyAmount":1000}]');
  q:=public.save_business_sale_v2(
   d,req,'a7300000-0000-4000-9000-000000000051',current_date,7500,'cash',
-  '[{"productId":"a7300000-0000-4000-9000-000000000041","quantity":{"crates":1,"fraction":0,"bottles":0},"expected":{"full":8000,"half":4000,"quarter":2000,"bottle":500,"size":20,"crate":"a7300000-0000-4000-9000-000000000031","returnable":true,"bottleType":"A return bottle","stock":40},"cratesTaken":1,"returnedCrates":0,"returnedBottles":0}]',
+  '[{"productId":"a7300000-0000-4000-9000-000000000041","quantity":{"crates":1,"fraction":0,"bottles":0},"expected":{"full":8000,"half":4000,"quarter":2000,"bottle":500,"size":20,"crate":"a7300000-0000-4000-9000-000000000031","returnable":true,"bottleType":"A return bottle","stock":80},"cratesTaken":1,"returnedCrates":0,"returnedBottles":0}]',
   '[]','[]');
  sale:=(q->>'id')::uuid;
  begin

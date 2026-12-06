@@ -1134,6 +1134,14 @@ export type Database = {
         }
         Returns: Json
       }
+      can_view_customer_deposit_returns: {
+        Args: { p_business_id: string }
+        Returns: boolean
+      }
+      owner_customer_deposit_returns: {
+        Args: { p_business_id: string; p_customer_id: string; p_offset?: number }
+        Returns: Json
+      }
       owner_empty_return_handoff: {
         Args: { p_business_id: string; p_review_token?: string }
         Returns: Json

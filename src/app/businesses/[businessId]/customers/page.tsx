@@ -66,10 +66,11 @@ export default async function BusinessCustomersPage({
     .eq("business_id", businessId)
     .is("archived_at", null);
   if (search) request = request.or(customerSearchFilter(search));
-  const [result, canSell] = await Promise.all([
+  const [result, canSell, returns] = await Promise.all([
     request.order("name", { ascending: true })
       .order("id", { ascending: true }).range(offset, offset + pageSize - 1),
     !isSetup && depotSalesAvailable(supabase, businessId),
+    isSetup ? null : supabase.rpc("can_view_customer_deposit_returns", { p_business_id:businessId }),
   ]);
   if (result.error || !result.data || result.count === null ||
       result.data.some((customer) => customer.business_id !== businessId)) {
@@ -150,7 +151,11 @@ export default async function BusinessCustomersPage({
                 {isSetup?<Link href={`${list}/${customer.id}/opening`} className="secondary min-h-11 justify-center gap-2 text-sm"
                   aria-label={`${saved?"Review opening for":"Old balances for"} ${customer.name}`}>
                   {saved?"Review opening":"Old balances"} <CustomerIcon name="chevron" className="size-4"/>
-                </Link>:<Link href={`${list}/${customer.id}/pay`} className="secondary min-h-11 justify-center text-sm">Account / payment</Link>}
+                </Link>:<div className="flex flex-wrap gap-2">
+                  <Link href={`${list}/${customer.id}/pay`} className="secondary min-h-11 justify-center text-sm">Account / payment</Link>
+                  {returns?.data===true&&!returns.error&&<Link href={`${list}/${customer.id}/returns`}
+                    className="depot-flow-control text-sm" aria-label={`Deposit receipts for ${customer.name}`}>Deposit receipts</Link>}
+                </div>}
               </li>;
             })}
           </ul>:<p className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-3 text-sm text-[var(--review-muted)]">
