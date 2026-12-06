@@ -83,6 +83,30 @@ jobs:
               psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f "$f"
             fi
           done
+      - name: Rehearse the exact paused SQL bundle in Supabase, then roll back
+        shell: bash
+        run: |
+          set -euo pipefail
+          source "$RUNNER_TEMP/depotflow-business-status.env"
+          test "$DB_URL" = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+          test "$DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY" = I_VERIFY_DISPOSABLE_LOOPBACK_ONLY
+          bundle=docs/release-evidence/paused-full-checkout-release.sql
+          echo "44b4843f41396470016a1b6cec6c0b6f7170401f31672f1fd1dcff952e061e08  $bundle" | sha256sum --check
+          scratch="$RUNNER_TEMP/depotflow-paused-bundle-rehearsal.sql"
+          {
+            printf 'begin;\n'
+            for member in confirm-saved-opening-crates invited-depot-setup owner-starting-stock post-on-hand-opening-stock owner-empty-return-handoff; do
+              sed -E '/^[[:space:]]*(begin|commit);[[:space:]]*$/Id' "docs/release-evidence/candidate-${member}.sql"
+              printf '\n'
+            done
+            # Keep the identical body and assertion guards; replace only
+            # outer transaction boundaries to preserve the disposable baseline.
+            sed -E '/^[[:space:]]*(begin|commit);[[:space:]]*$/Id' "$bundle"
+            printf '\nrollback;\n'
+          } > "$scratch"
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f "$scratch"
+          test "$(psql "$DB_URL" -X -At -v ON_ERROR_STOP=1 -c "select to_regclass('private.full_checkout_pilot') is null and to_regclass('private.sale_deposit_liabilities') is null")" = t
+          echo "PASS: exact release bundle executed in real Supabase with checkout OFF and fully rolled back."
       - name: Install browser runner
         run: |
           npm install --no-save --package-lock=false playwright@1.58.2
