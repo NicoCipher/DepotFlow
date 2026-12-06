@@ -115,7 +115,7 @@ export default async function BusinessSaleReceiptPage({
           status: sale.receipt_status === "voided" ? "voided" : collected === 0 && !deposit ? "unpaid" : unpaid ? "partial" : "paid",
           items: items.map((item) => ({
             name: item.product_name,
-            quantity: formatStoredQuantity(item),
+            quantity: formatStoredQuantity(item, { compact: Boolean(deposit) }),
             amount: formatNaira(item.line_total),
           })),
         }}

@@ -116,7 +116,7 @@ export default async function VerifyPage({
     const renderDrink=(item:PublicReceiptItem,index:number)=>(
       <tr key={index} className="border-t border-[var(--rule)] align-baseline text-sm">
         <th scope="row" className="py-2 pr-2 text-left font-semibold [overflow-wrap:anywhere]">{item.name}</th>
-        <td className="w-[32%] px-1 py-2 text-center text-xs leading-4 text-[var(--review-muted)] tabular-nums">{formatStoredQuantity(item)}</td>
+        <td className="w-[32%] px-1 py-2 text-center text-xs leading-4 text-[var(--review-muted)] tabular-nums">{formatStoredQuantity(item, { compact: true })}</td>
         <td className="w-px whitespace-nowrap py-2 pl-2 text-right font-semibold tabular-nums">{formatNaira(item.amount)}</td>
       </tr>
     );
