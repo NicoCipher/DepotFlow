@@ -19,5 +19,8 @@ for(const file of fs.readdirSync("supabase/migrations").filter(f=>f.endsWith(".s
 }
 for(const file of ["candidate-confirm-saved-opening-crates.sql","candidate-invited-depot-setup.sql","candidate-owner-starting-stock.sql"]) await go("docs/release-evidence/"+file);
 await go("supabase/tests/business-browser/verify_owner_starting_stock.sql");
+await go("docs/release-evidence/candidate-auto-link-exact-opening-crates.sql");
+await go("supabase/tests/business-browser/verify_auto_link_exact_opening_crates.sql");
+console.log("PASS: exact crate publication preserves counts and leaves other matches for review");
 console.log("PASS: two normal invited-depot flows with stock posting");
 } finally {await db.close();}
