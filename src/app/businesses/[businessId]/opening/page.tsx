@@ -72,9 +72,16 @@ export default async function BusinessOpeningReviewPage({
     const draft = depotDraftReview(savedSelection,savedCounts,savedPrices,savedReturns);
     const progress = draft ? null : depotDraftProgress(savedSelection,savedCounts,savedPrices,savedReturns);
     const launch = startingStock.error ? null : parseOwnerStartingStock(startingStock.data, businessId);
-    if (launch?.state === "posted") return <div className="mx-auto w-full max-w-2xl">
-      <OwnerStartingStockCard launch={launch} businessId={businessId} />
-    </div>;
+    if (launch?.state === "posted" || (launch?.state === "ready" && launch.items)) {
+      return <div className="mx-auto w-full max-w-2xl space-y-4">
+        <Link href={`/businesses/${businessId}/drinks`} className="depot-flow-control">← Back to setup</Link>
+        <header>
+          <p className="text-xs font-bold uppercase tracking-wide text-[var(--review-muted)]">{matched.business_name}</p>
+          <h1 className="mt-1 text-2xl font-extrabold">Review starting stock</h1>
+        </header>
+        <OwnerStartingStockCard launch={launch} businessId={businessId} />
+      </div>;
+    }
     return <DepotDraftReview base={`/businesses/${matched.business_id}`} name={matched.business_name}
       draft={draft} progress={progress}
       startingStock={launch && draft ? <OwnerStartingStockCard businessId={businessId} launch={launch} /> : null}

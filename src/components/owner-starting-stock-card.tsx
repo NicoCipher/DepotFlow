@@ -30,6 +30,23 @@ export function OwnerStartingStockCard({ businessId, launch, editing = true }: {
           }</p>
         </div>
       </div>
+      {"deferredCount" in launch && launch.deferredCount > 0 &&
+        <p className="mt-3 rounded-xl bg-[var(--surface-soft)] px-3 py-2 text-sm">
+          {launch.deferredCount} checked-zero {launch.deferredCount === 1 ? "drink stays" : "drinks stay"} in setup for later. No stock is created for them.
+        </p>}
+      {launch.state === "ready" && launch.items && <>
+        <details className="mt-3 rounded-xl border border-[var(--rule)] px-3 py-2">
+          <summary className="min-h-10 cursor-pointer py-2 text-sm font-semibold">Review on-hand drinks and prices</summary>
+          <ul aria-label="On-hand drinks to post" className="divide-y divide-[var(--rule)]">
+            {launch.items.map(row => <li key={row.id} className="space-y-1 py-3 text-sm">
+              <p className="font-semibold">{row.name}</p>
+              <p className="text-[var(--review-muted)]">{row.full.toLocaleString("en-NG")} full · {row.loose.toLocaleString("en-NG")} loose · {row.pack} per crate</p>
+              <p className="text-[var(--review-muted)]">₦{row.selling.toLocaleString("en-NG")} per full crate</p>
+            </li>)}
+          </ul>
+        </details>
+        <p className="mt-3 text-xs text-[var(--review-muted)]">Check that the saved counts include any stock moved since counting.</p>
+      </>}
       {launch.state === "ready" && editing && <form action={action} className="mt-4 space-y-2">
         <input type="hidden" name="business" value={businessId} />
         <input type="hidden" name="token" value={launch.token} />

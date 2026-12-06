@@ -23,6 +23,8 @@ update private.business_product_stock_count_gate set enabled=true;
 update private.business_crate_count_gate set enabled=true;
 update private.business_bottle_count_gate set enabled=true;
 update private.business_opening_readiness_gate set enabled=true;
+select set_config('test.zero',(select id::text from public.product_catalogue where name='Budweiser' and manufacturer is null),true);
+select set_config('test.uncounted',(select id::text from public.product_catalogue where name='33' and manufacturer='NB'),true);
 select set_config('test.gold',(select id::text from public.product_catalogue where name='Goldberg' and manufacturer='NB'),true);
 set local role authenticated;
 do $two_owners$
@@ -30,6 +32,8 @@ declare
  a constant uuid:=current_setting('test.depot_a')::uuid;
  b constant uuid:=current_setting('test.depot_b')::uuid;
  gold constant uuid:=current_setting('test.gold')::uuid;
+ z constant uuid:=current_setting('test.zero')::uuid;
+ uncounted constant uuid:=current_setting('test.uncounted')::uuid;
  login constant text:='ab980000-0000-4000-8000-00000000000';
  d uuid; sel uuid; review jsonb; posted jsonb; v_patch jsonb; v_revision uuid; n integer;
 begin
@@ -43,12 +47,33 @@ begin
    raise exception 'An invite granted another depot’s setup';
   end if;
   if public.owner_starting_stock(d)->>'state' is distinct from 'blocked' then raise exception 'Incomplete drafts were postable'; end if;
-  sel:=(public.save_depot_opening_drink_selection(d,null,array[gold])->>'revision')::uuid;
-  perform public.save_depot_bulk_drink_counts(d,jsonb_build_array(jsonb_build_object('id',gold,'full',n,'loose',3)));
+  sel:=(public.save_depot_opening_drink_selection(d,null,array[gold,z,uncounted])->>'revision')::uuid;
+  perform public.save_depot_bulk_drink_counts(d,jsonb_build_array(jsonb_build_object('id',gold,'full',n,'loose',3),jsonb_build_object('id',z,'full',0,'loose',0,'packKind','crate','packSize',12)));
   perform public.save_depot_opening_returns(d,1,null,'{"NB":{"complete:nb":2},"IB":{},"GN":{}}');
-  v_patch:=jsonb_build_object('id',gold,'revision',null,'kind','crate','units',12,'cost',null,'selling',10000,'loose',null);
-  perform public.save_depot_opening_price_drafts(d,sel,jsonb_build_array(v_patch));
+  v_patch:=jsonb_build_object('id',gold,'revision',null,'kind','crate','units',12,'cost',8600,'selling',10000,'loose',null);
+  if public.owner_starting_stock(d)->>'state' is distinct from 'blocked' then
+   raise exception 'Uncounted selected drink was dropped with the checked zero';
+  end if;
+  sel:=(public.save_depot_opening_drink_selection(d,sel,array[gold,z])->>'revision')::uuid;
+  select (v->>'revision')::uuid into v_revision from jsonb_array_elements(public.read_depot_opening_price_drafts(d)->'rows') v
+    where v->>'id'=gold::text;
+  perform public.save_depot_opening_price_drafts(d,sel,jsonb_build_array(v_patch||jsonb_build_object('revision',v_revision)));
+  begin
+   perform public.record_business_buying_cost(d,gen_random_uuid(),gold,8600,current_date);
+   raise exception 'Ordinary cost write passed with general gate off';
+  exception when insufficient_privilege then null; end;
   review:=public.owner_starting_stock(d);
+  if not review @> '{"state":"ready","count":1,"deferredCount":1}' or
+    (review#>>'{items,0,id}') is distinct from gold::text then raise exception 'Checked zero or wrong SKU in review: %',review; end if;
+  -- A formerly checked-zero draft that becomes positive must never be
+  -- silently omitted, even if an older tab holds a valid prior review.
+  begin
+   perform public.correct_depot_bulk_drink_count(d,z,z,0,1);
+   if public.owner_starting_stock(d,review->>'reviewToken')->>'state' is distinct from 'blocked' then
+    raise exception 'Old token excluded stock that is now positive';
+   end if;
+   raise exception using errcode='PT231',message='Discard count drift scenario';
+  exception when sqlstate 'PT231' then null; end;
   if review->>'state' is distinct from 'ready' then raise exception 'Saved draft not ready: %',review; end if;
   perform set_config('request.jwt.claim.sub',login||(3-n),true);
   begin
@@ -65,7 +90,7 @@ begin
   exception when serialization_failure then null; end;
   review:=public.owner_starting_stock(d);
   posted:=public.owner_starting_stock(d,review->>'reviewToken');
-  if posted->>'state' is distinct from 'posted' or public.owner_starting_stock(d,review->>'reviewToken') is distinct from posted
+  if not posted @> '{"state":"posted","count":1,"deferredCount":1}' or public.owner_starting_stock(d,review->>'reviewToken') is distinct from posted
     or public.can_record_business_sale(d)
   then raise exception 'Posted stock did not replay or sales opened early'; end if;
  end loop;
@@ -78,9 +103,18 @@ begin
  if (select count(*) from private.owner_starting_stock_receipts where business_id in(a,b))<>2
   or (select sum(total_bottles) from public.stock where business_id=a) is distinct from 15::bigint
   or (select sum(total_bottles) from public.stock where business_id=b) is distinct from 27::bigint
+  or exists(select from public.products where business_id in(a,b) and catalogue_product_id=current_setting('test.zero')::uuid)
+  or (select count(*) from private.depot_bulk_drink_counts where business_id in(a,b)
+    and catalogue_id=current_setting('test.zero')::uuid and full_crates=0 and loose_bottles=0)<>2
+  or (select count(*) from private.owner_starting_stock_receipts where business_id in(a,b)
+    and receipt->'deferredCheckedZero'=jsonb_build_array(current_setting('test.zero')))<>2
   or exists(select from public.empty_crate_stock where business_id in(a,b))
   or exists(select from public.sales where business_id in(a,b))
   or exists(select from private.depot_bulk_drink_gate where enabled)
+  or (select count(*) from public.product_cost_history where business_id in(a,b) and cost_price=8600
+     and effective_on=(now() at time zone 'Africa/Lagos')::date)<>2
+  or exists(select from private.owner_opening_cost_context)
+  or exists(select from private.business_cost_history_gate where enabled)
   or exists(select from private.business_sales_gate where enabled)
  then raise exception 'Unexpected stock, returns, sales or shared gate effect'; end if;
  begin
