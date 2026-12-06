@@ -11,6 +11,8 @@ on:
       - "docs/release-evidence/candidate-owner-starting-stock.sql"
       - "docs/release-evidence/candidate-post-on-hand-opening-stock.sql"
       - "docs/release-evidence/candidate-owner-empty-return-handoff.sql"
+      - "docs/release-evidence/candidate-scoped-checkout-gate.sql"
+      - "scripts/test-scoped-checkout-disposable.mjs"
       - "scripts/test-owner-stock-disposable.mjs"
       - "supabase/tests/business-browser/**"
       - "supabase/tests/legacy_creation_pre_cutover_compat.sql"
@@ -126,6 +128,7 @@ jobs:
         run: |
           npm install --no-save --package-lock=false @electric-sql/pglite@0.6.1
           node scripts/test-owner-stock-disposable.mjs
+          node scripts/test-scoped-checkout-disposable.mjs
       - name: Stop and delete disposable Supabase services
         if: always()
         working-directory: ${{ runner.temp }}/depotflow-business-e2e
