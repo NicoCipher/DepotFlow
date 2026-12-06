@@ -46,8 +46,24 @@ await db.exec("select set_config('test.handoff_depot',current_setting('test.depo
 const second=(await db.query(preflight)).rows[0];
 if(second.depot_status!=="setup"||!second.drinks_posted||second.empties_posted||Number(second.unlinked_lines)!==0)
  throw new Error("Preflight mixed the two depots' saved empty counts");
-await db.exec(`${reconcile}\n${depositTerms}\n${depositSettings}\nrollback;`);
+
 console.log("PASS: per-depot opening preflight distinguishes exact stock, checked zeros, held empties and missing handoff");
+// Place the handoff in a savepoint of the original two-depot fixture.
+// Use the exact pilot table definition from the later checkout batch.
+const pilotGate=fs.readFileSync("docs/release-evidence/candidate-scoped-full-checkout-pilot.sql","utf8");
+const pilotActivation=fs.readFileSync("docs/release-evidence/candidate-owner-pilot-handoff.sql","utf8").replace(/^begin;$/m,"").replace(/\ncommit;\s*$/,"");
+const pilotAcceptance=fs.readFileSync("supabase/tests/business-browser/verify_owner_pilot_handoff.sql","utf8");
+const pilotTable=pilotGate.slice(pilotGate.indexOf("create table private.full_checkout_pilot"),pilotGate.indexOf("create function private.full_checkout_pilot_allowed"));
+if(!pilotTable.trim()) throw new Error("Missing scoped pilot dependency");
+try {
+ await db.exec("savepoint pilot_handoff;");
+ await db.exec(pilotTable);
+ await db.exec(pilotActivation);
+ await db.exec(pilotAcceptance);
+ await db.exec("rollback to savepoint pilot_handoff;");
+} catch(e) {console.error("Pilot handoff",e.message,e.code,e.detail,e.where);throw new Error("Pilot opening acceptance failed");}
+console.log("PASS: exact owner attestation, missing returns, stale review, audited activation, and sales still paused");
+await db.exec(`${reconcile}\n${depositTerms}\n${depositSettings}\nrollback;`);
 console.log("PASS: tenant-owned deposit rates, exact packaging, isolated settings saves and stale-write protection");
 console.log("PASS: verified bare-crate reconciliation, audit replay and stock conflict protection");
 await go("docs/release-evidence/candidate-auto-link-exact-opening-crates.sql");

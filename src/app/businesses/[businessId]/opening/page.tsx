@@ -1,3 +1,4 @@
+import { PilotOpeningReview } from "./pilot-opening-review";
 import { DepotLaunchMeter } from "@/components/depot-launch-progress";
 import { depotLaunchProgress } from "@/domain/depot-launch-progress";
 import { OwnerStartingStockCard } from "@/components/owner-starting-stock-card";
@@ -25,9 +26,10 @@ export default async function BusinessOpeningReviewPage({
   params, searchParams,
 }: {
   params: Promise<{ businessId: string }>;
-  searchParams: Promise<{ view?: string }>;
+  searchParams: Promise<{ view?: string; review?: string }>;
 }) {
   const { businessId } = await params;
+  const { view, review } = await searchParams;
   if (!isUuid(businessId)) notFound();
 
   const supabase = await createClient();
@@ -52,13 +54,13 @@ export default async function BusinessOpeningReviewPage({
   const matched = businesses?.find(
     (business) =>
       business.business_id.toLowerCase() === businessId.toLowerCase() &&
-      business.business_status === "setup",
+      business.business_status === "setup" && business.member_kind === "owner",
   );
   if (!matched) notFound();
 
   // Viewing drafts is deliberately separate from preparing or signing off a
   // live opening. These existing readers enforce the depot's owner scope.
-  if ((await searchParams).view === "drafts") {
+  if (view === "drafts") {
     const args = { p_business_id: matched.business_id };
     const [selection, counts, prices, returns, startingStock] = await Promise.all([
       supabase.rpc("read_depot_opening_drink_selection", args),
@@ -75,6 +77,7 @@ export default async function BusinessOpeningReviewPage({
     const progress = draft ? null : depotDraftProgress(savedSelection,savedCounts,savedPrices,savedReturns);
     const launch = startingStock.error ? null : parseOwnerStartingStock(startingStock.data, businessId);
     if (launch?.state === "posted" || (launch?.state === "ready" && launch.items)) {
+      const pilot = launch.state === "posted" ? await supabase.rpc("review_depot_pilot_opening", { p_depot: matched.business_id }) : null;
       return <div className="mx-auto w-full max-w-2xl space-y-4">
         <Link href={`/businesses/${businessId}/drinks`} className="depot-flow-control">← Back to setup</Link>
         <header>
@@ -85,6 +88,7 @@ export default async function BusinessOpeningReviewPage({
           <DepotLaunchMeter progress={depotLaunchProgress([true, true, true, true], false, false)} />
         </div>}
         <OwnerStartingStockCard launch={launch} businessId={businessId} />
+        {pilot && !pilot.error && <PilotOpeningReview businessId={matched.business_id} data={pilot.data} error={review === "retry"} />}
       </div>;
     }
     return <DepotDraftReview base={`/businesses/${matched.business_id}`} name={matched.business_name}
