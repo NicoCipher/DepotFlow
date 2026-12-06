@@ -1,7 +1,7 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
-import { checkoutDeposit, readCheckoutDepositRates, readSavedDeposit, type ReviewedDeposit, type SavedDeposit } from "@/domain/checkout-deposit";
+import { checkoutDeposit, depositCheckoutIssueText, readCheckoutDepositRates, readSavedDeposit, type ReviewedDeposit, type SavedDeposit } from "@/domain/checkout-deposit";
 import { isDrinkMethod, readSplitDrinkPayment, type DrinkMethod, type DrinkTender } from "@/domain/tenant-split-payment";
 import { isUuid } from "@/domain/ids";
 import { emptySaleDraft, reviewedLine, saleProductSetupIssue, type SaleCatalog, type SaleDraft, type DraftLine } from "@/domain/sale-builder";
@@ -180,7 +180,8 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
   const latest=required&&empties.hasShortage
     ? await supabase.rpc("owner_checkout_deposit_rates",{p_business_id:input.businessId}) : null;
   const quote=checkoutDeposit(required,empties,latest&&!latest.error?readCheckoutDepositRates(latest.data):null);
-  if (quote.state==="blocked") return rejectBeforeWrite("A deposit price is missing or has changed. Review this sale before collecting payment.");
+  if (quote.state==="blocked") return rejectBeforeWrite(depositCheckoutIssueText(quote,
+    "crateTypeId" in quote ? fresh.crateTypes.find(crate=>crate.id===quote.crateTypeId)?.name : undefined));
   if ((quote.state==="ready" && (input.deposit?.amount!==quote.amount || input.deposit.revision!==quote.revision)) ||
       (quote.state==="none" && input.deposit!==undefined))
     return rejectBeforeWrite("The deposit changed. Refresh and review what to collect.");

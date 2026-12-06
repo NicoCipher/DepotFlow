@@ -66,6 +66,9 @@ await go("docs/release-evidence/candidate-verify-deposit-receipt.sql");
 await go("supabase/tests/business-browser/verify_deposit_receipt.sql");
 await go("docs/release-evidence/candidate-tenant-split-checkout.sql");
 await go("supabase/tests/business-browser/verify_tenant_split_checkout.sql");
+await go("supabase/tests/business-browser/verify_deposit_rate_isolation.sql");
+console.log("PASS: a stale unrelated crate does not block verified crates or a bottle-only deposit; needed stale crate rolls back");
+
 console.log("PASS: tenant split payments, separate refundable deposit, exact retry, browser recovery, immutable receipt and atomic rollback");
 
 console.log("PASS: public receipt preserves original deposit and hides private references");

@@ -60,7 +60,7 @@ export default async function DepositPrices({ params, searchParams }: {
     {!settings ? <p role="status" className="rounded-xl border border-[var(--rule)] p-4 text-sm">Deposit prices aren’t available right now. Nothing was changed.</p> :
       <>
         <p className="px-0.5 text-xs leading-5 text-[var(--review-muted)]">Applies to future deposits only. Leave a price blank if it doesn’t apply.</p>
-        {settings.packagingChanged && <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">A crate configuration changed. Review each affected price before taking deposits at checkout. If a crate is missing, ask DepotFlow to review it.</p>}
+        {settings.packagingChanged && <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">A crate configuration changed. Review the affected prices before using those crates at checkout. If a crate is missing, ask DepotFlow to review it.</p>}
         <details className={editor}>
           <summary className={summary}>
             <span className="flex min-w-0 items-center gap-2.5"><span className="depot-identity-icon grid size-9 shrink-0 place-items-center rounded-xl"><CustomerIcon name="bottle" className="size-5"/></span><span><strong className="block text-sm">One bottle</strong><span className="mt-0.5 block text-xs text-[var(--review-muted)]">When only a bottle is missing</span></span></span>

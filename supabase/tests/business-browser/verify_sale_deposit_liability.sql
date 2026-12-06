@@ -34,6 +34,15 @@ insert into public.customers(id,name,phone,business_id,empties_deposit_required)
  values ('a7300000-0000-4000-9000-000000000051','Demo Customer','08000000051','a7300000-0000-4000-9000-000000000001',false);
 insert into public.stock(product_id,total_bottles,business_id)
  values ('a7300000-0000-4000-9000-000000000041',800,'a7300000-0000-4000-9000-000000000001');
+-- Second independent exact product for stale-rate isolation assertions.
+insert into public.crate_types(id,business_id,name,empty_family,pocket_count)
+ values ('a7300000-0000-4000-9000-000000000032','a7300000-0000-4000-9000-000000000001','B return crate','NBL',12);
+insert into public.products(id,business_id,name,size,bottles_per_crate,full_crate_price,half_crate_price,quarter_crate_price,
+ bottle_price,bottles_returnable,empty_family,crate_type,bottle_type,crate_type_id,is_active)
+ values ('a7300000-0000-4000-9000-000000000042','a7300000-0000-4000-9000-000000000001','Goldberg','60 cl',12,6000,3000,1500,
+ 500,true,'NBL','B return crate','B return bottle','a7300000-0000-4000-9000-000000000032',true);
+insert into public.stock(product_id,total_bottles,business_id)
+ values ('a7300000-0000-4000-9000-000000000042',480,'a7300000-0000-4000-9000-000000000001');
 alter table public.crate_types enable trigger legacy_scope_business_write;
 alter table public.products enable trigger legacy_scope_business_write;
 alter table public.customers enable trigger legacy_scope_business_write;

@@ -20,8 +20,25 @@ test("payable deposit uses the exact depot revision and only required shortages"
 test("missing, duplicate, stale packaging and zero rates fail closed",()=>{
   for(const value of [null,{...raw,revision:0},{...raw,packagingChanged:true},{...raw,crates:[...raw.crates,...raw.crates]}]) {
     assert.equal(readCheckoutDepositRates(value),null);
-    assert.deepEqual(checkoutDeposit(true,missing,readCheckoutDepositRates(value)),{state:"blocked"});
+    assert.deepEqual(checkoutDeposit(true,missing,readCheckoutDepositRates(value)),{state:"blocked",reason:"unavailable"});
   }
-  assert.deepEqual(checkoutDeposit(true,missing,readCheckoutDepositRates({...raw,crates:[]})),{state:"blocked"});
+  assert.deepEqual(checkoutDeposit(true,missing,readCheckoutDepositRates({...raw,crates:[]})),{state:"blocked",reason:"crate-not-set",crateTypeId:crate,productId:"demo"});
   assert.equal(readSavedDeposit({amount:0,method:"cash"}),null);
+});
+
+test("a changed crate only blocks a shortage that uses that crate",()=>{
+  const stale="a7300000-0000-4000-9000-000000000032";
+  const rates=readCheckoutDepositRates({...raw,packagingChanged:true,staleCrateIds:[stale]});
+  const old={...missing.lines[0],productId:"other",crateTypeId:stale};
+  assert.deepEqual(checkoutDeposit(true,missing,rates),{state:"ready",amount:4500,revision:4});
+  for(const lines of [[old],[...missing.lines,old]]) {
+    assert.deepEqual(checkoutDeposit(true,{...missing,lines},rates),{state:"blocked",reason:"crate-changed",productId:"other",crateTypeId:stale});
+  }
+  assert.deepEqual(checkoutDeposit(true,{...missing,lines:[{...old,cratesOut:0,cratesOwed:0}]},rates),{state:"ready",amount:2000,revision:4});
+  assert.equal(readCheckoutDepositRates({...raw,staleCrateIds:[crate],packagingChanged:true}),null);
+});
+test("missing bottle-only price is identified separately from the crate",()=>{
+  const line={...missing.lines[0],cratesOut:0,cratesOwed:0};
+  const rates=readCheckoutDepositRates({...raw,bottleAmount:null});
+  assert.deepEqual(checkoutDeposit(true,{...missing,lines:[line]},rates),{state:"blocked",reason:"price-not-set",kind:"loose-bottle",productId:"demo"});
 });

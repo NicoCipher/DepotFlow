@@ -1,6 +1,7 @@
 "use client";
 import { useMemo, useState, useTransition } from "react";
-import { checkoutDeposit, type CheckoutDepositRates } from "@/domain/checkout-deposit";
+import { useRouter } from "next/navigation";
+import { checkoutDeposit, depositCheckoutIssueText, type CheckoutDepositRates, type CheckoutDepositIssue } from "@/domain/checkout-deposit";
 import { matchSaleEmpties } from "@/domain/sale-empties";
 import { drinkMethods, splitDrinkInputs, type DrinkMethod } from "@/domain/tenant-split-payment";
 import { SaleIcon } from "@/components/sale-icon";
@@ -34,7 +35,8 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
   const [bottles,setBottles]=useState("0");
   const [lines,setLines]=useState<Line[]>([]);
   const [paid,setPaid]=useState("");
-  const [depositCollected,setDepositCollected]=useState(false);
+  const [confirmedDeposit,setConfirmedDeposit]=useState<string|null>(null);
+  const router=useRouter();
   const [method,setMethod]=useState<DrinkMethod | "mixed">("cash");
   const [singleMethod,setSingleMethod]=useState<DrinkMethod>("cash");
   const [depositMethod,setDepositMethod]=useState<DrinkMethod | "">("");
@@ -70,18 +72,24 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
   const deposit=(()=>{
     if (step!=="payment" || !requiresDeposit) return {state:"none"} as const;
     try { return checkoutDeposit(true,matchSaleEmpties(emptiesDraft,catalog),depositRates); }
-    catch { return {state:"blocked"} as const; }
+    catch { return {state:"blocked",reason:"review-empties"} as const; }
   })();
   const split=method==="mixed"?splitDrinkInputs(splitInputs,total):null;
   const paidValid=method==="mixed"?Boolean(split):/^\d+$/.test(paid)&&Number.isSafeInteger(Number(paid))&&Number(paid)<=total;
   const received=split?.paid??(paidValid?Number(paid):0);
   const depositAmount=deposit.state==="ready"?deposit.amount:0;
+  const confirmationKey=deposit.state==="ready"&&depositMethod
+    ? JSON.stringify([customerId,deposit.amount,deposit.revision,depositMethod]) : null;
+  const depositCollected=confirmationKey!==null && confirmedDeposit===confirmationKey;
+  const describeIssue=(issue:CheckoutDepositIssue)=>depositCheckoutIssueText(issue,
+    "crateTypeId" in issue ? catalog.crateTypes.find(c=>c.id===issue.crateTypeId)?.name : undefined);
+
 
   function resetEmpties() {
     setPaid("");
     setSplitInputs({cash:"",transfer:"",pos:""});
     setDepositMethod("");
-    setDepositCollected(false);
+    setConfirmedDeposit(null);
     setEmptiesV2(emptyEmptiesState());
     setStep("drinks");
   }
@@ -188,6 +196,13 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
       draft={emptiesDraft}
       catalog={catalog}
       allowDepositCheckout={result=>checkoutDeposit(requiresDeposit,result,depositRates).state==="ready"}
+      describeDepositIssue={result=>{
+        const issue=checkoutDeposit(requiresDeposit,result,depositRates);
+        return issue.state==="blocked"&&issue.reason!=="review-empties" ? {
+          message:describeIssue(issue),canOpenPrices:issue.reason!=="invalid",
+        } : null;
+      }}
+      refreshDepositPrices={()=>{setConfirmedDeposit(null);router.refresh();}}
       update={patch=>{
         if(patch.emptiesV2) setEmptiesV2(patch.emptiesV2);
         if(patch.step) setStep(patch.step);
@@ -201,7 +216,7 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
           <span className="depot-identity-icon grid size-9 shrink-0 place-items-center rounded-xl"><CustomerIcon name="money" className="size-5"/></span>
           <h2 className="text-lg font-extrabold tracking-tight">Payment</h2>
         </div>
-        <button type="button" className="depot-flow-control" onClick={()=>{setDepositCollected(false);setStep("empties");}}>
+        <button type="button" className="depot-flow-control" onClick={()=>{setConfirmedDeposit(null);setStep("empties");}}>
           <CustomerIcon name="chevron" className="size-4 rotate-180"/> Empties
         </button>
       </header>
@@ -228,7 +243,7 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
           {(["single","mixed"] as const).map(mode=>{
             const active=(method==="mixed") === (mode==="mixed");
             return <button key={mode} type="button" aria-pressed={active} onClick={()=>{
-              setMethod(mode==="mixed"?"mixed":singleMethod);setDepositCollected(false);
+              setMethod(mode==="mixed"?"mixed":singleMethod);setConfirmedDeposit(null);
             }} className={`flex min-h-10 items-center justify-center gap-1.5 rounded-lg px-1.5 text-xs font-bold ${active?"bg-[var(--surface)] text-[var(--identity-accent)] shadow-sm ring-1 ring-[var(--rule)]":"text-[var(--review-muted)]"}`}>
               <SaleIcon name={mode==="mixed"?"split":"cash"} className="size-4 shrink-0"/>{mode==="mixed"?"Split payment":"One method"}
             </button>;
@@ -236,12 +251,12 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
         </div>
         {method!=="mixed"?<div className="grid grid-cols-2 gap-2">
           <label className="m-0 grid gap-1 text-xs font-bold">Method
-            <select value={method} onChange={e=>{const selected=e.target.value as DrinkMethod;setMethod(selected);setSingleMethod(selected);setDepositCollected(false);}}>
+            <select value={method} onChange={e=>{const selected=e.target.value as DrinkMethod;setMethod(selected);setSingleMethod(selected);setConfirmedDeposit(null);}}>
               <option value="cash">Cash</option><option value="transfer">Bank transfer</option><option value="pos">POS</option>
             </select>
           </label>
           <label className="m-0 grid gap-1 text-xs font-bold">Paying now for drinks (₦)
-            <input type="number" inputMode="numeric" min="0" step="1" value={paid} onChange={e=>{setPaid(e.target.value);setDepositCollected(false);}}/>
+            <input type="number" inputMode="numeric" min="0" step="1" value={paid} onChange={e=>{setPaid(e.target.value);setConfirmedDeposit(null);}}/>
           </label>
         </div>:<fieldset className="min-w-0">
           <legend className="sr-only">Split the drinks payment</legend>
@@ -256,7 +271,7 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
                 <span className="flex min-w-0 items-center rounded-lg border border-[var(--field-border)] bg-[var(--surface)] pl-2.5 focus-within:ring-2 focus-within:ring-[#307456]/45">
                   <span aria-hidden="true" className="text-xs text-[var(--review-muted)]">₦</span>
                   <input aria-label={`${option==="cash"?"Cash":option==="pos"?"POS":"Bank transfer"} (₦)`} className="min-h-10! min-w-0 flex-1 border-0! bg-transparent! px-2! py-1! text-right font-semibold tabular-nums outline-none!" inputMode="numeric" pattern="[1-9][0-9]{0,9}" placeholder="—" value={splitInputs[option]} onChange={e=>{
-                    setSplitInputs(previous=>({...previous,[option]:e.target.value}));setDepositCollected(false);
+                    setSplitInputs(previous=>({...previous,[option]:e.target.value}));setConfirmedDeposit(null);
                   }}/>
                 </span>
               </span>
@@ -267,18 +282,18 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
       {deposit.state==="ready"&&<div className="grid gap-2 rounded-xl border border-[var(--rule)] bg-[var(--surface-soft)] px-3 py-3">
         <label className="m-0">
           <span className="mb-1.5 flex items-center justify-between gap-2 text-sm font-extrabold"><span className="flex items-center gap-2"><CustomerIcon name="return" className="size-4 text-[var(--identity-accent)]"/> Deposit payment</span><span className="shrink-0 tabular-nums">{formatNaira(depositAmount)}</span></span>
-          <select aria-label="How was the deposit paid?" className="min-h-11! py-2! text-sm!" value={depositMethod} onChange={event=>{setDepositMethod(event.target.value as typeof depositMethod);setDepositCollected(false);}}>
+          <select aria-label="How was the deposit paid?" className="min-h-11! py-2! text-sm!" value={depositMethod} onChange={event=>{setDepositMethod(event.target.value as typeof depositMethod);setConfirmedDeposit(null);}}>
             <option value="">Choose a method</option><option value="cash">Cash</option><option value="transfer">Bank transfer</option><option value="pos">POS</option>
           </select>
         </label>
         <label className="m-0">
           <span className="flex min-h-9 items-center gap-2.5 text-sm font-semibold">
-            <input type="checkbox" disabled={!depositMethod} checked={depositCollected} onChange={event=>setDepositCollected(event.target.checked)} />
+            <input type="checkbox" disabled={!depositMethod} checked={depositCollected} onChange={event=>setConfirmedDeposit(event.target.checked?confirmationKey:null)} />
             <span>I collected the {formatNaira(depositAmount)} deposit</span>
           </span>
         </label>
       </div>}
-      {deposit.state==="blocked"&&<p role="alert" className="text-sm font-semibold">A deposit price is missing or needs review. Don’t collect payment yet.</p>}
+      {deposit.state==="blocked"&&<p role="alert" className="text-sm font-semibold">{describeIssue(deposit)} Don’t collect payment yet.</p>}
       <button type="button" disabled={busy||!lines.length||!paidValid||deposit.state==="blocked"||(deposit.state==="ready"&&(!depositCollected||!depositMethod))}
         className="primary min-h-12 w-full" onClick={submit}>{busy?"Recording sale…":"Record sale"}</button>
     </section>}

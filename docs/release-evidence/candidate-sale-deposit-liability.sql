@@ -64,7 +64,7 @@ begin
  perform 1 from private.businesses b where b.id=p_depot and b.status='active' for share;
  if not found then raise exception 'Depot checkout unavailable' using errcode='42501'; end if;
  terms:=private.owner_depot_deposit_terms(p_depot);
- if terms->>'revision' is distinct from p_expected_revision::text or terms->>'packagingChanged' is distinct from 'false'
+ if terms->>'revision' is distinct from p_expected_revision::text
  then raise exception 'Deposit terms changed. Review the sale again.' using errcode='40001'; end if;
  for sale_line in select * from public.sale_items where business_id=p_depot and sale_id=p_sale order by product_id loop
   line_count:=line_count+1;
@@ -79,6 +79,14 @@ begin
    select x into rate from jsonb_array_elements(terms->'crates') x where x->>'crateTypeId'=sale_line.crate_type_id::text;
    if rate is null or rate->>'pockets' is distinct from sale_line.bottles_per_crate::text
    then raise exception 'Set an exact deposit rate for the missing crate' using errcode='22023'; end if;
+   -- Price only the exact crate used by this shortage. Hold a shared lock
+   -- through the liability write so this identity cannot change mid-charge.
+   perform 1 from public.crate_types t where t.id=sale_line.crate_type_id
+    and t.business_id=p_depot and not t.is_legacy
+    and t.pocket_count=sale_line.bottles_per_crate
+    and md5(jsonb_build_array(t.pocket_count,t.empty_family,t.variant)::text)=rate->>'physicalIdentity'
+    for share;
+   if not found then raise exception 'Deposit crate changed. Review the affected crate.' using errcode='40001'; end if;
    complete_sets:=least(owed_crates,owed_bottles/sale_line.bottles_per_crate);
   end if;
   for component in select * from (values
