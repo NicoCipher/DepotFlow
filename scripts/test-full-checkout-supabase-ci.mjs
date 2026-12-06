@@ -79,6 +79,12 @@ try{
  const quoted=await clients.get(depot).rpc("owner_checkout_previous_balance",{p_business_id:depot,p_customer_id:customer});
  assert.equal(quoted.error?.code,undefined,"owner balance RPC failed");
  assert.equal(quoted.data,storedOpening,"authenticated balance API disagreed with ledger or returned wrong type");
+ for(const [name,client] of [["other owner",clients.get(second)],["anonymous",createClient(api,process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}})]]){
+  const denied=await client.rpc("owner_checkout_previous_balance",{p_business_id:depot,p_customer_id:customer});
+  assert.equal(denied.data,null,name+" read the previous balance");
+  assert.equal(denied.error?.code,"42501",name+" was not denied by the ledger authorization");
+ }
+
  console.log("PASS: real Supabase API returned the synthetic owner's matching previous balance.");
  const check=await p.goto(app+route);
  assert.equal(check.status(),200);

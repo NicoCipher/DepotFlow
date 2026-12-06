@@ -97,8 +97,10 @@ $b$||context_start);
  execute replace(recovery,account_recovery,$b$'owing',sale.total_amount-sale.paid_amount,'deposit',deposit,'account',sale.account_receipt);$b$);
 end $install$;
 
+-- The capability check takes a row lock. A STABLE RPC would make
+-- PostgREST run its POST in a read-only transaction and reject the lock.
 create function public.owner_checkout_previous_balance(p_business_id uuid,p_customer_id uuid)
-returns integer language plpgsql stable security definer set search_path='' as $read$
+returns integer language plpgsql volatile security definer set search_path='' as $read$
 declare opening integer;
 begin
  if public.can_record_business_customer_payment(p_business_id) is distinct from true
