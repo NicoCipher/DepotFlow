@@ -1,6 +1,7 @@
 "use client";
 
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { recordCustomerDepositReturn, type RecordedReturn, type ReturnCommand } from "@/lib/depot/record-customer-deposit-return";
 import { CustomerIcon } from "./customer-icon";
 import type { ReceiptRow } from "@/domain/deposit-return-receipts";
 import { planReturnReceiptMatches, previewReturnPlan, readReturnCounts, type ReturnCounts } from "@/domain/guided-deposit-return";
@@ -15,13 +16,37 @@ const pieces = (crates: number, bottles: number) => [
   bottles ? quantity(bottles, "bottle") : null,
 ].filter(Boolean).join(" and ");
 
-export function GuidedDepositReturn({ rows, moreReceipts }: { rows: ReceiptRow[]; moreReceipts: boolean }) {
+type Recording = {businessId: string; customerId: string; actorId: string};
+
+export function GuidedDepositReturn({ rows, moreReceipts, recording }: {
+  rows: ReceiptRow[]; moreReceipts: boolean; recording: Recording | null;
+}) {
   const id = useId();
   const [crates, setCrates] = useState("");
   const [bottles, setBottles] = useState("");
   const [counts, setCounts] = useState<ReturnCounts | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [saved, setSaved] = useState<RecordedReturn | null>(null);
+  const [pending, setPending] = useState<ReturnCommand | null>(null);
+  const [sending, setSending] = useState(false);
+  const [changed, setChanged] = useState(false);
+  const [available, setAvailable] = useState(false);
+  const busy = useRef(false);
+  const storageKey = recording && `depotflow:return:${recording.actorId}:${recording.businessId}:${recording.customerId}`;
+  useEffect(() => {
+    if (!storageKey) return;
+    const timer = window.setTimeout(() => {
+      try {
+        const old = sessionStorage.getItem(storageKey);
+        if (old) setPending(JSON.parse(old) as ReturnCommand);
+        setAvailable(true);
+      } catch {
+        setError("Keep this tab open and allow browser storage before recording a return.");
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [storageKey]);
   const choices = (counts ? planReturnReceiptMatches(rows, counts) : []).map(plan => {
     const owed = pieces(
       plan.parts.reduce((n, p) => n + p.row.cratesStillOwed, 0),
@@ -49,6 +74,64 @@ export function GuidedDepositReturn({ rows, moreReceipts }: { rows: ReceiptRow[]
     setError("");
     setSelected(fitting.length === 1 && !moreReceipts ? fitting[0].key : null);
   }
+
+  async function record(command: ReturnCommand) {
+    if (!recording || !storageKey || busy.current) return;
+    busy.current = true;
+    setSending(true);
+    try {
+      // Keep this exact request for a retry, even if the page is reloaded.
+      try { sessionStorage.setItem(storageKey, JSON.stringify(command)); }
+      catch { setError("This tab can’t keep a safe retry. Nothing was sent."); return; }
+      setPending(command);
+      const response = await recordCustomerDepositReturn(command, recording.actorId);
+      if (response.state === "recorded" || response.state === "changed") {
+        sessionStorage.removeItem(storageKey);
+        setPending(null);
+        if (response.state === "recorded") setSaved(response.result);
+        else setChanged(true);
+      }
+    } catch {
+      // No assumption was made about whether the database finished.
+    } finally {
+      busy.current = false;
+      setSending(false);
+    }
+  }
+
+  function confirm() {
+    if (!recording || !choice) return;
+    const { plan } = choice;
+    void record({
+      businessId:recording.businessId, customerId:recording.customerId, saleId:plan.row.saleId,
+      productId:plan.row.productId, requestId:crypto.randomUUID(),
+      parts:plan.parts.map(({row,input}) => ({
+        kind:row.kind, crates:input.crates, bottles:input.bottles,
+        expectedCrates:row.cratesStillOwed, expectedBottles:row.bottlesStillOwed,
+      })),
+    });
+  }
+
+  if (saved || changed || pending) return (
+    <section className="grid gap-3 rounded-[1.5rem] border border-[var(--rule)] bg-[var(--surface)] p-4 shadow-sm sm:p-6">
+      <div role="status" className="grid gap-2">
+        <h2 className="text-lg font-extrabold">{saved ? "Return recorded" : changed ? "Counts have changed" : sending ? "Recording return…" : "Return not confirmed"}</h2>
+        {saved && <>
+          <p className="font-bold">{saved.cratesStillOwed || saved.bottlesStillOwed
+            ? `${pieces(saved.cratesStillOwed, saved.bottlesStillOwed)} still owed` : "Nothing left to return"}</p>
+          <p className="text-sm">{saved.refundDue ? `Refund due: ${money(saved.refundDue)}. Not paid yet.` : "No refund yet."}</p>
+        </>}
+        {changed && <p className="text-sm">Nothing new was recorded. Reload to check what’s still owed.</p>}
+        {pending && !sending && <p className="text-sm">Check the same return before entering it again.</p>}
+      </div>
+      {pending && <button type="button" className="primary min-h-12" disabled={sending} onClick={() => void record(pending)}>
+        Check return
+      </button>}
+      {!pending && <button type="button" className="depot-flow-control justify-self-start" onClick={() => window.location.reload()}>
+        {changed ? "Reload counts" : "Back to returns"}
+      </button>}
+    </section>
+  );
 
   if (!rows.some(x => x.cratesStillOwed > 0 || x.bottlesStillOwed > 0))
     return <p className="rounded-2xl border border-[var(--rule)] p-5 text-sm">
@@ -127,7 +210,14 @@ export function GuidedDepositReturn({ rows, moreReceipts }: { rows: ReceiptRow[]
               {choices.length > 1 && <button type="button" className="depot-flow-control -ml-3 justify-self-start text-sm" onClick={() => setSelected(null)}>Change sale</button>}
             </div>
           )}
-          <p className="text-xs text-[var(--review-muted)]">Preview only. Nothing saved.</p>
+          {recording && choice && preview && (
+            <>
+              <p className="text-sm text-[var(--review-muted)]">Make sure the empties match {row?.productName}.</p>
+              <button type="button" className="primary min-h-12 w-full" disabled={!available} onClick={confirm}>Record return</button>
+            </>
+          )}
+          {recording && error && <p role="alert" className="text-sm font-semibold">{error}</p>}
+          {!recording && <p className="text-xs text-[var(--review-muted)]">Preview only. Nothing saved.</p>}
         </div>
       )}
     </section>

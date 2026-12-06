@@ -1138,6 +1138,14 @@ export type Database = {
         Args: { p_business_id: string }
         Returns: boolean
       }
+      can_record_customer_deposit_return: {
+        Args: { p_business_id: string }
+        Returns: boolean
+      }
+      record_customer_deposit_return: {
+        Args: { p_business_id: string; p_customer_id: string; p_sale_id: string; p_product_id: string; p_request_id: string; p_parts: Json }
+        Returns: Json
+      }
       owner_customer_deposit_returns: {
         Args: { p_business_id: string; p_customer_id: string; p_offset?: number; p_open_only?: boolean }
         Returns: Json
