@@ -32,6 +32,17 @@ try{
   assert.equal(count,"1");
  }
 }finally{sql("update private.business_auth_signup_gate set enabled="+(signup==="t"?"true":"false")+" where singleton");}
+// The production depot picker is already enabled. The historical migration
+// baseline defaults it off, so stage that already-shipped setup flag here.
+sql("update private.business_selection_gate set enabled=true where singleton");
+for(const [expected,email] of [[depot,"rehearsal-owner-a@example.test"],[second,"rehearsal-owner-b@example.test"]]){
+ const auth=createClient(api,process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
+ const result=await auth.auth.signInWithPassword({email,password});
+ assert.ifError(result.error);
+ const own=await auth.rpc("list_my_businesses_for_setup");
+ assert.ifError(own.error);
+ assert.deepEqual(own.data.map(row=>row.business_id),[expected]);
+}
 const before=Number(sql("select count(*) from public.sales where business_id='"+depot+"'"));
 const route="/businesses/"+depot+"/sales";
 const child=spawn(process.execPath,["node_modules/next/dist/bin/next","dev","--hostname","127.0.0.1","--port","3000"],{stdio:"inherit",env:process.env});
@@ -48,7 +59,10 @@ try{
   await p.getByLabel("Email").fill(email);
   await p.getByLabel("Password").fill(password);
   await p.getByRole("button",{name:"Sign in",exact:true}).click();
-  await p.waitForURL(u=>!u.pathname.startsWith("/sign-in"),{timeout:30000});
+  await p.waitForURL(u=>!u.pathname.startsWith("/sign-in"),{timeout:15000}).catch(async e=>{
+   const formError=await p.getByRole("alert").allTextContents();
+   throw new Error("Browser sign-in stalled: "+formError.join(" | "),{cause:e});
+  });
   return p;
  }
  const p=await signIn("rehearsal-owner-a@example.test");
