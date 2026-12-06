@@ -58,7 +58,8 @@ export default async function NewDepotDrinksPage({
     supabase.rpc("read_depot_opening_price_drafts", { p_business_id: businessId }),
     supabase.rpc("owner_starting_stock", { p_business_id: businessId }),
   ]);
-  if (!stockHandoff.error && parseOwnerStartingStock(stockHandoff.data,businessId)?.state === "posted") {
+  const startingStock = stockHandoff.error ? null : parseOwnerStartingStock(stockHandoff.data, businessId);
+  if (startingStock?.state === "posted") {
     const result = await supabase.rpc("owner_empty_return_handoff", { p_business_id: businessId });
     const returns = result.error ? null : parseOwnerEmptyReturnHandoff(result.data, businessId);
     const progress = depotLaunchProgress([false, false, false, false], true, returns?.state === "posted");
@@ -74,14 +75,29 @@ export default async function NewDepotDrinksPage({
       </div>
       <section aria-label="Finish depot setup" className="space-y-3 rounded-2xl border border-[var(--rule)] p-4">
         <h2 className="text-xl font-extrabold">Finish depot setup</h2>
-        <p className="text-sm text-[var(--review-muted)]">Drink selection, counts and prices are saved. You don’t need to enter them again.</p>
+        {returns?.state === "ready" ? (
+          <div className="space-y-2 rounded-xl bg-[var(--surface-soft)] p-3">
+            <p className="text-xs font-bold text-[var(--review-muted)]">Next step</p>
+            <p className="font-bold">Post empty returns</p>
+            <p className="text-sm text-[var(--review-muted)]">Review the counts you already saved. No recount needed.</p>
+            <Link href={`${base}/stock#empty-returns-handoff-heading`}
+              className="primary flex min-h-12 items-center justify-center gap-2">
+              Review empty returns <CustomerIcon name="arrow" className="size-4" />
+            </Link>
+          </div>
+        ) : (
+          <p className="rounded-xl bg-[var(--surface-soft)] p-3 text-sm text-[var(--review-muted)]">
+            {returns?.state === "posted"
+              ? "Starting stock and empty returns are posted. Opening sales is the remaining step, and it’s still locked."
+              : "Empty returns come next, but posting isn’t available yet. Your starting stock is already posted."}
+          </p>
+        )}
         <DepotLaunchMilestones progress={progress} returnsStatus={returns?.state ?? "unavailable"} />
-        <Link href={`${base}/stock${returns?.state === "ready" ? "#empty-returns-handoff-heading" : ""}`}
-          className="primary flex min-h-12 items-center justify-center gap-2">
-          {returns?.state === "ready" ? "Review empty returns" : "View starting stock"} <CustomerIcon name="arrow" className="size-4" />
-        </Link>
       </section>
       <nav aria-label="Review depot setup" className="flex flex-wrap gap-2">
+        {returns?.state !== "ready" && <Link href={`${base}/stock`} className="depot-flow-control gap-2">
+          <CustomerIcon name="crate" className="size-4" /> View starting stock
+        </Link>}
         <Link href={`${base}/opening?view=drafts`} className="depot-flow-control gap-2">
           <CustomerIcon name="clipboard" className="size-4" /> Starting-stock receipt
         </Link>
@@ -119,6 +135,7 @@ export default async function NewDepotDrinksPage({
       </Link>
       <ExistingSchemaSetupHome id={businessId} name={data.name} snapshot={opening} recorded={reviewed}
         deviceDraft={{
+          startingStockReady: startingStock?.state === "ready",
           prices: pricing ? {
             total:pricing.rows.length,
             saved:pricing.rows.filter(r => r.selling && r.units && !r.needsReview && !r.basisChanged).length,

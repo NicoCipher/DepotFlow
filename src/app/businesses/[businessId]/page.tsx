@@ -40,9 +40,9 @@ export default async function DepotHome({ params }: {
     opening.physicalOpening?.changedAfterOpening === 0 && setupNeedsPhysicalCount(opening);
   const action = settingUp
     ? startingStock?.state === "posted"
-      ? { href: `${base}/stock`, title: "View starting stock", note: "Your drinks are in Stock. Check what still needs to be done before opening sales." }
+      ? { href: `${base}/drinks`, title: "Continue setup", note: "Your starting stock is posted. The checklist shows what’s done and what’s next." }
       : startingStock?.state === "ready"
-      ? { href: `${base}/opening?view=drafts`, title: "Review starting stock", note: "Review the counts and prices you saved before posting them." }
+      ? { href: `${base}/drinks`, title: "Continue setup", note: "Your counts and prices are saved. Open the checklist to review and post starting stock." }
       : countNext
       ? { href: `${base}/stock`, title: "Count what’s on hand", note: "Start with the drinks and empties you can count today." }
       : { href: `${base}/drinks`, title: "Continue setup", note: "Set up drinks, stock and customer opening balances at your own pace." }
@@ -88,7 +88,7 @@ export default async function DepotHome({ params }: {
             <Link href={action.href} className="mt-5 inline-flex min-h-12 items-center gap-2 rounded-xl bg-white px-4 font-extrabold text-[#084b39] no-underline hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white">
               {action.title} <CustomerIcon name="arrow" className="size-4" />
             </Link>
-            {settingUp && (countNext || startingStock?.state === "posted") && (
+            {settingUp && countNext && (
               <div className="mt-2">
                 <Link href={`${base}/drinks`} className="inline-flex min-h-11 items-center gap-2 rounded-lg px-1 text-sm font-bold text-white no-underline hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-white">
                   <CustomerIcon name="clipboard" className="size-4" /> Setup checklist

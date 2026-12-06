@@ -25,10 +25,10 @@ export function ExistingSchemaSetupHome({ id, name, snapshot, recorded, deviceDr
     uncataloguedEmpties ? { kind: "packaging", label: "Check drink packaging", href: `${base}/drinks/packaging`, icon: "crate" } :
     (c?.accountMismatches || c?.customersWithoutOpening) ?
       { kind: "customers", label: "Check customer balances", href: `${base}/customers`, icon: "person" } : null);
-  const pendingDraft = trustworthy && recorded === false && !complete
+  const pendingDraft = deviceDraft.startingStockReady || (trustworthy && recorded === false && !complete)
     ? { ...deviceDraft, reviewHref: `${drinksHref}?review=1` } : undefined;
   return (
-      <DepotSetupChecklist identity={{ name, progressKnown: trustworthy && recorded !== null }}
+      <DepotSetupChecklist identity={{ name, progressKnown: !!deviceDraft.startingStockReady || (trustworthy && recorded !== null) }}
         action={action} deviceDraft={pendingDraft} tasks={[
         { icon: "bottle", label: "Drinks & stock", href: drinksHref,
           status: !trustworthy || p?.changedAfterOpening ? "Needs verification" : complete ? "Done" :
