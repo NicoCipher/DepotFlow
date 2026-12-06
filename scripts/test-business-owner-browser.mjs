@@ -1722,7 +1722,13 @@ try {
   await guidePage.locator("summary").filter({hasText:"Empty returns"}).click();
   await guidePage.getByText("Checked: no returns on hand.",{exact:true}).waitFor();
   assert.equal(await guidePage.getByRole("region",{name:"Review saved setup",exact:true}).locator("form").count(),0,"Draft review must be read-only.");
-  await guidePage.getByRole("link",{name:"Return to setup",exact:true}).click();
+  const completeReview = guidePage.getByRole("region",{name:"Review saved setup",exact:true});
+  assert.equal(await completeReview.getByRole("link",{name:"Return to setup",exact:true}).count(),0);
+  await completeReview.getByRole("link",{name:"View opening inventory",exact:true}).click();
+  await guidePage.waitForURL(APP + guideDepot + "/stock");
+  await guidePage.getByRole("heading",{name:"Opening inventory",exact:true}).waitFor();
+  await guidePage.getByText("Not posted to live stock or available for sale.",{exact:true}).waitFor();
+  await guidePage.getByRole("link",{name:"Setup checklist",exact:true}).click();
   await guidePage.waitForURL(APP + guideDepot + "/drinks");
   assert.equal(sql(`select count(*) from public.products where business_id='${provisionedInvite.businessId}'`),"0");
   assert.equal(sql(`select count(*) from public.customer_opening_balances where business_id='${provisionedInvite.businessId}'`),"0");
