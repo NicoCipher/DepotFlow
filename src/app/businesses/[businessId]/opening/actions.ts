@@ -151,3 +151,24 @@ export async function activateBusiness(
   }
   return { message: "Depot activated.", activated: true };
 }
+
+/** Held, single-SKU pilot. The database owns membership, eligibility, revision,
+ * stock writes and retry identity. This action cannot activate the depot.
+ */
+export async function stageGoldbergOpening(
+  _previous: {posted:boolean;message:string},
+  formData: FormData,
+): Promise<{posted:boolean;message:string}> {
+  const businessId=String(formData.get("business_id")??"");
+  const token=String(formData.get("review_token")??"");
+  if (!isUuid(businessId) || !/^[0-9a-f]{64}$/.test(token))
+    return {posted:false,message:"Open saved setup again before staging stock."};
+  const supabase=await createClient();
+  const {data:{user},error:authError}=await supabase.auth.getUser();
+  if (!user || authError) return {posted:false,message:"Sign in as the depot owner to continue."};
+  const {data,error}=await supabase.rpc("post_depot_goldberg_handoff",{p_business_id:businessId,p_review_token:token});
+  if (!error && data && typeof data==="object" && !Array.isArray(data) &&
+     data.state==="posted" && data.businessId===businessId && typeof data.productId==="string" && isUuid(data.productId))
+    return {posted:true,message:"Goldberg is in Stock. Sales are still off."};
+  return {posted:false,message:"Stock posting wasn’t confirmed. Reopen saved setup to check what happened before retrying."};
+}

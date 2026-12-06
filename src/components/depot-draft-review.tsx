@@ -1,3 +1,5 @@
+import { DepotGoldbergHandoffButton } from "./depot-goldberg-handoff-button";
+import type { parseGoldbergHandoff } from "@/domain/depot-goldberg-handoff";
 import Link from "next/link";
 import type { depotDraftProgress, depotDraftReview } from "@/domain/depot-draft-review";
 import { OPENING_BREWERIES } from "@/domain/opening-brewery-empties";
@@ -27,7 +29,9 @@ function ReviewHeading({icon, title, meta}: {icon:"bottle" | "crate"; title:stri
   </summary>;
 }
 
-export function DepotDraftReview({ base, name, draft, progress }: {base:string; name:string; draft:Draft; progress?:Progress}) {
+export function DepotDraftReview({ base, name, draft, progress, handoff, businessId }: {base:string; name:string; draft:Draft;
+  progress?:Progress; handoff?:ReturnType<typeof parseGoldbergHandoff>; businessId?:string}) {
+  const posted=handoff?.state==="posted";
   const next = progress && progressActions[progress.next];
   const totals = draft ? [["Drinks counted", draft.rows.length], ["Drinks priced", draft.rows.length], ["Breweries checked", draft.returnGroups.length]] :
     progress ? [["Drinks counted", progress.counted === null ? "Unverified" : `${progress.counted} / ${progress.selected}`],
@@ -35,8 +39,8 @@ export function DepotDraftReview({ base, name, draft, progress }: {base:string; 
       ["Breweries checked", progress.checked === null ? "Unverified" : `${progress.checked} / 3`]] : [];
   return (
     <section aria-labelledby="saved-setup-title" className="mx-auto grid w-full max-w-3xl gap-4">
-      <Link href={`${base}/drinks`} className="depot-flow-control -ml-3 justify-self-start">
-        <CustomerIcon name="chevron" className="size-4 rotate-180" /> Back to setup
+      <Link href={posted ? base : `${base}/drinks`} className="depot-flow-control -ml-3 justify-self-start">
+        <CustomerIcon name="chevron" className="size-4 rotate-180" /> {posted ? "Depot Home" : "Back to setup"}
       </Link>
       <header className="depot-identity-card grid gap-2 rounded-2xl border p-4 sm:p-5">
         <span className="depot-identity-eyebrow text-sm font-semibold">{name}</span>
@@ -50,18 +54,24 @@ export function DepotDraftReview({ base, name, draft, progress }: {base:string; 
             </div>)}
         </dl>}
       </header>
+      {posted && <section className="rounded-2xl border border-[var(--rule)] p-4">
+        <h2 className="font-bold">Goldberg is in Starting stock</h2>
+        <p className="mt-1 text-sm">The original saved snapshot is below. Other drinks and empty returns were not posted. Sales are still off.</p>
+        <Link href={`${base}/stock`} className="primary mt-3 inline-flex min-h-12 items-center">View starting stock</Link>
+      </section>}
+      {!posted && draft && handoff?.state==="ready" && businessId && <DepotGoldbergHandoffButton businessId={businessId} token={handoff.token} />}
       {!draft ? <div className="grid gap-3 rounded-2xl border border-[var(--rule)] p-4">
         <div className="flex items-start gap-3">
           <span className="depot-identity-icon grid size-10 shrink-0 place-items-center rounded-xl"><CustomerIcon name="clipboard" className="size-5" /></span>
           <div>
             <p className="text-xs font-semibold text-[var(--review-muted)]">What’s next</p>
-            <h2 className="font-bold">{next?.title ?? "Saved setup isn’t ready to review"}</h2>
-            <p className="mt-1 text-sm text-[var(--review-muted)]">{next?.description ?? "Confirm your drink choices in setup before reviewing saved counts and prices."}</p>
+            <h2 className="font-bold">{posted ? "Snapshot saved" : next?.title ?? "Saved setup isn’t ready to review"}</h2>
+            <p className="mt-1 text-sm text-[var(--review-muted)]">{posted ? "The remaining draft work is on hold during the stock pilot." : next?.description ?? "Confirm your drink choices in setup before reviewing saved counts and prices."}</p>
           </div>
         </div>
-        <Link href={base+(next?.path ?? "/drinks")} className="primary flex min-h-12 items-center justify-center gap-2 sm:justify-self-start">
+        {!posted && <Link href={base+(next?.path ?? "/drinks")} className="primary flex min-h-12 items-center justify-center gap-2 sm:justify-self-start">
           {next?.label ?? "Return to setup"} <CustomerIcon name="arrow" className="size-4" />
-        </Link>
+        </Link>}
       </div> : <>
         <details className="group rounded-2xl border border-[var(--rule)] p-4">
           <ReviewHeading icon="bottle" title="Drinks & prices" meta="Stock and selling prices by drink" />
@@ -79,10 +89,10 @@ export function DepotDraftReview({ base, name, draft, progress }: {base:string; 
               </li>;
             })}
           </ul>
-          <div className="mt-2 flex flex-wrap gap-2">
+          {!posted && <div className="mt-2 flex flex-wrap gap-2">
             <Link href={`${base}/drinks/count-list`} className="secondary inline-flex min-h-11 items-center">Edit drink counts</Link>
             <Link href={`${base}/drinks/opening-prices`} className="secondary inline-flex min-h-11 items-center">Edit prices</Link>
-          </div>
+          </div>}
         </details>
         <details className="group rounded-2xl border border-[var(--rule)] p-4">
           <ReviewHeading icon="crate" title="Empty returns" meta="Complete returns and extras by brewery" />
@@ -93,7 +103,7 @@ export function DepotDraftReview({ base, name, draft, progress }: {base:string; 
                 <p>Checked: no returns on hand.</p>}
             </li>)}
           </ul>
-          <Link href={`${base}/drinks/opening-empties`} className="secondary mt-2 inline-flex min-h-11 items-center">Edit returns</Link>
+          {!posted && <Link href={`${base}/drinks/opening-empties`} className="secondary mt-2 inline-flex min-h-11 items-center">Edit returns</Link>}
         </details>
         <section className="flex items-start gap-3 border-t border-[var(--rule)] px-1 pt-4">
           <CustomerIcon name="person" className="mt-0.5 size-5 shrink-0 text-[var(--review-muted)]" />
@@ -103,7 +113,7 @@ export function DepotDraftReview({ base, name, draft, progress }: {base:string; 
             <Link href={`${base}/customers`} className="depot-flow-control -ml-3 mt-1 inline-flex min-h-11 items-center gap-2">Open customers <CustomerIcon name="chevron" className="size-4" /></Link>
           </div>
         </section>
-        <Link href={`${base}/drinks`} className="primary flex min-h-12 items-center justify-center sm:justify-self-start">Return to setup</Link>
+        {!posted && !handoff && <Link href={`${base}/drinks`} className="primary flex min-h-12 items-center justify-center sm:justify-self-start">Return to setup</Link>}
       </>}
     </section>
   );

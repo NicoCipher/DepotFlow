@@ -96,6 +96,15 @@ jobs:
             fi
           done
           echo "All repository migrations applied to disposable Supabase PostgreSQL 17."
+      - name: Verify held Goldberg handoff with real writers (rollback only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          set -a
+          source "$RUNNER_TEMP/depotflow-business-status.env"
+          set +a
+          test "${DB_URL}" = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f supabase/tests/depot_goldberg_stock_handoff.sql
       - name: Install browser runner
         run: |
           npm install --no-save --package-lock=false playwright@1.58.2

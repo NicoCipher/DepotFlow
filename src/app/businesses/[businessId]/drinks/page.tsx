@@ -1,3 +1,4 @@
+import { parseGoldbergHandoff } from "@/domain/depot-goldberg-handoff";
 import { depotDrinkDraftKey, eligibleDrinkChoices, parseSharedDrinkSelection } from "@/domain/depot-drink-draft";
 import { CustomerIcon } from "@/components/customer-icon";
 import { SuccessToast } from "@/components/success-toast";
@@ -44,6 +45,9 @@ export default async function NewDepotDrinksPage({
   // Display progress from the existing read-only owner checks. Do not
   // change the existing sign-in route, setup forms, or transaction gates.
   const supabase = await createClient();
+  const pilot = await supabase.rpc("read_depot_goldberg_handoff", {p_business_id:businessId});
+  if (!pilot.error && parseGoldbergHandoff(pilot.data,businessId)?.state==="posted")
+    redirect(`/businesses/${businessId}/opening?view=drafts`);
   const [readiness, ownerReview, preprice, bulk, empties, shared, prices] = await Promise.all([
     supabase.rpc("preview_business_opening_readiness", { p_business_id: businessId }),
     supabase.rpc("business_opening_review_status", { p_business_id: businessId }),
