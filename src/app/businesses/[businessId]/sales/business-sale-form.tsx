@@ -2,6 +2,7 @@
 import { useMemo, useState, useTransition } from "react";
 import { checkoutDeposit, type CheckoutDepositRates } from "@/domain/checkout-deposit";
 import { matchSaleEmpties } from "@/domain/sale-empties";
+import { drinkMethods, splitDrinkInputs, type DrinkMethod } from "@/domain/tenant-split-payment";
 import { CustomerIcon } from "@/components/customer-icon";
 import { formatNaira } from "@/domain/products";
 import { emptySaleDraft, reviewedLine, type SaleCatalog, type SaleDraft } from "@/domain/sale-builder";
@@ -33,7 +34,9 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
   const [lines,setLines]=useState<Line[]>([]);
   const [paid,setPaid]=useState("");
   const [depositCollected,setDepositCollected]=useState(false);
-  const [method,setMethod]=useState<"cash"|"transfer"|"pos">("cash");
+  const [method,setMethod]=useState<DrinkMethod | "mixed">("cash");
+  const [depositMethod,setDepositMethod]=useState<DrinkMethod | "">("");
+  const [splitInputs,setSplitInputs]=useState({ cash:"",transfer:"",pos:"" });
   const [step,setStep]=useState<SaleDraft["step"]>("drinks");
   const [emptiesV2,setEmptiesV2]=useState<SaleDraft["emptiesV2"]>(emptyEmptiesState);
   const [message,setMessage]=useState("");
@@ -67,12 +70,15 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
     try { return checkoutDeposit(true,matchSaleEmpties(emptiesDraft,catalog),depositRates); }
     catch { return {state:"blocked"} as const; }
   })();
-  const paidValid=/^\d+$/.test(paid)&&Number.isSafeInteger(Number(paid))&&Number(paid)<=total;
-  const received=paidValid?Number(paid):0;
+  const split=method==="mixed"?splitDrinkInputs(splitInputs,total):null;
+  const paidValid=method==="mixed"?Boolean(split):/^\d+$/.test(paid)&&Number.isSafeInteger(Number(paid))&&Number(paid)<=total;
+  const received=split?.paid??(paidValid?Number(paid):0);
   const depositAmount=deposit.state==="ready"?deposit.amount:0;
 
   function resetEmpties() {
     setPaid("");
+    setSplitInputs({cash:"",transfer:"",pos:""});
+    setDepositMethod("");
     setDepositCollected(false);
     setEmptiesV2(emptyEmptiesState());
     setStep("drinks");
@@ -105,10 +111,10 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
     if(!customerId){setMessage("Choose a customer.");return;}
     if(!lines.length){setMessage("Add at least one drink.");return;}
     if(step!=="payment"){setMessage("Review the returned empties before recording payment.");return;}
-    if(!/^\d+$/.test(paid)||!Number.isSafeInteger(Number(paid))||Number(paid)<0||Number(paid)>total) {
-      setMessage("Enter an amount received between ₦0 and the sale total.");return;
+    if(!paidValid) {
+      setMessage(method==="mixed"?"Enter at least two payment amounts that don’t exceed the drinks total.":"Enter an amount received between ₦0 and the sale total.");return;
     }
-    if (deposit.state==="blocked" || (deposit.state==="ready" && !depositCollected)) {
+    if (deposit.state==="blocked" || (deposit.state==="ready" && (!depositCollected || !depositMethod))) {
       setMessage("Confirm the refundable deposit was collected before recording the sale.");return;
     }
     const reviewedLines=lines.flatMap((line,index)=>{
@@ -122,9 +128,10 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
     }
     startTransition(async()=>{
       const outcome=await onSubmit({
-        businessId,customerId,businessDate,paid:Number(paid),
+        businessId,customerId,businessDate,paid:received,
         paymentMethod:method,lines:reviewedLines,emptiesV2,
-        ...(deposit.state==="ready"?{deposit:{amount:deposit.amount,revision:deposit.revision}}:{}),
+        ...(split?{tenders:split.tenders}:{}),
+        ...(deposit.state==="ready"&&depositMethod?{deposit:{amount:deposit.amount,revision:deposit.revision,method:depositMethod}}:{}),
       });
       if(outcome) setMessage(outcome);
     });
@@ -210,23 +217,38 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
         </div>
       </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <label className="m-0 grid gap-1 text-sm font-bold">Paying now for drinks (₦)
-          <input className="w-full" type="number" inputMode="numeric" min="0" step="1" value={paid} onChange={e=>{setPaid(e.target.value);setDepositCollected(false);}}/>
-        </label>
-        <label className="m-0 grid gap-1 text-sm font-bold">Payment method
+        <label className="m-0 grid gap-1 text-sm font-bold">Payment method for drinks
           <select className="w-full" value={method} onChange={e=>{setMethod(e.target.value as typeof method);setDepositCollected(false);}}>
-            <option value="cash">Cash</option><option value="transfer">Bank transfer</option><option value="pos">POS</option>
+            <option value="cash">Cash</option><option value="transfer">Bank transfer</option><option value="pos">POS</option><option value="mixed">Split payment</option>
           </select>
         </label>
+        {method!=="mixed"&&<label className="m-0 grid gap-1 text-sm font-bold">Paying now for drinks (₦)
+          <input className="w-full" type="number" inputMode="numeric" min="0" step="1" value={paid} onChange={e=>{setPaid(e.target.value);setDepositCollected(false);}}/>
+        </label>}
       </div>
-      {deposit.state==="ready"&&<label className="m-0 flex min-h-12 items-center gap-2.5 rounded-xl border border-[var(--rule)] px-3 py-2 text-sm font-semibold">
-        <span className="flex items-center gap-2.5">
-          <input className="shrink-0" type="checkbox" checked={depositCollected} onChange={event=>setDepositCollected(event.target.checked)} />
+      {method==="mixed"&&<fieldset className="grid gap-3 rounded-xl border border-[var(--rule)] p-3 sm:grid-cols-3">
+        <legend className="px-1 text-sm font-bold">Split the drinks payment</legend>
+        <p className="text-xs text-[var(--review-muted)] sm:col-span-3">Enter at least two amounts. Leave unused methods blank. Don’t include the deposit here.</p>
+        {drinkMethods.map(option=><label key={option} className="m-0 grid gap-1 text-sm font-bold">
+          {option==="cash"?"Cash":option==="pos"?"POS":"Bank transfer"} (₦)
+          <input className="w-full" inputMode="numeric" pattern="[1-9][0-9]{0,9}" value={splitInputs[option]} onChange={e=>{
+            setSplitInputs(previous=>({...previous,[option]:e.target.value}));setDepositCollected(false);
+          }}/>
+        </label>)}
+      </fieldset>}
+      {deposit.state==="ready"&&<div className="grid gap-3 rounded-xl border border-[var(--rule)] bg-[var(--surface-soft)] px-3 py-3">
+        <label className="m-0 grid gap-1 text-sm font-bold">How was the deposit paid?
+          <select className="w-full" value={depositMethod} onChange={event=>{setDepositMethod(event.target.value as typeof depositMethod);setDepositCollected(false);}}>
+            <option value="">Choose a method</option><option value="cash">Cash</option><option value="transfer">Bank transfer</option><option value="pos">POS</option>
+          </select>
+        </label>
+        <label className="m-0 flex min-h-10 items-center gap-2.5 text-sm font-semibold">
+          <input className="shrink-0" type="checkbox" disabled={!depositMethod} checked={depositCollected} onChange={event=>setDepositCollected(event.target.checked)} />
           <span>I collected the {formatNaira(depositAmount)} deposit</span>
-        </span>
-      </label>}
+        </label>
+      </div>}
       {deposit.state==="blocked"&&<p role="alert" className="text-sm font-semibold">A deposit price is missing or needs review. Don’t collect payment yet.</p>}
-      <button type="button" disabled={busy||!lines.length||!paidValid||deposit.state==="blocked"||(deposit.state==="ready"&&!depositCollected)}
+      <button type="button" disabled={busy||!lines.length||!paidValid||deposit.state==="blocked"||(deposit.state==="ready"&&(!depositCollected||!depositMethod))}
         className="primary min-h-12 w-full" onClick={submit}>{busy?"Recording sale…":"Record sale"}</button>
     </section>}
 

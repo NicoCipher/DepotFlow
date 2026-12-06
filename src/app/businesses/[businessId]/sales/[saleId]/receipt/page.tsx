@@ -60,20 +60,22 @@ export default async function BusinessSaleReceiptPage({
     total:sale.total_amount,paid:sale.paid_amount,balance:sale.total_amount-sale.paid_amount,deposit:savedDeposit,
   });
   if (savedDeposit!=null && !deposit) throw new Error("Could not read the saved deposit.");
-  const verification=deposit ? await supabase.rpc("verify_receipt",{p_token:sale.verification_token}) : null;
+  const mixed=sale.payment_method==="mixed";
+  const verification=deposit||mixed ? await supabase.rpc("verify_receipt",{p_token:sale.verification_token}) : null;
   const verified=verification?.data;
   const publicDeposit=verified && typeof verified==="object" && !Array.isArray(verified)
     ? readDepositReceiptPayment({total:verified.total,paid:verified.amount,balance:verified.balance,deposit:verified.refundable_deposit}) : null;
-  const shareTenders=sale.payment_method==="mixed"&&deposit&&verified&&typeof verified==="object"&&!Array.isArray(verified)
-    ? readDepositDrinkTenders(verified.tenders,deposit.drinksPaid) : null;
-  const shareAllowed=!deposit || Boolean(verified && typeof verified==="object" && !Array.isArray(verified) &&
+  const shareTenders=mixed&&verified&&typeof verified==="object"&&!Array.isArray(verified)
+    ? readDepositDrinkTenders(verified.tenders,sale.paid_amount) : null;
+  const shareAllowed=(!deposit && !mixed) || Boolean(verified && typeof verified==="object" && !Array.isArray(verified) &&
     !verification?.error && verified.kind==="sale" && verified.number===sale.receipt_number &&
     verified.status===sale.receipt_status && verified.method===sale.payment_method && verified.account==null &&
-    (sale.payment_method!=="mixed"||shareTenders) &&
-    receiptItemsMatchTotal(items.map(item=>item.line_total),deposit.drinksTotal) &&
-    Array.isArray(verified.items) && receiptItemsMatchTotal(verified.items.map(item=>item&&typeof item==="object"&&!Array.isArray(item)?item.amount:null),deposit.drinksTotal) &&
-    publicDeposit?.drinksTotal===deposit.drinksTotal && publicDeposit?.drinksPaid===deposit.drinksPaid &&
-    publicDeposit.deposit.amount===deposit.deposit.amount && publicDeposit.deposit.method===deposit.deposit.method);
+    verified.total===sale.total_amount && verified.amount===sale.paid_amount && verified.balance===sale.total_amount-sale.paid_amount &&
+    (!mixed||shareTenders) &&
+    receiptItemsMatchTotal(items.map(item=>item.line_total),sale.total_amount) &&
+    Array.isArray(verified.items) && receiptItemsMatchTotal(verified.items.map(item=>item&&typeof item==="object"&&!Array.isArray(item)?item.amount:null),sale.total_amount) &&
+    (deposit ? publicDeposit?.deposit.amount===deposit.deposit.amount && publicDeposit.deposit.method===deposit.deposit.method
+      : verified.refundable_deposit==null));
 
   const empties=shareAllowed&&verified&&typeof verified==="object"&&!Array.isArray(verified)
     ? readReceiptEmpties(verified.refundable_deposit) : [];
@@ -92,7 +94,7 @@ export default async function BusinessSaleReceiptPage({
         <span className="text-xs font-bold uppercase tracking-wider text-emerald-800">Saved depot receipt</span>
       </nav>
       {deposit && <DepositReceiptSummary payment={deposit} voided={sale.receipt_status==="voided"} empties={empties} />}
-      {!shareAllowed && <p role="status" className="rounded-xl border border-[var(--rule)] p-4 text-sm">Sharing is unavailable until the deposit can be verified on the customer’s copy.</p>}
+      {!shareAllowed && <p role="status" className="rounded-xl border border-[var(--rule)] p-4 text-sm">Sharing is unavailable until the payment can be verified on the customer’s copy.</p>}
       {shareAllowed && <ShareReceipt
         url={url}
         number={sale.receipt_number}

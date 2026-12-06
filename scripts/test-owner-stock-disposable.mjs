@@ -64,6 +64,10 @@ begin
 end $committed$;`);
 await go("docs/release-evidence/candidate-verify-deposit-receipt.sql");
 await go("supabase/tests/business-browser/verify_deposit_receipt.sql");
+await go("docs/release-evidence/candidate-tenant-split-checkout.sql");
+await go("supabase/tests/business-browser/verify_tenant_split_checkout.sql");
+console.log("PASS: tenant split payments, separate refundable deposit, exact retry, browser recovery, immutable receipt and atomic rollback");
+
 console.log("PASS: public receipt preserves original deposit and hides private references");
 console.log("PASS: atomic sale and deposit; checkout rollback and committed receipt recovery while paused");
 console.log("PASS: owner-confirmed refund appears once; wrong customer and transfer failures are rejected");

@@ -2,6 +2,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { checkoutDeposit, readCheckoutDepositRates, readSavedDeposit, type ReviewedDeposit, type SavedDeposit } from "@/domain/checkout-deposit";
+import { isDrinkMethod, readSplitDrinkPayment, type DrinkMethod, type DrinkTender } from "@/domain/tenant-split-payment";
 import { isUuid } from "@/domain/ids";
 import { emptySaleDraft, reviewedLine, saleProductSetupIssue, type SaleCatalog, type SaleDraft, type DraftLine } from "@/domain/sale-builder";
 import { actualSaleEmpties, assertSaleEmptiesResolved, cratesTakenFor, hasConfirmedAllReturned, matchSaleEmpties } from "@/domain/sale-empties";
@@ -10,9 +11,9 @@ type ReviewedTerms = Omit<NonNullable<DraftLine["reviewExpected"]>, "stock">;
 type Line = { productId: string; crates: number; bottles: number; reviewed: ReviewedTerms };
 type Input = {
   businessId: string; requestId: string; sessionOwnerId: string; customerId: string; businessDate: string;
-  paid: number; paymentMethod: "cash" | "transfer" | "pos"; lines: Line[];
+  paid: number; paymentMethod: DrinkMethod | "mixed"; tenders?: DrinkTender[]; lines: Line[];
   emptiesV2: SaleDraft["emptiesV2"];
-  deposit?: ReviewedDeposit;
+  deposit?: ReviewedDeposit & { method: DrinkMethod };
 };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -28,7 +29,8 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
   if (!input || !isUuid(input.businessId) || !uuid.test(input.requestId) ||
       !isUuid(input.sessionOwnerId) || !uuid.test(input.customerId) || !/^\d{4}-\d{2}-\d{2}$/.test(input.businessDate) ||
       !Number.isSafeInteger(input.paid) || input.paid < 0 ||
-      !["cash", "transfer", "pos"].includes(input.paymentMethod) ||
+      (!isDrinkMethod(input.paymentMethod) && input.paymentMethod !== "mixed") ||
+      (input.deposit !== undefined && (!input.deposit || !isDrinkMethod(input.deposit.method))) ||
       !Array.isArray(input.lines) || input.lines.length < 1 || input.lines.length > 100 ||
       input.lines.some((line) => !line || !uuid.test(line.productId) ||
         !Number.isSafeInteger(line.crates) || line.crates < 0 ||
@@ -38,6 +40,10 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
       !input.emptiesV2 || !["exact","actual"].includes(input.emptiesV2.mode)) {
     return unresolved("Check the customer, quantities, returned empties and payment details.");
   }
+
+  const split = input.paymentMethod === "mixed" ? readSplitDrinkPayment(input.tenders,input.paid) : null;
+  if ((input.paymentMethod === "mixed" && !split) || (input.paymentMethod !== "mixed" && input.tenders !== undefined))
+    return unresolved("Check that the split payments add up to the amount paid for drinks.");
 
   const supabase = await createClient();
   const { data: { user }, error: authError } = await supabase.auth.getUser();
@@ -212,10 +218,15 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
     p_returned_crates: actual.crates,
     p_returned_bottles: actual.bottles,
   };
-  const {data,error}=quote.state==="ready"
-    ? await supabase.rpc("save_business_sale_with_deposit",{...saleArgs,p_deposit_revision:quote.revision,
-      p_deposit_received:quote.amount,p_deposit_method:input.paymentMethod})
-    : await supabase.rpc("save_business_sale_v2",saleArgs);
+  const {p_payment_method: paymentMethodForRpc, ...commonSaleArgs} = saleArgs;
+  const {data,error}=split
+    ? await supabase.rpc("save_business_split_sale",{...commonSaleArgs,p_tenders:split,
+      p_deposit_revision:quote.state==="ready"?quote.revision:null,
+      p_deposit_received:quote.state==="ready"?quote.amount:null,p_deposit_method:input.deposit?.method??null})
+    : quote.state==="ready" && input.deposit
+      ? await supabase.rpc("save_business_sale_with_deposit",{...commonSaleArgs,p_payment_method:paymentMethodForRpc,
+        p_deposit_revision:quote.revision,p_deposit_received:quote.amount,p_deposit_method:input.deposit.method})
+      : await supabase.rpc("save_business_sale_v2",saleArgs);
   if (error) {
     if (process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY === "I_VERIFY_DISPOSABLE_LOOPBACK_ONLY") {
       console.error("[business-sale-e2e] RPC rejected", { code: error.code, message: error.message });
@@ -235,8 +246,13 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
       typeof data.id !== "string" || !isUuid(data.id) || data.businessId !== input.businessId || data.requestId !== input.requestId)
     return { kind: "unknown", message: "The save response could not be verified." };
   const deposit=readSavedDeposit(data.deposit);
-  if (quote.state==="ready" && (!deposit || deposit.amount!==quote.amount || deposit.method!==input.paymentMethod))
+  if (quote.state==="ready" && (!deposit || deposit.amount!==quote.amount || deposit.method!==input.deposit?.method))
     return unresolved("The deposit receipt could not be verified. Check the last sale before recording another.");
+  if (split) {
+    const savedSplit=readSplitDrinkPayment(data.tenders,input.paid);
+    if (JSON.stringify(savedSplit)!==JSON.stringify(split))
+      return unresolved("The split payment receipt could not be verified. Check the last sale before recording another.");
+  }
   revalidatePath("/businesses/" + input.businessId + "/sales");
   return { kind: "saved", sale: {...(data as SavedSale),...(deposit?{deposit}:{})} };
 }
