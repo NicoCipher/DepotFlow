@@ -3,6 +3,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { CustomerIcon } from "@/components/customer-icon";
 import { SetupOpeningStockForm } from "@/components/setup-opening-stock-form";
+import { parseBulkDrinkCounts } from "@/domain/depot-bulk-counts";
+import { countedDepotStock } from "@/domain/depot-counted-stock";
+import { parseSharedDrinkSelection } from "@/domain/depot-drink-draft";
 import { isUuid } from "@/domain/ids";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import { loadOwnerAssortment } from "@/lib/businesses/setup";
@@ -110,6 +113,58 @@ export default async function NewDepotStockPage({
             No active drinks are configured for this depot.
           </p>
         )}
+      </section>
+    );
+  }
+
+  const args = { p_business_id: businessId };
+  const [selectionRead, countsRead] = await Promise.all([
+    supabase.rpc("read_depot_opening_drink_selection", args),
+    supabase.rpc("read_depot_bulk_drink_counts", args),
+  ]);
+  const selection = selectionRead.error ? null : parseSharedDrinkSelection(selectionRead.data);
+  const counts = countsRead.error ? null : parseBulkDrinkCounts(countsRead.data);
+  if (selection?.ids.length && counts) {
+    const rows = countedDepotStock(selection, counts);
+    const { data: names, error: namesError } = await supabase.from("product_catalogue")
+      .select("id,name").in("id", selection.ids);
+    const byName = new Map(names?.map(row => [row.id,row.name]));
+    if (namesError || rows.some(row => !byName.has(row.id))) {
+      throw new Error("Could not verify the drinks in this depot's opening inventory.");
+    }
+    rows.sort((a,b) => byName.get(a.id)!.localeCompare(byName.get(b.id)!));
+    const recorded = rows.filter(row => row.loose !== null).length;
+    return (
+      <section className="mx-auto w-full max-w-2xl min-w-0 space-y-4 pb-8">
+        <Link href={`/businesses/${businessId}`} className="depot-flow-control">
+          <CustomerIcon name="chevron" className="size-4 rotate-180" /> Depot Home
+        </Link>
+        <header className="space-y-2">
+          <p className="text-xs font-bold text-emerald-800">{business.business_name} · Stock</p>
+          <h1 className="text-2xl font-extrabold text-stone-950">Opening inventory</h1>
+          <p className="text-sm leading-6 text-stone-600">
+            {recorded} of {rows.length} drinks counted. These are your saved opening counts, not live stock.
+          </p>
+        </header>
+        <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-950">
+          Not posted to live stock or available for sale.
+        </p>
+        <ul aria-label="Saved drink counts" className="divide-y divide-stone-200 rounded-2xl border border-stone-200 bg-white">
+          {rows.map(row => {
+            const pack = row.kind === "carton_cans" ? "cartons" : row.kind === "pack_bottles" ? "packs" : "crates";
+            const unit = row.kind === "carton_cans" ? "cans" : "bottles";
+            const quantity = row.loose === null ? "Not counted" : row.full === null
+              ? `${row.loose.toLocaleString("en-NG")} loose ${unit}`
+              : `${row.full.toLocaleString("en-NG")} full ${pack} · ${row.loose.toLocaleString("en-NG")} loose ${unit}`;
+            return <li key={row.id} className="min-w-0 space-y-1 p-4">
+              <h2 className="break-words font-bold text-stone-950">{byName.get(row.id)}</h2>
+              <p className="text-sm text-stone-700">{quantity}</p>
+              {row.review ? <p className="text-xs font-semibold text-amber-900">Pack needs verification</p> :
+                row.total !== null && <p className="text-xs text-stone-600">{row.total.toLocaleString("en-NG")} {unit} counted</p>}
+            </li>;
+          })}
+        </ul>
+        <Link href={`/businesses/${businessId}/drinks`} className="secondary inline-flex min-h-11 items-center">Setup checklist</Link>
       </section>
     );
   }
