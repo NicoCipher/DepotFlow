@@ -938,6 +938,9 @@ jobs:
                       and exists (select from pg_trigger where tgrelid='public.sales'::regclass and tgname='reject_closed_business_sale_request' and tgenabled='O');")"
           test "$candidate_state" = "t"
           echo "PASS: checkout applied on the reconstructed hosted baseline; sales stayed OFF, recovery grants and fence verified."
+          psql -h /tmp -p 55439 -d depotflow_current_132_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/tests/business-browser/verify_checkout_recovery_release.sql
+          echo "PASS: rollback-only checkout replay verified owner isolation, one sale on retry, returned empties and no outstanding debt."
 
           dropdb -h /tmp -p 55439 depotflow_current_132_replay
 
