@@ -25,12 +25,8 @@ type ReceiptImageData = {
   account?: {
     bd: string;
     saleTotal: string;
-    due: string;
-    paidOld: string;
-    paidSale: string;
     collected: string;
     cd: string;
-    debtPaymentReference: string | null;
   };
   status: "paid" | "partial" | "unpaid" | "voided";
   note?: string;
@@ -302,6 +298,15 @@ async function createReceiptPng(
     y+=stubHeight+10;
   }
 
+  if (data.account) {
+    y = drawSummaryRow(context, "Previous balance (B/D)", data.account.bd, y);
+    y = drawSummaryRow(context, "This sale", data.account.saleTotal, y);
+    y = drawSummaryRow(context, "Payment received", data.status === "unpaid" ? data.account.collected : "−" + data.account.collected, y);
+    drawDivider(context, y - 18);
+    y = drawSummaryRow(context, data.status === "voided" ? "Original balance (C/D)" : "Balance after this sale (C/D)", data.account.cd, y + 24, true);
+    y += 12;
+  }
+
   drawDivider(context, y);
   y += 54;
 
@@ -328,26 +333,18 @@ async function createReceiptPng(
   context.fillText(data.date, receiptWidth - sidePadding, y);
   y += 54;
 
-  context.textAlign = "left";
-  context.fillStyle = "#78716c";
-  context.font = "600 24px Arial, sans-serif";
-  context.fillText(data.deposit ? "DRINKS PAYMENT METHOD" : "PAYMENT METHOD", sidePadding, y);
-  context.textAlign = "right";
-  context.fillStyle = "#1c1917";
-  context.font = "700 28px Arial, sans-serif";
-  context.fillText(data.method, receiptWidth - sidePadding, y);
-  y += 64;
+  if (!data.tenders?.length && data.status !== "unpaid") {
+    y = drawSummaryRow(context, data.deposit ? "Drinks paid by" : "Paid by", data.method, y);
+  }
   if (data.deposit) {
     y = drawSummaryRow(context, "Deposit paid by", data.deposit.method, y);
   }
   if (data.tenders?.length) {
-    if(data.deposit) {
-      context.textAlign="left";
-      context.fillStyle="#173129";
-      context.font="700 25px Arial, sans-serif";
-      context.fillText("HOW DRINKS WERE PAID",sidePadding,y+8);
-      y+=50;
-    }
+    context.textAlign="left";
+    context.fillStyle="#173129";
+    context.font="700 25px Arial, sans-serif";
+    context.fillText(data.deposit ? "HOW DRINKS WERE PAID" : "HOW PAYMENT WAS MADE",sidePadding,y+8);
+    y+=50;
     for (const tender of data.tenders) {
       y = drawSummaryRow(context, tender.method, tender.amount, y);
     }
@@ -375,7 +372,7 @@ async function createReceiptPng(
     context.fillText(hiddenItems?"DRINKS · PREVIEW":"ITEMS", sidePadding, y);
     y += 48;
 
-    if (data.deposit) {
+    if (data.deposit || data.account) {
       const right = receiptWidth - sidePadding;
       const quantityX = sidePadding + 505;
       const nameWidth = 344;
@@ -464,34 +461,20 @@ async function createReceiptPng(
   drawDivider(context, y);
   y += 62;
 
-  if (data.account) {
-    y = drawSummaryRow(context, "Previous balance (B/D)", data.account.bd, y);
-    y = drawSummaryRow(context, "Today's sale", data.account.saleTotal, y);
-    y = drawSummaryRow(context, "Total amount due", data.account.due, y);
-    y = drawSummaryRow(context, "Paid toward old debt", "−" + data.account.paidOld, y);
-    y = drawSummaryRow(context, "Paid toward today's sale", "−" + data.account.paidSale, y);
-    y += 10;
+  if (!data.account) {
     drawDivider(context, y);
-    y += 54;
-    y = drawSummaryRow(context, "Total collected now", data.account.collected, y, true);
-    y = drawSummaryRow(context, "Balance C/D", data.account.cd, y, true);
-    if (data.account.debtPaymentReference) {
-      context.textAlign = "left";
-      context.fillStyle = "#57534e";
-      context.font = "500 22px Arial, sans-serif";
-      context.fillText("Old-debt payment ref: " + data.account.debtPaymentReference, sidePadding, y + 4);
-      y += 50;
+    y += 62;
+
+    if (data.deposit) {
+      if (data.total) y = drawSummaryRow(context, "Drinks total", data.total, y);
+    } else {
+      if (data.total) y = drawSummaryRow(context, "Sale total", data.total, y);
+      y = drawSummaryRow(context, "Amount received", data.amount, y, true);
+      y = drawSummaryRow(context, data.balanceLabel, data.balance, y);
+      y += 14;
     }
-    y += 14;
-  } else if (data.deposit) {
-    if (data.total) y = drawSummaryRow(context, "Drinks total", data.total, y);
   } else {
-    if (data.total) {
-      y = drawSummaryRow(context, "Sale total", data.total, y);
-    }
-    y = drawSummaryRow(context, "Amount received", data.amount, y, true);
-    y = drawSummaryRow(context, data.balanceLabel, data.balance, y);
-    y += 14;
+    y += 8;
   }
 
   drawDivider(context, y);
@@ -505,10 +488,7 @@ async function createReceiptPng(
       context.textAlign="left";
       context.fillStyle="#173129";
       context.font="700 29px Arial, sans-serif";
-      context.fillText("Scan to verify this receipt",sidePadding+qrSize+28,y+78);
-      context.fillStyle="#57534e";
-      context.font="500 24px Arial, sans-serif";
-      context.fillText("See the saved sale on DepotFlow.",sidePadding+qrSize+28,y+119);
+      context.fillText("Scan to verify this receipt",sidePadding+qrSize+28,y+108);
       y+=qrSize+28;
     } else {
       const qrSize = 270;

@@ -1,3 +1,5 @@
+import { ReceiptDrinksTable } from "@/components/receipt-drinks-table";
+import { AccountReceiptSummary } from "@/components/account-receipt-summary";
 import { createClient } from "@/lib/supabase/server";
 import { formatNaira } from "@/domain/products";
 import { formatBusinessDate, formatStoredQuantity } from "@/domain/sales";
@@ -112,14 +114,6 @@ export default async function VerifyPage({
     throw new Error("Could not verify the saved deposit.");
   if (depositPayment) {
     const isValid=result.status==="valid";
-    const visibleItems=items.length>4?3:items.length;
-    const renderDrink=(item:PublicReceiptItem,index:number)=>(
-      <tr key={index} className="border-t border-[var(--rule)] align-baseline text-sm">
-        <th scope="row" className="py-2 pr-2 text-left font-semibold [overflow-wrap:anywhere]">{item.name}</th>
-        <td className="w-[32%] px-1 py-2 text-center text-xs leading-4 text-[var(--review-muted)] tabular-nums">{formatStoredQuantity(item, { compact: true })}</td>
-        <td className="w-px whitespace-nowrap py-2 pl-2 text-right font-semibold tabular-nums">{formatNaira(item.amount)}</td>
-      </tr>
-    );
     return (
       <main className="mx-auto w-full max-w-lg space-y-3 pb-8">
         <header className="flex flex-wrap items-start justify-between gap-2.5 px-0.5 pb-1">
@@ -135,40 +129,7 @@ export default async function VerifyPage({
         </header>
         {!isValid&&<p className="rounded-xl border border-red-300 bg-red-50 p-3 text-sm font-medium text-red-950">This receipt was voided. The amounts below are from the original checkout.</p>}
         <DepositReceiptSummary payment={depositPayment} voided={!isValid} empties={readReceiptEmpties(result.refundable_deposit)} />
-        <section className="group/drinks rounded-2xl border border-[var(--rule)] bg-[var(--surface)] px-4 py-3 sm:px-5">
-          <div className="flex items-baseline justify-between gap-3">
-            <h2 className="text-sm font-extrabold">Drinks purchased</h2>
-            <p className="text-sm font-extrabold tabular-nums">{formatNaira(depositPayment.drinksTotal)}</p>
-          </div>
-          <table className="mt-2 w-full border-collapse" aria-label="Drinks purchased">
-            <thead>
-              <tr className="text-[0.6875rem] font-semibold text-[var(--review-muted)]">
-                <th scope="col" className="pb-1 text-left">Drink</th>
-                <th scope="col" className="pb-1 text-center">Quantity</th>
-                <th scope="col" className="pb-1 text-right">Amount</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.slice(0,visibleItems).map(renderDrink)}
-            </tbody>
-            {items.length>visibleItems&&<>
-              <tbody>
-                <tr><td colSpan={3} className="border-t border-[var(--rule)]">
-                  <details className="group">
-                    <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 text-sm font-bold [&::-webkit-details-marker]:hidden">
-                      <span className="group-open:hidden">See {items.length-visibleItems} more drinks</span>
-                      <span className="hidden group-open:inline">Hide extra drinks</span>
-                      <CustomerIcon name="chevron" className="size-4 group-open:rotate-90"/>
-                    </summary>
-                  </details>
-                </td></tr>
-              </tbody>
-              <tbody className="hidden group-has-[details[open]]/drinks:table-row-group">
-                {items.slice(visibleItems).map(renderDrink)}
-              </tbody>
-            </>}
-          </table>
-        </section>
+        <ReceiptDrinksTable items={items} total={depositPayment.drinksTotal} />
         {drinkTenders&&<section className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] px-4 py-3 sm:px-5" aria-label="Split payment for drinks">
           <h2 className="text-sm font-extrabold">How drinks were paid</h2>
           <dl className="mt-1.5 divide-y divide-[var(--rule)] text-sm">
@@ -215,13 +176,61 @@ export default async function VerifyPage({
   if (result.method === "mixed" && !validTenders)
     throw new Error("Could not verify the saved payment breakdown.");
 
+  if (account) {
+    const isValid = result.status === "valid";
+    return (
+      <main className="mx-auto w-full max-w-lg space-y-3 pb-8">
+        <header className="flex flex-wrap items-start justify-between gap-2.5 px-0.5 pb-1">
+          <div className="min-w-0">
+            <h1 className="text-2xl font-extrabold tracking-tight">Sale receipt</h1>
+            <p className="mt-1 break-words text-sm font-semibold">{hasBusinessSnapshot && business?.name ? business.name : "Depot details not saved"}</p>
+            <p className="mt-0.5 text-xs text-[var(--review-muted)]">{formatBusinessDate(result.date)}</p>
+          </div>
+          <p className={`flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${isValid ? "depot-identity-icon" : "bg-red-100 text-red-900"}`}>
+            <CustomerIcon name={isValid ? "check" : "attention"} className="size-4" />
+            {isValid ? "Verified" : "Voided receipt"}
+          </p>
+        </header>
+        {!isValid && <p className="rounded-xl border border-red-300 bg-red-50 p-3 text-sm font-medium text-red-950">This receipt was voided. Do not treat it as a valid payment.</p>}
+        <AccountReceiptSummary account={account} voided={!isValid} />
+        {items.length > 0 && <ReceiptDrinksTable items={items} />}
+        {validTenders && <section aria-label="Verified payment methods" className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] px-4 py-3 sm:px-5">
+          <h2 className="text-sm font-extrabold">How the customer paid</h2>
+          <dl className="mt-1.5 divide-y divide-[var(--rule)] text-sm">
+            {tenderRows.map(tender => <div key={tender.method} className="flex justify-between gap-3 py-1.5">
+              <dt>{methodLabel(tender.method)}</dt><dd className="font-bold tabular-nums">{formatNaira(tender.amount)}</dd>
+            </div>)}
+          </dl>
+        </section>}
+        <details className="group rounded-2xl border border-[var(--rule)] px-4 py-1 sm:px-5">
+          <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 text-sm font-bold [&::-webkit-details-marker]:hidden">
+            Receipt details <CustomerIcon name="chevron" className="size-4 group-open:rotate-90" />
+          </summary>
+          <dl className="divide-y divide-[var(--rule)] border-t border-[var(--rule)] py-1 text-sm">
+            {[
+              ["Customer", result.customer],
+              ["Receipt number", result.number],
+              ...(!validTenders && amountCollected > 0 ? [["Paid by", result.method ? methodLabel(result.method) : "Not recorded"]] : []),
+              ...(hasBusinessSnapshot && business?.address ? [["Depot address", business.address]] : []),
+              ...(hasBusinessSnapshot && business?.phone ? [["Depot phone", business.phone]] : []),
+            ].map(([label, value]) => <div key={label} className="flex justify-between gap-3 py-2">
+              <dt className="text-[var(--review-muted)]">{label}</dt>
+              <dd className="max-w-[60%] whitespace-pre-line break-words text-right font-semibold">{value}</dd>
+            </div>)}
+          </dl>
+          {legacyCustomer && <p className="pb-2 text-xs">On this older receipt, the customer name was saved during a records update.</p>}
+        </details>
+      </main>
+    );
+  }
+
   return (
     <div className="mx-auto w-full max-w-xl space-y-5">
       <header>
         <p className="text-sm font-semibold uppercase tracking-wide text-emerald-800">
           DepotFlow verification
         </p>
-        <h1>{account ? "Sale & Customer Account Receipt" : isSale ? "Sale Receipt" : "Balance Payment Receipt"}</h1>
+        <h1>{isSale ? "Sale Receipt" : "Balance Payment Receipt"}</h1>
         <p className="mt-1 text-stone-600">{result.number}</p>
         {amountCollected === 0 && <p className="mt-1 text-sm font-semibold text-amber-900">Sale recorded · payment pending</p>}
       </header>
@@ -255,10 +264,9 @@ export default async function VerifyPage({
           }`}
         >
           {result.status === "valid"
-            ? "Valid saved receipt"
+            ? "Verified"
             : "Voided receipt"}
         </p>
-
         {isSale && items.length > 0 && (
           <ul className="mt-5 divide-y divide-stone-200">
             {items.map((item, index) => (
@@ -287,38 +295,12 @@ export default async function VerifyPage({
           </p>
         )}
 
-        {account ? (
-          <section aria-label="Verified customer account movement" className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
-            <h2 className="font-bold text-emerald-950">Customer account at this sale</h2>
-            <dl className="mt-3 divide-y divide-emerald-100 text-sm">
-              {[
-                ["Previous balance (B/D)", formatNaira(account.bd)],
-                ["Today's sale", formatNaira(account.saleTotal)],
-                ["Total amount due", formatNaira(account.bd + account.saleTotal)],
-                ["Paid toward old debt", "−" + formatNaira(account.paidOld)],
-                ["Paid toward today's sale", "−" + formatNaira(account.paidSale)],
-                ["Total collected now", formatNaira(account.collected)],
-                ["Balance carried down (C/D)", formatNaira(account.cd)],
-              ].map(([label, value]) => (
-                <div key={label} className="flex justify-between gap-3 py-2">
-                  <dt className="text-emerald-950">{label}</dt>
-                  <dd className="font-semibold tabular-nums text-emerald-950">{value}</dd>
-                </div>
-              ))}
-            </dl>
-            {account.debtPaymentReference && (
-              <p className="mt-2 text-xs text-emerald-900">Old-debt payment reference: {account.debtPaymentReference}</p>
-            )}
-            <p className="mt-2 text-xs text-emerald-900">Balances shown are frozen as of this transaction, not the customer&apos;s current balance.</p>
-          </section>
-        ) : (
           <div className="mt-5 rounded-xl bg-emerald-50 p-4">
             <p className="text-sm text-emerald-900">{result.amount === 0 ? "No payment recorded" : "Amount received"}</p>
             <p className="text-3xl font-bold text-emerald-950">
               {formatNaira(result.amount)}
             </p>
           </div>
-        )}
 
         {validTenders && (
           <section aria-label="Verified payment methods" className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
@@ -337,12 +319,8 @@ export default async function VerifyPage({
           {[
             ["Customer", result.customer],
             ["Business date", formatBusinessDate(result.date)],
-            [
-              "Method",
-              result.method ? methodLabel(result.method) : "Not recorded",
-            ],
-            ["Reference", result.number],
-            ...(!account && hasBalance
+            ...(!validTenders && amountCollected > 0 ? [["Paid by", result.method ? methodLabel(result.method) : "Not recorded"]] : []),
+            ...(hasBalance
               ? [
                   [
                     isSale ? "Balance on this sale" : "Customer balance after",
