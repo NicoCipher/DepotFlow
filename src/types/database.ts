@@ -1134,6 +1134,14 @@ export type Database = {
         }
         Returns: Json
       }
+      owner_starting_stock: {
+        Args: { p_business_id: string; p_token?: string }
+        Returns: Json
+      }
+      confirm_saved_opening_crates: {
+        Args: { p_business_id: string; p_review_token?: string }
+        Returns: Json
+      }
       correct_depot_bulk_drink_count: {
         Args: {
           p_business_id: string;

@@ -5,6 +5,10 @@ on:
     paths:
       - ".github/workflows/verify-business-browser.yml"
       - "supabase/migrations/**"
+      - "docs/release-evidence/candidate-confirm-saved-opening-crates.sql"
+      - "docs/release-evidence/candidate-invited-depot-setup.sql"
+      - "docs/release-evidence/candidate-owner-starting-stock.sql"
+      - "scripts/test-owner-stock-disposable.mjs"
       - "supabase/tests/business-browser/**"
       - "supabase/tests/legacy_creation_pre_cutover_compat.sql"
       - "scripts/test-business-owner-browser.mjs"
@@ -95,6 +99,9 @@ jobs:
               psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f "$f"
             fi
           done
+          # This candidate is intentionally outside the production migration chain.
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f docs/release-evidence/candidate-confirm-saved-opening-crates.sql
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f supabase/tests/business-browser/verify_confirm_saved_opening_crates.sql
           echo "All repository migrations applied to disposable Supabase PostgreSQL 17."
       - name: Install browser runner
         run: |
@@ -110,6 +117,12 @@ jobs:
           export NEXT_PUBLIC_SUPABASE_URL="${API_URL}"
           export NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="${PUBLISHABLE_KEY}"
           node scripts/test-business-owner-browser.mjs
+      - name: Replay two invited owner stock handoffs in isolated PostgreSQL
+        if: always()
+        timeout-minutes: 5
+        run: |
+          npm install --no-save --package-lock=false @electric-sql/pglite@0.6.1
+          node scripts/test-owner-stock-disposable.mjs
       - name: Stop and delete disposable Supabase services
         if: always()
         working-directory: ${{ runner.temp }}/depotflow-business-e2e

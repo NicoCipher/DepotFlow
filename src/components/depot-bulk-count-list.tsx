@@ -14,8 +14,8 @@ function watch(notify: () => void) {
 }
 const loading = () => null;
 
-export function DepotBulkCountList({ businessId, storageKey, sharedIds, results, catalogue }: {
-  businessId: string; storageKey: string; sharedIds?: string[]; results: BulkDrinkCount[]; catalogue: { id: string; name: string }[];
+export function DepotBulkCountList({ businessId, storageKey, sharedIds, results, catalogue, crateReviewPending = false }: {
+  businessId: string; storageKey: string; crateReviewPending?: boolean; sharedIds?: string[]; results: BulkDrinkCount[]; catalogue: { id: string; name: string }[];
 }) {
   const local = useSyncExternalStore(watch, () => {
     try { return localStorage.getItem(storageKey) ?? ""; } catch { return ""; }
@@ -102,7 +102,7 @@ export function DepotBulkCountList({ businessId, storageKey, sharedIds, results,
         ? <section aria-label="Finish drink counts" className="grid gap-2 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4">
             <p className="text-sm font-semibold">Your drink counts are saved.</p>
             <p className="text-sm text-[var(--review-muted)]">Return to the setup checklist to see what’s next.</p>
-            <Link href={`/businesses/${businessId}/drinks`} className="primary flex min-h-12 items-center justify-center gap-2">
+            <Link href={`/businesses/${businessId}/drinks`} className={`${crateReviewPending ? "secondary" : "primary"} flex min-h-12 items-center justify-center gap-2`}>
               Finish drink counts <CustomerIcon name="arrow" className="size-4" />
             </Link>
           </section>

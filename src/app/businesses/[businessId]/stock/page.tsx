@@ -1,3 +1,5 @@
+import { OwnerStartingStockCard } from "@/components/owner-starting-stock-card";
+import { parseOwnerStartingStock } from "@/domain/owner-starting-stock";
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -115,6 +117,37 @@ export default async function NewDepotStockPage({
         )}
       </section>
     );
+  }
+
+  const launchResult = await supabase.rpc("owner_starting_stock", { p_business_id: businessId });
+  const launch = launchResult.error ? null : parseOwnerStartingStock(launchResult.data, businessId);
+  if (launch?.state === "posted") {
+    const result = await supabase.from("products")
+      .select("id,business_id,name,bottles_per_crate,stock!stock_product_id_fkey(total_bottles)")
+      .eq("business_id",businessId).order("name");
+    const lines = result.data ?? [];
+    if (result.error || lines.length !== launch.count || lines.some(line => line.business_id !== businessId ||
+      typeof line.stock?.total_bottles !== "number")) throw new Error("Couldn’t verify the posted starting stock.");
+    return <section className="mx-auto w-full max-w-2xl space-y-4 pb-8">
+      <Link href={`/businesses/${businessId}`} className="depot-flow-control">
+        <CustomerIcon name="chevron" className="size-4 rotate-180" /> Depot Home
+      </Link>
+      <header>
+        <p className="text-xs font-bold text-emerald-800">{business.business_name} · Inventory</p>
+        <h1 className="mt-1 text-2xl font-extrabold">Starting stock</h1>
+      </header>
+      <OwnerStartingStockCard businessId={businessId} launch={launch} editing={false} />
+      <ul aria-label="Posted drink counts" className="divide-y divide-stone-200 rounded-2xl border border-stone-200 bg-white">
+        {lines.map(line => <li key={line.id} className="p-4">
+          <h2 className="font-bold">{line.name}</h2>
+          <p className="text-sm text-[var(--review-muted)]">{line.stock?.total_bottles.toLocaleString("en-NG")} bottles</p>
+        </li>)}
+      </ul>
+      <div className="rounded-2xl border border-[var(--rule)] p-4">
+        <h2 className="font-bold">Open sales</h2>
+        <p className="mt-1 text-sm text-[var(--review-muted)]">Locked while empty returns and checkout are being verified.</p>
+      </div>
+    </section>;
   }
 
   const args = { p_business_id: businessId };

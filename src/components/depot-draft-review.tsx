@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import Link from "next/link";
 import type { depotDraftProgress, depotDraftReview } from "@/domain/depot-draft-review";
 import { OPENING_BREWERIES } from "@/domain/opening-brewery-empties";
@@ -27,7 +28,7 @@ function ReviewHeading({icon, title, meta}: {icon:"bottle" | "crate"; title:stri
   </summary>;
 }
 
-export function DepotDraftReview({ base, name, draft, progress }: {base:string; name:string; draft:Draft; progress?:Progress}) {
+export function DepotDraftReview({ base, name, draft, progress, startingStock, replacingStockLink = false }: {base:string; name:string; draft:Draft; progress?:Progress; startingStock?:ReactNode; replacingStockLink?:boolean}) {
   const next = progress && progressActions[progress.next];
   const totals = draft ? [["Drinks counted", draft.rows.length], ["Drinks priced", draft.rows.length], ["Breweries checked", draft.returnGroups.length]] :
     progress ? [["Drinks counted", progress.counted === null ? "Unverified" : `${progress.counted} / ${progress.selected}`],
@@ -50,6 +51,7 @@ export function DepotDraftReview({ base, name, draft, progress }: {base:string; 
             </div>)}
         </dl>}
       </header>
+      {startingStock}
       {!draft ? <div className="grid gap-3 rounded-2xl border border-[var(--rule)] p-4">
         <div className="flex items-start gap-3">
           <span className="depot-identity-icon grid size-10 shrink-0 place-items-center rounded-xl"><CustomerIcon name="clipboard" className="size-5" /></span>
@@ -103,12 +105,12 @@ export function DepotDraftReview({ base, name, draft, progress }: {base:string; 
             <Link href={`${base}/customers`} className="depot-flow-control -ml-3 mt-1 inline-flex min-h-11 items-center gap-2">Open customers <CustomerIcon name="chevron" className="size-4" /></Link>
           </div>
         </section>
-        <div className="grid gap-2">
+        {!replacingStockLink && <div className="grid gap-2">
           <Link href={`${base}/stock`} className="primary flex min-h-12 items-center justify-center gap-2 sm:justify-self-start">
             View opening inventory <CustomerIcon name="arrow" className="size-4" />
           </Link>
           <p className="text-sm text-[var(--review-muted)]">See your saved counts in Stock. They haven’t been posted to live inventory.</p>
-        </div>
+        </div>}
       </>}
     </section>
   );
