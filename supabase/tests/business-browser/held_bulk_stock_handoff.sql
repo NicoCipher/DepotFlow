@@ -1,0 +1,117 @@
+-- Disposable prototype only. Not a deployment migration or an activation path.
+begin;
+create table private.held_bulk_stock_handoff(
+ business_id uuid primary key references private.businesses(id),
+ actor_id uuid not null references auth.users(id),
+ token text not null,
+ receipt jsonb not null
+);
+alter table private.held_bulk_stock_handoff enable row level security;
+revoke all on private.held_bulk_stock_handoff from public,anon,authenticated,service_role;
+
+-- Share a launch interlock with the single-SKU rehearsal. Either staged
+-- outcome is not a sign-off; it cannot make a depot active.
+create or replace function private.guard_goldberg_handoff_activation() returns trigger
+language plpgsql security definer set search_path='' as $$
+begin
+ if new.status='active' and old.status is distinct from new.status
+   and (exists(select from private.depot_goldberg_handoffs where business_id=new.id)
+        or exists(select from private.held_bulk_stock_handoff where business_id=new.id))
+ then raise exception 'The held stock pilot is not authorized for sales' using errcode='42501'; end if;
+ return new;
+end;
+$$;
+
+-- A complete, current and reviewed plan for one exact catalogue SKU set.
+-- Do not accept count metadata as physical crate/return evidence.
+create function private.read_held_bulk_stock_plan(p_business_id uuid) returns jsonb
+language plpgsql volatile set search_path='' as $$
+declare s jsonb; d jsonb; p jsonb; r jsonb; lines jsonb;
+begin
+ s:=public.read_depot_opening_drink_selection(p_business_id);
+ d:=public.read_depot_bulk_drink_counts(p_business_id);
+ p:=public.read_depot_opening_price_drafts(p_business_id);
+ r:=public.read_depot_opening_returns(p_business_id);
+ if s->>'revision' is null or p->>'selectionRevision' is distinct from s->>'revision'
+  or r->>'legacyNeedsRecount' is distinct from 'false'
+  or not coalesce((r->'counts') ?& array['NB','IB','GN'],false)
+  or d is null then return null; end if;
+ select jsonb_agg(jsonb_build_object(
+  'catalogueId',c->>'catalogueId','version',ref.version,'crateCode',ref.crate_code,
+  'pack',type.pockets,'full',(c->>'fullCrates')::integer,'loose',(c->>'looseBottles')::integer,
+  'total',(c->>'fullCrates')::bigint*type.pockets+(c->>'looseBottles')::bigint,
+  'selling',(price->>'selling')::integer,'looseSelling',(price->>'loose')::integer
+ ) order by c->>'catalogueId') into lines
+ from jsonb_array_elements(d)c join jsonb_array_elements(p->'rows')price on price->>'id'=c->>'catalogueId'
+ join private.crate_reference_drinks ref on ref.catalogue_id=(c->>'catalogueId')::uuid
+ join private.crate_reference_types type on type.version=ref.version and type.code=ref.crate_code
+ where (s->'ids') ? (c->>'catalogueId')
+  and ref.version=(select max(version) from private.crate_reference_releases)
+  and ref.setup_ready and nullif(btrim(ref.bottle_size),'') is not null
+  and nullif(btrim(ref.bottle_group),'') is not null
+  and c->>'ready'='true' and c->>'needsMappingReview'='false'
+  and c->>'fullCrates' is not null and c->>'looseBottles' is not null
+  and type.pockets=(c->>'pockets')::integer
+  and price->>'kind'='crate' and price->>'units'=c->>'pockets'
+  and price->>'needsReview'='false' and price->>'basisChanged'='false'
+  and (price->>'selling')::integer>0
+  -- Optional in the draft UI; the existing returnable-product writer needs a
+  -- positive loose price. Do not invent one or silently enable bottle sales.
+  and (price->>'loose')::integer>0;
+ if lines is null or jsonb_array_length(lines) is distinct from jsonb_array_length(s->'ids')
+  or (select count(distinct value->>'catalogueId') from jsonb_array_elements(lines))<>jsonb_array_length(lines)
+ then return null; end if;
+ return jsonb_build_object('selection',s,'counts',d,'prices',p,'returns',r,'lines',lines);
+end;
+$$;
+revoke all on function private.read_held_bulk_stock_plan(uuid) from public,anon,authenticated,service_role;
+
+create function public.rehearse_depot_bulk_stock(p_business_id uuid,p_token text default null) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare plan jsonb; token text; prior private.held_bulk_stock_handoff%rowtype; line jsonb; product uuid; result jsonb:='[]';
+begin
+ perform 1 from private.business_memberships m join private.businesses b on b.id=m.business_id
+  where m.business_id=p_business_id and m.user_id=auth.uid() and m.member_kind='owner' and m.status='active'
+   and b.status='setup' and b.legacy_singleton is null for share of m for update of b;
+ if not found then raise exception 'Depot is not available' using errcode='42501'; end if;
+ select * into prior from private.held_bulk_stock_handoff where business_id=p_business_id;
+ if found then
+  if p_token is null or (p_token=prior.token and prior.actor_id=auth.uid()) then return prior.receipt; end if;
+  raise exception 'Stock was already staged' using errcode='22023';
+ end if;
+ perform 1 from private.depot_goldberg_handoff_gate where enabled and business_id=p_business_id for share;
+ if not found then raise exception 'Stock rehearsal is not available' using errcode='42501'; end if;
+ perform 1 from private.business_sales_gate where singleton and not enabled for share;
+ if not found then raise exception 'Sales must remain off' using errcode='42501'; end if;
+ perform pg_advisory_xact_lock(hashtextextended('depotflow-assortment:'||p_business_id::text,0));
+ if exists(select from public.products where business_id=p_business_id)
+  or exists(select from public.crate_types where business_id=p_business_id)
+  or exists(select from public.stock where business_id=p_business_id)
+  or exists(select from private.business_physical_opening_lines where business_id=p_business_id)
+  or exists(select from private.business_opening_owner_reviews where business_id=p_business_id)
+ then raise exception 'Existing opening needs reconciliation' using errcode='22023'; end if;
+ plan:=private.read_held_bulk_stock_plan(p_business_id);
+ if plan is null then return jsonb_build_object('state','blocked','businessId',p_business_id); end if;
+ token:=encode(sha256(convert_to(plan::text,'UTF8')),'hex');
+ if p_token is null then return jsonb_build_object('state','ready','businessId',p_business_id,'reviewToken',token,'count',jsonb_array_length(plan->'lines')); end if;
+ if p_token is distinct from token then raise exception 'The reviewed setup changed' using errcode='40001'; end if;
+ for line in select value from jsonb_array_elements(plan->'lines') loop
+  product:=public.add_depot_reference_drink(p_business_id,gen_random_uuid(),(line->>'catalogueId')::uuid,
+   (line->>'version')::integer,(line->>'selling')::integer,(line->>'looseSelling')::integer);
+  perform public.record_business_physical_opening(p_business_id,gen_random_uuid(),'drink',product::text,
+   (line->>'full')::integer,(line->>'loose')::integer,(line->>'pack')::integer,(now() at time zone 'Africa/Lagos')::date);
+  if (select total_bottles from public.stock where business_id=p_business_id and product_id=product) is distinct from (line->>'total')::integer then
+   raise exception 'Posted stock differs from the reviewed count' using errcode='23514'; end if;
+  result:=result||jsonb_build_array(line||jsonb_build_object('productId',product));
+ end loop;
+ -- No brewery totals are split, no empties or customer balances posted,
+ -- and no owner attestation or sales permission manufactured.
+ plan:=plan||jsonb_build_object('state','posted','businessId',p_business_id,'posted',result);
+ insert into private.held_bulk_stock_handoff(business_id,actor_id,token,receipt)
+  values(p_business_id,auth.uid(),token,plan);
+ return plan;
+end;
+$$;
+revoke all on function public.rehearse_depot_bulk_stock(uuid,text) from public,anon,authenticated,service_role;
+grant execute on function public.rehearse_depot_bulk_stock(uuid,text) to authenticated;
+commit;

@@ -6,3 +6,30 @@ This is the first part of the bulk-to-live setup handoff, not an opening or a sa
 - The held setup review and Stock are read-only after posting. Stock reads the owner-scoped inventory row created by the existing writer. An explicit activation hold survives pilot-gate disablement. There is no global sales change, no injected owner sign-off and no checkout bypass.
 - Verification covers default-off, wrong owner, stale prices, idempotent retry and side effects with a rollback-only SQL fixture. The signed-in browser fixture attempts the same handoff from two tabs and verifies reload and read-only Stock. Production-like replay and Android acceptance are separate release gates.
 - Remaining: confirm operational identities for other crates, model non-returnable cartons/PET without making up crates, decide how grouped returns become operational balances, explicitly authorize any paid-only limited pilot or setup with deferred customer balances, and independently verify checkout/recovery before wiring **Open for sales**.
+
+## Multi-drink rehearsal (not a production writer)
+The separate disposable runner checks the entire selected set before touching
+Stock. Two synthetic verified drinks in one physical crate type share one crate
+row, keep a checked zero, retain the observed brewery return totals without
+allocating them, and replay to a single receipt. A forced failure on the second
+drink leaves neither drink, crate, opening line, nor receipt. A counted and
+priced but unverified product blocks the entire handoff.
+
+### Launch checklist and stop conditions
+1. Certify exact operational product, crate, and bottle variants; counting pack
+   sizes do not certify operating identity, fit, deposit or interchange.
+2. Replace the mandatory crate-ID assumption for non-returnable cartons. Do not
+   represent cartons as returnable crates or discard a saved optional price.
+3. Preserve the three total counts for complete brewery returns as reconciliation
+   evidence. The existing empty stock and obligations ledger needs exact types.
+   A grouped count is not a checked zero or automatic proof of each type.
+4. Rehearse the whole all-or-nothing opening and the owner confirmation against
+   a production-equivalent schema. Customer history intentionally deferred may
+   not be attested as checked. No credit/collection or old-balance settlement
+   while that data is unreviewed.
+5. Verify tenant-scoped checkout, lost-response recovery, cross-tab requests,
+   and stop conditions before a launch. A global gate is not a depot-specific
+   permission. The existing held release for checkout recovery remains separate.
+6. Keep setup and sales behind separate server checks. An owner can use one
+   visible action after the checks pass, not a button that reports optimistic
+   success while checkout is off. No hosted changes are authorized by this file.

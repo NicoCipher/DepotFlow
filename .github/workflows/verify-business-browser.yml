@@ -107,7 +107,9 @@ jobs:
           # The held pilot cannot be discovered by a deployment migration scan.
           # Install it only after verifying the disposable loopback target above.
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f supabase/tests/business-browser/held_goldberg_stock_handoff.sql
-          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f supabase/tests/depot_goldberg_stock_handoff.sql
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f supabase/tests/business-browser/verify_held_goldberg_stock_handoff.sql
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f supabase/tests/business-browser/held_bulk_stock_handoff.sql
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f supabase/tests/business-browser/verify_held_bulk_stock_handoff.sql
       - name: Install browser runner
         run: |
           npm install --no-save --package-lock=false playwright@1.58.2
