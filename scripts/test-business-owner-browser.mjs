@@ -673,6 +673,23 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     await page.getByText("Sale recovery is unavailable. This attempt did not send a sale to the writer.", { exact: true }).waitFor();
     assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "0");
     assert.equal(sql(`select total_bottles from public.stock where product_id='${openingProductId}' and business_id='${businessId}'`), "43");
+    const interruptedReference = await page.getByText("Request reference:", { exact: false }).innerText();
+    // A fresh page load must not offer a new sale, but the unresolved
+    // reference remains visible for recovery when the service returns.
+    await page.reload();
+    await page.getByRole("heading", { name: "New checkout is paused" }).waitFor();
+    assert.equal(await page.getByText("Request reference:", { exact: false }).innerText(), interruptedReference);
+    await page.getByRole("button", { name: "Check sale status" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Add drink to sale", includeHidden: true }).count(), 0);
+    const homeDuringRecoveryOutage = await page.context().newPage();
+    try {
+      await homeDuringRecoveryOutage.goto(APP + depot);
+      assert.equal(await homeDuringRecoveryOutage.getByRole("link", { name: /Record a sale/ }).count(), 0);
+    } finally {
+      await homeDuringRecoveryOutage.close();
+    }
+    assert.equal(sql(`select count(*) from private.business_sale_request_fences where business_id='${businessId}'`), "0",
+      "Opening checkout or Home must never close a request");
   } finally {
     sql(`grant execute on function ${recoverySignature} to authenticated`);
   }
