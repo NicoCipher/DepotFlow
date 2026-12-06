@@ -212,6 +212,30 @@ async function createReceiptPng(
   context.fillText(statusLabel, receiptWidth / 2, y);
   y += 58;
 
+  if (data.deposit) {
+    context.fillStyle = "#edf5ef";
+    context.fillRect(sidePadding, y - 18, contentWidth, 242);
+    const left = sidePadding + 28;
+    const right = receiptWidth - sidePadding - 28;
+    const depositRows = [
+      [data.status === "voided" ? "Originally received" : "Total received", data.deposit.totalReceived],
+      ["Paid for drinks", data.amount],
+      ["Refundable deposit", data.deposit.amount],
+      [data.status === "voided" ? "Original drinks balance" : "Drinks still owed", data.balance],
+    ];
+    for (const [index,[label,amount]] of depositRows.entries()) {
+      const line = y + 30 + index * 52;
+      context.fillStyle = "#173129";
+      context.textAlign = "left";
+      context.font = index === 0 ? "700 36px Arial, sans-serif" : "500 29px Arial, sans-serif";
+      context.fillText(label, left, line);
+      context.textAlign = "right";
+      context.font = index === 0 ? "700 46px Arial, sans-serif" : "700 30px Arial, sans-serif";
+      context.fillText(amount, right, line);
+    }
+    y += 260;
+  }
+
   drawDivider(context, y);
   y += 54;
 
@@ -247,6 +271,9 @@ async function createReceiptPng(
   context.font = "700 28px Arial, sans-serif";
   context.fillText(data.method, receiptWidth - sidePadding, y);
   y += 64;
+  if (data.deposit) {
+    y = drawSummaryRow(context, "Deposit paid by", data.deposit.method, y);
+  }
   if (data.tenders?.length) {
     for (const tender of data.tenders) {
       y = drawSummaryRow(context, tender.method, tender.amount, y);
@@ -330,11 +357,11 @@ async function createReceiptPng(
     y += 14;
   } else if (data.deposit) {
     if (data.total) y = drawSummaryRow(context, "Drinks total", data.total, y);
-    y = drawSummaryRow(context, "Paid for drinks", data.amount, y);
-    y = drawSummaryRow(context, "Refundable deposit · " + data.deposit.method, data.deposit.amount, y);
-    y = drawSummaryRow(context, "Total received", data.deposit.totalReceived, y, true);
-    y = drawSummaryRow(context, "Drinks still owed", data.balance, y);
-    y += 14;
+    context.textAlign = "left";
+    context.fillStyle = "#57534e";
+    context.font = "400 24px Arial, sans-serif";
+    context.fillText("Deposit paid at checkout. Later refunds aren’t shown here.", sidePadding, y + 5);
+    y += 52;
   } else {
     if (data.total) {
       y = drawSummaryRow(context, "Sale total", data.total, y);

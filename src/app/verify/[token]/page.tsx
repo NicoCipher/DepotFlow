@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/server";
 import { formatNaira } from "@/domain/products";
 import { formatBusinessDate, formatStoredQuantity } from "@/domain/sales";
 import { methodLabel } from "@/lib/receipts";
+import { CustomerIcon } from "@/components/customer-icon";
 import { DepositReceiptSummary } from "@/components/deposit-receipt-summary";
 import { readDepositReceiptPayment } from "@/domain/deposit-receipt-payment";
 import { readAccountReceipt } from "@/domain/account-receipt";
@@ -105,7 +106,63 @@ export default async function VerifyPage({
   });
   if (result.refundable_deposit!=null && (!depositPayment || !isSale || account || result.method==="mixed"))
     throw new Error("Could not verify the saved deposit.");
-  const amountCollected = account ? account.collected : depositPayment?.totalReceived ?? result.amount;
+  if (depositPayment) {
+    const isValid=result.status==="valid";
+    return (
+      <main className="mx-auto w-full max-w-lg space-y-3 pb-8">
+        <header className="flex flex-wrap items-start justify-between gap-2.5 px-0.5 pb-1">
+          <div className="min-w-0">
+            <h1 className="text-2xl font-extrabold tracking-tight">Sale receipt</h1>
+            <p className="mt-1 break-words text-sm font-semibold">{hasBusinessSnapshot&&business?.name?business.name:"Depot details not saved"}</p>
+            <p className="mt-0.5 text-xs text-[var(--review-muted)]">{formatBusinessDate(result.date)}</p>
+          </div>
+          <p className={`flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${isValid?"depot-identity-icon":"bg-red-100 text-red-900"}`}>
+            <CustomerIcon name={isValid?"check":"attention"} className="size-4" />
+            {isValid?"Verified":"Voided"}
+          </p>
+        </header>
+        {!isValid&&<p className="rounded-xl border border-red-300 bg-red-50 p-3 text-sm font-medium text-red-950">This receipt was voided. The amounts below are from the original checkout.</p>}
+        <DepositReceiptSummary payment={depositPayment} voided={!isValid} />
+        <section className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] px-4 py-3 sm:px-5">
+          <div className="flex items-baseline justify-between gap-3">
+            <h2 className="text-sm font-extrabold">Drinks purchased</h2>
+            <p className="text-sm font-extrabold tabular-nums">{formatNaira(depositPayment.drinksTotal)}</p>
+          </div>
+          {items.length>0&&<ul className="mt-2 divide-y divide-[var(--rule)]">
+            {items.map((item,index)=>(
+              <li key={index} className="flex justify-between gap-3 py-2 text-sm">
+                <div className="min-w-0"><p className="break-words font-semibold">{item.name}</p>
+                  <p className="text-xs text-[var(--review-muted)]">{formatStoredQuantity(item)}</p></div>
+                <span className="shrink-0 font-semibold tabular-nums">{formatNaira(item.amount)}</span>
+              </li>
+            ))}
+          </ul>}
+        </section>
+        <details className="group rounded-2xl border border-[var(--rule)] px-4 py-1 sm:px-5">
+          <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 text-sm font-bold [&::-webkit-details-marker]:hidden">
+            Receipt details <CustomerIcon name="chevron" className="size-4 group-open:rotate-90" />
+          </summary>
+          <dl className="divide-y divide-[var(--rule)] border-t border-[var(--rule)] py-1 text-sm">
+            {[
+              ["Customer",result.customer],
+              ["Receipt number",result.number],
+              ["Drinks paid by",result.method?methodLabel(result.method):"Not recorded"],
+              ["Deposit paid by",methodLabel(depositPayment.deposit.method)],
+              ...(business?.address?[["Depot address",business.address]]:[]),
+              ...(business?.phone?[["Depot phone",business.phone]]:[]),
+            ].map(([label,value])=>(
+              <div key={label} className="flex justify-between gap-3 py-2">
+                <dt className="text-[var(--review-muted)]">{label}</dt>
+                <dd className="max-w-[60%] whitespace-pre-line break-words text-right font-semibold">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+      </main>
+    );
+  }
+
+  const amountCollected = account ? account.collected : result.amount;
   // RPC-provided amounts are trusted only after validating the exact total.
   const tenderRows = Array.isArray(result.tenders) ? result.tenders : [];
   const validTenders = tenderRows.length >= 2 && tenderRows.length <= 3 &&
@@ -183,7 +240,7 @@ export default async function VerifyPage({
           </ul>
         )}
 
-        {isSale && !depositPayment && typeof result.total === "number" && (
+        {isSale && typeof result.total === "number" && (
           <p className="mt-5 flex justify-between font-semibold">
             <span>Sale total</span>
             <span>{formatNaira(result.total)}</span>
@@ -214,8 +271,6 @@ export default async function VerifyPage({
             )}
             <p className="mt-2 text-xs text-emerald-900">Balances shown are frozen as of this transaction, not the customer&apos;s current balance.</p>
           </section>
-        ) : depositPayment ? (
-          <div className="mt-5"><DepositReceiptSummary payment={depositPayment} /></div>
         ) : (
           <div className="mt-5 rounded-xl bg-emerald-50 p-4">
             <p className="text-sm text-emerald-900">{result.amount === 0 ? "No payment recorded" : "Amount received"}</p>
@@ -243,11 +298,11 @@ export default async function VerifyPage({
             ["Customer", result.customer],
             ["Business date", formatBusinessDate(result.date)],
             [
-              depositPayment ? "Drinks payment method" : "Method",
+              "Method",
               result.method ? methodLabel(result.method) : "Not recorded",
             ],
             ["Reference", result.number],
-            ...(!account && !depositPayment && hasBalance
+            ...(!account && hasBalance
               ? [
                   [
                     isSale ? "Balance on this sale" : "Customer balance after",

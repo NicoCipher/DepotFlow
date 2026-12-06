@@ -82,7 +82,7 @@ export default async function BusinessSaleReceiptPage({
         <Link href={`/businesses/${businessId}/sales`} className="depot-flow-control">← Back to sales</Link>
         <span className="text-xs font-bold uppercase tracking-wider text-emerald-800">Saved depot receipt</span>
       </nav>
-      {deposit && <DepositReceiptSummary payment={deposit} />}
+      {deposit && <DepositReceiptSummary payment={deposit} voided={sale.receipt_status==="voided"} />}
       {!shareAllowed && <p role="status" className="rounded-xl border border-[var(--rule)] p-4 text-sm">Sharing is unavailable until the deposit can be verified on the customer’s copy.</p>}
       {shareAllowed && <ShareReceipt
         url={url}
