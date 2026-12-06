@@ -217,7 +217,6 @@ export default async function NewDepotStockPage({
             </li>;
           })}
         </ul>
-        <Link href={`/businesses/${businessId}/drinks`} className="secondary inline-flex min-h-11 items-center">Setup checklist</Link>
       </section>
     );
   }
