@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useSyncExternalStore } from "react";
 import { parseSavedDrinkChoices, type SharedDrinkSelection } from "@/domain/depot-drink-draft";
+import { DepotLaunchMeter } from "./depot-launch-progress";
+import { depotLaunchProgress } from "@/domain/depot-launch-progress";
 import { openingPilotProgress } from "@/domain/depot-opening-progress";
 import type { BulkDrinkCount } from "@/domain/depot-bulk-counts";
 import { prepriceAction, type PrepriceOpening } from "@/domain/depot-preprice";
@@ -54,7 +56,7 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
   const showSharedEmpties = pilotBase && !confirmShared && pilotProgress?.done && deviceDraft?.emptyCratesCounted !== undefined;
   const emptyCount = deviceDraft?.emptyCratesCounted;
   const pricing = deviceDraft?.prices;
-  const pricingDone = !!pricing && pricing.saved === pricing.total;
+  const pricingDone = !!pricing && pricing.total > 0 && pricing.saved === pricing.total;
   const sellingPricesNext = showSharedEmpties && emptyCount === 3;
   const stockDraftsSaved = Boolean(sellingPricesNext && pricingDone);
   const draftReviewHref = `${pilotBase}/opening?view=drafts`;
@@ -107,9 +109,10 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
           summary: "Add customers whenever you need to." } : task),
   ] : null;
   const visibleTasks = pilotTasks ?? tasks;
-  const progressTasks = stockDraftsSaved ? visibleTasks.filter(task =>
-    ["Select drinks", "Count drinks", "Count returns", "Set prices"].includes(task.label)) : visibleTasks;
-  const completed = progressTasks.filter(({ status }) => status === "Done").length;
+  const launch = pilotTasks ? depotLaunchProgress(
+    [pilotProgress?.picked ? !!shared?.revision : false,
+      !!pilotProgress?.done, emptyCount === 3, pricingDone], false, false) : null;
+  const completed = visibleTasks.filter(({ status }) => status === "Done").length;
   return (
     <section aria-labelledby="depot-setup-checklist" className="grid gap-3">
       {identity && (
@@ -124,22 +127,29 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
             </div>
           </div>
           <div className="depot-identity-progress grid gap-2 border-t pt-3">
-            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
-              <span className="text-stone-600">{stockDraftsSaved ? "Stock & prices" : "Setup progress"}</span>
-              <strong className="tabular-nums">
-                {identity.progressKnown ? reviewRecovered ? `${pilotProgress?.countedTotal} drink ${pilotProgress?.countedTotal === 1 ? "count" : "counts"} saved` : stockDraftsSaved ? "Saved" : `${completed} of ${progressTasks.length} complete` : "Progress unavailable"}
-              </strong>
-            </div>
-            {identity.progressKnown && !reviewRecovered && <div aria-hidden="true" className="flex gap-1">
-              {progressTasks.map(({ label, status }) => <span key={label}
-                className="depot-progress-segment h-1 flex-1 rounded-full" data-done={status === "Done"} />)}
-            </div>}
+            {launch && identity.progressKnown ? <>
+              <DepotLaunchMeter progress={launch} />
+              {reviewRecovered && <p className="text-xs font-semibold text-[var(--review-muted)]">
+                {`${pilotProgress?.countedTotal} drink ${pilotProgress?.countedTotal === 1 ? "count" : "counts"} saved`}
+              </p>}
+            </> : <>
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
+                <span className="text-stone-600">Setup progress</span>
+                <strong className="tabular-nums">
+                  {identity.progressKnown ? `${completed} of ${visibleTasks.length} complete` : "Progress unavailable"}
+                </strong>
+              </div>
+              {identity.progressKnown && <div aria-hidden="true" className="flex gap-1">
+                {visibleTasks.map(({ label, status }) => <span key={label}
+                  className="depot-progress-segment h-1 flex-1 rounded-full" data-done={status === "Done"} />)}
+              </div>}
+            </>}
           </div>
         </div>
       )}
       <header>
         <h2 id="depot-setup-checklist" className="text-xl font-bold">Set up your depot</h2>
-        <p className="text-sm text-stone-600">{stockDraftsSaved ? "Your counts and prices are saved. Review them before opening." : completed === progressTasks.length
+        <p className="text-sm text-stone-600">{stockDraftsSaved ? "Your counts and prices are saved. Review them before opening." : !launch && identity?.progressKnown && completed === visibleTasks.length
           ? "Setup complete. Your starting records are saved."
           : "See what’s left and return here as you finish each task."}</p>
       </header>

@@ -1,3 +1,5 @@
+import { DepotLaunchMeter } from "@/components/depot-launch-progress";
+import { depotLaunchProgress } from "@/domain/depot-launch-progress";
 import { OwnerStartingStockCard } from "@/components/owner-starting-stock-card";
 import { parseOwnerStartingStock } from "@/domain/owner-starting-stock";
 import { DepotDraftReview } from "@/components/depot-draft-review";
@@ -79,6 +81,9 @@ export default async function BusinessOpeningReviewPage({
           <p className="text-xs font-bold uppercase tracking-wide text-[var(--review-muted)]">{matched.business_name}</p>
           <h1 className="mt-1 text-2xl font-extrabold">Review starting stock</h1>
         </header>
+        {launch.state === "ready" && <div className="depot-identity-card rounded-2xl border p-4">
+          <DepotLaunchMeter progress={depotLaunchProgress([true, true, true, true], false, false)} />
+        </div>}
         <OwnerStartingStockCard launch={launch} businessId={businessId} />
       </div>;
     }

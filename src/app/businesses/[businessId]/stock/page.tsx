@@ -1,3 +1,5 @@
+import { DepotLaunchMeter } from "@/components/depot-launch-progress";
+import { depotLaunchProgress } from "@/domain/depot-launch-progress";
 import { OwnerEmptyReturnCard } from "@/components/owner-empty-return-card";
 import { parseOwnerEmptyReturnHandoff } from "@/domain/owner-empty-returns";
 import { OwnerStartingStockCard } from "@/components/owner-starting-stock-card";
@@ -144,6 +146,12 @@ export default async function NewDepotStockPage({
           <CustomerIcon name="check" className="size-4 shrink-0" /> {launch.count} {launch.count === 1 ? "drink" : "drinks"} already posted
         </p>}
       </header>
+      <div className="depot-identity-card grid gap-2 rounded-2xl border p-4">
+        <DepotLaunchMeter progress={depotLaunchProgress([false, false, false, false], true, returnsHandoff?.state === "posted")} />
+        <Link href={`/businesses/${businessId}/drinks`} className="depot-flow-control -ml-3 justify-self-start">
+          Setup checklist <CustomerIcon name="chevron" className="size-4" />
+        </Link>
+      </div>
       {!returnsHandoff && <OwnerStartingStockCard businessId={businessId} launch={launch} editing={false} />}
       {returnsHandoff && <OwnerEmptyReturnCard key={returnsHandoff.state} businessId={businessId} state={returnsHandoff} />}
       <h2 className="text-base font-extrabold">Filled drinks</h2>
@@ -181,8 +189,8 @@ export default async function NewDepotStockPage({
     const recorded = rows.filter(row => row.loose !== null).length;
     return (
       <section className="mx-auto w-full max-w-2xl min-w-0 space-y-4 pb-8">
-        <Link href={`/businesses/${businessId}`} className="depot-flow-control">
-          <CustomerIcon name="chevron" className="size-4 rotate-180" /> Depot Home
+        <Link href={`/businesses/${businessId}/drinks`} className="depot-flow-control">
+          <CustomerIcon name="chevron" className="size-4 rotate-180" /> Setup checklist
         </Link>
         <header className="space-y-2">
           <p className="text-xs font-bold text-emerald-800">{business.business_name} · Stock</p>
@@ -209,7 +217,6 @@ export default async function NewDepotStockPage({
             </li>;
           })}
         </ul>
-        <Link href={`/businesses/${businessId}/drinks`} className="secondary inline-flex min-h-11 items-center">Setup checklist</Link>
       </section>
     );
   }

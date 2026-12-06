@@ -1,3 +1,6 @@
+import { DepotLaunchMeter, DepotLaunchMilestones } from "@/components/depot-launch-progress";
+import { depotLaunchProgress } from "@/domain/depot-launch-progress";
+import { parseOwnerEmptyReturnHandoff } from "@/domain/owner-empty-returns";
 import { parseOwnerStartingStock } from "@/domain/owner-starting-stock";
 import { depotDrinkDraftKey, eligibleDrinkChoices, parseSharedDrinkSelection } from "@/domain/depot-drink-draft";
 import { CustomerIcon } from "@/components/customer-icon";
@@ -55,7 +58,39 @@ export default async function NewDepotDrinksPage({
     supabase.rpc("read_depot_opening_price_drafts", { p_business_id: businessId }),
     supabase.rpc("owner_starting_stock", { p_business_id: businessId }),
   ]);
-  if (!stockHandoff.error && parseOwnerStartingStock(stockHandoff.data,businessId)?.state === "posted") redirect(`/businesses/${businessId}/stock`);
+  if (!stockHandoff.error && parseOwnerStartingStock(stockHandoff.data,businessId)?.state === "posted") {
+    const result = await supabase.rpc("owner_empty_return_handoff", { p_business_id: businessId });
+    const returns = result.error ? null : parseOwnerEmptyReturnHandoff(result.data, businessId);
+    const progress = depotLaunchProgress([false, false, false, false], true, returns?.state === "posted");
+    const base = `/businesses/${businessId}`;
+    return <section className="mx-auto w-full max-w-2xl space-y-4 pb-8">
+      <Link href={base} className="depot-flow-control">
+        <CustomerIcon name="chevron" className="size-4 rotate-180" /> Depot Home
+      </Link>
+      <div className="depot-identity-card grid gap-3 rounded-2xl border p-4 sm:p-5">
+        <div><p className="depot-identity-eyebrow text-xs font-extrabold uppercase">Depot setup</p>
+          <h1 className="mt-1 break-words text-2xl font-extrabold">{data.name}</h1></div>
+        <DepotLaunchMeter progress={progress} />
+      </div>
+      <section aria-label="Finish depot setup" className="space-y-3 rounded-2xl border border-[var(--rule)] p-4">
+        <h2 className="text-xl font-extrabold">Finish depot setup</h2>
+        <p className="text-sm text-[var(--review-muted)]">Drink selection, counts and prices are saved. You don’t need to enter them again.</p>
+        <DepotLaunchMilestones progress={progress} returnsStatus={returns?.state ?? "unavailable"} />
+        <Link href={`${base}/stock${returns?.state === "ready" ? "#empty-returns-handoff-heading" : ""}`}
+          className="primary flex min-h-12 items-center justify-center gap-2">
+          {returns?.state === "ready" ? "Review empty returns" : "View starting stock"} <CustomerIcon name="arrow" className="size-4" />
+        </Link>
+      </section>
+      <nav aria-label="Review depot setup" className="flex flex-wrap gap-2">
+        <Link href={`${base}/opening?view=drafts`} className="depot-flow-control gap-2">
+          <CustomerIcon name="clipboard" className="size-4" /> Starting-stock receipt
+        </Link>
+        <Link href={`${base}/customers`} className="depot-flow-control gap-2">
+          <CustomerIcon name="person" className="size-4" /> Customers
+        </Link>
+      </nav>
+    </section>;
+  }
   const countList = bulk.error ? null : parseBulkDrinkCounts(bulk.data);
   const emptyRows = empties.error ? null : parseOpeningReturns(empties.data);
   const pricing = prices.error ? null : parseOpeningPriceDrafts(prices.data);

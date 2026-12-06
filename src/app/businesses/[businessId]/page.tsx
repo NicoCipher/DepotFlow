@@ -88,7 +88,7 @@ export default async function DepotHome({ params }: {
             <Link href={action.href} className="mt-5 inline-flex min-h-12 items-center gap-2 rounded-xl bg-white px-4 font-extrabold text-[#084b39] no-underline hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white">
               {action.title} <CustomerIcon name="arrow" className="size-4" />
             </Link>
-            {countNext && (
+            {settingUp && (countNext || startingStock?.state === "posted") && (
               <div className="mt-2">
                 <Link href={`${base}/drinks`} className="inline-flex min-h-11 items-center gap-2 rounded-lg px-1 text-sm font-bold text-white no-underline hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-white">
                   <CustomerIcon name="clipboard" className="size-4" /> Setup checklist
