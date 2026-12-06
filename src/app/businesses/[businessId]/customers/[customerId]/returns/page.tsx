@@ -52,7 +52,7 @@ export default async function CustomerReturnsPage({params,searchParams}:{
         <CustomerIcon name="return" className="size-6" />
       </span>
       <div className="min-w-0">
-        <h1 className="text-[1.7rem] font-extrabold leading-tight tracking-tight">Return empties</h1>
+        <h1 id="return-screen-title" tabIndex={-1} className="text-[1.7rem] font-extrabold leading-tight tracking-tight">Return empties</h1>
         <p className="break-words text-sm text-[var(--review-muted)]">{receipts.customerName}</p>
       </div>
     </header>
