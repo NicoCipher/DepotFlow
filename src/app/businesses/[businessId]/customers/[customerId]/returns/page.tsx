@@ -25,13 +25,14 @@ export default async function CustomerReturnsPage({params,searchParams}:{
   const supabase=await createClient();
   const {data:{user},error:authError}=await supabase.auth.getUser();
   if(authError||!user) redirect("/sign-in?next=%2Fbusinesses");
-  const [history,open]=await Promise.all([
+  const [history,open,capability]=await Promise.all([
     supabase.rpc("owner_customer_deposit_returns",{
       p_business_id:businessId,p_customer_id:customerId,p_offset:(page-1)*30,
     }),
     supabase.rpc("owner_customer_deposit_returns",{
       p_business_id:businessId,p_customer_id:customerId,p_offset:(openPage-1)*30,p_open_only:true,
     }),
+    supabase.rpc("can_record_customer_deposit_return",{p_business_id:businessId}),
   ]);
   const receipts=history.error?null:parseDepositReturnReceipts(history.data,businessId,customerId);
   const openReceipts=open.error?null:parseDepositReturnReceipts(open.data,businessId,customerId);
@@ -51,7 +52,8 @@ export default async function CustomerReturnsPage({params,searchParams}:{
         <p className="break-words text-sm text-[var(--review-muted)]">{receipts.customerName}</p>
       </div>
     </header>
-    <GuidedDepositReturn rows={openReceipts.items} moreReceipts={openReceipts.hasMore||openPage>1} />
+    <GuidedDepositReturn rows={openReceipts.items} moreReceipts={openReceipts.hasMore||openPage>1}
+      recording={capability.data===true?{businessId,customerId,actorId:user.id}:null} />
     {(openPage>1||openReceipts.hasMore) && <nav aria-label="Open receipt pages" className="flex gap-3">
       {openPage>1 && <Link className="depot-flow-control" href={`${receiptsPath}?openPage=${openPage-1}`}>Previous sales</Link>}
       {openReceipts.hasMore && openPage<3334 && <Link className="depot-flow-control" href={`${receiptsPath}?openPage=${openPage+1}`}>More sales</Link>}
