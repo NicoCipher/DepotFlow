@@ -14,7 +14,7 @@ type SetupStatus = "Not started" | "Needs attention" | "Needs verification" | "I
 
 type Task = { icon: CustomerIconName; label: string; href?: string; summary: string; status: SetupStatus };
 
-export type ChecklistDeviceDraft = { storageKey: string; shared?: SharedDrinkSelection | null; eligibleIds: string[]; reviewHref: string; canSetUpDrinks: boolean; preprice?: PrepriceOpening; businessBase?: string; countList?: BulkDrinkCount[]; emptyCratesCounted?: number; prices?: {saved:number; total:number} };
+export type ChecklistDeviceDraft = { storageKey: string; startingStockReady?: boolean; shared?: SharedDrinkSelection | null; eligibleIds: string[]; reviewHref: string; canSetUpDrinks: boolean; preprice?: PrepriceOpening; businessBase?: string; countList?: BulkDrinkCount[]; emptyCratesCounted?: number; prices?: {saved:number; total:number} };
 const noClientDraft = () => null;
 function subscribeToBrowserDraft(check: () => void) {
   window.addEventListener("storage", check);
@@ -56,7 +56,8 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
   const showSharedEmpties = pilotBase && !confirmShared && pilotProgress?.done && deviceDraft?.emptyCratesCounted !== undefined;
   const emptyCount = deviceDraft?.emptyCratesCounted;
   const pricing = deviceDraft?.prices;
-  const pricingDone = !!pricing && pricing.total > 0 && pricing.saved === pricing.total;
+  const verifiedStartingStock = deviceDraft?.startingStockReady === true;
+  const pricingDone = verifiedStartingStock || (!!pricing && pricing.total > 0 && pricing.saved === pricing.total);
   const sellingPricesNext = showSharedEmpties && emptyCount === 3;
   const stockDraftsSaved = Boolean(sellingPricesNext && pricingDone);
   const draftReviewHref = `${pilotBase}/opening?view=drafts`;
@@ -98,7 +99,7 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
         emptyCount ? `${emptyCount} of 3 brewery return counts saved.` : "Count complete returns, extra crates and empty bottles." },
     ...(pricing ? [{icon:"money" as const,label:"Set prices",href:`${pilotBase}/drinks/opening-prices`,
       status:pricingDone?"Done" as const:pricing.saved?"In progress" as const:"Not started" as const,
-      summary:`${pricing.saved} of ${pricing.total} drinks priced.`}] : []),
+      summary:verifiedStartingStock ? "Prices for starting stock are verified." : `${pricing.saved} of ${pricing.total} drinks priced.`}] : []),
     ...tasks.filter(task => task.label !== "Drinks & stock" && task.label !== "Empty crates & bottles" &&
       (!stockDraftsSaved || task.label !== "Review opening setup")).map(task =>
       shared?.revision && task.label === "Review opening setup" ?
@@ -109,7 +110,8 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
           summary: "Add customers whenever you need to." } : task),
   ] : null;
   const visibleTasks = pilotTasks ?? tasks;
-  const launch = pilotTasks ? depotLaunchProgress(
+  const launch = verifiedStartingStock ? depotLaunchProgress([true, true, true, true], false, false) :
+    pilotTasks ? depotLaunchProgress(
     [pilotProgress?.picked ? !!shared?.revision : false,
       !!pilotProgress?.done, emptyCount === 3, pricingDone], false, false) : null;
   const completed = visibleTasks.filter(({ status }) => status === "Done").length;
@@ -153,7 +155,16 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
           ? "Setup complete. Your starting records are saved."
           : "See what’s left and return here as you finish each task."}</p>
       </header>
-      {sellingPricesNext ? (
+      {verifiedStartingStock ? (
+        <section aria-label="Next setup step" className="grid gap-1 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4">
+          <p className="text-xs font-semibold text-[var(--review-muted)]">Next step</p>
+          <h3 className="font-extrabold">Post starting stock</h3>
+          <p className="text-sm text-[var(--review-muted)]">Review the drinks and prices you already saved. This won’t open sales.</p>
+          <Link href={`${deviceDraft?.businessBase}/opening?view=drafts`} className="primary mt-2 flex min-h-12 items-center justify-center gap-2">
+            Review saved setup <CustomerIcon name="arrow" className="size-4" />
+          </Link>
+        </section>
+      ) : sellingPricesNext ? (
         <section aria-label="Next setup step" className="grid gap-1 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4">
           <p className="text-xs font-semibold text-[var(--review-muted)]">{pricingDone ? "Review" : "Next step"}</p>
           <h3 className="font-extrabold">{pricingDone ? "Review starting stock" : "Set selling prices"}</h3>

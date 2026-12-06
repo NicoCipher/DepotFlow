@@ -58,7 +58,8 @@ export default async function NewDepotDrinksPage({
     supabase.rpc("read_depot_opening_price_drafts", { p_business_id: businessId }),
     supabase.rpc("owner_starting_stock", { p_business_id: businessId }),
   ]);
-  if (!stockHandoff.error && parseOwnerStartingStock(stockHandoff.data,businessId)?.state === "posted") {
+  const startingStock = stockHandoff.error ? null : parseOwnerStartingStock(stockHandoff.data, businessId);
+  if (startingStock?.state === "posted") {
     const result = await supabase.rpc("owner_empty_return_handoff", { p_business_id: businessId });
     const returns = result.error ? null : parseOwnerEmptyReturnHandoff(result.data, businessId);
     const progress = depotLaunchProgress([false, false, false, false], true, returns?.state === "posted");
@@ -134,6 +135,7 @@ export default async function NewDepotDrinksPage({
       </Link>
       <ExistingSchemaSetupHome id={businessId} name={data.name} snapshot={opening} recorded={reviewed}
         deviceDraft={{
+          startingStockReady: startingStock?.state === "ready",
           prices: pricing ? {
             total:pricing.rows.length,
             saved:pricing.rows.filter(r => r.selling && r.units && !r.needsReview && !r.basisChanged).length,
