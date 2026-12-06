@@ -3,6 +3,7 @@ import { useMemo, useState, useTransition } from "react";
 import { checkoutDeposit, type CheckoutDepositRates } from "@/domain/checkout-deposit";
 import { matchSaleEmpties } from "@/domain/sale-empties";
 import { drinkMethods, splitDrinkInputs, type DrinkMethod } from "@/domain/tenant-split-payment";
+import { SaleIcon } from "@/components/sale-icon";
 import { CustomerIcon } from "@/components/customer-icon";
 import { formatNaira } from "@/domain/products";
 import { emptySaleDraft, reviewedLine, type SaleCatalog, type SaleDraft } from "@/domain/sale-builder";
@@ -35,6 +36,7 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
   const [paid,setPaid]=useState("");
   const [depositCollected,setDepositCollected]=useState(false);
   const [method,setMethod]=useState<DrinkMethod | "mixed">("cash");
+  const [singleMethod,setSingleMethod]=useState<DrinkMethod>("cash");
   const [depositMethod,setDepositMethod]=useState<DrinkMethod | "">("");
   const [splitInputs,setSplitInputs]=useState({ cash:"",transfer:"",pos:"" });
   const [step,setStep]=useState<SaleDraft["step"]>("drinks");
@@ -203,48 +205,77 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
           <CustomerIcon name="chevron" className="size-4 rotate-180"/> Empties
         </button>
       </header>
-      <div className="grid gap-3 rounded-2xl bg-[var(--surface-soft)] p-4">
-        <dl className="grid gap-2 text-sm">
-          <div className="flex justify-between gap-2"><dt>Drinks</dt><dd className="font-bold tabular-nums">{formatNaira(total)}</dd></div>
-          {deposit.state==="ready"&&<div className="flex justify-between gap-2"><dt>Refundable deposit</dt><dd className="font-bold tabular-nums">{formatNaira(depositAmount)}</dd></div>}
-          {paidValid&&total>received&&<div className="flex justify-between gap-2"><dt>Drinks still owed</dt><dd className="font-bold tabular-nums">{formatNaira(total-received)}</dd></div>}
-        </dl>
-        <div className="flex items-baseline justify-between gap-2 border-t border-[var(--rule)] pt-3">
-          <p className="text-sm font-bold">Total to collect now</p>
-          <p className="break-words text-xl font-extrabold tracking-tight tabular-nums">
+      <div className="overflow-hidden rounded-2xl border border-[var(--rule)]">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 bg-[#093e30] px-4 py-3">
+          <p className="text-xs font-bold text-[#cae9da]">Total to collect now</p>
+          <p className="text-2xl font-extrabold tracking-tight text-white tabular-nums">
             {paidValid&&deposit.state!=="blocked"?formatNaira(received+depositAmount):"—"}
           </p>
         </div>
+        <dl className="grid gap-1.5 bg-[var(--surface-soft)] px-4 py-3 text-xs">
+          <div className="flex justify-between gap-2"><dt>Paying for drinks</dt><dd className="font-semibold tabular-nums">{paidValid?formatNaira(received):"—"}</dd></div>
+          {deposit.state==="ready"&&<div className="flex justify-between gap-2"><dt>Refundable deposit</dt><dd className="font-semibold tabular-nums">{formatNaira(depositAmount)}</dd></div>}
+          {paidValid&&total>received&&<div className="flex justify-between gap-2"><dt>Still owed for drinks</dt><dd className="font-semibold tabular-nums">{formatNaira(total-received)}</dd></div>}
+        </dl>
       </div>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <label className="m-0 grid gap-1 text-sm font-bold">Payment method for drinks
-          <select className="w-full" value={method} onChange={e=>{setMethod(e.target.value as typeof method);setDepositCollected(false);}}>
-            <option value="cash">Cash</option><option value="transfer">Bank transfer</option><option value="pos">POS</option><option value="mixed">Split payment</option>
-          </select>
-        </label>
-        {method!=="mixed"&&<label className="m-0 grid gap-1 text-sm font-bold">Paying now for drinks (₦)
-          <input className="w-full" type="number" inputMode="numeric" min="0" step="1" value={paid} onChange={e=>{setPaid(e.target.value);setDepositCollected(false);}}/>
-        </label>}
+
+      <div className="grid gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-extrabold">Drinks payment</h3>
+          <p className="text-xs text-[var(--review-muted)]">Drinks total <strong className="tabular-nums">{formatNaira(total)}</strong></p>
+        </div>
+        <div role="group" aria-label="Payment method for drinks" className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--surface-soft)] p-1">
+          {(["single","mixed"] as const).map(mode=>{
+            const active=(method==="mixed") === (mode==="mixed");
+            return <button key={mode} type="button" aria-pressed={active} onClick={()=>{
+              setMethod(mode==="mixed"?"mixed":singleMethod);setDepositCollected(false);
+            }} className={`flex min-h-10 items-center justify-center gap-1.5 rounded-lg px-1.5 text-xs font-bold ${active?"bg-[var(--surface)] text-[var(--identity-accent)] shadow-sm ring-1 ring-[var(--rule)]":"text-[var(--review-muted)]"}`}>
+              <SaleIcon name={mode==="mixed"?"split":"cash"} className="size-4 shrink-0"/>{mode==="mixed"?"Split payment":"One method"}
+            </button>;
+          })}
+        </div>
+        {method!=="mixed"?<div className="grid grid-cols-2 gap-2">
+          <label className="m-0 grid gap-1 text-xs font-bold">Method
+            <select value={method} onChange={e=>{const selected=e.target.value as DrinkMethod;setMethod(selected);setSingleMethod(selected);setDepositCollected(false);}}>
+              <option value="cash">Cash</option><option value="transfer">Bank transfer</option><option value="pos">POS</option>
+            </select>
+          </label>
+          <label className="m-0 grid gap-1 text-xs font-bold">Paying now for drinks (₦)
+            <input type="number" inputMode="numeric" min="0" step="1" value={paid} onChange={e=>{setPaid(e.target.value);setDepositCollected(false);}}/>
+          </label>
+        </div>:<fieldset className="min-w-0">
+          <legend className="sr-only">Split the drinks payment</legend>
+          <p className="mb-1 text-xs leading-5 text-[var(--review-muted)]">Use at least two methods. Enter the deposit separately.</p>
+          <div className="divide-y divide-[var(--rule)]">
+            {drinkMethods.map(option=><label key={option} className="m-0">
+              <span className="grid min-h-[3.1rem] grid-cols-[minmax(0,1fr)_minmax(7rem,0.75fr)] items-center gap-2 py-1">
+                <span className="flex min-w-0 items-center gap-2 text-sm font-semibold">
+                  <SaleIcon name={option} className="size-4 shrink-0 text-[var(--identity-accent)]"/>
+                  <span>{option==="cash"?"Cash":option==="pos"?"POS":"Bank transfer"}</span>
+                </span>
+                <span className="flex min-w-0 items-center rounded-lg border border-[var(--field-border)] bg-[var(--surface)] pl-2.5 focus-within:ring-2 focus-within:ring-[#307456]/45">
+                  <span aria-hidden="true" className="text-xs text-[var(--review-muted)]">₦</span>
+                  <input aria-label={`${option==="cash"?"Cash":option==="pos"?"POS":"Bank transfer"} (₦)`} className="min-h-10! min-w-0 flex-1 border-0! bg-transparent! px-2! py-1! text-right font-semibold tabular-nums outline-none!" inputMode="numeric" pattern="[1-9][0-9]{0,9}" placeholder="—" value={splitInputs[option]} onChange={e=>{
+                    setSplitInputs(previous=>({...previous,[option]:e.target.value}));setDepositCollected(false);
+                  }}/>
+                </span>
+              </span>
+            </label>)}
+          </div>
+        </fieldset>}
       </div>
-      {method==="mixed"&&<fieldset className="grid gap-3 rounded-xl border border-[var(--rule)] p-3 sm:grid-cols-3">
-        <legend className="px-1 text-sm font-bold">Split the drinks payment</legend>
-        <p className="text-xs text-[var(--review-muted)] sm:col-span-3">Enter at least two amounts. Leave unused methods blank. Don’t include the deposit here.</p>
-        {drinkMethods.map(option=><label key={option} className="m-0 grid gap-1 text-sm font-bold">
-          {option==="cash"?"Cash":option==="pos"?"POS":"Bank transfer"} (₦)
-          <input className="w-full" inputMode="numeric" pattern="[1-9][0-9]{0,9}" value={splitInputs[option]} onChange={e=>{
-            setSplitInputs(previous=>({...previous,[option]:e.target.value}));setDepositCollected(false);
-          }}/>
-        </label>)}
-      </fieldset>}
-      {deposit.state==="ready"&&<div className="grid gap-3 rounded-xl border border-[var(--rule)] bg-[var(--surface-soft)] px-3 py-3">
-        <label className="m-0 grid gap-1 text-sm font-bold">How was the deposit paid?
-          <select className="w-full" value={depositMethod} onChange={event=>{setDepositMethod(event.target.value as typeof depositMethod);setDepositCollected(false);}}>
+      {deposit.state==="ready"&&<div className="grid gap-2 rounded-xl border border-[var(--rule)] bg-[var(--surface-soft)] px-3 py-3">
+        <label className="m-0">
+          <span className="mb-1.5 flex items-center justify-between gap-2 text-sm font-extrabold"><span className="flex items-center gap-2"><CustomerIcon name="return" className="size-4 text-[var(--identity-accent)]"/> Deposit payment</span><span className="shrink-0 tabular-nums">{formatNaira(depositAmount)}</span></span>
+          <select aria-label="How was the deposit paid?" className="min-h-11! py-2! text-sm!" value={depositMethod} onChange={event=>{setDepositMethod(event.target.value as typeof depositMethod);setDepositCollected(false);}}>
             <option value="">Choose a method</option><option value="cash">Cash</option><option value="transfer">Bank transfer</option><option value="pos">POS</option>
           </select>
         </label>
-        <label className="m-0 flex min-h-10 items-center gap-2.5 text-sm font-semibold">
-          <input className="shrink-0" type="checkbox" disabled={!depositMethod} checked={depositCollected} onChange={event=>setDepositCollected(event.target.checked)} />
-          <span>I collected the {formatNaira(depositAmount)} deposit</span>
+        <label className="m-0">
+          <span className="flex min-h-9 items-center gap-2.5 text-sm font-semibold">
+            <input type="checkbox" disabled={!depositMethod} checked={depositCollected} onChange={event=>setDepositCollected(event.target.checked)} />
+            <span>I collected the {formatNaira(depositAmount)} deposit</span>
+          </span>
         </label>
       </div>}
       {deposit.state==="blocked"&&<p role="alert" className="text-sm font-semibold">A deposit price is missing or needs review. Don’t collect payment yet.</p>}
