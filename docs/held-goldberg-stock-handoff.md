@@ -33,3 +33,23 @@ priced but unverified product blocks the entire handoff.
 6. Keep setup and sales behind separate server checks. An owner can use one
    visible action after the checks pass, not a button that reports optimistic
    success while checkout is off. No hosted changes are authorized by this file.
+
+Packaging review: `docs/catalogue-evidence/opening-crate-variants.json` records
+two manufacturer-corroborated leads without changing approved catalogue rows.
+The offline `scripts/review-crate-evidence.mjs` expects an exact catalogue and
+current count/reference export; it cannot approve an SKU, add a crate, or post
+stock. Both held writers also bind and recheck physical crate and bottle evidence
+before using the existing posting functions, including an in-place correction
+at the same catalogue release version.
+
+The [2019 Nigerian Breweries market forum](https://www.nbplc.com/wp-content/uploads/2021/11/Financial_Market_Forum-Transcript_Sept-2019.pdf#page=10)
+also described a 45 cl Legend and Tiger bottle format. This is a useful
+historical lead, not evidence of the current physical Tiger crate or permission
+to mix/settle bottles. It is deliberately absent from the proposed exact
+crate evidence until the current identity is verified.
+
+The disposable carton fixture proves 24-unit packs and loose cans with no
+physical crate ID, no return obligation and no manufactured loose price. Its
+schema and writer changes run in a single rollback-only local transaction.
+It does not provide the production app catalogue projection or compose carton,
+returnable-drink and grouped empties posting into a production handoff yet.

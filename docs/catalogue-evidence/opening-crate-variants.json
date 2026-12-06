@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "purpose": "Evidence review only; not a release manifest",
+  "records": [
+    {
+      "catalogueName": "Gulder",
+      "manufacturer": "NB",
+      "packKind": "crate",
+      "pockets": 12,
+      "crateCode": "nb-gulder",
+      "bottleGroup": "nb-gulder",
+      "volumeMl": 600,
+      "volumeEvidence": "https://www.nbplc.com/wp-content/uploads/2025/04/NB-Plc-2024-Annual-Report-and-Accounts_-Final-.pdf#page=10",
+      "fieldEvidence": "Operator identified the 12-pocket short Gulder crate and the distinct shorter, wider bottles.",
+      "reviewStatus": "candidate",
+      "remainingCheck": "Match the stocked label to the 60 cl published bottle; keep this physically distinct from regular NB 12."
+    },
+    {
+      "catalogueName": "Radler",
+      "manufacturer": "NB",
+      "packKind": "crate",
+      "pockets": 20,
+      "crateCode": "nb-radler20",
+      "bottleGroup": "nb-radler",
+      "volumeMl": 450,
+      "volumeEvidence": "https://www.nbplc.com/our-brands/star-radler/",
+      "fieldEvidence": "Operator identified the 20-pocket Star Radler bottle crate.",
+      "reviewStatus": "candidate",
+      "remainingCheck": "Match the stocked 45 cl bottle variant, not the 33 cl can, and keep loose Radler bottles out of the regular NB bottle group."
+    }
+  ]
+}

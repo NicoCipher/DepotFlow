@@ -8,6 +8,9 @@ on:
       - "supabase/tests/business-browser/**"
       - "supabase/tests/legacy_creation_pre_cutover_compat.sql"
       - "scripts/test-business-owner-browser.mjs"
+      - "scripts/review-crate-evidence.mjs"
+      - "scripts/test-crate-evidence-review.test.mjs"
+      - "docs/catalogue-evidence/**"
       - "src/**"
       - "package.json"
       - "package-lock.json"
@@ -96,6 +99,8 @@ jobs:
             fi
           done
           echo "All repository migrations applied to disposable Supabase PostgreSQL 17."
+      - name: Verify crate evidence does not grant operational approval
+        run: node --test scripts/test-crate-evidence-review.test.mjs
       - name: Verify held Goldberg handoff with real writers (rollback only)
         shell: bash
         run: |
@@ -110,6 +115,13 @@ jobs:
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f supabase/tests/business-browser/verify_held_goldberg_stock_handoff.sql
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f supabase/tests/business-browser/held_bulk_stock_handoff.sql
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f supabase/tests/business-browser/verify_held_bulk_stock_handoff.sql
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f supabase/tests/business-browser/held_return_pool_reconciliation.sql
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f supabase/tests/business-browser/verify_held_return_pool_reconciliation.sql
+          # Carton schema/writer experiment and its fixtures run in the same
+          # transaction, and roll back before the normal app browser suite.
+          sed '/^-- INSTALL_CARTON_EXPERIMENT$/r supabase/tests/business-browser/held_nonreturnable_cartons.sql' \
+            supabase/tests/business-browser/verify_held_nonreturnable_cartons.sql \
+            | psql "$DB_URL" -X -v ON_ERROR_STOP=1
       - name: Install browser runner
         run: |
           npm install --no-save --package-lock=false playwright@1.58.2

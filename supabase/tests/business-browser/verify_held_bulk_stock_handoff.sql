@@ -72,6 +72,27 @@ reset role;
 -- catalogue assertion about 33's bottle size is made by this fixture.
 update private.crate_reference_drinks set setup_ready=true,bottle_size='60 cl'
  where catalogue_id=current_setting('bulk.three')::uuid;
+-- Editing dimensions in place may not evade review merely because the
+-- package size and release number are unchanged.
+set local role authenticated;
+select set_config('bulk.old_token',public.rehearse_depot_bulk_stock(
+ 'ab960000-0000-4000-9000-000000000001',null)->>'reviewToken',true);
+reset role;
+update private.crate_reference_drinks set bottle_size='55 cl'
+ where catalogue_id=current_setting('bulk.three')::uuid;
+set local role authenticated;
+do $physical$
+declare d constant uuid:='ab960000-0000-4000-9000-000000000001';
+begin
+ if current_setting('bulk.old_token') is null or public.rehearse_depot_bulk_stock(d,null)->>'reviewToken'=current_setting('bulk.old_token')
+ then raise exception 'A physical reference edit did not invalidate the fingerprint'; end if;
+ begin
+  perform public.rehearse_depot_bulk_stock(d,current_setting('bulk.old_token'));
+  raise exception 'A stale physical reference approved stock posting';
+ exception when serialization_failure then null; end;
+end;
+$physical$;
+reset role;
 -- Inject a second-write failure to prove the whole batch is atomic, not
 -- merely idempotent per drink.
 create function private.test_held_fail_second_stock() returns trigger language plpgsql

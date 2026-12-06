@@ -26,9 +26,14 @@ revoke all on private.depot_goldberg_handoff_gate,private.depot_goldberg_handoff
 -- Read current corrected counts and prices using the existing guarded readers.
 create function private.goldberg_handoff_snapshot(p_business_id uuid) returns jsonb
 language plpgsql volatile set search_path='' as $$
-declare s jsonb; counts jsonb; prices jsonb; returns jsonb; d jsonb; p jsonb; mapped record;
+declare s jsonb; counts jsonb; prices jsonb; returns jsonb; d jsonb; p jsonb; mapped record; exact_reference jsonb;
 begin
  select * into strict mapped from private.preprice_goldberg_reference();
+ select jsonb_build_object('bottleSize',rd.bottle_size,'bottleGroup',rd.bottle_group,'exchangeGroup',rd.exchange_group,
+   'brewery',ct.brewery,'crateLabel',ct.label)
+   into strict exact_reference from private.crate_reference_drinks rd
+    join private.crate_reference_types ct on (ct.version,ct.code)=(rd.version,rd.crate_code)
+    where rd.version=mapped.version and rd.catalogue_id=mapped.catalogue_id and rd.setup_ready;
  s:=public.read_depot_opening_drink_selection(p_business_id);
  counts:=public.read_depot_bulk_drink_counts(p_business_id);
  prices:=public.read_depot_opening_price_drafts(p_business_id);
@@ -58,7 +63,7 @@ begin
     or coalesce((p->>'selling')::integer,0)<=0 or coalesce((p->>'loose')::integer,0)<=0
     then return null; end if;
  return jsonb_build_object('selection',s,'counts',counts,'prices',prices,'returns',returns,
-  'goldbergCount',d,'goldbergPrice',p,'referenceVersion',mapped.version,'crateCode',mapped.crate_code);
+  'goldbergCount',d,'goldbergPrice',p,'referenceVersion',mapped.version,'crateCode',mapped.crate_code,'exactReference',exact_reference);
 exception when no_data_found or too_many_rows then
  return null;
 end;
@@ -122,6 +127,15 @@ begin
  if s is null or encode(sha256(convert_to(s::text,'UTF8')),'hex') is distinct from p_review_token then
    raise exception 'Saved setup changed; refresh before posting starting stock' using errcode='40001'; end if;
  d:=s->'goldbergCount'; p:=s->'goldbergPrice';
+ perform 1 from private.crate_reference_drinks rd
+   join private.crate_reference_types ct on (ct.version,ct.code)=(rd.version,rd.crate_code)
+   where rd.version=(s->>'referenceVersion')::integer and rd.catalogue_id=(d->>'catalogueId')::uuid
+   and rd.crate_code=s->>'crateCode' and rd.setup_ready
+   and rd.bottle_size=s#>>'{exactReference,bottleSize}' and rd.bottle_group=s#>>'{exactReference,bottleGroup}'
+   and rd.exchange_group=s#>>'{exactReference,exchangeGroup}'
+   and ct.brewery=s#>>'{exactReference,brewery}' and ct.label=s#>>'{exactReference,crateLabel}'
+   and ct.pockets=(d->>'pockets')::integer for share of rd,ct;
+ if not found then raise exception 'Physical reference changed' using errcode='40001'; end if;
  product:=public.add_depot_reference_drink(p_business_id,gen_random_uuid(),(d->>'catalogueId')::uuid,
    (s->>'referenceVersion')::integer,(p->>'selling')::integer,(p->>'loose')::integer);
  perform public.record_business_physical_opening(p_business_id,gen_random_uuid(),'drink',product::text,

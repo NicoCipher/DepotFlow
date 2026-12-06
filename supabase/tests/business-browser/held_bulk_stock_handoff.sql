@@ -38,6 +38,8 @@ begin
   or d is null then return null; end if;
  select jsonb_agg(jsonb_build_object(
   'catalogueId',c->>'catalogueId','version',ref.version,'crateCode',ref.crate_code,
+  'bottleSize',ref.bottle_size,'bottleGroup',ref.bottle_group,'exchangeGroup',ref.exchange_group,
+  'brewery',type.brewery,'crateLabel',type.label,
   'pack',type.pockets,'full',(c->>'fullCrates')::integer,'loose',(c->>'looseBottles')::integer,
   'total',(c->>'fullCrates')::bigint*type.pockets+(c->>'looseBottles')::bigint,
   'selling',(price->>'selling')::integer,'looseSelling',(price->>'loose')::integer
@@ -96,6 +98,17 @@ begin
  if p_token is null then return jsonb_build_object('state','ready','businessId',p_business_id,'reviewToken',token,'count',jsonb_array_length(plan->'lines')); end if;
  if p_token is distinct from token then raise exception 'The reviewed setup changed' using errcode='40001'; end if;
  for line in select value from jsonb_array_elements(plan->'lines') loop
+  -- The reference is read again by the existing writer. Lock and compare all
+  -- physical identity fields, including in-place corrections at the same version.
+  perform 1 from private.crate_reference_drinks rd
+    join private.crate_reference_types ct on (ct.version,ct.code)=(rd.version,rd.crate_code)
+    where rd.version=(line->>'version')::integer and rd.catalogue_id=(line->>'catalogueId')::uuid
+    and rd.crate_code=line->>'crateCode' and rd.setup_ready
+    and rd.bottle_size=line->>'bottleSize' and rd.bottle_group=line->>'bottleGroup'
+    and rd.exchange_group=line->>'exchangeGroup'
+    and ct.brewery=line->>'brewery' and ct.label=line->>'crateLabel'
+    and ct.pockets=(line->>'pack')::integer for share of rd,ct;
+  if not found then raise exception 'Physical reference changed' using errcode='40001'; end if;
   product:=public.add_depot_reference_drink(p_business_id,gen_random_uuid(),(line->>'catalogueId')::uuid,
    (line->>'version')::integer,(line->>'selling')::integer,(line->>'looseSelling')::integer);
   perform public.record_business_physical_opening(p_business_id,gen_random_uuid(),'drink',product::text,
