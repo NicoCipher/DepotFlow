@@ -673,6 +673,23 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     await page.getByText("Sale recovery is unavailable. This attempt did not send a sale to the writer.", { exact: true }).waitFor();
     assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "0");
     assert.equal(sql(`select total_bottles from public.stock where product_id='${openingProductId}' and business_id='${businessId}'`), "43");
+    const interruptedReference = await page.getByText("Request reference:", { exact: false }).innerText();
+    // A fresh page load must not offer a new sale, but the unresolved
+    // reference remains visible for recovery when the service returns.
+    await page.reload();
+    await page.getByRole("heading", { name: "New checkout is paused" }).waitFor();
+    assert.equal(await page.getByText("Request reference:", { exact: false }).innerText(), interruptedReference);
+    await page.getByRole("button", { name: "Check sale status" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Add drink to sale", includeHidden: true }).count(), 0);
+    const homeDuringRecoveryOutage = await page.context().newPage();
+    try {
+      await homeDuringRecoveryOutage.goto(APP + depot);
+      assert.equal(await homeDuringRecoveryOutage.getByRole("link", { name: /Record a sale/ }).count(), 0);
+    } finally {
+      await homeDuringRecoveryOutage.close();
+    }
+    assert.equal(sql(`select count(*) from private.business_sale_request_fences where business_id='${businessId}'`), "0",
+      "Opening checkout or Home must never close a request");
   } finally {
     sql(`grant execute on function ${recoverySignature} to authenticated`);
   }
@@ -1651,6 +1668,8 @@ try {
   const deniedDraft = await wrongOwnerDraft.goto(draftReviewPath);
   assert.equal(deniedDraft?.status(),404);
   assert.equal(await wrongOwnerDraft.getByRole("heading",{name:"Review saved setup",exact:true}).count(),0);
+  const deniedStock = await wrongOwnerDraft.goto(APP + guideDepot + "/stock");
+  assert.equal(deniedStock.status(),404,"Another owner must not see saved opening stock.");
   await wrongOwnerDraft.close();
 
   await priceCheck.goto(APP + guideDepot + "/drinks/count-list");
@@ -1679,6 +1698,19 @@ try {
       where p.business_id=s.business_id order by p.catalogue_id), revision=gen_random_uuid()
     where s.business_id='${provisionedInvite.businessId}'`);
   await guidePage.reload();
+  const countedStock = await guidePage.context().newPage();
+  await countedStock.goto(APP + guideDepot + "/stock");
+  await countedStock.getByRole("heading",{name:"Opening inventory",exact:true}).waitFor();
+  await countedStock.getByText("Not posted to live stock or available for sale.",{exact:true}).waitFor();
+  await countedStock.getByRole("list",{name:"Saved drink counts"}).getByText("Goldberg",{exact:true}).waitFor();
+  assert.equal(await countedStock.getByRole("link",{name:"Record a sale",exact:true}).count(),0);
+  // The shared layout legitimately has a Sign out form. Assert that the
+  // opening inventory itself has no form, not that the whole page has none.
+  const inventoryPanel = countedStock.getByRole("heading",{name:"Opening inventory",exact:true})
+    .locator("xpath=ancestor::section[1]");
+  assert.equal(await inventoryPanel.locator("form").count(),0,"Opening inventory must be read-only.");
+  assert.equal(sql(`select count(*) from public.stock where business_id='${provisionedInvite.businessId}'`),"0");
+  await countedStock.close();
   await guidePage.getByText("Balances later", {exact:true}).waitFor();
   assert.equal(await guidePage.getByRole("link", {name:"Review saved setup",exact:true}).count(),1);
   await nextSetup.getByRole("link",{name:"Review saved setup",exact:true}).click();
@@ -1690,7 +1722,13 @@ try {
   await guidePage.locator("summary").filter({hasText:"Empty returns"}).click();
   await guidePage.getByText("Checked: no returns on hand.",{exact:true}).waitFor();
   assert.equal(await guidePage.getByRole("region",{name:"Review saved setup",exact:true}).locator("form").count(),0,"Draft review must be read-only.");
-  await guidePage.getByRole("link",{name:"Return to setup",exact:true}).click();
+  const completeReview = guidePage.getByRole("region",{name:"Review saved setup",exact:true});
+  assert.equal(await completeReview.getByRole("link",{name:"Return to setup",exact:true}).count(),0);
+  await completeReview.getByRole("link",{name:"View opening inventory",exact:true}).click();
+  await guidePage.waitForURL(APP + guideDepot + "/stock");
+  await guidePage.getByRole("heading",{name:"Opening inventory",exact:true}).waitFor();
+  await guidePage.getByText("Not posted to live stock or available for sale.",{exact:true}).waitFor();
+  await guidePage.getByRole("link",{name:"Setup checklist",exact:true}).click();
   await guidePage.waitForURL(APP + guideDepot + "/drinks");
   assert.equal(sql(`select count(*) from public.products where business_id='${provisionedInvite.businessId}'`),"0");
   assert.equal(sql(`select count(*) from public.customer_opening_balances where business_id='${provisionedInvite.businessId}'`),"0");

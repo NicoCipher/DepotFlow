@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { depotSalesReadiness } from "@/lib/businesses/sales-availability";
 import { isUuid } from "@/domain/ids";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import type { SaleCatalog } from "@/domain/sale-builder";
@@ -20,11 +21,8 @@ export default async function BusinessSalesPage({params}:{params:Promise<{busine
 
   // The database is the release authority. Do not depend on a public
   // Vercel environment flag that can drift from the tenant write gate.
-  const { data: salesUiEnabled, error: salesGateError } = await supabase.rpc(
-    "can_record_business_sale",
-    { p_business_id: businessId },
-  );
-  if (salesGateError || salesUiEnabled !== true) {
+  const readiness = await depotSalesReadiness(supabase, businessId);
+  if (readiness !== "ready") {
     return (
       <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
         <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
@@ -33,8 +31,13 @@ export default async function BusinessSalesPage({params}:{params:Promise<{busine
           <h1 className="text-2xl font-extrabold text-stone-950">Record a sale</h1>
         </header>
         <div className="rounded-2xl border border-stone-200 bg-stone-50 p-4">
-          <h2 className="font-bold">Business sales are not enabled yet</h2>
-          <p className="mt-2 text-sm text-stone-600">This screen is staged. The separate database sales gate must be enabled before a sale can be recorded.</p>
+          {readiness === "recovery_unavailable" ? <>
+            <h2 className="font-bold">New checkout is paused</h2>
+            <p className="mt-2 text-sm text-stone-600">DepotFlow can’t check interrupted sales right now. If you already submitted a sale, keep its reference and don’t enter it again.</p>
+          </> : <>
+            <h2 className="font-bold">Business sales are not enabled yet</h2>
+            <p className="mt-2 text-sm text-stone-600">This screen is staged. The separate database sales gate must be enabled before a sale can be recorded.</p>
+          </>}
         </div>
         <BusinessCheckout key={accountDepotKey} businessId={businessId} sessionOwnerId={sessionOwnerId} />
       </section>

@@ -113,7 +113,12 @@ export function DepotDraftReview({ base, name, draft, progress, handoff, busines
             <Link href={`${base}/customers`} className="depot-flow-control -ml-3 mt-1 inline-flex min-h-11 items-center gap-2">Open customers <CustomerIcon name="chevron" className="size-4" /></Link>
           </div>
         </section>
-        {!posted && !handoff && <Link href={`${base}/drinks`} className="primary flex min-h-12 items-center justify-center sm:justify-self-start">Return to setup</Link>}
+        {!posted && <div className="grid gap-2">
+          <Link href={`${base}/stock`} className="primary flex min-h-12 items-center justify-center gap-2 sm:justify-self-start">
+            View opening inventory <CustomerIcon name="arrow" className="size-4" />
+          </Link>
+          <p className="text-sm text-[var(--review-muted)]">See your saved counts in Stock. They haven’t been posted to live inventory.</p>
+        </div>}
       </>}
     </section>
   );

@@ -138,6 +138,117 @@ rollback to savepoint held_missing_count;
 release savepoint held_missing_count;
 reset role;
 
+-- Exercise the owner-confirmed physical crate relations independently of
+-- loose-bottle interchange. Volumes and group keys are synthetic, not data
+-- to publish. Revert the entire scenario before the rest of the suite.
+savepoint held_confirmed_crates;
+create temp table test_opening_crates(name text, manufacturer text, crate text, units integer, total integer);
+-- Disposable history uses singular Desperado for the NB row; the null-manufacturer plural row is not selected.
+insert into test_opening_crates values
+ ('Trophy',null,'ib-trophy12',12,13),('Budweiser',null,'ib-trophy12',12,14),
+ ('Radler','NB','nb-radler20',20,23),('Desperado','NB','nb-radler20',20,24),
+ ('Goldberg Black','NB','nb-radler20',20,25),('Heineken','NB','nb-heineken12',12,18),
+ ('Goldberg','NB','nb12',12,246),('Legend','NB','nb12',12,20),('Turbo','NB','nb12',12,21);
+grant select on test_opening_crates to authenticated;
+-- An already-saved count-only entry may not be silently rebound when
+-- the physical crate becomes known. Preserve the owner's original count.
+savepoint held_count_only_transition;
+set local role authenticated;
+select public.save_depot_bulk_drink_counts('ab960000-0000-4000-9000-000000000001',
+ jsonb_build_array(jsonb_build_object('id',id,'full',1,'loose',2,'packKind','crate','packSize',12)))
+ from public.product_catalogue where name='Budweiser' and manufacturer is null;
+reset role;
+insert into private.crate_reference_drinks(version,catalogue_id,crate_code,bottle_group,exchange_group,setup_ready)
+ select 1,id,'ib-trophy12','fixture-budweiser','fixture-budweiser',false
+ from public.product_catalogue where name='Budweiser' and manufacturer is null;
+set local role authenticated;
+do $crate_transition$
+declare d constant uuid:='ab960000-0000-4000-9000-000000000001';
+begin
+ if not exists(select from jsonb_array_elements(public.read_depot_bulk_drink_counts(d)) c
+   join public.product_catalogue p on p.id::text=c->>'catalogueId'
+   where p.name='Budweiser' and p.manufacturer is null
+   and c @> '{"needsMappingReview":true,"fullCrates":1,"looseBottles":2,"pockets":12}') then
+  raise exception 'Saved count-only packaging was silently rebound or the saved count changed';
+ end if;
+end;
+$crate_transition$;
+reset role;
+rollback to savepoint held_count_only_transition;
+release savepoint held_count_only_transition;
+insert into private.crate_reference_types(version,code,brewery,label,pockets)
+ values(1,'nb-heineken12','NB','Heineken crate',12);
+insert into private.crate_reference_drinks(version,catalogue_id,crate_code,bottle_group,exchange_group,setup_ready,bottle_size)
+ select 1,p.id,t.crate,'fixture-'||p.name,'fixture-'||p.name,false,null
+ from test_opening_crates t join public.product_catalogue p
+ on p.name=t.name and p.manufacturer is not distinct from t.manufacturer
+ on conflict (version,catalogue_id) do update set setup_ready=false,bottle_size=null,
+ crate_code=excluded.crate_code,bottle_group=excluded.bottle_group,exchange_group=excluded.exchange_group;
+update private.business_cost_history_gate set enabled=true;
+set local role authenticated;
+do $crate_setup$
+declare d constant uuid:='ab960000-0000-4000-9000-000000000001';
+ sel uuid; packs jsonb; prices jsonb; ids uuid[];
+begin
+ select array_agg(p.id order by p.id),jsonb_agg(jsonb_build_object('id',p.id,'full',1,'loose',t.total-t.units)) filter (where t.name<>'Goldberg'),
+  jsonb_agg(jsonb_build_object('id',p.id,'revision',null,'kind','crate','units',t.units,'cost',null,'selling',10000,'loose',null))
+ into ids,packs,prices from test_opening_crates t join public.product_catalogue p
+ on p.name=t.name and p.manufacturer is not distinct from t.manufacturer;
+ if cardinality(ids)<>9 then raise exception 'Missing exact crate fixtures: %',cardinality(ids); end if;
+ perform public.save_depot_bulk_drink_counts(d,packs);
+ sel:=(public.save_depot_opening_drink_selection(d,
+  (public.read_depot_opening_drink_selection(d)->>'revision')::uuid,ids)->>'revision')::uuid;
+ -- Goldberg already has a price draft; pass its actual edit revision.
+ select jsonb_agg(line||jsonb_build_object('revision',old->>'revision')) into prices
+ from jsonb_array_elements(prices) line left join lateral (
+  select v old from jsonb_array_elements(public.read_depot_opening_price_drafts(d)->'rows') v where v->>'id'=line->>'id'
+ ) x on true;
+ perform public.save_depot_opening_price_drafts(d,sel,prices);
+ if public.rehearse_depot_bulk_stock(d,null,true)->>'state' is distinct from 'blocked'
+ then raise exception 'An owner-confirmed crate alone authorized posting'; end if;
+end;
+$crate_setup$;
+reset role;
+update private.crate_reference_drinks r set setup_ready=true,bottle_size='60 cl'
+ from public.product_catalogue p join test_opening_crates t
+ on p.name=t.name and p.manufacturer is not distinct from t.manufacturer
+ where r.version=1 and r.catalogue_id=p.id;
+set local role authenticated;
+do $crate_post$
+declare d constant uuid:='ab960000-0000-4000-9000-000000000001';
+ plan jsonb; receipt jsonb;
+begin
+ plan:=public.rehearse_depot_bulk_stock(d,null,true);
+ if not plan @> '{"state":"ready","count":9}' then raise exception 'Crate handoff was not ready: %',plan; end if;
+ receipt:=public.rehearse_depot_bulk_stock(d,plan->>'reviewToken',true);
+ if receipt->>'state' is distinct from 'posted'
+   or receipt is distinct from public.rehearse_depot_bulk_stock(d,plan->>'reviewToken',true)
+   or public.can_record_business_sale(d)
+ then raise exception 'Crate stock handoff or its replay failed'; end if;
+end;
+$crate_post$;
+reset role;
+do $crate_ledger$
+declare d constant uuid:='ab960000-0000-4000-9000-000000000001';
+begin
+ if (select count(*) from public.stock where business_id=d)<>9
+  or (select count(*) from public.crate_types where business_id=d)<>4
+  or (select count(distinct bottle_type) from public.products where business_id=d)<>9
+  or exists(
+   select from test_opening_crates t
+   left join public.products p on p.business_id=d and p.name=t.name
+   left join public.stock s on s.business_id=d and s.product_id=p.id
+   left join private.depot_crate_reference_links l on l.business_id=d and l.crate_type_id=p.crate_type_id
+   where s.total_bottles is distinct from t.total or l.crate_code is distinct from t.crate
+  )
+  or exists(select from public.empty_crate_stock where business_id=d)
+  or exists(select from public.sales where business_id=d)
+ then raise exception 'Crate identity, loose bottle identity, or stock transfer drifted'; end if;
+end;
+$crate_ledger$;
+rollback to savepoint held_confirmed_crates;
+release savepoint held_confirmed_crates;
+
 -- Only a synthetic approval in this rollback-only database. No actual
 -- catalogue assertion about 33's bottle size is made by this fixture.
 update private.crate_reference_drinks set setup_ready=true,bottle_size='60 cl'
