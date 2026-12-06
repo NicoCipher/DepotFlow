@@ -13,18 +13,19 @@ export function DepositReceiptSummary({payment,voided=false,empties=[]}:{
       <p className="text-[0.8125rem] font-semibold text-[#c4e7ce]">{voided?"Originally received":"Total received"}</p>
       <p className="mt-0.5 break-words text-[clamp(2.45rem,10vw,3rem)] font-extrabold leading-tight tracking-[-0.055em] tabular-nums">{formatNaira(payment.totalReceived)}</p>
     </div>
-    <dl className="grid grid-cols-2 divide-x divide-[var(--rule)] px-1 py-3 sm:px-2">
-      <div className="min-w-0 px-4"><dt className="text-xs text-[var(--review-muted)]">Paid for drinks</dt><dd className="mt-0.5 break-words text-base font-extrabold tabular-nums">{formatNaira(payment.drinksPaid)}</dd></div>
-      <div className="min-w-0 px-4"><dt className="text-xs text-[var(--review-muted)]">{voided?"Original drinks balance":"Still owed for drinks"}</dt><dd className="mt-0.5 break-words text-base font-extrabold tabular-nums">{formatNaira(payment.drinksOwed)}</dd></div>
+    <dl className="divide-y divide-[var(--rule)] px-4 py-1 text-sm sm:px-5">
+      {[
+        ["Drinks payment", payment.drinksPaid] as const,
+        ...(payment.priorBalancePaid ? [["Previous balance payment", payment.priorBalancePaid] as const] : []),
+        [voided ? "Original deposit" : "Refundable deposit", payment.deposit.amount] as const,
+      ].map(([label, amount]) => <div key={label} className="flex items-baseline justify-between gap-3 py-2">
+        <dt>{label}</dt><dd className="shrink-0 font-bold tabular-nums">{formatNaira(amount)}</dd>
+      </div>)}
     </dl>
-    {payment.priorBalancePaid&&<div className="flex justify-between border-t border-[var(--rule)] px-5 py-2.5 text-sm"><span>Paid toward previous balance</span><strong className="tabular-nums">{formatNaira(payment.priorBalancePaid)}</strong></div>}
-    <div className="relative border-t-2 border-dashed border-[var(--rule)] bg-[var(--surface-soft)] px-5 pt-3.5 pb-4 sm:px-6">
-      <span aria-hidden="true" className="absolute -left-2.5 -top-2.5 size-5 rounded-full border border-[var(--rule)] bg-background" />
-      <span aria-hidden="true" className="absolute -right-2.5 -top-2.5 size-5 rounded-full border border-[var(--rule)] bg-background" />
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <p className="flex items-center gap-2 text-sm font-extrabold"><CustomerIcon name="return" className="size-4 shrink-0 text-[var(--identity-accent)]" /> {voided?"Original deposit":"Refundable deposit"}</p>
-        <p className="break-words text-xl font-extrabold tracking-tight tabular-nums">{formatNaira(payment.deposit.amount)}</p>
-      </div>
+    {payment.drinksOwed > 0 && <p className="border-t border-[var(--rule)] px-4 py-2 text-xs text-[var(--review-muted)] sm:px-5">
+      <strong className="tabular-nums">{formatNaira(payment.drinksOwed)}</strong> {voided ? "original drinks balance" : "still owed for these drinks"}
+    </p>}
+    <div className="border-t border-[var(--rule)] bg-[var(--surface-soft)] px-4 py-3 sm:px-5">
       {!voided && (empties.length===1
         ? <p className="mt-1 text-xs leading-relaxed text-[var(--review-muted)]">
           Covers <span className="font-bold text-[var(--foreground)]">{receiptEmptyPieces(empties[0])}</span> · {empties[0].drink}

@@ -244,21 +244,20 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
         </button>
       </header>
       <div className="overflow-hidden rounded-2xl border border-[var(--rule)]">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 bg-[#093e30] px-4 py-3">
-          <p className="text-xs font-bold text-[#cae9da]">Total to collect now</p>
-          <p className="text-2xl font-extrabold tracking-tight text-white tabular-nums">
+        <div className="grid gap-0.5 bg-[#093e30] px-4 py-3.5">
+          <p className="text-xs font-bold text-[#cae9da]">Collect now</p>
+          <p className="break-words text-[clamp(1.8rem,8vw,2.35rem)] font-extrabold leading-tight tracking-tight text-white tabular-nums">
             {paidValid&&previousReady&&deposit.state!=="blocked"?formatNaira(received+depositAmount+(previous?.amount??0)):"—"}
           </p>
         </div>
-        <dl className="grid gap-1.5 bg-[var(--surface-soft)] px-4 py-3 text-xs">
-          <div className="flex justify-between gap-2"><dt>Paying for drinks</dt><dd className="font-semibold tabular-nums">{paidValid?formatNaira(received):"—"}</dd></div>
-          {previous&&<div className="flex justify-between gap-2"><dt>Paying toward previous balance</dt><dd className="font-semibold tabular-nums">{formatNaira(previous.amount)}</dd></div>}
+        <dl className="grid divide-y divide-[var(--rule)] bg-[var(--surface-soft)] px-4 py-1 text-sm [&>div]:py-1.5 [&_dd]:shrink-0">
+          <div className="flex justify-between gap-2"><dt>Drinks paid now</dt><dd className="font-semibold tabular-nums">{paidValid?formatNaira(received):"—"}</dd></div>
+          {previous&&<div className="flex justify-between gap-2"><dt>Previous balance payment</dt><dd className="font-semibold tabular-nums">{formatNaira(previous.amount)}</dd></div>}
           {deposit.state==="ready"&&<div className="flex justify-between gap-2"><dt>Refundable deposit</dt><dd className="font-semibold tabular-nums">{formatNaira(depositAmount)}</dd></div>}
-          {paidValid&&total>received&&<div className="flex justify-between gap-2"><dt>Still owed for drinks</dt><dd className="font-semibold tabular-nums">{formatNaira(total-received)}</dd></div>}
         </dl>
       </div>
 
-      <div className="grid gap-2">
+      <div className="grid gap-2 rounded-xl border border-[var(--rule)] px-3 py-3">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-extrabold">Drinks payment</h3>
           <p className="text-xs text-[var(--review-muted)]">Drinks total <strong className="tabular-nums">{formatNaira(total)}</strong></p>
@@ -284,7 +283,7 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
           </label>
         </div>:<fieldset className="min-w-0">
           <legend className="sr-only">Split the drinks payment</legend>
-          <p className="mb-1 text-xs leading-5 text-[var(--review-muted)]">Use at least two methods. Enter the deposit separately.</p>
+          <p className="mb-1 text-xs leading-5 text-[var(--review-muted)]">Enter drinks payment only. Use at least two methods.</p>
           <div className="divide-y divide-[var(--rule)]">
             {drinkMethods.map(option=><label key={option} className="m-0">
               <span className="grid min-h-[3.1rem] grid-cols-[minmax(0,1fr)_minmax(7rem,0.75fr)] items-center gap-2 py-1">
@@ -302,30 +301,35 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
             </label>)}
           </div>
         </fieldset>}
+        {paidValid&&total>received&&<p className="flex flex-wrap items-baseline justify-between gap-x-2 rounded-lg bg-[var(--surface-soft)] px-2.5 py-2 text-xs">
+          <span>Still owed for these drinks</span><strong className="tabular-nums">{formatNaira(total-received)}</strong>
+        </p>}
       </div>
       <details className="group rounded-xl border border-[var(--rule)] bg-[var(--surface)] px-3">
         <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 text-sm font-bold [&::-webkit-details-marker]:hidden">
-          <span className="flex items-center gap-2"><CustomerIcon name="history" className="size-4 text-[var(--identity-accent)]"/> Pay a previous balance</span>
+          <span className="flex items-center gap-2"><CustomerIcon name="history" className="size-4 shrink-0 text-[var(--identity-accent)]"/> Pay a previous balance</span>
           <span className="flex items-center gap-1.5 text-xs text-[var(--review-muted)]">{previous?formatNaira(previous.amount):"Optional"}<CustomerIcon name="chevron" className="size-4 group-open:rotate-90"/></span>
         </summary>
         <div className="space-y-2 border-t border-[var(--rule)] py-3">
-          <button type="button" disabled={checkingBalance} onClick={checkPrevious} className="secondary min-h-11 px-3 text-sm">
-            {checkingBalance?"Checking…":typeof opening==="number"?"Refresh balance":"Check previous balance"}
-          </button>
-          {balance?.customer===customerId&&opening===null&&<p role="status" className="text-xs text-[var(--review-muted)]">Can’t confirm the previous balance here. Leave this section blank to record drinks only.</p>}
-          {typeof opening==="number"&&<p className="text-sm">Previous balance (B/D): <strong>{formatNaira(opening)}</strong></p>}
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+            {typeof opening==="number"&&<p className="text-sm">Previous balance (B/D) <strong className="block tabular-nums">{formatNaira(opening)}</strong></p>}
+            <button type="button" disabled={checkingBalance} onClick={checkPrevious} className="depot-flow-control min-h-11">
+              {checkingBalance?"Checking…":typeof opening==="number"?"Refresh balance":"Check previous balance"}
+            </button>
+          </div>
+          {balance?.customer===customerId&&opening===null&&<p role="status" className="text-xs text-[var(--review-muted)]">Can’t confirm the previous balance. Try again or leave it blank to skip.</p>}
           {typeof opening==="number"&&opening>0&&<>
             <div className="grid grid-cols-2 gap-2">
-              <label className="m-0 space-y-1 text-xs font-bold">Pay toward old balance (₦)
-                <input inputMode="numeric" value={oldPaid} onChange={e=>{setOldPaid(e.target.value);setConfirmedDeposit(null);}}/>
+              <label className="m-0 space-y-1 text-xs font-bold"><span aria-hidden="true">Amount (₦)</span>
+                <input aria-label="Pay toward old balance (₦)" inputMode="numeric" value={oldPaid} onChange={e=>{setOldPaid(e.target.value);setConfirmedDeposit(null);}}/>
               </label>
-              <label className="m-0 space-y-1 text-xs font-bold">Old balance payment method
-                <select value={oldMethod} onChange={e=>{setOldMethod(e.target.value as typeof oldMethod);setConfirmedDeposit(null);}}>
+              <label className="m-0 space-y-1 text-xs font-bold"><span aria-hidden="true">Method</span>
+                <select aria-label="Old balance payment method" value={oldMethod} onChange={e=>{setOldMethod(e.target.value as typeof oldMethod);setConfirmedDeposit(null);}}>
                   <option value="">Choose a method</option><option value="cash">Cash</option><option value="transfer">Bank transfer</option><option value="pos">POS</option>
                 </select>
               </label>
             </div>
-            {previous&&paidValid&&<p className="text-sm">Balance after this sale (C/D): <strong>{formatNaira(previous.opening-previous.amount+total-received)}</strong></p>}
+            {previous&&paidValid&&<p className="flex flex-wrap justify-between gap-x-2 rounded-lg bg-[var(--surface-soft)] px-2.5 py-2 text-xs"><span>Balance after sale (C/D)</span> <strong className="tabular-nums">{formatNaira(previous.opening-previous.amount+total-received)}</strong></p>}
           </>}
           {payingOld&&!previousReady&&<p role="alert" className="text-xs font-semibold text-amber-900">Enter an amount within the previous balance and choose a payment method, or clear the amount.</p>}
           {payingOld&&!(typeof opening==="number"&&opening>0)&&<button type="button" onClick={()=>{setOldPaid("");setOldMethod("");setConfirmedDeposit(null);}} className="secondary min-h-11 px-3 text-sm">Clear previous-balance payment</button>}
@@ -333,7 +337,7 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
       </details>
       {deposit.state==="ready"&&<div className="grid gap-2 rounded-xl border border-[var(--rule)] bg-[var(--surface-soft)] px-3 py-3">
         <label className="m-0">
-          <span className="mb-1.5 flex items-center justify-between gap-2 text-sm font-extrabold"><span className="flex items-center gap-2"><CustomerIcon name="return" className="size-4 text-[var(--identity-accent)]"/> Deposit payment</span><span className="shrink-0 tabular-nums">{formatNaira(depositAmount)}</span></span>
+          <span className="mb-1.5 flex items-center justify-between gap-2 text-sm font-extrabold"><span className="flex items-center gap-2"><CustomerIcon name="return" className="size-4 text-[var(--identity-accent)]"/> Refundable deposit</span><span className="shrink-0 tabular-nums">{formatNaira(depositAmount)}</span></span>
           <select aria-label="How was the deposit paid?" className="min-h-11! py-2! text-sm!" value={depositMethod} onChange={event=>{setDepositMethod(event.target.value as typeof depositMethod);setConfirmedDeposit(null);}}>
             <option value="">Choose a method</option><option value="cash">Cash</option><option value="transfer">Bank transfer</option><option value="pos">POS</option>
           </select>

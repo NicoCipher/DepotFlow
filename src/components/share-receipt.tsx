@@ -216,7 +216,11 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
   const rowsHeight = rows.reduce((sum, item) => sum + item.height, 0);
   // Keep the surface within conservative mobile canvas dimensions.
   // The verified link, not a partial PNG, is the fallback for a very long order.
-  const heightBudget = (data.deposit && data.account ? 1770 : 1500) + rowsHeight;
+  const coverageLines = data.status !== "voided" ? (data.deposit?.empties ?? []).flatMap(value => {
+    c.font = "400 26px Arial, sans-serif";
+    return wrapReceiptLabel(c, value, end - pad - 40);
+  }) : [];
+  const heightBudget = (data.deposit ? (data.account ? 1700 : 1470) + coverageLines.length * 34 : 1560) + rowsHeight;
   if (heightBudget > 4000) throw new ReceiptTooLongError(longReceiptMessage);
   canvas.height = heightBudget;
 
@@ -248,26 +252,23 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
   }
 
   if (deposit) {
-    // Show exactly how the headline adds up, without counting the deposit as drinks paid.
-    const funding = `${data.amount} for drinks + ${deposit.amount} ${voided ? "original deposit" : "refundable deposit"}`;
-    c.font = "500 32px Arial, sans-serif";
-    const parts = wrapReceiptLabel(c, funding, end - pad);
-    parts.forEach((part, index) => text(part, pad, y + 43 + index * 37, { size: 32, weight: 500, max: end - pad }));
-    y += 38 + (parts.length - 1) * 37;
-    text(voided ? `${data.balance} original drinks balance` : `${data.balance} still owed for drinks`, pad, y + 47, { size: 29, weight: 550, color: muted, max: end - pad });
-    const empties = !voided && deposit.empties?.length === 1 ? deposit.empties[0] : null;
-    if (empties) {
-      c.font = "400 25px Arial, sans-serif";
-      const covered = wrapReceiptLabel(c, `Deposit covers ${empties}`, end - pad);
-      covered.forEach((part, index) => text(part, pad, y + 83 + index * 31, { size: 25, weight: 400, color: muted, max: end - pad }));
-      y += covered.length * 31;
-    }
-    y += 77;
-    if (account?.priorPaid) {
-      row("Paid toward previous balance", account.priorPaid, y + 12);
-      row("Previous balance (B/D)", account.bd, y + 54);
-      row("Balance after this sale (C/D)", account.cd, y + 96, true);
-      y += 121;
+    const amounts = [
+      ["Drinks payment", data.amount],
+      ...(account?.priorPaid ? [["Previous balance payment", account.priorPaid]] : []),
+      [voided ? "Original deposit" : "Refundable deposit", deposit.amount],
+    ];
+    y += 35;
+    amounts.forEach(([label, value], index) => row(label, value, y + index * 44));
+    y += (amounts.length - 1) * 44 + 32;
+    if (account) {
+      box(pad, y - 3, end - pad, 101, 15, "#ebf2ed");
+      text(voided ? "Original balance (C/D)" : "Balance after sale (C/D)", pad + 20, y + 41, { size: 28, weight: 675, max: 580 });
+      text(account.cd, end - 20, y + 41, { size: 34, color: moss, weight: 750, align: "right", max: 275 });
+      text(`Previous balance (B/D) ${account.bd} · ${data.balance} owed for these drinks`, pad + 20, y + 76, { size: 24, weight: 500, color: muted, max: end - pad - 40 });
+      y += 115;
+    } else if (data.balance !== "₦0") {
+      row(voided ? "Original drinks balance" : "Still owed for these drinks", data.balance, y + 9, true);
+      y += 28;
     }
   } else if (account) {
     row("Previous balance (B/D)", account.bd, y + 43);
@@ -308,18 +309,28 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
   const drinkPaid = data.amount !== "₦0";
   const paymentRows = tenders.length
     ? tenders.map(t => [t.method, t.amount])
-    : data.status !== "unpaid" && ((!deposit && !account?.priorMethod) || drinkPaid) ? [[deposit ? "Drinks paid by" : "Paid by", data.method]] : [];
-  if (account?.priorMethod) paymentRows.push(["Previous balance paid by", account.priorMethod]);
-  if (deposit) paymentRows.push(["Deposit paid by", deposit.method]);
-  if (paymentRows.length) {
-    const h = 65 + paymentRows.length * 44;
+    : data.status !== "unpaid" && ((!deposit && !account?.priorMethod) || drinkPaid) ? [["Drinks paid by", deposit ? `${data.method} · ${data.amount}` : data.method]] : [];
+  const otherPayments = [
+    ...(account?.priorMethod ? [["Previous balance paid by", deposit ? `${account.priorMethod} · ${account.priorPaid}` : account.priorMethod]] : []),
+    ...(deposit ? [["Deposit paid by", `${deposit.method} · ${deposit.amount}`]] : []),
+  ];
+  for (const [title, entries] of [[tenders.length ? "Drinks payment methods" : "Payment method", paymentRows], ["Other payments", otherPayments]] as const) {
+    if (!entries.length) continue;
     line(pad, end, y + 6);
-    text("Payment methods", pad, y + 47, { size: 30, weight: 650 });
-    paymentRows.forEach(([label, value], index) => {
-      text(label, pad, y + 88 + index * 44, { color: muted, size: 28, weight: 450 });
-      text(value, end, y + 88 + index * 44, { align: "right", size: 28, weight: 550, max: 360 });
+    text(title, pad, y + 47, { size: 30, weight: 650 });
+    entries.forEach(([label, value], index) => {
+      text(label, pad, y + 86 + index * 41, { color: muted, size: 27, weight: 450, max: 480 });
+      text(value, end, y + 86 + index * 41, { align: "right", size: 27, weight: 550, max: 410 });
     });
-    y += h + 16;
+    y += 71 + entries.length * 41;
+  }
+  if (coverageLines.length) {
+    y += 9;
+    const height = 58 + coverageLines.length * 34;
+    box(pad, y, end - pad, height, 15, "#ebf2ed");
+    text("Empties covered by deposit", pad + 20, y + 36, { size: 26, weight: 700 });
+    coverageLines.forEach((part, index) => text(part, pad + 20, y + 68 + index * 34, { size: 26, color: muted, weight: 400, max: end - pad - 40 }));
+    y += height + 16;
   }
 
   // A real quiet zone and nearest-neighbour expansion keep the QR scannable.
