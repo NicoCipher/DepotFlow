@@ -1297,6 +1297,10 @@ export type Database = {
         Args: { p_business_id: string }
         Returns: Json
       }
+      review_depot_pilot_opening: {
+        Args: { p_depot: string; p_request?: string; p_token?: string; p_stock_checked?: boolean; p_keep_held_separate?: boolean };
+        Returns: Json;
+      };
       owner_checkout_previous_balance: {
         Args: { p_business_id: string; p_customer_id: string };
         Returns: number;
