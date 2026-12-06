@@ -140,9 +140,13 @@ export default async function NewDepotStockPage({
       <header>
         <p className="text-xs font-bold text-emerald-800">{business.business_name} · Inventory</p>
         <h1 className="mt-1 text-2xl font-extrabold">Starting stock</h1>
+        {returnsHandoff && <p className="mt-1 flex items-center gap-2 text-sm text-[var(--review-muted)]">
+          <CustomerIcon name="check" className="size-4 shrink-0" /> {launch.count} {launch.count === 1 ? "drink" : "drinks"} already posted
+        </p>}
       </header>
-      <OwnerStartingStockCard businessId={businessId} launch={launch} editing={false} />
+      {!returnsHandoff && <OwnerStartingStockCard businessId={businessId} launch={launch} editing={false} />}
       {returnsHandoff && <OwnerEmptyReturnCard key={returnsHandoff.state} businessId={businessId} state={returnsHandoff} />}
+      <h2 className="text-base font-extrabold">Filled drinks</h2>
       <ul aria-label="Posted drink counts" className="divide-y divide-stone-200 rounded-2xl border border-stone-200 bg-white">
         {lines.map(line => <li key={line.id} className="p-4">
           <h2 className="font-bold">{line.name}</h2>
