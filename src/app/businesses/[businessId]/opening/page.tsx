@@ -1,5 +1,5 @@
 import { DepotDraftReview } from "@/components/depot-draft-review";
-import { depotDraftReview } from "@/domain/depot-draft-review";
+import { depotDraftProgress, depotDraftReview } from "@/domain/depot-draft-review";
 import { parseBulkDrinkCounts } from "@/domain/depot-bulk-counts";
 import { parseSharedDrinkSelection } from "@/domain/depot-drink-draft";
 import { parseOpeningPriceDrafts } from "@/domain/depot-opening-prices";
@@ -62,10 +62,14 @@ export default async function BusinessOpeningReviewPage({
       supabase.rpc("read_depot_opening_price_drafts", args),
       supabase.rpc("read_depot_opening_returns", args),
     ]);
-    const draft = [selection, counts, prices, returns].some(result => result.error) ? null :
-      depotDraftReview(parseSharedDrinkSelection(selection.data), parseBulkDrinkCounts(counts.data),
-        parseOpeningPriceDrafts(prices.data), parseOpeningReturns(returns.data));
-    return <DepotDraftReview base={`/businesses/${matched.business_id}`} name={matched.business_name} draft={draft} />;
+    const savedSelection = selection.error ? null : parseSharedDrinkSelection(selection.data);
+    const savedCounts = counts.error ? null : parseBulkDrinkCounts(counts.data);
+    const savedPrices = prices.error ? null : parseOpeningPriceDrafts(prices.data);
+    const savedReturns = returns.error ? null : parseOpeningReturns(returns.data);
+    const draft = depotDraftReview(savedSelection,savedCounts,savedPrices,savedReturns);
+    const progress = draft ? null : depotDraftProgress(savedSelection,savedCounts,savedPrices,savedReturns);
+    return <DepotDraftReview base={`/businesses/${matched.business_id}`} name={matched.business_name}
+      draft={draft} progress={progress} />;
   }
 
   const { data: rawSnapshot, error: previewError } = await supabase.rpc(

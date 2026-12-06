@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { depotDraftReview } from "./depot-draft-review.ts";
+import { depotDraftProgress, depotDraftReview } from "./depot-draft-review.ts";
 import type { BulkDrinkCount } from "./depot-bulk-counts.ts";
 import type { OpeningPriceDrafts } from "./depot-opening-prices.ts";
 import type { OpeningReturns } from "./opening-returns.ts";
@@ -44,4 +44,18 @@ test("incomplete, unavailable or inconsistent draft inputs do not produce a summ
     [selection,[count],pricing,null],
   ];
   for(const inputs of cases) assert.equal(depotDraftReview(...inputs),null);
+});
+
+test("saved progress points to the earliest known unfinished task",()=>{
+  assert.equal(depotDraftProgress(selection,[{...count,fullCrates:null,looseBottles:null}],null,returns)?.next,"count");
+  assert.equal(depotDraftProgress(selection,[count],null,{...returns,counts:{NB:{},IB:{}}})?.next,"returns");
+  assert.equal(depotDraftProgress(selection,[{...count,needsMappingReview:true}],pricing,returns)?.next,"mapping");
+  const unpriced = {...pricing,rows:[{...pricing.rows[0],revision:null,cost:null,selling:null,loose:null}]};
+  assert.deepEqual(depotDraftProgress(selection,[count],unpriced,returns),
+    {selected:1,counted:1,checked:3,priced:0,next:"prices"});
+});
+test("missing or stale data is unverified, not a zero count or price",()=>{
+  const mismatch = depotDraftProgress(selection,[],{...pricing,selectionRevision:id},null);
+  assert.deepEqual(mismatch,{selected:1,counted:null,checked:null,priced:null,next:"verify"});
+  assert.equal(depotDraftProgress({...selection,revision:null},[count],pricing,returns),null);
 });

@@ -99,6 +99,9 @@ export function DepotSetupChecklist({ tasks, action, identity, deviceDraft }: {
       summary:`${pricing.saved} of ${pricing.total} drinks priced.`}] : []),
     ...tasks.filter(task => task.label !== "Drinks & stock" && task.label !== "Empty crates & bottles" &&
       (!stockDraftsSaved || task.label !== "Review opening setup")).map(task =>
+      shared?.revision && task.label === "Review opening setup" ?
+        { ...task, label: "View saved progress", href: draftReviewHref,
+          summary: "See what is saved and what still needs doing." } :
       stockDraftsSaved && task.label === "Customers & balances" && task.status !== "Needs verification" ?
         { ...task, label: "Customers", status: task.status === "Done" ? "Done" as const : "Balances later" as const,
           summary: "Add customers whenever you need to." } : task),

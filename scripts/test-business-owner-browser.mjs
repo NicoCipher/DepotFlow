@@ -1640,8 +1640,11 @@ try {
   await priceCheck.getByText("2 of 6 drinks priced.",{exact:true}).waitFor();
   assert.equal(await priceCheck.getByRole("link",{name:"Review saved setup",exact:true}).count(),0);
   const draftReviewPath = APP + guideDepot + "/opening?view=drafts";
-  await priceCheck.goto(draftReviewPath);
-  await priceCheck.getByRole("heading",{name:"Saved setup isn’t ready to review",exact:true}).waitFor();
+  await priceCheck.getByRole("link",{name:/View saved progress/}).click();
+  await priceCheck.waitForURL(draftReviewPath);
+  await priceCheck.getByRole("heading",{name:"A drink’s pack needs checking",exact:true}).waitFor();
+  assert.equal(await priceCheck.getByRole("link",{name:"Check drink counts",exact:true}).getAttribute("href"), guideDepot+"/drinks/count-list");
+  await priceCheck.getByText("2 / 6",{exact:true}).waitFor();
   assert.equal(await priceCheck.getByText(/Goldberg/).count(),0, "Incomplete data must not render a misleading summary");
   assert.equal(await priceCheck.getByRole("button",{name:/activate|sign off/i}).count(),0);
   const wrongOwnerDraft = await ownerBContext.newPage();
@@ -1686,7 +1689,7 @@ try {
   await guidePage.getByText("1 full crate + 6 loose bottles",{exact:true}).waitFor();
   await guidePage.locator("summary").filter({hasText:"Empty returns"}).click();
   await guidePage.getByText("Checked: no returns on hand.",{exact:true}).waitFor();
-  assert.equal(await guidePage.locator("main form").count(),0,"Draft review must be read-only.");
+  assert.equal(await guidePage.getByRole("region",{name:"Review saved setup",exact:true}).locator("form").count(),0,"Draft review must be read-only.");
   await guidePage.getByRole("link",{name:"Return to setup",exact:true}).click();
   await guidePage.waitForURL(APP + guideDepot + "/drinks");
   assert.equal(sql(`select count(*) from public.products where business_id='${provisionedInvite.businessId}'`),"0");
