@@ -68,7 +68,8 @@ await go("docs/release-evidence/candidate-tenant-split-checkout.sql");
 await go("supabase/tests/business-browser/verify_tenant_split_checkout.sql");
 await go("supabase/tests/business-browser/verify_deposit_rate_isolation.sql");
 await go("docs/release-evidence/candidate-tenant-checkout-previous-balance.sql");
-await go("supabase/tests/business-browser/verify_tenant_checkout_previous_balance.sql");
+const unscopedCheckout=fs.readFileSync("supabase/tests/business-browser/verify_tenant_checkout_previous_balance.sql","utf8");
+await db.exec(`begin;\n${unscopedCheckout}\nrollback;`);
 console.log("PASS: atomic previous-balance payment, split drinks, separate deposit, both gates, stale balance, replay and verification");
 
 console.log("PASS: a stale unrelated crate does not block verified crates or a bottle-only deposit; needed stale crate rolls back");
@@ -82,4 +83,39 @@ console.log("PASS: same customer and product retain distinct receipt rates and p
 console.log("PASS: one owner-recorded refund payment with evidence and no sale or debt effects");
 console.log("PASS: partial empties update stock; only completed exact sets earn credit; late failures roll back");
 console.log("PASS: exact deposit payment posts once and does not alter drink revenue or credit");
+// Verify the checkout-only pilot after the real stack and the unscoped
+// fixtures. Install with both broad controls off; reuse the financial
+// assertions with new IDs and only a single private pilot switch.
+await go("docs/release-evidence/candidate-scoped-full-checkout-pilot.sql");
+await go("supabase/tests/business-browser/verify_scoped_full_checkout_pilot.sql");
+function replaceExactly(source, previous, replacement) {
+  if(source.split(previous).length!==2) throw new Error("Pilot fixture dependency changed");
+  return source.replace(previous,()=>replacement);
+}
+let scopedCheckout=unscopedCheckout.replaceAll("000000000161","000000000171").replaceAll("000000000162","000000000172");
+scopedCheckout=replaceExactly(scopedCheckout,
+ "update private.business_sales_gate set enabled=true where singleton;",
+ "update private.full_checkout_pilot set business_id=d,enabled=true where singleton; update private.business_customer_payment_gate set enabled=true where singleton;");
+scopedCheckout=replaceExactly(scopedCheckout,
+ "update private.business_customer_payment_gate set enabled=true where singleton;\n if public.owner_checkout_previous_balance",
+ "update private.business_customer_payment_gate set enabled=false where singleton;\n if public.owner_checkout_previous_balance");
+scopedCheckout=replaceExactly(scopedCheckout,
+ "update private.business_sales_gate set enabled=false where singleton;\n update private.business_customer_payment_gate set enabled=false where singleton;",
+ `update private.full_checkout_pilot set enabled=false where singleton;
+ begin
+  perform public.save_business_sale_with_previous_balance(d,'a7300000-0000-4000-9000-000000000174',customer,current_date,7500,'mixed',
+   items,'[]','[]',opening,paid_old,'pos',legs,rev,6000,'transfer');
+  raise exception 'A fresh request was accepted after the pause';
+ exception when insufficient_privilege then null; end;`);
+try {await db.exec(scopedCheckout);}
+catch(e){console.error("Scoped checkout",e.message,e.code,e.detail,e.where);throw new Error("Scoped checkout rehearsal failed");}
+await db.exec(`do $after_pause$
+declare d uuid:='a7300000-0000-4000-9000-000000000001';
+begin
+ perform set_config('request.jwt.claim.sub','a7300000-0000-4000-8000-000000000002',true);
+ if public.can_record_business_sale(d) or public.can_record_business_customer_payment(d)
+ or not public.check_business_deposit_sale_request(d,'a7300000-0000-4000-9000-000000000171') @> '{"status":"saved","paid":7500,"owing":500,"deposit":{"amount":6000,"method":"transfer"}}'
+ then raise exception 'A separate request did not see the pause and recover the committed receipt'; end if;
+end $after_pause$;`);
+console.log("PASS: default-OFF scoped checkout, single depot only, global-switch safety, exact paid receipt recovery after pause");
 } finally {await db.close();}
