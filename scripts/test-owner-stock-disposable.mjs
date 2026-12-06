@@ -33,4 +33,7 @@ await go("docs/release-evidence/candidate-auto-link-exact-opening-crates.sql");
 await go("supabase/tests/business-browser/verify_auto_link_exact_opening_crates.sql");
 console.log("PASS: exact crate publication preserves counts and leaves other matches for review");
 console.log("PASS: two normal invited-depot flows with stock posting");
+await go("docs/release-evidence/candidate-sale-deposit-liability.sql");
+await go("supabase/tests/business-browser/verify_sale_deposit_liability.sql");
+console.log("PASS: exact deposit payment posts once and does not alter drink revenue or credit");
 } finally {await db.close();}
