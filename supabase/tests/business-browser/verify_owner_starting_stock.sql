@@ -49,7 +49,12 @@ begin
   if public.owner_starting_stock(d)->>'state' is distinct from 'blocked' then raise exception 'Incomplete drafts were postable'; end if;
   sel:=(public.save_depot_opening_drink_selection(d,null,array[gold,z,uncounted])->>'revision')::uuid;
   perform public.save_depot_bulk_drink_counts(d,jsonb_build_array(jsonb_build_object('id',gold,'full',n,'loose',3),jsonb_build_object('id',z,'full',0,'loose',0,'packKind','crate','packSize',12)));
-  perform public.save_depot_opening_returns(d,1,null,'{"NB":{"complete:nb":2},"IB":{},"GN":{}}');
+  if public.owner_empty_return_handoff(d)->>'reason' is distinct from 'starting_stock' then
+   raise exception 'Returns were available before starting stock';
+  end if;
+  perform public.save_depot_opening_returns(d,1,null,jsonb_build_object(
+   'NB',jsonb_build_object('complete:nb',2,'crate:nb12',3,'bottle:'||gold,4),
+   'IB',jsonb_build_object('bottle:'||z,5),'GN','{}'::jsonb));
   v_patch:=jsonb_build_object('id',gold,'revision',null,'kind','crate','units',12,'cost',8600,'selling',10000,'loose',null);
   if public.owner_starting_stock(d)->>'state' is distinct from 'blocked' then
    raise exception 'Uncounted selected drink was dropped with the checked zero';
@@ -123,4 +128,81 @@ begin
  exception when insufficient_privilege then null; end;
 end;
 $effects$;
+-- An error in a later leg must roll back earlier bottles and leave the
+-- saved opening source available for a clean retry.
+create function private.test_fail_opening_return_crate() returns trigger
+language plpgsql set search_path='' as $fail$
+begin raise exception 'Fixture late return write failed' using errcode='23514'; end;
+$fail$;
+create trigger test_fail_opening_return_crate before insert on public.empty_crate_stock
+for each row execute function private.test_fail_opening_return_crate();
+set local role authenticated;
+do $rollback_empty_returns$
+declare d constant uuid:=current_setting('test.depot_a')::uuid; s jsonb;
+begin
+ perform set_config('request.jwt.claim.sub','ab980000-0000-4000-8000-000000000001',true);
+ s:=public.owner_empty_return_handoff(d);
+ begin
+  perform public.owner_empty_return_handoff(d,s->>'token');
+  raise exception 'Expected the last write to fail';
+ exception when check_violation then
+  if sqlerrm is distinct from 'Fixture late return write failed' then raise; end if;
+ end;
+end $rollback_empty_returns$;
+reset role;
+drop trigger test_fail_opening_return_crate on public.empty_crate_stock;
+drop function private.test_fail_opening_return_crate();
+do $no_partial_empties$
+declare d constant uuid:=current_setting('test.depot_a')::uuid;
+begin
+ if exists(select from public.empty_bottle_stock where business_id=d)
+ or exists(select from public.empty_crate_stock where business_id=d)
+ or exists(select from private.owner_opening_return_receipts where business_id=d)
+ or exists(select from private.owner_opening_return_reserve where business_id=d)
+ then raise exception 'Failed return post left partial data'; end if;
+end $no_partial_empties$;
+
+-- A real opening handoff publishes each verified extra once, without
+-- splitting group counts or creating a product for the unlinked bottle.
+set local role authenticated;
+do $empty_returns$
+declare
+ a constant uuid:=current_setting('test.depot_a')::uuid;
+ b constant uuid:=current_setting('test.depot_b')::uuid;
+ s jsonb; result jsonb;
+begin
+ perform set_config('request.jwt.claim.sub','ab980000-0000-4000-8000-000000000001',true);
+ s:=public.owner_empty_return_handoff(a);
+ if not s @> '{"state":"ready","items":[{"key":"complete:nb","disposition":"brewery_pool","quantity":2},{"kind":"crate","disposition":"exact","quantity":3},{"kind":"bottle","disposition":"exact","quantity":4},{"kind":"bottle","disposition":"unlinked","quantity":5}]}'
+ then raise exception 'The saved returns were not separated without splitting: %',s; end if;
+ begin
+   perform public.owner_empty_return_handoff(a,repeat('0',64));
+   raise exception 'Stale returns token was accepted';
+ exception when serialization_failure then null; end;
+ perform set_config('request.jwt.claim.sub','ab980000-0000-4000-8000-000000000002',true);
+ begin
+   perform public.owner_empty_return_handoff(a,s->>'token');
+   raise exception 'One depot can carry over another depot’s returns';
+ exception when insufficient_privilege then null; end;
+ perform set_config('request.jwt.claim.sub','ab980000-0000-4000-8000-000000000001',true);
+ result:=public.owner_empty_return_handoff(a,s->>'token');
+ if result->>'state' is distinct from 'posted' or public.owner_empty_return_handoff(a,s->>'token') is distinct from result
+  or public.can_record_business_sale(a)
+ then raise exception 'Returns handoff replay or closed sales failed'; end if;
+end $empty_returns$;
+reset role;
+do $verify_receipt$
+declare a constant uuid:=current_setting('test.depot_a')::uuid; b constant uuid:=current_setting('test.depot_b')::uuid;
+begin
+ if (select sum(quantity) from public.empty_crate_stock where business_id=a) is distinct from 3::bigint
+ or (select sum(quantity) from public.empty_bottle_stock where business_id=a) is distinct from 4::bigint
+ or (select sum(total_bottles) from public.stock where business_id=a) is distinct from 15::bigint
+ or (select count(*) from private.owner_opening_return_reserve where business_id=a)<>2
+ or (select observed_quantity from private.owner_opening_return_reserve where business_id=a and disposition='brewery_pool') is distinct from 2
+ or (select observed_quantity from private.owner_opening_return_reserve where business_id=a and disposition='unlinked') is distinct from 5
+ or exists(select from public.empty_crate_stock where business_id=b)
+ or exists(select from public.empty_bottle_stock where business_id=b)
+ or exists(select from public.sales where business_id in(a,b))
+ then raise exception 'Returns, stock, or ownership effects were wrong'; end if;
+end $verify_receipt$;
 rollback;

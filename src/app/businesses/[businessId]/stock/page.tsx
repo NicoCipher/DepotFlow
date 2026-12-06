@@ -1,3 +1,5 @@
+import { OwnerEmptyReturnCard } from "@/components/owner-empty-return-card";
+import { parseOwnerEmptyReturnHandoff } from "@/domain/owner-empty-returns";
 import { OwnerStartingStockCard } from "@/components/owner-starting-stock-card";
 import { parseOwnerStartingStock } from "@/domain/owner-starting-stock";
 import { randomUUID } from "node:crypto";
@@ -122,9 +124,12 @@ export default async function NewDepotStockPage({
   const launchResult = await supabase.rpc("owner_starting_stock", { p_business_id: businessId });
   const launch = launchResult.error ? null : parseOwnerStartingStock(launchResult.data, businessId);
   if (launch?.state === "posted") {
-    const result = await supabase.from("products")
+    const [result, returnsResult] = await Promise.all([supabase.from("products")
       .select("id,business_id,name,bottles_per_crate,stock!stock_product_id_fkey(total_bottles)")
-      .eq("business_id",businessId).order("name");
+      .eq("business_id",businessId).order("name"),
+      supabase.rpc("owner_empty_return_handoff", {p_business_id:businessId}),
+    ]);
+    const returnsHandoff = returnsResult.error ? null : parseOwnerEmptyReturnHandoff(returnsResult.data,businessId);
     const lines = result.data ?? [];
     if (result.error || lines.length !== launch.count || lines.some(line => line.business_id !== businessId ||
       typeof line.stock?.total_bottles !== "number")) throw new Error("Couldn’t verify the posted starting stock.");
@@ -137,6 +142,7 @@ export default async function NewDepotStockPage({
         <h1 className="mt-1 text-2xl font-extrabold">Starting stock</h1>
       </header>
       <OwnerStartingStockCard businessId={businessId} launch={launch} editing={false} />
+      {returnsHandoff && <OwnerEmptyReturnCard key={returnsHandoff.state} businessId={businessId} state={returnsHandoff} />}
       <ul aria-label="Posted drink counts" className="divide-y divide-stone-200 rounded-2xl border border-stone-200 bg-white">
         {lines.map(line => <li key={line.id} className="p-4">
           <h2 className="font-bold">{line.name}</h2>
@@ -145,7 +151,9 @@ export default async function NewDepotStockPage({
       </ul>
       <div className="rounded-2xl border border-[var(--rule)] p-4">
         <h2 className="font-bold">Open sales</h2>
-        <p className="mt-1 text-sm text-[var(--review-muted)]">Locked while empty returns and checkout are being verified.</p>
+        <p className="mt-1 text-sm text-[var(--review-muted)]">{returnsHandoff?.state === "posted"
+          ? "Still locked until depot-only checkout and the saved return reserves can be handled safely."
+          : "Locked while empty returns and checkout are being verified."}</p>
       </div>
     </section>;
   }
