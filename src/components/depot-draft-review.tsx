@@ -6,23 +6,43 @@ import { CustomerIcon } from "./customer-icon";
 
 const naira = new Intl.NumberFormat("en-NG", { style:"currency", currency:"NGN", maximumFractionDigits:0, minimumFractionDigits:0 });
 type Draft = ReturnType<typeof depotDraftReview>;
+function ReviewHeading({icon, title, meta}: {icon:"bottle" | "crate"; title:string; meta:string}) {
+  return <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 rounded-xl [&::-webkit-details-marker]:hidden">
+    <span aria-hidden="true" className="depot-identity-icon grid size-10 shrink-0 place-items-center rounded-xl">
+      <CustomerIcon name={icon} className="size-5" />
+    </span>
+    <span className="min-w-0 flex-1">
+      <strong className="block text-base">{title}</strong>
+      <span className="block text-sm text-[var(--review-muted)]">{meta}</span>
+    </span>
+    <CustomerIcon name="chevron" className="size-4 shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none" />
+  </summary>;
+}
+
 export function DepotDraftReview({ base, name, draft }: {base:string; name:string; draft:Draft}) {
   return (
     <section className="mx-auto grid w-full max-w-3xl gap-4">
       <Link href={`${base}/drinks`} className="depot-flow-control -ml-3 justify-self-start">
         <CustomerIcon name="chevron" className="size-4 rotate-180" /> Back to setup
       </Link>
-      <header className="depot-identity-card grid gap-1 rounded-2xl border p-4 sm:p-5">
-        <span className="text-sm font-semibold">{name}</span>
+      <header className="depot-identity-card grid gap-2 rounded-2xl border p-4 sm:p-5">
+        <span className="depot-identity-eyebrow text-sm font-semibold">{name}</span>
         <h1 className="text-2xl font-extrabold">Review saved setup</h1>
-        <p className="text-sm text-[var(--review-muted)]">Check your starting counts and prices. This is a preview, not final approval. Nothing here starts sales.</p>
+        <p className="text-sm text-[var(--review-muted)]">These are your saved starting records. Reviewing them doesn’t approve setup or turn on sales.</p>
+        {draft && <dl className="mt-2 grid grid-cols-3 divide-x divide-[var(--rule)] border-t border-[var(--rule)] pt-3">
+          {[["Drinks counted", draft.rows.length], ["Drinks priced", draft.rows.length], ["Breweries checked", draft.returnGroups.length]].map(([label,value]) =>
+            <div key={label} className="flex min-w-0 flex-col gap-1 px-2 first:pl-0 last:pr-0 sm:px-4">
+              <dt className="text-xs font-medium leading-snug text-[var(--review-muted)] sm:text-sm">{label}</dt>
+              <dd className="order-first text-xl font-extrabold tabular-nums">{value}</dd>
+            </div>)}
+        </dl>}
       </header>
       {!draft ? <div className="grid gap-3 rounded-2xl border border-[var(--rule)] p-4">
         <h2 className="font-bold">Saved setup isn’t ready to review</h2>
         <p className="text-sm">The full set of counts and prices couldn’t be verified. Return to setup to see what’s missing or reload if you just saved changes.</p>
       </div> : <>
-        <details className="rounded-2xl border border-[var(--rule)] p-4">
-          <summary className="cursor-pointer font-bold">Drinks &amp; prices · {draft.rows.length} saved</summary>
+        <details className="group rounded-2xl border border-[var(--rule)] p-4">
+          <ReviewHeading icon="bottle" title="Drinks & prices" meta="Stock and selling prices by drink" />
           <ul className="mt-3 divide-y divide-[var(--rule)]">
             {draft.rows.map(row => {
               const { pack, unit } = openingPricePackLabel(row.kind);
@@ -42,22 +62,26 @@ export function DepotDraftReview({ base, name, draft }: {base:string; name:strin
             <Link href={`${base}/drinks/opening-prices`} className="secondary inline-flex min-h-11 items-center">Edit prices</Link>
           </div>
         </details>
-        <details className="rounded-2xl border border-[var(--rule)] p-4">
-          <summary className="cursor-pointer font-bold">Empty returns · 3 breweries counted</summary>
+        <details className="group rounded-2xl border border-[var(--rule)] p-4">
+          <ReviewHeading icon="crate" title="Empty returns" meta="Complete returns and extras by brewery" />
           <ul className="mt-3 divide-y divide-[var(--rule)]">
             {draft.returnGroups.map(({code,lines}) => <li key={code} className="py-3 text-sm">
               <p className="font-semibold">{OPENING_BREWERIES[code]}</p>
               {lines.length ? <ul>{lines.map(line => <li key={line.key}>{line.label}: {line.quantity}</li>)}</ul> :
-                <p>No returns counted for this brewery.</p>}
+                <p>Checked: no returns on hand.</p>}
             </li>)}
           </ul>
           <Link href={`${base}/drinks/opening-empties`} className="secondary mt-2 inline-flex min-h-11 items-center">Edit returns</Link>
         </details>
-        <section className="rounded-2xl border border-[var(--rule)] p-4">
-          <h2 className="font-bold">Customers</h2>
-          <p className="mt-1 text-sm text-[var(--review-muted)]">You can add customers now and enter opening balances later. A blank balance does not mean zero.</p>
-          <Link href={`${base}/customers`} className="secondary mt-3 inline-flex min-h-11 items-center">Open customers</Link>
+        <section className="flex items-start gap-3 border-t border-[var(--rule)] px-1 pt-4">
+          <CustomerIcon name="person" className="mt-0.5 size-5 shrink-0 text-[var(--review-muted)]" />
+          <div className="min-w-0">
+            <h2 className="font-bold">Customer balances can wait</h2>
+            <p className="mt-1 text-sm text-[var(--review-muted)]">Add customers now if needed. An unrecorded balance stays blank, not zero.</p>
+            <Link href={`${base}/customers`} className="depot-flow-control -ml-3 mt-1 inline-flex min-h-11 items-center gap-2">Open customers <CustomerIcon name="chevron" className="size-4" /></Link>
+          </div>
         </section>
+        <Link href={`${base}/drinks`} className="primary flex min-h-12 items-center justify-center sm:justify-self-start">Return to setup</Link>
       </>}
     </section>
   );

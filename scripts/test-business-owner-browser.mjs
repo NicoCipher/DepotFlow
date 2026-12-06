@@ -1670,6 +1670,29 @@ try {
   assert.equal(sql(`select count(*) from public.stock where business_id='${provisionedInvite.businessId}'`), "0");
   console.log("PASS: correction survives reload and stale tab cannot overwrite it; original count and stock unchanged.");
 
+  // Narrow the disposable fixture to the two already priced drinks; no operational setup is performed.
+  sql(`update private.depot_opening_drink_selection s
+    set catalogue_ids = array(select p.catalogue_id from private.depot_opening_price_drafts p
+      where p.business_id=s.business_id order by p.catalogue_id), revision=gen_random_uuid()
+    where s.business_id='${provisionedInvite.businessId}'`);
+  await guidePage.reload();
+  await guidePage.getByText("Balances later", {exact:true}).waitFor();
+  assert.equal(await guidePage.getByRole("link", {name:"Review saved setup",exact:true}).count(),1);
+  await nextSetup.getByRole("link",{name:"Review saved setup",exact:true}).click();
+  await guidePage.waitForURL(draftReviewPath);
+  await guidePage.getByRole("heading",{name:"Review saved setup",exact:true}).waitFor();
+  await guidePage.getByText("Drinks counted",{exact:true}).waitFor();
+  await guidePage.locator("summary").filter({hasText:"Drinks & prices"}).click();
+  await guidePage.getByText("1 full crate + 6 loose bottles",{exact:true}).waitFor();
+  await guidePage.locator("summary").filter({hasText:"Empty returns"}).click();
+  await guidePage.getByText("Checked: no returns on hand.",{exact:true}).waitFor();
+  assert.equal(await guidePage.locator("main form").count(),0,"Draft review must be read-only.");
+  await guidePage.getByRole("link",{name:"Return to setup",exact:true}).click();
+  await guidePage.waitForURL(APP + guideDepot + "/drinks");
+  assert.equal(sql(`select count(*) from public.products where business_id='${provisionedInvite.businessId}'`),"0");
+  assert.equal(sql(`select count(*) from public.customer_opening_balances where business_id='${provisionedInvite.businessId}'`),"0");
+  assert.equal(sql(`select count(*) from public.sales where business_id='${provisionedInvite.businessId}'`),"0");
+
   sql(`delete from private.depot_opening_price_drafts where business_id='${provisionedInvite.businessId}'`);
   sql(`delete from private.depot_opening_drink_selection where business_id='${provisionedInvite.businessId}'`);
   sql(`delete from private.depot_opening_returns where business_id='${provisionedInvite.businessId}'`);
