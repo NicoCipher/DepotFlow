@@ -42,6 +42,6 @@ const exactReturns=fs.readFileSync("supabase/tests/business-browser/verify_exact
 const payout=fs.readFileSync("supabase/tests/business-browser/verify_deposit_refund_payout.sql","utf8");
 await db.exec(chargeFixture.replace(/\nrollback;\s*$/,()=>`\n${exactReturns}\n${payout}\nrollback;`));
 console.log("PASS: one owner-recorded refund payment with evidence and no sale or debt effects");
-console.log("PASS: exact deposit return credits once, rejects wrong or incomplete sets, and rolls back on a late write failure");
+console.log("PASS: partial empties update stock; only completed exact sets earn credit; late failures roll back");
 console.log("PASS: exact deposit payment posts once and does not alter drink revenue or credit");
 } finally {await db.close();}
