@@ -1276,6 +1276,23 @@ export type Database = {
         Args: { p_business_id: string }
         Returns: boolean
       }
+      owner_depot_deposit_price_settings: {
+        Args: { p_business_id: string };
+        Returns: Json;
+      };
+      save_depot_deposit_price_setting: {
+        Args: {
+          p_business_id: string;
+          p_expected_revision: number;
+          p_kind: string;
+          p_crate_type_id: string | null;
+          p_physical_identity: string | null;
+          p_full_crate_amount: number | null;
+          p_crate_only_amount: number | null;
+          p_bottle_amount: number | null;
+        };
+        Returns: Json;
+      };
       owner_checkout_deposit_rates: {
         Args: { p_business_id: string }
         Returns: Json

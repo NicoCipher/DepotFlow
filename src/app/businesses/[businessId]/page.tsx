@@ -52,6 +52,7 @@ export default async function DepotHome({ params }: {
   const shortcuts = [
     { href: `${base}/customers`, label: "Customers", note: "Customers and balances", icon: "person" },
     { href: `${base}/stock`, label: "Stock", note: settingUp ? "Drinks and empties" : "See drinks and empties on hand", icon: "crate" },
+    { href: `${base}/deposit-prices`, label: "Deposit prices", note: "Prices for missing crates and bottles", icon: "return" },
   ] as const;
 
   return (
