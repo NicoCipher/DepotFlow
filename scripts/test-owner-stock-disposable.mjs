@@ -60,6 +60,9 @@ begin
    'a7300000-0000-4000-9000-000000000109') @> '{"status":"saved","total":8000,"paid":7500,"owing":500,"deposit":{"amount":4500,"method":"transfer"}}'
  then raise exception 'A new request did not recover the committed receipt'; end if;
 end $committed$;`);
+await go("docs/release-evidence/candidate-verify-deposit-receipt.sql");
+await go("supabase/tests/business-browser/verify_deposit_receipt.sql");
+console.log("PASS: public receipt preserves original deposit and hides private references");
 console.log("PASS: atomic sale and deposit; checkout rollback and committed receipt recovery while paused");
 console.log("PASS: owner-confirmed refund appears once; wrong customer and transfer failures are rejected");
 console.log("PASS: same customer and product retain distinct receipt rates and progress");

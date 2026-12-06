@@ -139,7 +139,9 @@ export function BusinessCheckout({ businessId, sessionOwnerId, form }: {
           {current.amounts.deposit && <div className="flex justify-between gap-2"><dt>Refundable deposit</dt><dd className="font-bold">{formatNaira(current.amounts.deposit.amount)}</dd></div>}
           <div className="flex justify-between gap-2"><dt>Drinks still owed</dt><dd className="font-bold">{formatNaira(current.amounts.owing)}</dd></div>
         </dl>}
-        {!current?.amounts?.deposit && <Link className="primary inline-flex min-h-11 items-center" href={`/businesses/${businessId}/sales/${status.saleId}/receipt`}>View and share receipt →</Link>}
+        <Link className="primary inline-flex min-h-11 items-center" href={`/businesses/${businessId}/sales/${status.saleId}/receipt`}>
+          {current?.amounts?.deposit ? "View receipt" : "View and share receipt →"}
+        </Link>
         <button type="button" className="secondary min-h-11" onClick={() => void continueCheckout(id)}>Start another sale</button>
       </> : status?.kind === "closed" ? <>
         <p role="status">Sale was not saved. The original request is closed and cannot save later.</p>
