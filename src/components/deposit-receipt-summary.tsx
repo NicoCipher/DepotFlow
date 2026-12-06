@@ -21,7 +21,7 @@ export function DepositReceiptSummary({payment,voided=false,empties=[]}:{
       <span aria-hidden="true" className="absolute -left-2.5 -top-2.5 size-5 rounded-full border border-[var(--rule)] bg-background" />
       <span aria-hidden="true" className="absolute -right-2.5 -top-2.5 size-5 rounded-full border border-[var(--rule)] bg-background" />
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <p className="flex items-center gap-2 text-sm font-extrabold"><CustomerIcon name="return" className="size-4 shrink-0 text-[var(--identity-accent)]" /> Refundable deposit</p>
+        <p className="flex items-center gap-2 text-sm font-extrabold"><CustomerIcon name="return" className="size-4 shrink-0 text-[var(--identity-accent)]" /> {voided?"Original deposit":"Refundable deposit"}</p>
         <p className="break-words text-xl font-extrabold tracking-tight tabular-nums">{formatNaira(payment.deposit.amount)}</p>
       </div>
       {!voided && (empties.length===1

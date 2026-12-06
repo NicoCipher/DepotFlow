@@ -5,6 +5,7 @@ import { methodLabel } from "@/lib/receipts";
 import { CustomerIcon } from "@/components/customer-icon";
 import { DepositReceiptSummary } from "@/components/deposit-receipt-summary";
 import { readDepositReceiptPayment, readReceiptEmpties } from "@/domain/deposit-receipt-payment";
+import { readDepositDrinkTenders, receiptItemsMatchTotal } from "@/domain/deposit-receipt-tenders";
 import { readAccountReceipt } from "@/domain/account-receipt";
 
 export const dynamic = "force-dynamic";
@@ -104,10 +105,21 @@ export default async function VerifyPage({
   const depositPayment=readDepositReceiptPayment({
     total:result.total,paid:result.amount,balance:result.balance,deposit:result.refundable_deposit,
   });
-  if (result.refundable_deposit!=null && (!depositPayment || !isSale || account || result.method==="mixed"))
+  const drinkTenders=depositPayment && result.method==="mixed" ? readDepositDrinkTenders(result.tenders,depositPayment.drinksPaid) : null;
+  if (result.refundable_deposit!=null && (!depositPayment || result.kind!=="sale" || result.account!=null ||
+    !receiptItemsMatchTotal(items.map(item=>item?.amount),depositPayment.drinksTotal) ||
+    (result.method==="mixed"&&!drinkTenders)))
     throw new Error("Could not verify the saved deposit.");
   if (depositPayment) {
     const isValid=result.status==="valid";
+    const visibleItems=items.length>4?3:items.length;
+    const renderDrink=(item:PublicReceiptItem,index:number)=>(
+      <li key={index} className="flex justify-between gap-3 py-2 text-sm">
+        <div className="min-w-0"><p className="break-words font-semibold">{item.name}</p>
+          <p className="text-xs text-[var(--review-muted)]">{formatStoredQuantity(item)}</p></div>
+        <span className="shrink-0 font-semibold tabular-nums">{formatNaira(item.amount)}</span>
+      </li>
+    );
     return (
       <main className="mx-auto w-full max-w-lg space-y-3 pb-8">
         <header className="flex flex-wrap items-start justify-between gap-2.5 px-0.5 pb-1">
@@ -128,16 +140,27 @@ export default async function VerifyPage({
             <h2 className="text-sm font-extrabold">Drinks purchased</h2>
             <p className="text-sm font-extrabold tabular-nums">{formatNaira(depositPayment.drinksTotal)}</p>
           </div>
-          {items.length>0&&<ul className="mt-2 divide-y divide-[var(--rule)]">
-            {items.map((item,index)=>(
-              <li key={index} className="flex justify-between gap-3 py-2 text-sm">
-                <div className="min-w-0"><p className="break-words font-semibold">{item.name}</p>
-                  <p className="text-xs text-[var(--review-muted)]">{formatStoredQuantity(item)}</p></div>
-                <span className="shrink-0 font-semibold tabular-nums">{formatNaira(item.amount)}</span>
-              </li>
-            ))}
-          </ul>}
+          <ul className="mt-2 divide-y divide-[var(--rule)]">
+            {items.slice(0,visibleItems).map(renderDrink)}
+          </ul>
+          {items.length>visibleItems&&<details className="group border-t border-[var(--rule)]">
+            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 text-sm font-bold [&::-webkit-details-marker]:hidden">
+              <span className="group-open:hidden">See {items.length-visibleItems} more drinks</span>
+              <span className="hidden group-open:inline">Hide extra drinks</span>
+              <CustomerIcon name="chevron" className="size-4 group-open:rotate-90"/>
+            </summary>
+            <ul className="divide-y divide-[var(--rule)]">{items.slice(visibleItems).map(renderDrink)}</ul>
+          </details>}
         </section>
+        {drinkTenders&&<section className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] px-4 py-3 sm:px-5" aria-label="Split payment for drinks">
+          <h2 className="text-sm font-extrabold">How drinks were paid</h2>
+          <dl className="mt-1.5 divide-y divide-[var(--rule)] text-sm">
+            {drinkTenders.map(tender=><div key={tender.method} className="flex justify-between gap-3 py-1.5">
+              <dt>{methodLabel(tender.method)}</dt><dd className="font-bold tabular-nums">{formatNaira(tender.amount)}</dd>
+            </div>)}
+          </dl>
+          <p className="pt-1 text-xs text-[var(--review-muted)]">Deposit paid separately by {methodLabel(depositPayment.deposit.method)}.</p>
+        </section>}
         <details className="group rounded-2xl border border-[var(--rule)] px-4 py-1 sm:px-5">
           <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 text-sm font-bold [&::-webkit-details-marker]:hidden">
             Receipt details <CustomerIcon name="chevron" className="size-4 group-open:rotate-90" />
@@ -146,8 +169,8 @@ export default async function VerifyPage({
             {[
               ["Customer",result.customer],
               ["Receipt number",result.number],
-              ["Drinks paid by",result.method?methodLabel(result.method):"Not recorded"],
-              ["Deposit paid by",methodLabel(depositPayment.deposit.method)],
+              ...(!drinkTenders?[["Drinks paid by",result.method?methodLabel(result.method):"Not recorded"],
+                ["Deposit paid by",methodLabel(depositPayment.deposit.method)]]:[]),
               ...(business?.address?[["Depot address",business.address]]:[]),
               ...(business?.phone?[["Depot phone",business.phone]]:[]),
             ].map(([label,value])=>(

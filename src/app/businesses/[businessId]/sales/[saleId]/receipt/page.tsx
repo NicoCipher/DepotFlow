@@ -8,6 +8,7 @@ import { formatBusinessDate, formatStoredQuantity } from "@/domain/sales";
 import { methodLabel, receiptUrl } from "@/lib/receipts";
 import { DepositReceiptSummary } from "@/components/deposit-receipt-summary";
 import { readDepositReceiptPayment, readReceiptEmpties, receiptEmptyPieces } from "@/domain/deposit-receipt-payment";
+import { readDepositDrinkTenders, receiptItemsMatchTotal } from "@/domain/deposit-receipt-tenders";
 import { ShareReceipt } from "@/components/share-receipt";
 
 type ReceiptBusiness = { name: string; address: string; phone: string };
@@ -63,9 +64,14 @@ export default async function BusinessSaleReceiptPage({
   const verified=verification?.data;
   const publicDeposit=verified && typeof verified==="object" && !Array.isArray(verified)
     ? readDepositReceiptPayment({total:verified.total,paid:verified.amount,balance:verified.balance,deposit:verified.refundable_deposit}) : null;
+  const shareTenders=sale.payment_method==="mixed"&&deposit&&verified&&typeof verified==="object"&&!Array.isArray(verified)
+    ? readDepositDrinkTenders(verified.tenders,deposit.drinksPaid) : null;
   const shareAllowed=!deposit || Boolean(verified && typeof verified==="object" && !Array.isArray(verified) &&
     !verification?.error && verified.kind==="sale" && verified.number===sale.receipt_number &&
-    verified.status===sale.receipt_status &&
+    verified.status===sale.receipt_status && verified.method===sale.payment_method && verified.account==null &&
+    (sale.payment_method!=="mixed"||shareTenders) &&
+    receiptItemsMatchTotal(items.map(item=>item.line_total),deposit.drinksTotal) &&
+    Array.isArray(verified.items) && receiptItemsMatchTotal(verified.items.map(item=>item&&typeof item==="object"&&!Array.isArray(item)?item.amount:null),deposit.drinksTotal) &&
     publicDeposit?.drinksTotal===deposit.drinksTotal && publicDeposit?.drinksPaid===deposit.drinksPaid &&
     publicDeposit.deposit.amount===deposit.deposit.amount && publicDeposit.deposit.method===deposit.deposit.method);
 
@@ -99,7 +105,7 @@ export default async function BusinessSaleReceiptPage({
           customer: sale.receipt_customer_name,
           date: formatBusinessDate(sale.business_date ?? sale.created_at.slice(0, 10)),
           method: methodLabel(sale.payment_method),
-          tenders: [],
+          tenders: shareTenders?.map(tender=>({method:methodLabel(tender.method),amount:formatNaira(tender.amount)}))??[],
           amount: formatNaira(collected),
           ...(deposit?{deposit:{amount:formatNaira(deposit.deposit.amount),method:methodLabel(deposit.deposit.method),
             totalReceived:formatNaira(deposit.totalReceived),empties:details}}:{}),

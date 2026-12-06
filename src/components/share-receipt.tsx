@@ -72,6 +72,18 @@ function wrapLines(
   return lines;
 }
 
+function fitLabel(context:CanvasRenderingContext2D, value:string, width:number, forceEllipsis=false) {
+  if(!forceEllipsis && context.measureText(value).width<=width) return value;
+  const chars=Array.from(value);
+  let lo=0,hi=chars.length;
+  while(lo<hi){
+    const mid=Math.ceil((lo+hi)/2);
+    if(context.measureText(chars.slice(0,mid).join("")+"…").width<=width) lo=mid;
+    else hi=mid-1;
+  }
+  return chars.slice(0,lo).join("").trimEnd()+"…";
+}
+
 function drawCenteredText(
   context: CanvasRenderingContext2D,
   value: string,
@@ -141,7 +153,11 @@ async function createReceiptPng(
 ) {
   const staging = document.createElement("canvas");
   staging.width = receiptWidth;
-  staging.height = (data.account ? 2600 : data.deposit ? 2550 : 1900) + data.items.length * 190;
+  // Shared deposit images are a compact summary. The QR always leads to
+  // the complete itemized receipt. Size the canvas for bounded labels.
+  const shareItems=data.deposit&&data.items.length>5?data.items.slice(0,3):data.items;
+  const hiddenItems=data.items.length-shareItems.length;
+  staging.height = (data.account ? 2600 : data.deposit ? 3100 : 1900) + shareItems.length * 190;
   const context = staging.getContext("2d");
   if (!context) throw new Error("Receipt image generation is unavailable.");
 
@@ -274,7 +290,7 @@ async function createReceiptPng(
     context.textAlign="left";
     context.fillStyle="#173129";
     context.font="700 33px Arial, sans-serif";
-    context.fillText("Refundable deposit",left,y+30);
+    context.fillText(voided?"Original deposit":"Refundable deposit",left,y+30);
     context.textAlign="right";
     context.fillText(data.deposit.amount,right,y+30);
     context.textAlign="left";
@@ -325,6 +341,13 @@ async function createReceiptPng(
     y = drawSummaryRow(context, "Deposit paid by", data.deposit.method, y);
   }
   if (data.tenders?.length) {
+    if(data.deposit) {
+      context.textAlign="left";
+      context.fillStyle="#173129";
+      context.font="700 25px Arial, sans-serif";
+      context.fillText("HOW DRINKS WERE PAID",sidePadding,y+8);
+      y+=50;
+    }
     for (const tender of data.tenders) {
       y = drawSummaryRow(context, tender.method, tender.amount, y);
     }
@@ -343,23 +366,23 @@ async function createReceiptPng(
     y += 18;
   }
 
-  if (data.items.length > 0) {
+  if (shareItems.length > 0) {
     drawDivider(context, y);
     y += 54;
     context.textAlign = "left";
     context.fillStyle = "#065f46";
     context.font = "700 25px Arial, sans-serif";
-    context.fillText("ITEMS", sidePadding, y);
+    context.fillText(hiddenItems?"DRINKS · PREVIEW":"ITEMS", sidePadding, y);
     y += 48;
 
-    for (const item of data.items) {
+    for (const item of shareItems) {
       const itemStart = y;
       context.textAlign = "left";
       context.fillStyle = "#1c1917";
       context.font = "700 31px Arial, sans-serif";
       const nameLines = wrapLines(context, item.name, 620);
-      for (const line of nameLines) {
-        context.fillText(line, sidePadding, y);
+      for (const [index,line] of nameLines.slice(0,data.deposit?3:Infinity).entries()) {
+        context.fillText(data.deposit?fitLabel(context,line,620,index===2&&nameLines.length>3):line, sidePadding, y);
         y += 40;
       }
 
@@ -381,6 +404,14 @@ async function createReceiptPng(
       context.stroke();
       y += 34;
     }
+  }
+
+  if(hiddenItems){
+    context.textAlign="left";
+    context.fillStyle="#36594d";
+    context.font="600 25px Arial, sans-serif";
+    context.fillText(`+${hiddenItems} more drinks · Scan for the full list`,sidePadding,y+10);
+    y+=50;
   }
 
   drawDivider(context, y);
