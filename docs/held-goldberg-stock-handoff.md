@@ -1,5 +1,5 @@
 # Held Goldberg stock handoff
-This is the first part of the bulk-to-live setup handoff, not an opening or a sales release. It is disabled by default and is opted in for one disposable depot in CI. Do not enable the production gate, run the migration in production, or port this as-is to a general launch.
+This is the first part of the bulk-to-live setup handoff, not an opening or a sales release. The SQL lives outside the deployment migration directory and is installed only in the loopback CI test database, with one fixture depot explicitly opted in. Do not port this as-is to a general launch.
 
 - Reuses the published 12-pocket Goldberg reference, the existing product writer and the exact physical-opening writer. It accepts no quantities, price amounts or catalogue choices from the client. A fresh server snapshot binds the confirmed selection, latest counts, count basis, saved prices and grouped returns. The entire snapshot is rechecked under existing locks. A stale token fails before posting.
 - A successful transaction posts one filled-drink opening and saves one same-owner, same-token replay result. The exact original full/loose split, optional cost evidence, other drink drafts and brewery return tallies survive in the receipt. It creates no empty stock or customer ledger entry. A checked brewery total does not identify an operational crate.
