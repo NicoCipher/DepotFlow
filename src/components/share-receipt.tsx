@@ -27,6 +27,8 @@ type ReceiptImageData = {
     saleTotal: string;
     collected: string;
     cd: string;
+    priorPaid?: string;
+    priorMethod?: string;
   };
   status: "paid" | "partial" | "unpaid" | "voided";
   note?: string;
@@ -214,7 +216,7 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
   const rowsHeight = rows.reduce((sum, item) => sum + item.height, 0);
   // Keep the surface within conservative mobile canvas dimensions.
   // The verified link, not a partial PNG, is the fallback for a very long order.
-  const heightBudget = 1500 + rowsHeight;
+  const heightBudget = (data.deposit && data.account ? 1770 : 1500) + rowsHeight;
   if (heightBudget > 4000) throw new ReceiptTooLongError(longReceiptMessage);
   canvas.height = heightBudget;
 
@@ -261,11 +263,21 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
       y += covered.length * 31;
     }
     y += 77;
+    if (account?.priorPaid) {
+      row("Paid toward previous balance", account.priorPaid, y + 12);
+      row("Previous balance (B/D)", account.bd, y + 54);
+      row("Balance after this sale (C/D)", account.cd, y + 96, true);
+      y += 121;
+    }
   } else if (account) {
     row("Previous balance (B/D)", account.bd, y + 43);
     row("This sale", account.saleTotal, y + 88);
     row("Payment received", data.status === "unpaid" ? account.collected : "−" + account.collected, y + 133);
     y += 180;
+    if (account.priorPaid) {
+      row("Of that, paid toward previous balance",account.priorPaid,y+2);
+      y += 41;
+    }
   }
 
   if (rows.length) {
@@ -296,7 +308,8 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
   const drinkPaid = data.amount !== "₦0";
   const paymentRows = tenders.length
     ? tenders.map(t => [t.method, t.amount])
-    : data.status !== "unpaid" && (!deposit || drinkPaid) ? [[deposit ? "Drinks paid by" : "Paid by", data.method]] : [];
+    : data.status !== "unpaid" && ((!deposit && !account?.priorMethod) || drinkPaid) ? [[deposit ? "Drinks paid by" : "Paid by", data.method]] : [];
+  if (account?.priorMethod) paymentRows.push(["Previous balance paid by", account.priorMethod]);
   if (deposit) paymentRows.push(["Deposit paid by", deposit.method]);
   if (paymentRows.length) {
     const h = 65 + paymentRows.length * 44;

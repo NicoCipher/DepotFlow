@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useState, useSyncExternalStore } from "react";
+import type { AccountReceipt } from "@/domain/account-receipt";
 import type { CheckoutDepositRates, SavedDeposit } from "@/domain/checkout-deposit";
 import { isUuid } from "@/domain/ids";
 import { formatNaira } from "@/domain/products";
@@ -15,7 +16,7 @@ const unavailable = "storage-unavailable";
 const serverSnapshot = () => undefined;
 type Status = Awaited<ReturnType<typeof checkBusinessSale>>;
 type Inputs = Omit<Parameters<typeof saveBusinessSale>[0], "requestId" | "sessionOwnerId">;
-type Amounts = { total: number; paid: number; owing: number; deposit?: SavedDeposit };
+type Amounts = { total: number; paid: number; owing: number; deposit?: SavedDeposit; account?: AccountReceipt };
 type Observation = { id: string; status: Status; note?: string; amounts?: Amounts };
 
 function snapshot(key: string): string | null {
@@ -136,6 +137,7 @@ export function BusinessCheckout({ businessId, sessionOwnerId, form }: {
         <p className="font-bold" role="status">Sale recorded</p>
         {current?.amounts && <dl className="grid gap-2 rounded-xl bg-[var(--surface)] p-3 text-sm">
           <div className="flex justify-between gap-2"><dt>Drinks paid</dt><dd className="font-bold">{formatNaira(current.amounts.paid)}</dd></div>
+          {current.amounts.account && <div className="flex justify-between gap-2"><dt>Paid toward previous balance</dt><dd className="font-bold">{formatNaira(current.amounts.account.paidOld)}</dd></div>}
           {current.amounts.deposit && <div className="flex justify-between gap-2"><dt>Refundable deposit</dt><dd className="font-bold">{formatNaira(current.amounts.deposit.amount)}</dd></div>}
           <div className="flex justify-between gap-2"><dt>Drinks still owed</dt><dd className="font-bold">{formatNaira(current.amounts.owing)}</dd></div>
         </dl>}

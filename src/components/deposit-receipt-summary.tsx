@@ -17,6 +17,7 @@ export function DepositReceiptSummary({payment,voided=false,empties=[]}:{
       <div className="min-w-0 px-4"><dt className="text-xs text-[var(--review-muted)]">Paid for drinks</dt><dd className="mt-0.5 break-words text-base font-extrabold tabular-nums">{formatNaira(payment.drinksPaid)}</dd></div>
       <div className="min-w-0 px-4"><dt className="text-xs text-[var(--review-muted)]">{voided?"Original drinks balance":"Still owed for drinks"}</dt><dd className="mt-0.5 break-words text-base font-extrabold tabular-nums">{formatNaira(payment.drinksOwed)}</dd></div>
     </dl>
+    {payment.priorBalancePaid&&<div className="flex justify-between border-t border-[var(--rule)] px-5 py-2.5 text-sm"><span>Paid toward previous balance</span><strong className="tabular-nums">{formatNaira(payment.priorBalancePaid)}</strong></div>}
     <div className="relative border-t-2 border-dashed border-[var(--rule)] bg-[var(--surface-soft)] px-5 pt-3.5 pb-4 sm:px-6">
       <span aria-hidden="true" className="absolute -left-2.5 -top-2.5 size-5 rounded-full border border-[var(--rule)] bg-background" />
       <span aria-hidden="true" className="absolute -right-2.5 -top-2.5 size-5 rounded-full border border-[var(--rule)] bg-background" />

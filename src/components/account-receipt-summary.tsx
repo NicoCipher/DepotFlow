@@ -1,3 +1,4 @@
+import { methodLabel } from "@/lib/receipts";
 import { formatNaira } from "@/domain/products";
 import type { AccountReceipt } from "@/domain/account-receipt";
 import { CustomerIcon } from "./customer-icon";
@@ -36,6 +37,7 @@ export function AccountReceiptSummary({ account, voided = false }: {
           <div className="flex justify-between gap-2"><dt>Paid toward previous balance</dt><dd className="font-semibold">{formatNaira(account.paidOld)}</dd></div>
           <div className="flex justify-between gap-2"><dt>Paid toward this sale</dt><dd className="font-semibold">{formatNaira(account.paidSale)}</dd></div>
         </dl>}
+        {account.oldDebtMethod && <p className="pb-2 text-xs">Previous balance paid by {methodLabel(account.oldDebtMethod)}.</p>}
         {account.debtPaymentReference && <p className="pb-2 text-xs">Previous-balance payment receipt: {account.debtPaymentReference}</p>}
         <p className="pb-3 text-xs text-[var(--review-muted)]">This shows the balance when the sale was recorded, not today’s balance.</p>
       </details>

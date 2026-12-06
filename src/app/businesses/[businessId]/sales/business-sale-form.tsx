@@ -9,7 +9,7 @@ import { CustomerIcon } from "@/components/customer-icon";
 import { formatNaira } from "@/domain/products";
 import { emptySaleDraft, reviewedLine, type SaleCatalog, type SaleDraft } from "@/domain/sale-builder";
 import { SaleEmptiesStep } from "@/components/sale-empties-step";
-import type { saveBusinessSale } from "./actions";
+import { getCheckoutPreviousBalance, type saveBusinessSale } from "./actions";
 
 type Line = { productId:string; crates:number; bottles:number };
 
@@ -41,6 +41,10 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
   const [singleMethod,setSingleMethod]=useState<DrinkMethod>("cash");
   const [depositMethod,setDepositMethod]=useState<DrinkMethod | "">("");
   const [splitInputs,setSplitInputs]=useState({ cash:"",transfer:"",pos:"" });
+  const [balance,setBalance]=useState<{customer:string;amount:number|null}>();
+  const [checkingBalance,setCheckingBalance]=useState(false);
+  const [oldPaid,setOldPaid]=useState("");
+  const [oldMethod,setOldMethod]=useState<DrinkMethod | "">("");
   const [step,setStep]=useState<SaleDraft["step"]>("drinks");
   const [emptiesV2,setEmptiesV2]=useState<SaleDraft["emptiesV2"]>(emptyEmptiesState);
   const [message,setMessage]=useState("");
@@ -78,8 +82,22 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
   const paidValid=method==="mixed"?Boolean(split):/^\d+$/.test(paid)&&Number.isSafeInteger(Number(paid))&&Number(paid)<=total;
   const received=split?.paid??(paidValid?Number(paid):0);
   const depositAmount=deposit.state==="ready"?deposit.amount:0;
+  const opening=balance?.customer===customerId ? balance?.amount : null;
+  const payingOld=oldPaid.trim()!=="";
+  const previous=payingOld&&typeof opening==="number"&&Number.isSafeInteger(opening)&&/^[1-9]\d*$/.test(oldPaid)&&
+    Number.isSafeInteger(Number(oldPaid))&&Number(oldPaid)<=opening&&oldMethod
+    ? {opening,amount:Number(oldPaid),method:oldMethod}:null;
+  const previousReady=!payingOld||(!checkingBalance&&previous!==null);
+  async function checkPrevious() {
+    const checkedCustomer=customerId;
+    setCheckingBalance(true);
+    try { setBalance({customer:checkedCustomer,amount:await getCheckoutPreviousBalance(businessId,checkedCustomer)}); }
+    catch { setBalance({customer:checkedCustomer,amount:null}); }
+    finally { setCheckingBalance(false); }
+  }
+
   const confirmationKey=deposit.state==="ready"&&depositMethod
-    ? JSON.stringify([customerId,deposit.amount,deposit.revision,depositMethod]) : null;
+    ? JSON.stringify([customerId,deposit.amount,deposit.revision,depositMethod,previous]) : null;
   const depositCollected=confirmationKey!==null && confirmedDeposit===confirmationKey;
   const describeIssue=(issue:CheckoutDepositIssue)=>depositCheckoutIssueText(issue,
     "crateTypeId" in issue ? catalog.crateTypes.find(c=>c.id===issue.crateTypeId)?.name : undefined);
@@ -87,6 +105,9 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
 
   function resetEmpties() {
     setPaid("");
+    setOldPaid("");
+    setOldMethod("");
+    setBalance(undefined);
     setSplitInputs({cash:"",transfer:"",pos:""});
     setDepositMethod("");
     setConfirmedDeposit(null);
@@ -124,6 +145,7 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
     if(!paidValid) {
       setMessage(method==="mixed"?"Enter at least two payment amounts that don’t exceed the drinks total.":"Enter an amount received between ₦0 and the sale total.");return;
     }
+    if(!previousReady){setMessage("Check the amount and method for the previous balance.");return;}
     if (deposit.state==="blocked" || (deposit.state==="ready" && (!depositCollected || !depositMethod))) {
       setMessage("Confirm the refundable deposit was collected before recording the sale.");return;
     }
@@ -141,6 +163,7 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
         businessId,customerId,businessDate,paid:received,
         paymentMethod:method,lines:reviewedLines,emptiesV2,
         ...(split?{tenders:split.tenders}:{}),
+        ...(previous?{previous}:{}),
         ...(deposit.state==="ready"&&depositMethod?{deposit:{amount:deposit.amount,revision:deposit.revision,method:depositMethod}}:{}),
       });
       if(outcome) setMessage(outcome);
@@ -224,11 +247,12 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 bg-[#093e30] px-4 py-3">
           <p className="text-xs font-bold text-[#cae9da]">Total to collect now</p>
           <p className="text-2xl font-extrabold tracking-tight text-white tabular-nums">
-            {paidValid&&deposit.state!=="blocked"?formatNaira(received+depositAmount):"—"}
+            {paidValid&&previousReady&&deposit.state!=="blocked"?formatNaira(received+depositAmount+(previous?.amount??0)):"—"}
           </p>
         </div>
         <dl className="grid gap-1.5 bg-[var(--surface-soft)] px-4 py-3 text-xs">
           <div className="flex justify-between gap-2"><dt>Paying for drinks</dt><dd className="font-semibold tabular-nums">{paidValid?formatNaira(received):"—"}</dd></div>
+          {previous&&<div className="flex justify-between gap-2"><dt>Paying toward previous balance</dt><dd className="font-semibold tabular-nums">{formatNaira(previous.amount)}</dd></div>}
           {deposit.state==="ready"&&<div className="flex justify-between gap-2"><dt>Refundable deposit</dt><dd className="font-semibold tabular-nums">{formatNaira(depositAmount)}</dd></div>}
           {paidValid&&total>received&&<div className="flex justify-between gap-2"><dt>Still owed for drinks</dt><dd className="font-semibold tabular-nums">{formatNaira(total-received)}</dd></div>}
         </dl>
@@ -279,6 +303,34 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
           </div>
         </fieldset>}
       </div>
+      <details className="group rounded-xl border border-[var(--rule)] bg-[var(--surface)] px-3">
+        <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 text-sm font-bold [&::-webkit-details-marker]:hidden">
+          <span className="flex items-center gap-2"><CustomerIcon name="history" className="size-4 text-[var(--identity-accent)]"/> Pay a previous balance</span>
+          <span className="flex items-center gap-1.5 text-xs text-[var(--review-muted)]">{previous?formatNaira(previous.amount):"Optional"}<CustomerIcon name="chevron" className="size-4 group-open:rotate-90"/></span>
+        </summary>
+        <div className="space-y-2 border-t border-[var(--rule)] py-3">
+          <button type="button" disabled={checkingBalance} onClick={checkPrevious} className="secondary min-h-11 px-3 text-sm">
+            {checkingBalance?"Checking…":typeof opening==="number"?"Refresh balance":"Check previous balance"}
+          </button>
+          {balance?.customer===customerId&&opening===null&&<p role="status" className="text-xs text-[var(--review-muted)]">Can’t confirm the previous balance here. Leave this section blank to record drinks only.</p>}
+          {typeof opening==="number"&&<p className="text-sm">Previous balance (B/D): <strong>{formatNaira(opening)}</strong></p>}
+          {typeof opening==="number"&&opening>0&&<>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="m-0 space-y-1 text-xs font-bold">Pay toward old balance (₦)
+                <input inputMode="numeric" value={oldPaid} onChange={e=>{setOldPaid(e.target.value);setConfirmedDeposit(null);}}/>
+              </label>
+              <label className="m-0 space-y-1 text-xs font-bold">Old balance payment method
+                <select value={oldMethod} onChange={e=>{setOldMethod(e.target.value as typeof oldMethod);setConfirmedDeposit(null);}}>
+                  <option value="">Choose a method</option><option value="cash">Cash</option><option value="transfer">Bank transfer</option><option value="pos">POS</option>
+                </select>
+              </label>
+            </div>
+            {previous&&paidValid&&<p className="text-sm">Balance after this sale (C/D): <strong>{formatNaira(previous.opening-previous.amount+total-received)}</strong></p>}
+          </>}
+          {payingOld&&!previousReady&&<p role="alert" className="text-xs font-semibold text-amber-900">Enter an amount within the previous balance and choose a payment method, or clear the amount.</p>}
+          {payingOld&&!(typeof opening==="number"&&opening>0)&&<button type="button" onClick={()=>{setOldPaid("");setOldMethod("");setConfirmedDeposit(null);}} className="secondary min-h-11 px-3 text-sm">Clear previous-balance payment</button>}
+        </div>
+      </details>
       {deposit.state==="ready"&&<div className="grid gap-2 rounded-xl border border-[var(--rule)] bg-[var(--surface-soft)] px-3 py-3">
         <label className="m-0">
           <span className="mb-1.5 flex items-center justify-between gap-2 text-sm font-extrabold"><span className="flex items-center gap-2"><CustomerIcon name="return" className="size-4 text-[var(--identity-accent)]"/> Deposit payment</span><span className="shrink-0 tabular-nums">{formatNaira(depositAmount)}</span></span>
@@ -294,7 +346,7 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
         </label>
       </div>}
       {deposit.state==="blocked"&&<p role="alert" className="text-sm font-semibold">{describeIssue(deposit)} Don’t collect payment yet.</p>}
-      <button type="button" disabled={busy||!lines.length||!paidValid||deposit.state==="blocked"||(deposit.state==="ready"&&(!depositCollected||!depositMethod))}
+      <button type="button" disabled={busy||!lines.length||!paidValid||!previousReady||deposit.state==="blocked"||(deposit.state==="ready"&&(!depositCollected||!depositMethod))}
         className="primary min-h-12 w-full" onClick={submit}>{busy?"Recording sale…":"Record sale"}</button>
     </section>}
 

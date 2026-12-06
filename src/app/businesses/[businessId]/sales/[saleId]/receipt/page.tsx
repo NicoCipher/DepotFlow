@@ -6,6 +6,8 @@ import { isUuid } from "@/domain/ids";
 import { formatNaira } from "@/domain/products";
 import { formatBusinessDate, formatStoredQuantity } from "@/domain/sales";
 import { methodLabel, receiptUrl } from "@/lib/receipts";
+import { AccountReceiptSummary } from "@/components/account-receipt-summary";
+import { readCheckoutAccountReceipt } from "@/domain/account-receipt";
 import { DepositReceiptSummary } from "@/components/deposit-receipt-summary";
 import { readDepositReceiptPayment, readReceiptEmpties, receiptEmptyPieces } from "@/domain/deposit-receipt-payment";
 import { readDepositDrinkTenders, receiptItemsMatchTotal } from "@/domain/deposit-receipt-tenders";
@@ -56,20 +58,26 @@ export default async function BusinessSaleReceiptPage({
   if (sale.request_id && !knownOldSchema && !hasSnapshot)
     throw new Error("Could not check the saved receipt totals. Try again.");
   const savedDeposit=hasSnapshot && detail && typeof detail==="object" && !Array.isArray(detail) ? detail.deposit : null;
+  const accountValue=hasSnapshot && detail && typeof detail==="object" && !Array.isArray(detail) ? detail.account : null;
+  const account=readCheckoutAccountReceipt(accountValue,sale.total_amount,sale.paid_amount);
+  if (accountValue!=null&&!account) throw new Error("Could not verify the saved previous balance.");
   const deposit=readDepositReceiptPayment({
-    total:sale.total_amount,paid:sale.paid_amount,balance:sale.total_amount-sale.paid_amount,deposit:savedDeposit,
+    total:sale.total_amount,paid:sale.paid_amount,balance:sale.total_amount-sale.paid_amount,deposit:savedDeposit,priorBalancePaid:account?.paidOld,
   });
   if (savedDeposit!=null && !deposit) throw new Error("Could not read the saved deposit.");
   const mixed=sale.payment_method==="mixed";
-  const verification=deposit||mixed ? await supabase.rpc("verify_receipt",{p_token:sale.verification_token}) : null;
+  const verification=deposit||mixed||account ? await supabase.rpc("verify_receipt",{p_token:sale.verification_token}) : null;
   const verified=verification?.data;
+  const publicAccount=verified&&typeof verified==="object"&&!Array.isArray(verified)
+    ? readCheckoutAccountReceipt(verified.account,verified.total,verified.amount):null;
   const publicDeposit=verified && typeof verified==="object" && !Array.isArray(verified)
-    ? readDepositReceiptPayment({total:verified.total,paid:verified.amount,balance:verified.balance,deposit:verified.refundable_deposit}) : null;
+    ? readDepositReceiptPayment({total:verified.total,paid:verified.amount,balance:verified.balance,deposit:verified.refundable_deposit,priorBalancePaid:publicAccount?.paidOld}) : null;
   const shareTenders=mixed&&verified&&typeof verified==="object"&&!Array.isArray(verified)
     ? readDepositDrinkTenders(verified.tenders,sale.paid_amount) : null;
-  const shareAllowed=(!deposit && !mixed) || Boolean(verified && typeof verified==="object" && !Array.isArray(verified) &&
+  const shareAllowed=(!deposit && !mixed && !account) || Boolean(verified && typeof verified==="object" && !Array.isArray(verified) &&
     !verification?.error && verified.kind==="sale" && verified.number===sale.receipt_number &&
-    verified.status===sale.receipt_status && verified.method===sale.payment_method && verified.account==null &&
+    verified.status===sale.receipt_status && verified.method===sale.payment_method &&
+    (account?JSON.stringify(account)===JSON.stringify(publicAccount):verified.account==null) &&
     verified.total===sale.total_amount && verified.amount===sale.paid_amount && verified.balance===sale.total_amount-sale.paid_amount &&
     (!mixed||shareTenders) &&
     receiptItemsMatchTotal(items.map(item=>item.line_total),sale.total_amount) &&
@@ -94,6 +102,7 @@ export default async function BusinessSaleReceiptPage({
         <span className="text-xs font-bold uppercase tracking-wider text-emerald-800">Saved depot receipt</span>
       </nav>
       {deposit && <DepositReceiptSummary payment={deposit} voided={sale.receipt_status==="voided"} empties={empties} />}
+      {account&&<AccountReceiptSummary account={account} voided={sale.receipt_status==="voided"} />}
       {!shareAllowed && <p role="status" className="rounded-xl border border-[var(--rule)] p-4 text-sm">Sharing is unavailable until the payment can be verified on the customer’s copy.</p>}
       {shareAllowed && <ShareReceipt
         url={url}
@@ -111,10 +120,13 @@ export default async function BusinessSaleReceiptPage({
           amount: formatNaira(collected),
           ...(deposit?{deposit:{amount:formatNaira(deposit.deposit.amount),method:methodLabel(deposit.deposit.method),
             totalReceived:formatNaira(deposit.totalReceived),empties:details}}:{}),
+          ...(account?{account:{bd:formatNaira(account.bd),saleTotal:formatNaira(account.saleTotal),
+            collected:formatNaira(account.collected),cd:formatNaira(account.cd),priorPaid:formatNaira(account.paidOld),
+            priorMethod:methodLabel(account.oldDebtMethod ?? "not_recorded")}}:{}),
           total: formatNaira(sale.total_amount),
           balanceLabel: "Balance on this sale",
           balance: formatNaira(sale.total_amount - sale.paid_amount),
-          status: sale.receipt_status === "voided" ? "voided" : collected === 0 && !deposit ? "unpaid" : unpaid ? "partial" : "paid",
+          status: sale.receipt_status === "voided" ? "voided" : (account?.collected ?? collected) === 0 && !deposit ? "unpaid" : (account ? account.cd>0 : unpaid) ? "partial" : "paid",
           items: items.map((item) => ({
             name: item.product_name,
             quantity: formatStoredQuantity(item, { compact: Boolean(deposit) }),

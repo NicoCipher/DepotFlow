@@ -3,6 +3,7 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { checkoutDeposit, depositCheckoutIssueText, readCheckoutDepositRates, readSavedDeposit, type ReviewedDeposit, type SavedDeposit } from "@/domain/checkout-deposit";
 import { isDrinkMethod, readSplitDrinkPayment, type DrinkMethod, type DrinkTender } from "@/domain/tenant-split-payment";
+import { readAccountReceipt, type AccountReceipt } from "@/domain/account-receipt";
 import { isUuid } from "@/domain/ids";
 import { emptySaleDraft, reviewedLine, saleProductSetupIssue, type SaleCatalog, type SaleDraft, type DraftLine } from "@/domain/sale-builder";
 import { actualSaleEmpties, assertSaleEmptiesResolved, cratesTakenFor, hasConfirmedAllReturned, matchSaleEmpties } from "@/domain/sale-empties";
@@ -14,16 +15,24 @@ type Input = {
   paid: number; paymentMethod: DrinkMethod | "mixed"; tenders?: DrinkTender[]; lines: Line[];
   emptiesV2: SaleDraft["emptiesV2"];
   deposit?: ReviewedDeposit & { method: DrinkMethod };
+  previous?: { opening: number; amount: number; method: DrinkMethod };
 };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-type SavedSale = { id: string; total: number; paid: number; owing: number; customer: string; deposit?: SavedDeposit };
-type SavedAmounts = Pick<SavedSale,"total"|"paid"|"owing"|"deposit">;
+type SavedSale = { id: string; total: number; paid: number; owing: number; customer: string; deposit?: SavedDeposit; account?: AccountReceipt };
+type SavedAmounts = Pick<SavedSale,"total"|"paid"|"owing"|"deposit"|"account">;
 type SaleSaveResponse =
   | { kind: "rejected"; message: string }
   | { kind: "unknown"; message: string }
   | { kind: "saved"; sale: SavedSale };
 const unresolved = (message: string): SaleSaveResponse => ({ kind: "unknown", message });
+
+export async function getCheckoutPreviousBalance(businessId: string, customerId: string) {
+  if (!isUuid(businessId) || !isUuid(customerId)) return null;
+  const supabase=await createClient();
+  const {data,error}=await supabase.rpc("owner_checkout_previous_balance",{p_business_id:businessId,p_customer_id:customerId});
+  return !error && typeof data==="number" && Number.isSafeInteger(data) && data>=0 ? data : null;
+}
 
 export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> {
   if (!input || !isUuid(input.businessId) || !uuid.test(input.requestId) ||
@@ -41,6 +50,10 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
     return unresolved("Check the customer, quantities, returned empties and payment details.");
   }
 
+  if (input.previous !== undefined && (!input.previous || !Number.isSafeInteger(input.previous.opening) ||
+      input.previous.opening > 2147483647 || !Number.isSafeInteger(input.previous.amount) ||
+      input.previous.amount <= 0 || input.previous.amount > input.previous.opening || !isDrinkMethod(input.previous.method)))
+    return unresolved("Check the previous-balance payment before recording this sale.");
   const split = input.paymentMethod === "mixed" ? readSplitDrinkPayment(input.tenders,input.paid) : null;
   if ((input.paymentMethod === "mixed" && !split) || (input.paymentMethod !== "mixed" && input.tenders !== undefined))
     return unresolved("Check that the split payments add up to the amount paid for drinks.");
@@ -186,7 +199,13 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
       (quote.state==="none" && input.deposit!==undefined))
     return rejectBeforeWrite("The deposit changed. Refresh and review what to collect.");
 
-  if (quote.state==="ready") {
+  if (input.previous) {
+    const current=await supabase.rpc("owner_checkout_previous_balance",{p_business_id:input.businessId,p_customer_id:input.customerId});
+    if (current.error || current.data!==input.previous.opening)
+      return rejectBeforeWrite("The previous balance could not be confirmed. Check it again before taking payment.");
+  }
+
+  if (quote.state==="ready" || input.previous) {
     const recovery=await supabase.rpc("check_business_deposit_sale_request",{...statusArgs,p_close:false});
     if (recovery.error || !recovery.data || typeof recovery.data!=="object" || Array.isArray(recovery.data))
       return rejectBeforeWrite("Deposit checkout is unavailable. No payment was recorded for this request.");
@@ -220,7 +239,12 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
     p_returned_bottles: actual.bottles,
   };
   const {p_payment_method: paymentMethodForRpc, ...commonSaleArgs} = saleArgs;
-  const {data,error}=split
+  const {data,error}=input.previous
+    ? await supabase.rpc("save_business_sale_with_previous_balance",{...commonSaleArgs,p_payment_method:paymentMethodForRpc,
+      p_opening:input.previous.opening,p_old_amount:input.previous.amount,p_old_method:input.previous.method,
+      p_tenders:split,p_deposit_revision:quote.state==="ready"?quote.revision:null,
+      p_deposit_received:quote.state==="ready"?quote.amount:null,p_deposit_method:input.deposit?.method??null})
+    : split
     ? await supabase.rpc("save_business_split_sale",{...commonSaleArgs,p_tenders:split,
       p_deposit_revision:quote.state==="ready"?quote.revision:null,
       p_deposit_received:quote.state==="ready"?quote.amount:null,p_deposit_method:input.deposit?.method??null})
@@ -254,8 +278,13 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
     if (JSON.stringify(savedSplit)!==JSON.stringify(split))
       return unresolved("The split payment receipt could not be verified. Check the last sale before recording another.");
   }
+  const account=readAccountReceipt(data.account);
+  if (input.previous && (!account || account.bd!==input.previous.opening || account.paidOld!==input.previous.amount ||
+    account.paidSale!==input.paid || account.saleTotal!==data.total || account.oldDebtMethod!==input.previous.method))
+    return unresolved("The previous-balance receipt could not be verified. Check the last sale before recording another.");
   revalidatePath("/businesses/" + input.businessId + "/sales");
-  return { kind: "saved", sale: {...(data as SavedSale),...(deposit?{deposit}:{})} };
+  if (account) revalidatePath(`/businesses/${input.businessId}/customers/${input.customerId}`);
+  return { kind: "saved", sale: {...(data as SavedSale),...(deposit?{deposit}:{}),...(account?{account}:{})} };
 }
 
 export async function checkBusinessSale(input: {
@@ -281,10 +310,12 @@ export async function checkBusinessSale(input: {
   if (data.status === "saved" && typeof data.saleId === "string" && isUuid(data.saleId)) {
     const deposit=readSavedDeposit(data.deposit);
     if (data.deposit!=null&&!deposit) return {kind:"unavailable"};
+    const account=readAccountReceipt(data.account);
+    if (data.account!=null && (!account || account.paidSale!==data.paid || account.saleTotal!==data.total)) return {kind:"unavailable"};
     const {total,paid,owing}=data;
     const amounts=typeof total==="number"&&typeof paid==="number"&&typeof owing==="number"&&
       [total,paid,owing].every(n=>Number.isSafeInteger(n)&&n>=0)&&total===paid+owing
-      ? {total,paid,owing,...(deposit?{deposit}:{})}:undefined;
+      ? {total,paid,owing,...(deposit?{deposit}:{}),...(account?{account}:{})}:undefined;
     if (deposit&&!amounts) return {kind:"unavailable"};
     return { kind: "saved", saleId: data.saleId, amounts };
   }

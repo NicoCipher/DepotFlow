@@ -1297,6 +1297,31 @@ export type Database = {
         Args: { p_business_id: string }
         Returns: Json
       }
+      owner_checkout_previous_balance: {
+        Args: { p_business_id: string; p_customer_id: string };
+        Returns: number;
+      };
+      save_business_sale_with_previous_balance: {
+        Args: {
+          p_business_id: string;
+          p_request_id: string;
+          p_customer_id: string;
+          p_business_date: string;
+          p_paid: number;
+          p_payment_method: string;
+          p_lines: Json;
+          p_returned_crates: Json;
+          p_returned_bottles: Json;
+          p_opening: number;
+          p_old_amount: number;
+          p_old_method: string;
+          p_tenders: Json;
+          p_deposit_revision: number | null;
+          p_deposit_received: number | null;
+          p_deposit_method: string | null;
+        };
+        Returns: Json;
+      };
       save_business_split_sale: {
         Args: {
           p_business_id: string;

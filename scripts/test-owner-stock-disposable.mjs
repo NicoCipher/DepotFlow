@@ -67,6 +67,10 @@ await go("supabase/tests/business-browser/verify_deposit_receipt.sql");
 await go("docs/release-evidence/candidate-tenant-split-checkout.sql");
 await go("supabase/tests/business-browser/verify_tenant_split_checkout.sql");
 await go("supabase/tests/business-browser/verify_deposit_rate_isolation.sql");
+await go("docs/release-evidence/candidate-tenant-checkout-previous-balance.sql");
+await go("supabase/tests/business-browser/verify_tenant_checkout_previous_balance.sql");
+console.log("PASS: atomic previous-balance payment, split drinks, separate deposit, both gates, stale balance, replay and verification");
+
 console.log("PASS: a stale unrelated crate does not block verified crates or a bottle-only deposit; needed stale crate rolls back");
 
 console.log("PASS: tenant split payments, separate refundable deposit, exact retry, browser recovery, immutable receipt and atomic rollback");
