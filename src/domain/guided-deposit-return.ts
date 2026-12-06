@@ -37,3 +37,34 @@ export function previewDepositReturn(row: ReceiptRow,input: ReturnCounts) {
   }
   return {cratesStillOwed,bottlesStillOwed,additionalCredit:newlyComplete*row.unitAmount};
 }
+
+export function planReturnReceiptMatches(rows: ReceiptRow[],input: ReturnCounts) {
+  const singles=fitReturnReceipts(rows,input).map(row=>({
+    key:receiptRowKey(row), row, parts:[{row,input}],
+  }));
+  const combined=[] as typeof singles;
+  if(input.crates>0 && input.bottles>0){
+    // Combine only separately charged bare crates and loose bottles on the
+    // same original sale and exact product. Never borrow across receipts.
+    for(const crateRow of rows){
+      if(crateRow.kind!=="bare-crate"||crateRow.cratesStillOwed<input.crates) continue;
+      const bottleRow=rows.find(x=>x.saleId===crateRow.saleId && x.productId===crateRow.productId &&
+        x.kind==="loose-bottle" && x.bottlesStillOwed>=input.bottles);
+      if(bottleRow) combined.push({key:receiptRowKey(crateRow)+"+"+receiptRowKey(bottleRow),row:crateRow,
+        parts:[{row:crateRow,input:{crates:input.crates,bottles:0}},{row:bottleRow,input:{crates:0,bottles:input.bottles}}]});
+    }
+  }
+  return [...singles,...combined];
+}
+
+export function previewReturnPlan(plan: ReturnType<typeof planReturnReceiptMatches>[number]) {
+  const totals={cratesStillOwed:0,bottlesStillOwed:0,additionalCredit:0};
+  for(const {row,input} of plan.parts){
+    const part=previewDepositReturn(row,input);
+    if(!part) return null;
+    totals.cratesStillOwed+=part.cratesStillOwed;
+    totals.bottlesStillOwed+=part.bottlesStillOwed;
+    totals.additionalCredit+=part.additionalCredit;
+  }
+  return totals;
+}

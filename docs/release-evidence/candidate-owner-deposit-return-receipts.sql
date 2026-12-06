@@ -1,10 +1,10 @@
 -- Read-only candidate, released only after the deposit ledger stack.
 begin;
-create function public.owner_customer_deposit_returns(p_business_id uuid,p_customer_id uuid,p_offset integer default 0)
+create function public.owner_customer_deposit_returns(p_business_id uuid,p_customer_id uuid,p_offset integer default 0,p_open_only boolean default false)
 returns jsonb language plpgsql stable security definer set search_path='' as $review$
 declare customer_name text; result jsonb; page_size constant integer:=30;
 begin
- if p_offset is null or p_offset<0 or p_offset>100000 then
+ if p_open_only is null or p_offset is null or p_offset<0 or p_offset>100000 then
   raise exception 'Invalid receipt page' using errcode='22023';
  end if;
  select c.name into customer_name from public.customers c
@@ -17,6 +17,17 @@ begin
   select s.id sale_id,s.business_date,l.created_at,l.components
    from private.sale_deposit_liabilities l join public.sales s on (s.business_id,s.id)=(l.business_id,l.sale_id)
    where l.business_id=p_business_id and s.customer_id=p_customer_id
+    and (not p_open_only or exists(
+      select 1 from jsonb_array_elements(l.components) component
+      cross join lateral (
+        select coalesce(sum(i.crates),0) crates,coalesce(sum(i.bottles),0) bottles
+         from private.deposit_return_intakes i where i.business_id=p_business_id and i.sale_id=s.id
+           and i.product_id=(component->>'productId')::uuid and i.kind=component->>'kind'
+      ) intake
+      where (case when component->>'kind' in ('complete-set','bare-crate') then (component->>'quantity')::bigint else 0 end)>intake.crates
+         or (case component->>'kind' when 'complete-set' then (component->>'quantity')::bigint*(component->>'pockets')::integer
+                when 'loose-bottle' then (component->>'quantity')::bigint else 0 end)>intake.bottles
+    ))
    order by s.business_date desc,l.created_at desc,s.id desc limit page_size+1 offset p_offset
  ), visible as (
   select * from page order by business_date desc,created_at desc,sale_id desc limit page_size
@@ -48,11 +59,11 @@ begin
     'productName',product_name,'kind',kind,'unitAmount',unit_amount,'originalUnits',original_units,
     'pockets',pockets,'cratesStillOwed',still_crates,'bottlesStillOwed',still_bottles,
     'creditEarned',earned,'payoutRecorded',paid)
-    order by business_date desc,created_at desc,sale_id desc,product_name,product_id,kind),'[]'::jsonb)) into result from rows;
+    order by business_date desc,created_at desc,sale_id desc,product_name,product_id,kind),'[]'::jsonb)) into result from rows where not p_open_only or still_crates>0 or still_bottles>0;
  return result;
 end $review$;
-revoke all on function public.owner_customer_deposit_returns(uuid,uuid,integer) from public,anon,authenticated,service_role;
-grant execute on function public.owner_customer_deposit_returns(uuid,uuid,integer) to authenticated;
+revoke all on function public.owner_customer_deposit_returns(uuid,uuid,integer,boolean) from public,anon,authenticated,service_role;
+grant execute on function public.owner_customer_deposit_returns(uuid,uuid,integer,boolean) to authenticated;
 create function public.can_view_customer_deposit_returns(p_business_id uuid)
 returns boolean language sql stable security definer set search_path='' as $available$
  select exists(select 1 from private.business_memberships m join private.businesses b on b.id=m.business_id

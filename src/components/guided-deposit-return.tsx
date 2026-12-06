@@ -3,7 +3,7 @@
 import { useId, useState, type FormEvent } from "react";
 import { CustomerIcon } from "./customer-icon";
 import type { ReceiptRow } from "@/domain/deposit-return-receipts";
-import { fitReturnReceipts, previewDepositReturn, readReturnCounts, receiptRowKey, type ReturnCounts } from "@/domain/guided-deposit-return";
+import { planReturnReceiptMatches, previewReturnPlan, readReturnCounts, type ReturnCounts } from "@/domain/guided-deposit-return";
 
 const money = (amount:number) => `₦${amount.toLocaleString("en-NG")}`;
 const saleLabel = (row:ReceiptRow) => new Intl.DateTimeFormat("en-NG", {
@@ -19,16 +19,17 @@ export function GuidedDepositReturn({ rows, moreReceipts }: {rows:ReceiptRow[];m
   const [counts,setCounts]=useState<ReturnCounts|null>(null);
   const [selected,setSelected]=useState<string|null>(null);
   const [error,setError]=useState("");
-  const matches=counts?fitReturnReceipts(rows,counts):[];
-  const row=selected?matches.find(x=>receiptRowKey(x)===selected):undefined;
-  const preview=row&&counts?previewDepositReturn(row,counts):null;
+  const matches=counts?planReturnReceiptMatches(rows,counts):[];
+  const selectedPlan=selected?matches.find(x=>x.key===selected):undefined;
+  const row=selectedPlan?.row;
+  const preview=selectedPlan?previewReturnPlan(selectedPlan):null;
   const reset=()=>{setCounts(null);setSelected(null);setError("");};
   function review(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const input=readReturnCounts(crates,bottles);
     if ("error" in input) { setError(input.error); return; }
-    const fitting=fitReturnReceipts(rows,input);
-    setCounts(input);setError("");setSelected(fitting.length===1&&!moreReceipts?receiptRowKey(fitting[0]):null);
+    const fitting=planReturnReceiptMatches(rows,input);
+    setCounts(input);setError("");setSelected(fitting.length===1&&!moreReceipts?fitting[0].key:null);
   }
   if (!rows.some(x=>x.cratesStillOwed>0||x.bottlesStillOwed>0))
     return <p className="rounded-2xl border border-[var(--rule)] p-4 text-sm">No outstanding empties on these receipts.</p>;
@@ -56,20 +57,25 @@ export function GuidedDepositReturn({ rows, moreReceipts }: {rows:ReceiptRow[];m
       No receipt on this page fits those counts. Check the quantities or look for the original receipt. Nothing has been recorded.
     </p>}
     {counts&&matches.length>0&&!row&&<fieldset className="space-y-2">
-      <legend className="font-extrabold">Which sale is this return for?</legend>
+      <legend className="font-extrabold">Which receipt matches these empties?</legend>
       {moreReceipts&&<p className="text-sm text-[var(--review-muted)]">Other receipts may be on another page. Check the sale reference.</p>}
-      {matches.map(x=><label key={receiptRowKey(x)} className="flex cursor-pointer items-center gap-3 rounded-xl border border-[var(--rule)] p-3">
-        <input type="radio" name={id+"-receipt"} className="size-4 shrink-0" onChange={()=>setSelected(receiptRowKey(x))}/>
+      {matches.map(x=><label key={x.key} className="flex cursor-pointer items-center gap-3 rounded-xl border border-[var(--rule)] p-3">
+        <input type="radio" name={id+"-receipt"} className="size-4 shrink-0" onChange={()=>setSelected(x.key)}/>
         <span className="min-w-0">
-          <strong className="block break-words text-sm">{x.productName} · {money(x.unitAmount)} original deposit</strong>
-          <span className="block text-xs text-[var(--review-muted)]">{saleLabel(x)} · {pieces(x.cratesStillOwed,x.bottlesStillOwed)} owed</span>
+          <strong className="block break-words text-sm">{x.row.productName} · {x.parts.length===1
+            ? `${money(x.row.unitAmount)} original deposit` : "Crate and bottles on one sale"}</strong>
+          <span className="block text-xs text-[var(--review-muted)]">{saleLabel(x.row)} · {pieces(
+            x.parts.reduce((n,p)=>n+p.row.cratesStillOwed,0),x.parts.reduce((n,p)=>n+p.row.bottlesStillOwed,0))} owed</span>
         </span>
       </label>)}
     </fieldset>}
-    {row&&counts&&preview&&<div role="status" className="space-y-2 rounded-xl bg-[var(--surface-soft)] p-3">
+    {row&&selectedPlan&&counts&&preview&&<div role="status" className="space-y-2 rounded-xl bg-[var(--surface-soft)] p-3">
       <p className="text-xs font-bold uppercase text-[var(--review-muted)]">Return preview</p>
       <p className="font-extrabold">{row.productName} · {saleLabel(row)}</p>
       <p className="text-sm">Check that the physical empties match this receipt.</p>
+      {selectedPlan.parts.length>1&&<p className="text-xs text-[var(--review-muted)]">
+        Original rates: {money(selectedPlan.parts[0].row.unitAmount)} per bare crate · {money(selectedPlan.parts[1].row.unitAmount)} per bottle.
+      </p>}
       {preview.cratesStillOwed||preview.bottlesStillOwed
         ? <p className="text-sm font-bold">{pieces(preview.cratesStillOwed,preview.bottlesStillOwed)} would still be owed.</p>
         : <p className="text-sm font-bold">This return would complete the matching empties.</p>}

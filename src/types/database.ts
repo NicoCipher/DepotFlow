@@ -1139,7 +1139,7 @@ export type Database = {
         Returns: boolean
       }
       owner_customer_deposit_returns: {
-        Args: { p_business_id: string; p_customer_id: string; p_offset?: number }
+        Args: { p_business_id: string; p_customer_id: string; p_offset?: number; p_open_only?: boolean }
         Returns: Json
       }
       owner_empty_return_handoff: {

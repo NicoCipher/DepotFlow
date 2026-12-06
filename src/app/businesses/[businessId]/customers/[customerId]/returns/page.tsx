@@ -14,21 +14,28 @@ const date = (iso: string) => new Intl.DateTimeFormat("en-NG",{
 
 export default async function CustomerReturnsPage({params,searchParams}:{
   params: Promise<{businessId:string;customerId:string}>;
-  searchParams: Promise<{page?:string}>;
+  searchParams: Promise<{page?:string;openPage?:string}>;
 }) {
   const {businessId,customerId}=await params;
   if (!isUuid(businessId)||!isUuid(customerId)) notFound();
-  const input=(await searchParams).page??"1";
-  if(!/^\d{1,4}$/.test(input)||Number(input)<1||Number(input)>3334) notFound();
-  const page=Number(input);
+  const query=await searchParams;
+  const page=Number(query.page??"1"),openPage=Number(query.openPage??"1");
+  if(![query.page??"1",query.openPage??"1"].every((x)=>/^\d{1,4}$/.test(x))||
+    page<1||page>3334||openPage<1||openPage>3334) notFound();
   const supabase=await createClient();
   const {data:{user},error:authError}=await supabase.auth.getUser();
   if(authError||!user) redirect("/sign-in?next=%2Fbusinesses");
-  const {data,error}=await supabase.rpc("owner_customer_deposit_returns",{
-    p_business_id:businessId,p_customer_id:customerId,p_offset:(page-1)*30,
-  });
-  const receipts=error?null:parseDepositReturnReceipts(data,businessId,customerId);
-  if (!receipts) notFound();
+  const [history,open]=await Promise.all([
+    supabase.rpc("owner_customer_deposit_returns",{
+      p_business_id:businessId,p_customer_id:customerId,p_offset:(page-1)*30,
+    }),
+    supabase.rpc("owner_customer_deposit_returns",{
+      p_business_id:businessId,p_customer_id:customerId,p_offset:(openPage-1)*30,p_open_only:true,
+    }),
+  ]);
+  const receipts=history.error?null:parseDepositReturnReceipts(history.data,businessId,customerId);
+  const openReceipts=open.error?null:parseDepositReturnReceipts(open.data,businessId,customerId);
+  if (!receipts||!openReceipts) notFound();
   const base=`/businesses/${businessId}/customers`;
   const receiptsPath=`${base}/${customerId}/returns`;
   return <section className="mx-auto w-full max-w-2xl space-y-4 pb-8">
@@ -40,7 +47,11 @@ export default async function CustomerReturnsPage({params,searchParams}:{
       <h1 className="mt-1 text-2xl font-extrabold">Empty returns</h1>
       <p className="mt-2 break-words text-sm font-medium">{receipts.customerName}</p>
     </header>
-    <GuidedDepositReturn rows={receipts.items} moreReceipts={receipts.hasMore||page>1} />
+    <GuidedDepositReturn rows={openReceipts.items} moreReceipts={openReceipts.hasMore||openPage>1} />
+    {(openPage>1||openReceipts.hasMore) && <nav aria-label="Open receipt pages" className="flex gap-3">
+      {openPage>1 && <Link className="depot-flow-control" href={`${receiptsPath}?openPage=${openPage-1}`}>Earlier page of open receipts</Link>}
+      {openReceipts.hasMore && openPage<3334 && <Link className="depot-flow-control" href={`${receiptsPath}?openPage=${openPage+1}`}>More open receipts</Link>}
+    </nav>}
     <details className="group rounded-2xl border border-[var(--rule)] p-4">
       <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 font-bold [&::-webkit-details-marker]:hidden">
         Deposit receipt history <CustomerIcon name="chevron" className="size-4 group-open:rotate-90" />
