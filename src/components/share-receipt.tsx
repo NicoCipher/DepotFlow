@@ -142,15 +142,33 @@ function canvasToPng(canvas: HTMLCanvasElement) {
   });
 }
 
+const longReceiptMessage = "This order is too long for one image. Open the full receipt to see every drink.";
+class ReceiptTooLongError extends Error {}
+
+function wrapReceiptLabel(c: CanvasRenderingContext2D, value: string, width: number) {
+  // Wrap even unusually long unbroken names; never replace any part with an ellipsis.
+  return wrapLines(c, value, width).flatMap((line) => {
+    if (c.measureText(line).width <= width) return [line];
+    const parts: string[] = [];
+    let current = "";
+    for (const character of line) {
+      if (current && c.measureText(current + character).width > width) {
+        parts.push(current);
+        current = "";
+      }
+      current += character;
+    }
+    if (current) parts.push(current);
+    return parts;
+  });
+}
+
 async function createShareCard(number: string, qrDataUrl: string, data: ReceiptImageData) {
   const width = 1080, edge = 44, right = width - edge;
   const ink = "#122a21", muted = "#52675e", rule = "#dee6df";
-  const moss = "#103a2a", lime = "#d8f6a9", paper = "#f2f5ed";
+  const moss = "#103a2a", sage = "#c5dfce", paper = "#f2f5ed";
   const canvas = document.createElement("canvas");
   canvas.width = width;
-  // A bounded preview keeps the image useful in a messaging app. The link has all rows.
-  const items = data.items.length > 5 ? data.items.slice(0, 3) : data.items;
-  canvas.height = 2600;
   const context = canvas.getContext("2d");
   if (!context) throw new Error("Receipt image generation is unavailable.");
   const c = context;
@@ -185,12 +203,27 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
     c.setLineDash([]);
   }
   const pad = edge + 39, end = right - 39;
+  const center = pad + 541, nameWidth = 390, quantityWidth = 254, amountWidth = end - center - quantityWidth / 2 - 16;
+  const rows = data.items.map(item => {
+    c.font = "700 33px Arial, sans-serif";
+    const names = wrapReceiptLabel(c, item.name, nameWidth);
+    c.font = "600 29px Arial, sans-serif";
+    const quantities = wrapReceiptLabel(c, item.quantity, quantityWidth);
+    return { item, names, quantities, height: 55 + (Math.max(names.length, quantities.length, 1) - 1) * 33 };
+  });
+  const rowsHeight = rows.reduce((sum, item) => sum + item.height, 0);
+  // Keep the surface within conservative mobile canvas dimensions.
+  // The verified link, not a partial PNG, is the fallback for a very long order.
+  const heightBudget = 1500 + rowsHeight;
+  if (heightBudget > 4000) throw new ReceiptTooLongError(longReceiptMessage);
+  canvas.height = heightBudget;
+
   const voided = data.status === "voided";
   const deposit = data.deposit;
   const account = data.account;
   box(0, 0, width, canvas.height, 0, paper);
   box(edge, 36, 49, 49, 15, moss);
-  text("D", edge + 24.5, 71, { color: lime, size: 32, weight: 800, align: "center" });
+  text("D", edge + 24.5, 71, { color: sage, size: 32, weight: 800, align: "center" });
   text("DepotFlow", edge + 64, 71, { size: 33, weight: 800 });
   text(data.date, right, 71, { color: muted, align: "right", size: 28, max: 300 });
 
@@ -211,10 +244,10 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
   c.restore();
 
   const badge = voided ? "VOIDED" : "SALE RECEIPT";
-  box(end - 208, hero + 32, 208, 44, 22, voided ? "#ffdbd0" : lime);
-  text(badge, end - 104, hero + 61, { color: voided ? "#751d16" : moss, size: 22, weight: 800, align: "center" });
+  box(end - 208, hero + 32, 208, 44, 22, voided ? "#ffdbd0" : "#244f3e");
+  text(badge, end - 104, hero + 61, { color: voided ? "#751d16" : "#d0e6d7", size: 22, weight: 800, align: "center" });
   text(data.businessName, pad, hero + 65, { size: 37, weight: 800, color: "#fff", max: end - pad - 233, shorten: true });
-  text(voided ? (deposit ? "Originally received" : "Original balance (C/D)") : deposit ? "Total received" : "Balance after this sale (C/D)", pad, hero + 128, { color: lime, size: 30, weight: 650 });
+  text(voided ? (deposit ? "Originally received" : "Original balance (C/D)") : deposit ? "Total received" : "Balance after this sale (C/D)", pad, hero + 128, { color: sage, size: 30, weight: 650 });
   text(deposit?.totalReceived ?? account?.cd ?? "", pad, hero + 219, { size: 89, weight: 800, color: "#fff", max: end - pad - 120 });
   text(voided ? "Not a valid payment" : number, pad, hero + 261, { size: 25, color: "#bdd1c5", max: end - pad - 180, shorten: true });
   if (voided) text(number, end, hero + 261, { size: 25, color: "#bdd1c5", align: "right", max: 325, shorten: true });
@@ -250,21 +283,10 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
     y += 180;
   }
 
-  if (items.length) {
-    const hidden = data.items.length - items.length;
+  if (rows.length) {
     const cardY = y;
     let baseline = cardY + 137;
-    const center = pad + 541, nameWidth = 390, quantityWidth = 254, amountWidth = end - center - quantityWidth / 2 - 16;
-    // Calculate row heights before drawing the rounded backplate.
-    const rows = items.map(item => {
-      c.font = "700 33px Arial, sans-serif";
-      const names = wrapLines(c, item.name, nameWidth);
-      c.font = "600 29px Arial, sans-serif";
-      const quantities = wrapLines(c, item.quantity, quantityWidth);
-      return { item, names, quantities, height: 58 + (Math.max(Math.min(names.length, 2), quantities.length) - 1) * 33 };
-    });
-    const rowsHeight = rows.reduce((sum, item) => sum + item.height, 0);
-    const sectionHeight = 115 + rowsHeight + (hidden ? 53 : 12);
+    const sectionHeight = 127 + rowsHeight;
     box(edge, cardY, right - edge, sectionHeight, 26, "#fff");
     text("Drinks", pad, cardY + 47, { size: 37, weight: 800 });
     if (deposit && data.total) text(data.total, end, cardY + 47, { align: "right", size: 34, weight: 800, max: 296 });
@@ -273,13 +295,12 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
     text("Amount", end, cardY + 89, { color: muted, size: 25, align: "right" });
     line(pad, end, cardY + 102);
     for (const [index, { item, names, quantities, height }] of rows.entries()) {
-      names.slice(0, 2).forEach((name, i) => text(i === 1 && names.length > 2 ? name + "…" : name, pad, baseline + i * 33, { size: 33, weight: 700, max: nameWidth, shorten: true }));
+      names.forEach((name, i) => text(name, pad, baseline + i * 33, { size: 33, weight: 700, max: nameWidth }));
       quantities.forEach((qty, i) => text(qty, center, baseline + i * 33, { size: 29, color: muted, align: "center", max: quantityWidth }));
       text(item.amount, end, baseline, { size: 33, weight: 800, align: "right", max: amountWidth });
-      if (index < rows.length - 1 || hidden) line(pad, end, baseline + height - 41);
+      if (index < rows.length - 1) line(pad, end, baseline + height - 41);
       baseline += height;
     }
-    if (hidden) text(`+${hidden} more drinks on the full receipt`, pad, baseline + 9, { size: 26, color: "#365b49" });
     y += sectionHeight + 16;
   }
 
@@ -310,7 +331,7 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
     c.imageSmoothingEnabled = true;
   }
   const linkX = qr ? pad + 286 : pad;
-  text(qr ? "Scan for the full receipt" : "Open the link sent with this image", linkX, y + 112, { size: 37, weight: 800, max: end - linkX });
+  text(qr ? "Scan to verify this receipt" : "Open the link sent with this image", linkX, y + 112, { size: 37, weight: 800, max: end - linkX });
   text(`For ${data.customer}`, linkX, y + 158, { size: 29, color: muted, max: end - linkX, shorten: true });
   text(deposit ? "Refunds after checkout aren’t shown here." : "Balance shown at the time of this sale.", linkX, y + 190, { size: 24, color: muted, max: end - linkX });
   y += 314;
@@ -591,7 +612,7 @@ export function ShareReceipt({
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (!feedback) return;
+    if (!feedback || feedback === longReceiptMessage) return;
     const timeout = window.setTimeout(() => setFeedback(""), 5500);
     return () => window.clearTimeout(timeout);
   }, [feedback]);
@@ -653,6 +674,10 @@ export function ShareReceipt({
       }
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
+      if (error instanceof ReceiptTooLongError) {
+        setFeedback(longReceiptMessage);
+        return;
+      }
       try {
         await fallbackToText();
       } catch (fallbackError) {
@@ -677,8 +702,8 @@ export function ShareReceipt({
       const blob = await createReceiptPng(number, qrDataUrl, receipt);
       downloadBlob(blob, receiptFilename(number));
       setFeedback("Receipt PNG saved.");
-    } catch {
-      setFeedback("Could not create the receipt image.");
+    } catch (error) {
+      setFeedback(error instanceof ReceiptTooLongError ? longReceiptMessage : "Could not create the receipt image.");
     } finally {
       setBusy(false);
     }
@@ -714,7 +739,8 @@ export function ShareReceipt({
       </div>
       {feedback && (
         <p role="status" aria-live="polite" className="rounded-lg bg-white/80 px-3 py-2 text-sm leading-5 text-emerald-900">
-          {feedback}
+          {feedback}{" "}
+          {feedback === longReceiptMessage && <a href={url} className="mt-1 flex min-h-11 items-center font-bold no-underline">Open full receipt <span aria-hidden="true" className="ml-2">→</span></a>}
         </p>
       )}
     </div>
