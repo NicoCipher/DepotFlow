@@ -1759,6 +1759,56 @@ try {
   await guidePage.locator("details").first().evaluate((el) => { el.open = true; });
   await guidePage.getByText("Ice Black", { exact: true }).waitFor();
   console.log("PASS: clean depot saved exact Goldberg stock and empties before price; only one SKU finalized and no sales opened.");
+  // Separate disposable depot: exercise the held handoff through the actual
+  // UI and real writers without changing the independent legacy test above.
+  const heldDepot = randomUUID();
+  const heldOwner = invited.data.user.id;
+  const heldBase = "/businesses/" + heldDepot;
+  const heldReview = APP + heldBase + "/opening?view=drafts";
+  sql(`begin;
+    insert into private.businesses(id,status) values('${heldDepot}','setup');
+    insert into private.business_memberships(business_id,user_id,status,member_kind) values('${heldDepot}','${heldOwner}','active','owner');
+    insert into public.business_profiles(business_id,name,address,phone) values('${heldDepot}','Held handoff test','Fixture location','08012345678');
+    update private.business_sales_gate set enabled=false where singleton;
+    update private.depot_bulk_drink_gate set enabled=true,business_id='${heldDepot}' where singleton;
+    update private.depot_goldberg_handoff_gate set enabled=true,business_id='${heldDepot}' where singleton;
+    insert into private.depot_bulk_drink_counts(business_id,catalogue_id,reference_version,crate_code,pockets,full_crates,loose_bottles,counted_by,count_pack_kind)
+     select '${heldDepot}',o.catalogue_id,o.version,o.crate_code,o.pockets,0,13,'${heldOwner}',o.count_pack_kind
+     from private.depot_opening_count_options() o join public.product_catalogue p on p.id=o.catalogue_id
+     where p.name in ('Goldberg','33');
+    insert into private.depot_opening_drink_selection(business_id,catalogue_ids,saved_by)
+     select '${heldDepot}',array_agg(catalogue_id order by catalogue_id),'${heldOwner}' from private.depot_bulk_drink_counts where business_id='${heldDepot}';
+    insert into private.depot_opening_returns(business_id,reference_version,counts,counted_by)
+     select '${heldDepot}',max(version),'{"NB":{"complete:nb":8},"IB":{},"GN":{}}','${heldOwner}' from private.crate_reference_releases;
+    insert into private.depot_opening_price_drafts(business_id,catalogue_id,pack_kind,units,selling,loose_selling,saved_by)
+     select '${heldDepot}',catalogue_id,coalesce(count_pack_kind,'crate'),pockets,12500,1200,'${heldOwner}' from private.depot_bulk_drink_counts where business_id='${heldDepot}';
+    commit;`);
+  await guidePage.goto(heldReview);
+  const stageButton=guidePage.getByRole("button",{name:"Stage Goldberg in Stock",exact:true});
+  await stageButton.waitFor();
+  const otherHeldTab=await guideContext.newPage();
+  await otherHeldTab.goto(heldReview);
+  const otherStage=otherHeldTab.getByRole("button",{name:"Stage Goldberg in Stock",exact:true});
+  await otherStage.waitFor();
+  await Promise.all([stageButton.click(),otherStage.click()]);
+  for (const tab of [guidePage,otherHeldTab]) {
+    await tab.getByRole("heading",{name:"Goldberg is in Starting stock",exact:true}).waitFor();
+    await tab.reload();
+    await tab.locator("summary").filter({hasText:"Drinks & prices"}).click();
+    await tab.getByText("33",{exact:true}).waitFor();
+    assert.equal(await tab.getByRole("button",{name:"Stage Goldberg in Stock",exact:true}).count(),0);
+  }
+  await guidePage.goto(APP + heldBase + "/drinks");
+  await guidePage.waitForURL(heldReview);
+  await guidePage.getByRole("link",{name:"View starting stock",exact:true}).click();
+  await guidePage.waitForURL(APP + heldBase + "/stock");
+  await guidePage.getByText("Goldberg",{exact:true}).waitFor();
+  await guidePage.getByText("13 bottles in stock",{exact:true}).waitFor();
+  assert.equal(sql(`select count(*) from public.stock where business_id='${heldDepot}' and total_bottles=13`),"1");
+  assert.equal(sql(`select count(*) from private.business_physical_opening_lines where business_id='${heldDepot}'`),"1");
+  assert.equal(sql(`select count(*) from public.sales where business_id='${heldDepot}'`),"0");
+  assert.equal(sql(`select status from private.businesses where id='${heldDepot}'`),"setup");
+  await otherHeldTab.close();
   await guideContext.close();
   sql("update private.depot_preprice_gate set enabled=false where singleton");
   await openingContext.close();

@@ -1146,6 +1146,8 @@ export type Database = {
       };
       read_opening_brewery_empties: { Args: { p_business_id: string }; Returns: Json };
       read_depot_opening_returns: { Args: { p_business_id: string }; Returns: Json };
+      read_depot_goldberg_handoff: { Args: { p_business_id: string }; Returns: Json };
+      post_depot_goldberg_handoff: { Args: { p_business_id: string; p_review_token: string }; Returns: Json };
       read_depot_opening_price_drafts: { Args: { p_business_id: string }; Returns: Json };
       save_depot_opening_price_drafts: { Args: { p_business_id: string; p_selection_revision: string; p_lines: Json }; Returns: Json };
       read_depot_opening_drink_selection: { Args: { p_business_id: string }; Returns: Json };

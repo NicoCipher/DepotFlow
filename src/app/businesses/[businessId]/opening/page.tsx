@@ -1,3 +1,4 @@
+import { parseGoldbergHandoff } from "@/domain/depot-goldberg-handoff";
 import { DepotDraftReview } from "@/components/depot-draft-review";
 import { depotDraftProgress, depotDraftReview } from "@/domain/depot-draft-review";
 import { parseBulkDrinkCounts } from "@/domain/depot-bulk-counts";
@@ -56,20 +57,24 @@ export default async function BusinessOpeningReviewPage({
   // live opening. These existing readers enforce the depot's owner scope.
   if ((await searchParams).view === "drafts") {
     const args = { p_business_id: matched.business_id };
-    const [selection, counts, prices, returns] = await Promise.all([
+    const [selection, counts, prices, returns, pilot] = await Promise.all([
       supabase.rpc("read_depot_opening_drink_selection", args),
       supabase.rpc("read_depot_bulk_drink_counts", args),
       supabase.rpc("read_depot_opening_price_drafts", args),
       supabase.rpc("read_depot_opening_returns", args),
+      supabase.rpc("read_depot_goldberg_handoff", args),
     ]);
-    const savedSelection = selection.error ? null : parseSharedDrinkSelection(selection.data);
-    const savedCounts = counts.error ? null : parseBulkDrinkCounts(counts.data);
-    const savedPrices = prices.error ? null : parseOpeningPriceDrafts(prices.data);
-    const savedReturns = returns.error ? null : parseOpeningReturns(returns.data);
+    // An app-first deployment on a database without the held pilot RPC stays on the normal draft view.
+    const handoff = pilot.error ? null : parseGoldbergHandoff(pilot.data,matched.business_id);
+    const snapshot = handoff?.state==="posted" ? handoff.snapshot : null;
+    const savedSelection = parseSharedDrinkSelection(snapshot?.selection ?? (selection.error ? null : selection.data));
+    const savedCounts = parseBulkDrinkCounts(snapshot?.counts ?? (counts.error ? null : counts.data));
+    const savedPrices = parseOpeningPriceDrafts(snapshot?.prices ?? (prices.error ? null : prices.data));
+    const savedReturns = parseOpeningReturns(snapshot?.returns ?? (returns.error ? null : returns.data));
     const draft = depotDraftReview(savedSelection,savedCounts,savedPrices,savedReturns);
     const progress = draft ? null : depotDraftProgress(savedSelection,savedCounts,savedPrices,savedReturns);
     return <DepotDraftReview base={`/businesses/${matched.business_id}`} name={matched.business_name}
-      draft={draft} progress={progress} />;
+      draft={draft} progress={progress} handoff={handoff} businessId={matched.business_id} />;
   }
 
   const { data: rawSnapshot, error: previewError } = await supabase.rpc(

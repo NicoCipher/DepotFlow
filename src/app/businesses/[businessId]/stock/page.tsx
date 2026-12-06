@@ -1,3 +1,4 @@
+import { parseGoldbergHandoff } from "@/domain/depot-goldberg-handoff";
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -117,6 +118,24 @@ export default async function NewDepotStockPage({
     );
   }
 
+  const staged = await supabase.rpc("read_depot_goldberg_handoff", {p_business_id:businessId});
+  const handoff = staged.error ? null : parseGoldbergHandoff(staged.data,businessId);
+  if (handoff?.state==="posted") {
+    const stock = await supabase.from("products")
+      .select("business_id,stock!stock_product_id_fkey(total_bottles)")
+      .eq("business_id",businessId).eq("id",handoff.productId).maybeSingle();
+    const total = stock.data?.business_id===businessId ? stock.data.stock?.total_bottles : null;
+    const reviewHref = `/businesses/${businessId}/opening?view=drafts`;
+    return <section className="mx-auto w-full max-w-2xl space-y-4">
+      <Link href={reviewHref} className="depot-flow-control -ml-3">Back to saved setup</Link>
+      <h1 className="text-2xl font-extrabold">Starting stock</h1>
+      <p className="text-sm text-[var(--review-muted)]">Goldberg only. The rest of setup is saved separately and sales are off.</p>
+      {!stock.error && typeof total==="number"
+        ? <div className="rounded-2xl border border-[var(--rule)] p-4"><h2 className="font-bold">Goldberg</h2>
+          <p>{total.toLocaleString("en-NG")} bottles in stock</p></div>
+        : <p role="alert" className="rounded-xl border border-[var(--rule)] p-4">The posted stock could not be verified. Check the saved setup before retrying.</p>}
+    </section>;
+  }
   const args = { p_business_id: businessId };
   const [selectionRead, countsRead] = await Promise.all([
     supabase.rpc("read_depot_opening_drink_selection", args),
