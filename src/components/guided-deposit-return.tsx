@@ -18,8 +18,8 @@ const pieces = (crates: number, bottles: number) => [
 
 type Recording = {businessId: string; customerId: string; actorId: string};
 
-export function GuidedDepositReturn({ rows, moreReceipts, recording }: {
-  rows: ReceiptRow[]; moreReceipts: boolean; recording: Recording | null;
+export function GuidedDepositReturn({ rows, moreReceipts, recording, refundsAvailable }: {
+  rows: ReceiptRow[]; moreReceipts: boolean; recording: Recording | null; refundsAvailable: boolean;
 }) {
   const id = useId();
   const [crates, setCrates] = useState("");
@@ -127,8 +127,8 @@ export function GuidedDepositReturn({ rows, moreReceipts, recording }: {
       {pending && <button type="button" className="primary min-h-12" disabled={sending} onClick={() => void record(pending)}>
         Check return
       </button>}
-      {!pending && <button type="button" className="depot-flow-control justify-self-start" onClick={() => window.location.reload()}>
-        {changed ? "Reload counts" : "Back to returns"}
+      {!pending && <button type="button" className="depot-flow-control justify-self-start" onClick={() => {if (saved?.refundDue && refundsAvailable) window.location.hash="refunds"; window.location.reload();}}>
+        {changed ? "Reload counts" : saved?.refundDue && refundsAvailable ? "View refunds due" : "Back to returns"}
       </button>}
     </section>
   );

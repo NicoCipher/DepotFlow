@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { GuidedDepositReturn } from "@/components/guided-deposit-return";
+import { CustomerRefunds } from "@/components/customer-refunds";
+import { parseCustomerRefundsDue } from "@/domain/customer-refunds-due";
 import { CustomerIcon } from "@/components/customer-icon";
 import { isUuid } from "@/domain/ids";
 import { parseDepositReturnReceipts } from "@/domain/deposit-return-receipts";
@@ -25,7 +27,7 @@ export default async function CustomerReturnsPage({params,searchParams}:{
   const supabase=await createClient();
   const {data:{user},error:authError}=await supabase.auth.getUser();
   if(authError||!user) redirect("/sign-in?next=%2Fbusinesses");
-  const [history,open,capability]=await Promise.all([
+  const [history,open,capability,refunds]=await Promise.all([
     supabase.rpc("owner_customer_deposit_returns",{
       p_business_id:businessId,p_customer_id:customerId,p_offset:(page-1)*30,
     }),
@@ -33,10 +35,12 @@ export default async function CustomerReturnsPage({params,searchParams}:{
       p_business_id:businessId,p_customer_id:customerId,p_offset:(openPage-1)*30,p_open_only:true,
     }),
     supabase.rpc("can_record_customer_deposit_return",{p_business_id:businessId}),
+    supabase.rpc("owner_customer_refunds_due",{p_business_id:businessId,p_customer_id:customerId}),
   ]);
   const receipts=history.error?null:parseDepositReturnReceipts(history.data,businessId,customerId);
   const openReceipts=open.error?null:parseDepositReturnReceipts(open.data,businessId,customerId);
   if (!receipts||!openReceipts) notFound();
+  const refundsDue=refunds.error?null:parseCustomerRefundsDue(refunds.data);
   const base=`/businesses/${businessId}/customers`;
   const receiptsPath=`${base}/${customerId}/returns`;
   return <section className="mx-auto w-full max-w-xl space-y-4 pb-8">
@@ -53,11 +57,12 @@ export default async function CustomerReturnsPage({params,searchParams}:{
       </div>
     </header>
     <GuidedDepositReturn rows={openReceipts.items} moreReceipts={openReceipts.hasMore||openPage>1}
-      recording={capability.data===true?{businessId,customerId,actorId:user.id}:null} />
+      recording={capability.data===true?{businessId,customerId,actorId:user.id}:null} refundsAvailable={refundsDue!==null} />
     {(openPage>1||openReceipts.hasMore) && <nav aria-label="Open receipt pages" className="flex gap-3">
       {openPage>1 && <Link className="depot-flow-control" href={`${receiptsPath}?openPage=${openPage-1}`}>Previous sales</Link>}
       {openReceipts.hasMore && openPage<3334 && <Link className="depot-flow-control" href={`${receiptsPath}?openPage=${openPage+1}`}>More sales</Link>}
     </nav>}
+    {refundsDue && <CustomerRefunds refunds={refundsDue} businessId={businessId} customerId={customerId} actorId={user.id} />}
     <details className="group rounded-2xl border border-[var(--rule)] p-4">
       <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 font-bold [&::-webkit-details-marker]:hidden">
         <span className="flex items-center gap-2"><CustomerIcon name="history" className="size-4" /> Return history</span> <CustomerIcon name="chevron" className="size-4 group-open:rotate-90" />
