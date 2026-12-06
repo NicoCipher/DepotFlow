@@ -57,6 +57,8 @@ export function CustomerRefunds({refunds,businessId,customerId,actorId}: {
 
   const paid=result?.state==="recorded" || result?.state==="already_recorded";
   function dismiss() {
+    dialog.current?.close();
+    if (origin.current?.isConnected) origin.current.focus();
     setOpen(false);
     if (!pending) {
       setSelection(null);setResult(null);setMethod("");setReference("");
