@@ -35,10 +35,13 @@ console.log("PASS: exact crate publication preserves counts and leaves other mat
 console.log("PASS: two normal invited-depot flows with stock posting");
 await go("docs/release-evidence/candidate-sale-deposit-liability.sql");
 await go("docs/release-evidence/candidate-exact-deposit-returns.sql");
+await go("docs/release-evidence/candidate-deposit-refund-payout.sql");
 const chargeFixture=fs.readFileSync("supabase/tests/business-browser/verify_sale_deposit_liability.sql","utf8");
 if (!/\nrollback;\s*$/.test(chargeFixture)) throw new Error("Deposit fixture must roll back");
 const exactReturns=fs.readFileSync("supabase/tests/business-browser/verify_exact_deposit_returns.sql","utf8");
-await db.exec(chargeFixture.replace(/\nrollback;\s*$/,()=>`\n${exactReturns}\nrollback;`));
+const payout=fs.readFileSync("supabase/tests/business-browser/verify_deposit_refund_payout.sql","utf8");
+await db.exec(chargeFixture.replace(/\nrollback;\s*$/,()=>`\n${exactReturns}\n${payout}\nrollback;`));
+console.log("PASS: one owner-recorded refund payment with evidence and no sale or debt effects");
 console.log("PASS: exact deposit return credits once, rejects wrong or incomplete sets, and rolls back on a late write failure");
 console.log("PASS: exact deposit payment posts once and does not alter drink revenue or credit");
 } finally {await db.close();}
