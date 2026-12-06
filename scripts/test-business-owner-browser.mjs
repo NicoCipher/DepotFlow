@@ -1159,6 +1159,50 @@ try {
   await waitForApp(app);
   browser = await chromium.launch({ headless: true });
 
+  // Exercise the empty legacy dashboard without borrowing a tenant session,
+  // touching production, or creating a product just to test a link.
+  const legacyContext = await browser.newContext();
+  const dashboardPage = await legacyContext.newPage();
+  // In production self-service depot registration is off. Restore that
+  // state for the legacy sign-in; the tenant fixtures below need it on.
+  sql("update private.business_registration_gate set enabled=false where singleton");
+  try {
+    await dashboardPage.goto(APP + "/sign-in");
+    await dashboardPage.getByLabel("Email").fill(legacyEmail);
+    await dashboardPage.getByLabel("Password").fill(password);
+    await dashboardPage.getByRole("button", { name: "Sign in" }).click();
+    await dashboardPage.getByRole("heading", { name: "Your shop today" }).waitFor();
+  } finally {
+    sql("update private.business_registration_gate set enabled=true where singleton");
+  }
+  const startSetup = dashboardPage.getByRole("region", { name: "Start setup" });
+  const chooseDrink = startSetup.getByRole("link", { name: /Choose a drink/ });
+  const removedDrinks = startSetup.getByRole("link", { name: "View removed drinks" });
+  for (const width of [390, 768, 1280]) {
+    await dashboardPage.setViewportSize({ width, height: 850 });
+    await chooseDrink.waitFor();
+    await removedDrinks.waitFor();
+    assert.equal(await dashboardPage.getByText("No active drinks to monitor", { exact: true }).count(), 1);
+    assert.equal(await dashboardPage.getByText("All caught up", { exact: true }).count(), 0);
+    assert.equal(await dashboardPage.evaluate(() =>
+      document.documentElement.scrollWidth <= document.documentElement.clientWidth), true,
+      "Dashboard must not scroll horizontally at " + width + "px");
+  }
+  await dashboardPage.setViewportSize({ width: 390, height: 850 });
+  await chooseDrink.click();
+  await dashboardPage.waitForURL("**/products/catalogue");
+  await dashboardPage.getByRole("heading", { name: "Choose a drink", exact: true }).waitFor();
+  await dashboardPage.getByRole("link", { name: /Drink not listed\? Add your own/ }).waitFor();
+  await dashboardPage.goBack();
+  await removedDrinks.click();
+  await dashboardPage.waitForURL(url => url.pathname === "/products" && url.searchParams.get("show") === "removed");
+  await dashboardPage.getByRole("link", { name: "Removed drinks", exact: true }).waitFor();
+  await dashboardPage.goBack();
+  await chooseDrink.waitFor();
+  await legacyContext.close();
+  console.log("PASS: empty shop dashboard points to catalogue and removed drinks at phone, tablet and desktop widths; both mobile links and Back work.");
+
+
   // Verify the new invitation callback and first-password setup end to end
   // using a disposable GoTrue invite token (never a hosted account).
   sql("update private.business_auth_signup_gate set enabled=false where singleton");
