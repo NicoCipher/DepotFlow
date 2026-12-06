@@ -24,9 +24,9 @@ $$;
 
 -- A complete, current and reviewed plan for one exact catalogue SKU set.
 -- Do not accept count metadata as physical crate/return evidence.
-create function private.read_held_bulk_stock_plan(p_business_id uuid) returns jsonb
+create function private.read_held_bulk_stock_plan(p_business_id uuid,p_only_on_hand boolean) returns jsonb
 language plpgsql volatile set search_path='' as $$
-declare s jsonb; d jsonb; p jsonb; r jsonb; lines jsonb; carton_id uuid; carton jsonb;
+declare s jsonb; d jsonb; p jsonb; r jsonb; lines jsonb; carton_id uuid; carton jsonb; deferred jsonb:='[]';
 begin
  s:=public.read_depot_opening_drink_selection(p_business_id);
  d:=public.read_depot_bulk_drink_counts(p_business_id);
@@ -36,6 +36,14 @@ begin
   or r->>'legacyNeedsRecount' is distinct from 'false'
   or not coalesce((r->'counts') ?& array['NB','IB','GN'],false)
   or d is null then return null; end if;
+ -- A checked zero stays in the reviewed receipt, not the operational
+ -- catalogue. Blank, missing or unverified positive counts never qualify.
+ if p_only_on_hand then
+  select coalesce(jsonb_agg(c->>'catalogueId' order by c->>'catalogueId'),'[]'::jsonb)
+    into deferred from jsonb_array_elements(d)c
+   where (s->'ids') ? (c->>'catalogueId') and c->>'editRevision' is not null
+     and c->>'fullCrates'='0' and c->>'looseBottles'='0';
+ end if;
  select jsonb_agg(jsonb_build_object(
   'kind','crate','catalogueId',c->>'catalogueId','version',ref.version,'crateCode',ref.crate_code,
   'bottleSize',ref.bottle_size,'bottleGroup',ref.bottle_group,'exchangeGroup',ref.exchange_group,
@@ -47,7 +55,7 @@ begin
  from jsonb_array_elements(d)c join jsonb_array_elements(p->'rows')price on price->>'id'=c->>'catalogueId'
  join private.crate_reference_drinks ref on ref.catalogue_id=(c->>'catalogueId')::uuid
  join private.crate_reference_types type on type.version=ref.version and type.code=ref.crate_code
- where (s->'ids') ? (c->>'catalogueId')
+ where (s->'ids') ? (c->>'catalogueId') and not (deferred ? (c->>'catalogueId'))
   and ref.version=(select max(version) from private.crate_reference_releases)
   and ref.setup_ready and nullif(btrim(ref.bottle_size),'') is not null
   and nullif(btrim(ref.bottle_group),'') is not null
@@ -64,7 +72,7 @@ begin
  lines:=coalesce(lines,'[]'::jsonb);
  if to_regprocedure('public.held_stage_carton(uuid,uuid,text)') is not null then
   for carton_id in select value::uuid from jsonb_array_elements_text(s->'ids')
-   where exists(select from private.depot_opening_count_packs x where x.catalogue_id=value::uuid and x.kind='carton_cans')
+   where not (deferred ? value) and exists(select from private.depot_opening_count_packs x where x.catalogue_id=value::uuid and x.kind='carton_cans')
    order by value
   loop
    execute 'select public.held_stage_carton($1,$2,null)' into carton using p_business_id,carton_id;
@@ -72,26 +80,30 @@ begin
    lines:=lines||jsonb_build_array(carton||jsonb_build_object('kind','carton_cans','catalogueId',carton_id));
   end loop;
  end if;
- if jsonb_array_length(lines)=0 or jsonb_array_length(lines) is distinct from jsonb_array_length(s->'ids')
+ if jsonb_array_length(lines)=0 or jsonb_array_length(lines)+jsonb_array_length(deferred) is distinct from jsonb_array_length(s->'ids')
   or (select count(distinct value->>'catalogueId') from jsonb_array_elements(lines))<>jsonb_array_length(lines)
  then return null; end if;
- return jsonb_build_object('selection',s,'counts',d,'prices',p,'returns',r,'lines',lines);
+ return jsonb_build_object('scope',case when p_only_on_hand then 'on_hand' else 'all_selected' end,
+  'deferredCheckedZero',deferred,'selection',s,'counts',d,'prices',p,'returns',r,'lines',lines);
 end;
 $$;
-revoke all on function private.read_held_bulk_stock_plan(uuid) from public,anon,authenticated,service_role;
+revoke all on function private.read_held_bulk_stock_plan(uuid,boolean) from public,anon,authenticated,service_role;
 
-create function public.rehearse_depot_bulk_stock(p_business_id uuid,p_token text default null) returns jsonb
+create function public.rehearse_depot_bulk_stock(p_business_id uuid,p_token text default null,p_only_on_hand boolean default false) returns jsonb
 language plpgsql volatile security definer set search_path='' as $$
 declare plan jsonb; token text; prior private.held_bulk_stock_handoff%rowtype; line jsonb; product uuid; result jsonb:='[]';
  day date:=(now() at time zone 'Africa/Lagos')::date; cost_event jsonb; carton_post jsonb;
+ requested_scope text:=case when p_only_on_hand then 'on_hand' else 'all_selected' end;
 begin
  perform 1 from private.business_memberships m join private.businesses b on b.id=m.business_id
   where m.business_id=p_business_id and m.user_id=auth.uid() and m.member_kind='owner' and m.status='active'
    and b.status='setup' and b.legacy_singleton is null for share of m for update of b;
  if not found then raise exception 'Depot is not available' using errcode='42501'; end if;
+ if p_only_on_hand is null then raise exception 'Choose a stock scope' using errcode='22023'; end if;
  select * into prior from private.held_bulk_stock_handoff where business_id=p_business_id;
  if found then
-  if p_token is null or (p_token=prior.token and prior.actor_id=auth.uid()) then return prior.receipt; end if;
+  if prior.receipt->>'scope'=requested_scope and
+   (p_token is null or (p_token=prior.token and prior.actor_id=auth.uid())) then return prior.receipt; end if;
   raise exception 'Stock was already staged' using errcode='22023';
  end if;
  perform 1 from private.depot_goldberg_handoff_gate where enabled and business_id=p_business_id for share;
@@ -105,12 +117,13 @@ begin
   or exists(select from private.business_physical_opening_lines where business_id=p_business_id)
   or exists(select from private.business_opening_owner_reviews where business_id=p_business_id)
  then raise exception 'Existing opening needs reconciliation' using errcode='22023'; end if;
- plan:=private.read_held_bulk_stock_plan(p_business_id);
+ plan:=private.read_held_bulk_stock_plan(p_business_id,p_only_on_hand);
  if plan is null then return jsonb_build_object('state','blocked','businessId',p_business_id); end if;
  -- Pricing history is effective on the reviewed local date, including across midnight.
  plan:=plan||jsonb_build_object('effectiveOn',day);
  token:=encode(sha256(convert_to(plan::text,'UTF8')),'hex');
- if p_token is null then return jsonb_build_object('state','ready','businessId',p_business_id,'reviewToken',token,'count',jsonb_array_length(plan->'lines')); end if;
+ if p_token is null then return jsonb_build_object('state','ready','businessId',p_business_id,'reviewToken',token,'count',jsonb_array_length(plan->'lines'),'scope',requested_scope,
+  'deferredCheckedZero',plan->'deferredCheckedZero'); end if;
  if p_token is distinct from token then raise exception 'The reviewed setup changed' using errcode='40001'; end if;
  -- Publish cartons while the selected-draft reader still sees the same
  -- assortment. Registering a returnable through the existing writer changes
@@ -157,6 +170,6 @@ begin
  return plan;
 end;
 $$;
-revoke all on function public.rehearse_depot_bulk_stock(uuid,text) from public,anon,authenticated,service_role;
-grant execute on function public.rehearse_depot_bulk_stock(uuid,text) to authenticated;
+revoke all on function public.rehearse_depot_bulk_stock(uuid,text,boolean) from public,anon,authenticated,service_role;
+grant execute on function public.rehearse_depot_bulk_stock(uuid,text,boolean) to authenticated;
 commit;

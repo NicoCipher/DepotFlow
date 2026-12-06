@@ -68,6 +68,76 @@ begin
 end;
 $prepare$;
 reset role;
+-- An on-hand-only opening does not create an operational product for a
+-- checked-zero drink with missing physical evidence. Exercise behind the
+-- same activation hold, then discard this case before testing full mode.
+update private.business_cost_history_gate set enabled=true;
+set local role authenticated;
+do $on_hand$
+declare d constant uuid:='ab960000-0000-4000-9000-000000000001';
+ b uuid:=current_setting('bulk.three')::uuid;
+ plan jsonb; posted jsonb;
+begin
+ begin
+  plan:=public.rehearse_depot_bulk_stock(d,null,true);
+  if not plan @> jsonb_build_object('state','ready','scope','on_hand','count',1,'deferredCheckedZero',jsonb_build_array(b))
+  then raise exception 'Checked zero was not kept out of the operational plan'; end if;
+  posted:=public.rehearse_depot_bulk_stock(d,plan->>'reviewToken',true);
+  if posted->>'state' is distinct from 'posted'
+   or posted->'deferredCheckedZero' is distinct from jsonb_build_array(b)
+   or (select count(*) from public.products where business_id=d)<>1
+   or (select count(*) from public.stock where business_id=d)<>1
+   or exists(select from public.products where business_id=d and catalogue_product_id=b)
+   or public.rehearse_depot_bulk_stock(d,plan->>'reviewToken',true) is distinct from posted
+   or public.can_record_business_sale(d)
+  then raise exception 'Checked zero was posted, receipt replay failed, or sales opened'; end if;
+  begin
+   perform public.rehearse_depot_bulk_stock(d,plan->>'reviewToken',false);
+   raise exception 'On-hand receipt replayed under full-selection scope';
+  exception when invalid_parameter_value then null; end;
+  raise exception using errcode='PT231',message='Discard on-hand test changes';
+ exception when sqlstate 'PT231' then null; end;
+end;
+$on_hand$;
+reset role;
+update private.business_cost_history_gate set enabled=false;
+
+-- If a formerly zero row now has one bottle, it must be verified like any
+-- other item. An old review cannot silently exclude the newly counted unit.
+savepoint held_positive_drift;
+set local role authenticated;
+select set_config('bulk.on_hand_token',public.rehearse_depot_bulk_stock(
+ 'ab960000-0000-4000-9000-000000000001',null,true)->>'reviewToken',true);
+reset role;
+update private.depot_bulk_drink_counts set loose_bottles=1
+ where catalogue_id=current_setting('bulk.three')::uuid;
+set local role authenticated;
+do $on_hand_drift$
+declare d constant uuid:='ab960000-0000-4000-9000-000000000001';
+begin
+ if public.rehearse_depot_bulk_stock(d,current_setting('bulk.on_hand_token'),true)->>'state' is distinct from 'blocked'
+ then raise exception 'New positive stock was treated as verified or excluded'; end if;
+end;
+$on_hand_drift$;
+rollback to savepoint held_positive_drift;
+release savepoint held_positive_drift;
+reset role;
+
+-- A missing count is not an attested zero and must block the same opening.
+savepoint held_missing_count;
+delete from private.depot_bulk_drink_counts where catalogue_id=current_setting('bulk.three')::uuid;
+set local role authenticated;
+do $on_hand_missing$
+begin
+ if public.rehearse_depot_bulk_stock('ab960000-0000-4000-9000-000000000001',null,true)->>'state'
+    is distinct from 'blocked'
+ then raise exception 'Missing count was treated as checked zero'; end if;
+end;
+$on_hand_missing$;
+rollback to savepoint held_missing_count;
+release savepoint held_missing_count;
+reset role;
+
 -- Only a synthetic approval in this rollback-only database. No actual
 -- catalogue assertion about 33's bottle size is made by this fixture.
 update private.crate_reference_drinks set setup_ready=true,bottle_size='60 cl'
