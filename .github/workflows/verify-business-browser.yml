@@ -9,6 +9,7 @@ on:
       - "docs/release-evidence/candidate-auto-link-exact-opening-crates.sql"
       - "docs/release-evidence/candidate-invited-depot-setup.sql"
       - "docs/release-evidence/candidate-owner-starting-stock.sql"
+      - "docs/release-evidence/candidate-post-on-hand-opening-stock.sql"
       - "scripts/test-owner-stock-disposable.mjs"
       - "supabase/tests/business-browser/**"
       - "supabase/tests/legacy_creation_pre_cutover_compat.sql"

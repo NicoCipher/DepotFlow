@@ -23,3 +23,7 @@ The owner’s stock action rechecks the entire review and its token, posts suppo
 ## Automatic crate matching
 
 Publishers explicitly mark a mapping as the exact variant for the existing catalogue ID. A same-size legacy count with no previous crate identity can then be linked centrally without an owner click. The audit records the prior pack basis and effective quantities, including corrections; it does not attribute an action to the owner. Unselected drinks, different pack sizes, and catalogue entries without that exact-variant designation are not silently linked. New counts already using the published mapping need no migration. A busy stock/count transaction causes the publication to fail atomically rather than posting from a half-updated reference. This candidate is not in the production migration chain and never posts inventory or changes sales.
+
+### Checked-zero opening stock
+
+The owner reviews only the verified drinks currently on hand. Explicit zeros are retained as setup drafts and listed in the receipt, not posted as fake products. A missing count or an unverified positive count blocks the whole review, and a stale review cannot silently skip a newly positive drink. The same transaction preserves each reviewed purchase cost using the existing authenticated owner cost writer and a one-line private transaction scope; the general buying-cost gate remains off. No sales or return balances are opened. The owner must reconcile movements since counting before submitting the reviewed quantities.
