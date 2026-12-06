@@ -375,14 +375,61 @@ async function createReceiptPng(
     context.fillText(hiddenItems?"DRINKS · PREVIEW":"ITEMS", sidePadding, y);
     y += 48;
 
-    for (const item of shareItems) {
+    if (data.deposit) {
+      const right = receiptWidth - sidePadding;
+      const quantityX = sidePadding + 505;
+      const nameWidth = 344;
+      const quantityWidth = 270;
+      const amountWidth = right - (quantityX + quantityWidth / 2) - 18;
+
+      context.font = "600 24px Arial, sans-serif";
+      context.fillStyle = "#36594d";
+      context.textAlign = "left";
+      context.fillText("Drink", sidePadding, y);
+      context.textAlign = "center";
+      context.fillText("Quantity", quantityX, y);
+      context.textAlign = "right";
+      context.fillText("Amount", right, y);
+      y += 22;
+      drawDivider(context, y);
+      y += 43;
+
+      for (const [index,item] of shareItems.entries()) {
+        context.textAlign = "left";
+        context.fillStyle = "#1c1917";
+        context.font = "700 31px Arial, sans-serif";
+        const nameLines = wrapLines(context,item.name,nameWidth);
+        nameLines.slice(0,2).forEach((line,index)=>{
+          context.fillText(fitLabel(context,line,nameWidth,index===1 && nameLines.length>2),sidePadding,y+index*35);
+        });
+
+        context.textAlign = "center";
+        context.fillStyle = "#57534e";
+        context.font = "500 26px Arial, sans-serif";
+        const quantityLines = wrapLines(context,item.quantity,quantityWidth);
+        quantityLines.forEach((line,index)=>context.fillText(line,quantityX,y+index*35,quantityWidth));
+
+        context.textAlign = "right";
+        context.fillStyle = "#1c1917";
+        context.font = "700 31px Arial, sans-serif";
+        context.fillText(item.amount,right,y,amountWidth);
+
+        y += (Math.max(Math.min(nameLines.length,2),quantityLines.length)-1)*35 + 21;
+        if (index < shareItems.length - 1) {
+          drawDivider(context,y);
+          y += 43;
+        } else {
+          y += 14;
+        }
+      }
+    } else for (const item of shareItems) {
       const itemStart = y;
       context.textAlign = "left";
       context.fillStyle = "#1c1917";
       context.font = "700 31px Arial, sans-serif";
       const nameLines = wrapLines(context, item.name, 620);
-      for (const [index,line] of nameLines.slice(0,data.deposit?3:Infinity).entries()) {
-        context.fillText(data.deposit?fitLabel(context,line,620,index===2&&nameLines.length>3):line, sidePadding, y);
+      for (const line of nameLines) {
+        context.fillText(line, sidePadding, y);
         y += 40;
       }
 

@@ -114,11 +114,11 @@ export default async function VerifyPage({
     const isValid=result.status==="valid";
     const visibleItems=items.length>4?3:items.length;
     const renderDrink=(item:PublicReceiptItem,index:number)=>(
-      <li key={index} className="flex justify-between gap-3 py-2 text-sm">
-        <div className="min-w-0"><p className="break-words font-semibold">{item.name}</p>
-          <p className="text-xs text-[var(--review-muted)]">{formatStoredQuantity(item)}</p></div>
-        <span className="shrink-0 font-semibold tabular-nums">{formatNaira(item.amount)}</span>
-      </li>
+      <tr key={index} className="border-t border-[var(--rule)] align-baseline text-sm">
+        <th scope="row" className="py-2 pr-2 text-left font-semibold [overflow-wrap:anywhere]">{item.name}</th>
+        <td className="w-[32%] px-1 py-2 text-center text-xs leading-4 text-[var(--review-muted)] tabular-nums">{formatStoredQuantity(item)}</td>
+        <td className="w-px whitespace-nowrap py-2 pl-2 text-right font-semibold tabular-nums">{formatNaira(item.amount)}</td>
+      </tr>
     );
     return (
       <main className="mx-auto w-full max-w-lg space-y-3 pb-8">
@@ -135,22 +135,39 @@ export default async function VerifyPage({
         </header>
         {!isValid&&<p className="rounded-xl border border-red-300 bg-red-50 p-3 text-sm font-medium text-red-950">This receipt was voided. The amounts below are from the original checkout.</p>}
         <DepositReceiptSummary payment={depositPayment} voided={!isValid} empties={readReceiptEmpties(result.refundable_deposit)} />
-        <section className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] px-4 py-3 sm:px-5">
+        <section className="group/drinks rounded-2xl border border-[var(--rule)] bg-[var(--surface)] px-4 py-3 sm:px-5">
           <div className="flex items-baseline justify-between gap-3">
             <h2 className="text-sm font-extrabold">Drinks purchased</h2>
             <p className="text-sm font-extrabold tabular-nums">{formatNaira(depositPayment.drinksTotal)}</p>
           </div>
-          <ul className="mt-2 divide-y divide-[var(--rule)]">
-            {items.slice(0,visibleItems).map(renderDrink)}
-          </ul>
-          {items.length>visibleItems&&<details className="group border-t border-[var(--rule)]">
-            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 text-sm font-bold [&::-webkit-details-marker]:hidden">
-              <span className="group-open:hidden">See {items.length-visibleItems} more drinks</span>
-              <span className="hidden group-open:inline">Hide extra drinks</span>
-              <CustomerIcon name="chevron" className="size-4 group-open:rotate-90"/>
-            </summary>
-            <ul className="divide-y divide-[var(--rule)]">{items.slice(visibleItems).map(renderDrink)}</ul>
-          </details>}
+          <table className="mt-2 w-full border-collapse" aria-label="Drinks purchased">
+            <thead>
+              <tr className="text-[0.6875rem] font-semibold text-[var(--review-muted)]">
+                <th scope="col" className="pb-1 text-left">Drink</th>
+                <th scope="col" className="pb-1 text-center">Quantity</th>
+                <th scope="col" className="pb-1 text-right">Amount</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.slice(0,visibleItems).map(renderDrink)}
+            </tbody>
+            {items.length>visibleItems&&<>
+              <tbody>
+                <tr><td colSpan={3} className="border-t border-[var(--rule)]">
+                  <details className="group">
+                    <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 text-sm font-bold [&::-webkit-details-marker]:hidden">
+                      <span className="group-open:hidden">See {items.length-visibleItems} more drinks</span>
+                      <span className="hidden group-open:inline">Hide extra drinks</span>
+                      <CustomerIcon name="chevron" className="size-4 group-open:rotate-90"/>
+                    </summary>
+                  </details>
+                </td></tr>
+              </tbody>
+              <tbody className="hidden group-has-[details[open]]/drinks:table-row-group">
+                {items.slice(visibleItems).map(renderDrink)}
+              </tbody>
+            </>}
+          </table>
         </section>
         {drinkTenders&&<section className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] px-4 py-3 sm:px-5" aria-label="Split payment for drinks">
           <h2 className="text-sm font-extrabold">How drinks were paid</h2>
