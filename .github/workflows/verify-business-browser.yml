@@ -5,6 +5,7 @@ on:
     paths:
       - ".github/workflows/verify-business-browser.yml"
       - "supabase/migrations/**"
+      - "docs/release-evidence/candidate-confirm-saved-opening-crates.sql"
       - "supabase/tests/business-browser/**"
       - "supabase/tests/legacy_creation_pre_cutover_compat.sql"
       - "scripts/test-business-owner-browser.mjs"
@@ -95,6 +96,9 @@ jobs:
               psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f "$f"
             fi
           done
+          # This candidate is intentionally outside the production migration chain.
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f docs/release-evidence/candidate-confirm-saved-opening-crates.sql
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f supabase/tests/business-browser/verify_confirm_saved_opening_crates.sql
           echo "All repository migrations applied to disposable Supabase PostgreSQL 17."
       - name: Install browser runner
         run: |

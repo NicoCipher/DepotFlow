@@ -1692,6 +1692,25 @@ try {
   assert.equal(sql(`select count(*) from public.stock where business_id='${provisionedInvite.businessId}'`), "0");
   console.log("PASS: correction survives reload and stale tab cannot overwrite it; original count and stock unchanged.");
 
+  // A confirmed crate becomes available after the owner already counted it.
+  // Synthetic bottle size is disposable; no production mapping is published.
+  sql("update private.crate_reference_types set pockets=12 where version=1 and code='nb-gulder'");
+  sql("update private.crate_reference_drinks set setup_ready=true,bottle_size='60 cl' where version=1 and crate_code='nb-gulder'");
+  await guidePage.goto(revisionPath);
+  const matchCrate = guidePage.getByRole("region",{name:"Match saved counts to crates"});
+  await matchCrate.getByText("Gulder · 60 cl",{exact:true}).waitFor();
+  await matchCrate.getByText("2 full · 3 loose",{exact:true}).waitFor();
+  await matchCrate.getByRole("button",{name:"Confirm crate matches",exact:true}).click();
+  await guidePage.waitForURL(revisionPath + "?crates=confirmed");
+  await guidePage.getByText("Crate matches saved. Counts unchanged.",{exact:true}).waitFor();
+  await guidePage.reload();
+  await gulder.getByText("2 full crates · 3 loose bottles · Saved",{exact:true}).waitFor();
+  assert.equal(await matchCrate.count(),0,"A confirmed match should not offer a second write");
+  assert.equal(sql(`select count(*) from private.depot_opening_crate_confirmations where business_id='${provisionedInvite.businessId}'`),"1");
+  assert.equal(sql(`select count(*) from public.stock where business_id='${provisionedInvite.businessId}'`),"0");
+  await guidePage.getByRole("link",{name:"Setup checklist",exact:true}).click();
+  await guidePage.waitForURL(APP + guideDepot + "/drinks");
+
   // Narrow the disposable fixture to the two already priced drinks; no operational setup is performed.
   sql(`update private.depot_opening_drink_selection s
     set catalogue_ids = array(select p.catalogue_id from private.depot_opening_price_drafts p
@@ -1737,6 +1756,7 @@ try {
   sql(`delete from private.depot_opening_price_drafts where business_id='${provisionedInvite.businessId}'`);
   sql(`delete from private.depot_opening_drink_selection where business_id='${provisionedInvite.businessId}'`);
   sql(`delete from private.depot_opening_returns where business_id='${provisionedInvite.businessId}'`);
+  sql(`delete from private.depot_opening_crate_confirmations where business_id='${provisionedInvite.businessId}'`);
   sql(`delete from private.depot_opening_count_corrections where business_id='${provisionedInvite.businessId}'`);
   sql("update private.depot_bulk_drink_gate set enabled=false where singleton");
   await guidePage.goto(APP + guideDepot + "/drinks");

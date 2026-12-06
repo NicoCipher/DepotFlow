@@ -77,3 +77,26 @@ export async function correctBulkDrinkCount(_: { message: string; stale?: boolea
   revalidatePath(`${base}/count-list`);
   redirect(`${base}/count-list?corrected=1`);
 }
+
+export async function confirmOpeningCrates(_: { message: string; stale?: boolean }, form: FormData) {
+  const business = String(form.get("business") ?? "");
+  const token = String(form.get("token") ?? "");
+  if (!isUuid(business) || !/^[a-f0-9]{64}$/.test(token)) {
+    return { message: "Reload the list to review the crate matches.", stale: true };
+  }
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("confirm_saved_opening_crates", {
+    p_business_id: business, p_review_token: token,
+  });
+  if (error?.code === "40001") return { message: "The counts or crate details changed. Reload to check them again.", stale: true };
+  if (error || !data || typeof data !== "object" || Array.isArray(data)
+      || typeof data.confirmed !== "number" || data.confirmed < 1) {
+    return { message: "Couldn’t verify the update. Reload to see which crate matches are saved.", stale: true };
+  }
+  const base = `/businesses/${business}`;
+  revalidatePath(base);
+  revalidatePath(`${base}/opening`);
+  revalidatePath(`${base}/stock`);
+  revalidatePath(`${base}/drinks`, "layout");
+  redirect(`${base}/drinks/count-list?crates=confirmed`);
+}
