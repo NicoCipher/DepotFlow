@@ -1702,7 +1702,7 @@ try {
   await matchCrate.getByText("2 full · 3 loose",{exact:true}).waitFor();
   await matchCrate.getByRole("button",{name:"Confirm crate matches",exact:true}).click();
   await guidePage.waitForURL(revisionPath + "?crates=confirmed");
-  await guidePage.getByText("Crate matches saved. Counts unchanged.",{exact:true}).waitFor();
+  await guidePage.getByRole("status").filter({hasText:"Crate matches saved. Counts unchanged."}).waitFor();
   await guidePage.reload();
   await gulder.getByText("2 full crates · 3 loose bottles · Saved",{exact:true}).waitFor();
   assert.equal(await matchCrate.count(),0,"A confirmed match should not offer a second write");

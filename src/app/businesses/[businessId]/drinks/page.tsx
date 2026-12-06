@@ -1,3 +1,4 @@
+import { parseOwnerStartingStock } from "@/domain/owner-starting-stock";
 import { depotDrinkDraftKey, eligibleDrinkChoices, parseSharedDrinkSelection } from "@/domain/depot-drink-draft";
 import { CustomerIcon } from "@/components/customer-icon";
 import { SuccessToast } from "@/components/success-toast";
@@ -44,7 +45,7 @@ export default async function NewDepotDrinksPage({
   // Display progress from the existing read-only owner checks. Do not
   // change the existing sign-in route, setup forms, or transaction gates.
   const supabase = await createClient();
-  const [readiness, ownerReview, preprice, bulk, empties, shared, prices] = await Promise.all([
+  const [readiness, ownerReview, preprice, bulk, empties, shared, prices, stockHandoff] = await Promise.all([
     supabase.rpc("preview_business_opening_readiness", { p_business_id: businessId }),
     supabase.rpc("business_opening_review_status", { p_business_id: businessId }),
     supabase.rpc("read_depot_preprice_opening", { p_business_id: businessId }),
@@ -52,7 +53,9 @@ export default async function NewDepotDrinksPage({
     supabase.rpc("read_depot_opening_returns", { p_business_id: businessId }),
     supabase.rpc("read_depot_opening_drink_selection", { p_business_id: businessId }),
     supabase.rpc("read_depot_opening_price_drafts", { p_business_id: businessId }),
+    supabase.rpc("owner_starting_stock", { p_business_id: businessId }),
   ]);
+  if (!stockHandoff.error && parseOwnerStartingStock(stockHandoff.data,businessId)?.state === "posted") redirect(`/businesses/${businessId}/stock`);
   const countList = bulk.error ? null : parseBulkDrinkCounts(bulk.data);
   const emptyRows = empties.error ? null : parseOpeningReturns(empties.data);
   const pricing = prices.error ? null : parseOpeningPriceDrafts(prices.data);

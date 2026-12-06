@@ -1,3 +1,5 @@
+import { OwnerStartingStockCard } from "@/components/owner-starting-stock-card";
+import { parseOwnerStartingStock } from "@/domain/owner-starting-stock";
 import { DepotDraftReview } from "@/components/depot-draft-review";
 import { depotDraftProgress, depotDraftReview } from "@/domain/depot-draft-review";
 import { parseBulkDrinkCounts } from "@/domain/depot-bulk-counts";
@@ -56,11 +58,12 @@ export default async function BusinessOpeningReviewPage({
   // live opening. These existing readers enforce the depot's owner scope.
   if ((await searchParams).view === "drafts") {
     const args = { p_business_id: matched.business_id };
-    const [selection, counts, prices, returns] = await Promise.all([
+    const [selection, counts, prices, returns, startingStock] = await Promise.all([
       supabase.rpc("read_depot_opening_drink_selection", args),
       supabase.rpc("read_depot_bulk_drink_counts", args),
       supabase.rpc("read_depot_opening_price_drafts", args),
       supabase.rpc("read_depot_opening_returns", args),
+      supabase.rpc("owner_starting_stock", args),
     ]);
     const savedSelection = selection.error ? null : parseSharedDrinkSelection(selection.data);
     const savedCounts = counts.error ? null : parseBulkDrinkCounts(counts.data);
@@ -68,8 +71,14 @@ export default async function BusinessOpeningReviewPage({
     const savedReturns = returns.error ? null : parseOpeningReturns(returns.data);
     const draft = depotDraftReview(savedSelection,savedCounts,savedPrices,savedReturns);
     const progress = draft ? null : depotDraftProgress(savedSelection,savedCounts,savedPrices,savedReturns);
+    const launch = startingStock.error ? null : parseOwnerStartingStock(startingStock.data, businessId);
+    if (launch?.state === "posted") return <div className="mx-auto w-full max-w-2xl">
+      <OwnerStartingStockCard launch={launch} businessId={businessId} />
+    </div>;
     return <DepotDraftReview base={`/businesses/${matched.business_id}`} name={matched.business_name}
-      draft={draft} progress={progress} />;
+      draft={draft} progress={progress}
+      startingStock={launch && draft ? <OwnerStartingStockCard businessId={businessId} launch={launch} /> : null}
+      replacingStockLink={launch?.state === "ready"} />;
   }
 
   const { data: rawSnapshot, error: previewError } = await supabase.rpc(

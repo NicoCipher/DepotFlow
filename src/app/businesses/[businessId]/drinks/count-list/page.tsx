@@ -56,7 +56,7 @@ export default async function CountDrinksList({ params, searchParams }: {
         <p className="mt-2 text-sm">Count what’s on hand for several drinks at once. Leave empties and prices for later.</p>
       </header>
       {review && <ConfirmOpeningCrates key={review.token} businessId={businessId} {...review} />}
-      <DepotBulkCountList businessId={businessId} results={rows} catalogue={setup.snapshot.catalogue}
+      <DepotBulkCountList crateReviewPending={!!review} businessId={businessId} results={rows} catalogue={setup.snapshot.catalogue}
         sharedIds={shared.error ? undefined : (s => s?.revision ? s.ids : undefined)(parseSharedDrinkSelection(shared.data))}
         storageKey={depotDrinkDraftKey(setup.ownerId,businessId)} />
     </section>

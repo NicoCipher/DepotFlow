@@ -1,3 +1,4 @@
+import { parseOwnerStartingStock } from "@/domain/owner-starting-stock";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { CustomerIcon } from "@/components/customer-icon";
@@ -28,15 +29,21 @@ export default async function DepotHome({ params }: {
   const settingUp = depot.business_status === "setup";
   const canSell = !settingUp && await depotSalesAvailable(supabase, businessId);
   // Keep Home's shortcut read-only. Stock independently checks setup and count permissions.
-  const preview = settingUp
-    ? await supabase.rpc("preview_business_opening_readiness", { p_business_id: businessId })
-    : null;
+  const [preview, stockHandoff] = settingUp
+    ? await Promise.all([supabase.rpc("preview_business_opening_readiness", { p_business_id: businessId }),
+      supabase.rpc("owner_starting_stock", { p_business_id: businessId })])
+    : [null, null];
+  const startingStock = stockHandoff && !stockHandoff.error ? parseOwnerStartingStock(stockHandoff.data,businessId) : null;
   const opening = preview && !preview.error ? setupOpeningSnapshot(preview.data, businessId) : null;
   // Keep the checklist as the fallback for incomplete or uncertain readiness, and for review.
-  const countNext = opening?.technicalChecklistComplete === false &&
+  const countNext = !startingStock && opening?.technicalChecklistComplete === false &&
     opening.physicalOpening?.changedAfterOpening === 0 && setupNeedsPhysicalCount(opening);
   const action = settingUp
-    ? countNext
+    ? startingStock?.state === "posted"
+      ? { href: `${base}/stock`, title: "View starting stock", note: "Your drinks are in Stock. Check what still needs to be done before opening sales." }
+      : startingStock?.state === "ready"
+      ? { href: `${base}/opening?view=drafts`, title: "Review starting stock", note: "Review the counts and prices you saved before posting them." }
+      : countNext
       ? { href: `${base}/stock`, title: "Count what’s on hand", note: "Start with the drinks and empties you can count today." }
       : { href: `${base}/drinks`, title: "Continue setup", note: "Set up drinks, stock and customer opening balances at your own pace." }
     : canSell
@@ -57,7 +64,7 @@ export default async function DepotHome({ params }: {
           </h1>
           <p className={`mt-2 inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold ${settingUp ? "bg-amber-50 text-amber-900" : "bg-emerald-50 text-emerald-800"}`}>
             <CustomerIcon name={settingUp ? "attention" : "check"} className="size-4" />
-            {settingUp ? "Setup in progress" : "Active depot"}
+            {settingUp ? startingStock?.state === "posted" ? "Starting stock posted" : "Setup in progress" : "Active depot"}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
