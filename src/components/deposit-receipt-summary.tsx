@@ -6,12 +6,12 @@ export function DepositReceiptSummary({payment,voided=false,empties=[]}:{
   payment:DepositReceiptPayment;voided?:boolean;empties?:ReceiptEmpties[];
 }) {
   return <section aria-label="Payment breakdown" className="overflow-hidden rounded-[1.65rem] border border-[var(--rule)] bg-[var(--surface)] shadow-sm">
-    <div className="relative isolate overflow-hidden bg-[#073d32] px-5 py-5 text-white sm:px-6">
-      <svg aria-hidden="true" viewBox="0 0 120 120" fill="none" className="pointer-events-none absolute -right-2 -top-8 -z-10 size-40 text-[#8acd92]/20">
+    <div className="relative isolate overflow-hidden bg-[#073d32] px-5 py-[1.15rem] text-white sm:px-6">
+      <svg aria-hidden="true" viewBox="0 0 120 120" fill="none" className="pointer-events-none absolute -right-2 -top-8 -z-10 size-40 text-[#a6d9b8]/22">
         <path d="M121 13C56 13 15 53 15 121M121 29C65 29 31 65 31 121M121 45C75 45 47 75 47 121M121 61C87 61 63 87 63 121" stroke="currentColor" strokeWidth="2.5" />
       </svg>
-      <p className="text-sm font-semibold text-[#c4e7ce]">{voided?"Originally received":"Total received"}</p>
-      <p className="mt-0.5 break-words text-[clamp(2.35rem,10vw,3rem)] font-extrabold leading-tight tracking-[-0.055em] tabular-nums">{formatNaira(payment.totalReceived)}</p>
+      <p className="text-[0.8125rem] font-semibold text-[#c4e7ce]">{voided?"Originally received":"Total received"}</p>
+      <p className="mt-0.5 break-words text-[clamp(2.45rem,10vw,3rem)] font-extrabold leading-tight tracking-[-0.055em] tabular-nums">{formatNaira(payment.totalReceived)}</p>
     </div>
     <dl className="grid grid-cols-2 divide-x divide-[var(--rule)] px-1 py-3 sm:px-2">
       <div className="min-w-0 px-4"><dt className="text-xs text-[var(--review-muted)]">Paid for drinks</dt><dd className="mt-0.5 break-words text-base font-extrabold tabular-nums">{formatNaira(payment.drinksPaid)}</dd></div>
@@ -36,7 +36,7 @@ export function DepositReceiptSummary({payment,voided=false,empties=[]}:{
             {empties.map((row,index)=><li key={index}><strong>{receiptEmptyPieces(row)}</strong> · {row.drink}</li>)}
           </ul>
         </details>)}
-      <p className="mt-1.5 text-xs leading-relaxed text-[var(--review-muted)]">Deposit paid at checkout. Later refunds aren’t shown.</p>
+      <p className="mt-1.5 text-xs leading-relaxed text-[var(--review-muted)]">Later refunds aren’t shown on this receipt.</p>
     </div>
   </section>;
 }

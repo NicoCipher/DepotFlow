@@ -129,7 +129,7 @@ export default async function VerifyPage({
         </header>
         {!isValid&&<p className="rounded-xl border border-red-300 bg-red-50 p-3 text-sm font-medium text-red-950">This receipt was voided. The amounts below are from the original checkout.</p>}
         <DepositReceiptSummary payment={depositPayment} voided={!isValid} empties={readReceiptEmpties(result.refundable_deposit)} />
-        <ReceiptDrinksTable items={items} total={depositPayment.drinksTotal} />
+        <ReceiptDrinksTable items={items} total={depositPayment.drinksTotal} compact />
         {drinkTenders&&<section className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] px-4 py-3 sm:px-5" aria-label="Split payment for drinks">
           <h2 className="text-sm font-extrabold">How drinks were paid</h2>
           <dl className="mt-1.5 divide-y divide-[var(--rule)] text-sm">
@@ -193,7 +193,7 @@ export default async function VerifyPage({
         </header>
         {!isValid && <p className="rounded-xl border border-red-300 bg-red-50 p-3 text-sm font-medium text-red-950">This receipt was voided. Do not treat it as a valid payment.</p>}
         <AccountReceiptSummary account={account} voided={!isValid} />
-        {items.length > 0 && <ReceiptDrinksTable items={items} />}
+        {items.length > 0 && <ReceiptDrinksTable items={items} compact />}
         {validTenders && <section aria-label="Verified payment methods" className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] px-4 py-3 sm:px-5">
           <h2 className="text-sm font-extrabold">How the customer paid</h2>
           <dl className="mt-1.5 divide-y divide-[var(--rule)] text-sm">

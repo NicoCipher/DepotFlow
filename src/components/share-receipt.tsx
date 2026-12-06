@@ -166,7 +166,7 @@ function wrapReceiptLabel(c: CanvasRenderingContext2D, value: string, width: num
 async function createShareCard(number: string, qrDataUrl: string, data: ReceiptImageData) {
   const width = 1080, edge = 44, right = width - edge;
   const ink = "#122a21", muted = "#52675e", rule = "#dee6df";
-  const moss = "#103a2a", sage = "#c5dfce", paper = "#f2f5ed";
+  const moss = "#173e30", sage = "#d5e8dc", paper = "#fcfbf6";
   const canvas = document.createElement("canvas");
   canvas.width = width;
   const context = canvas.getContext("2d");
@@ -227,32 +227,20 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
   text("DepotFlow", edge + 64, 71, { size: 33, weight: 800 });
   text(data.date, right, 71, { color: muted, align: "right", size: 28, max: 300 });
 
-  const hero = 110;
-  box(edge, hero, right - edge, 287, 36, moss);
-  // A cropped ripple marks the brand without competing with the figures.
-  c.save();
-  c.beginPath();
-  c.roundRect(edge, hero, right - edge, 287, 36);
-  c.clip();
-  c.strokeStyle = "#32604b";
-  c.lineWidth = 2.5;
-  for (let i = 0; i < 5; i++) {
-    c.beginPath();
-    c.arc(right - 12, hero + 284, 55 + i * 37, Math.PI, Math.PI * 1.5);
-    c.stroke();
-  }
-  c.restore();
-
+  const hero = 108;
+  // Unlike the in-app view, the shared copy reads as one sheet of paper.
+  line(edge, right, hero, "#94ada0");
   const badge = voided ? "VOIDED" : "SALE RECEIPT";
-  box(end - 208, hero + 32, 208, 44, 22, voided ? "#ffdbd0" : "#244f3e");
-  text(badge, end - 104, hero + 61, { color: voided ? "#751d16" : "#d0e6d7", size: 22, weight: 800, align: "center" });
-  text(data.businessName, pad, hero + 65, { size: 37, weight: 800, color: "#fff", max: end - pad - 233, shorten: true });
-  text(voided ? (deposit ? "Originally received" : "Original balance (C/D)") : deposit ? "Total received" : "Balance after this sale (C/D)", pad, hero + 128, { color: sage, size: 30, weight: 650 });
-  text(deposit?.totalReceived ?? account?.cd ?? "", pad, hero + 219, { size: 89, weight: 800, color: "#fff", max: end - pad - 120 });
-  text(voided ? "Not a valid payment" : number, pad, hero + 261, { size: 25, color: "#bdd1c5", max: end - pad - 180, shorten: true });
-  if (voided) text(number, end, hero + 261, { size: 25, color: "#bdd1c5", align: "right", max: 325, shorten: true });
+  box(end - 198, hero + 39, 198, 41, 20, voided ? "#ffdbd0" : "#e9eee5");
+  text(badge, end - 99, hero + 67, { color: voided ? "#751d16" : "#335a46", size: 21, weight: 800, align: "center" });
+  text(data.businessName, pad, hero + 68, { size: 44, weight: 800, max: end - pad - 220, shorten: true });
+  text(voided ? "Not a valid payment" : number, pad, hero + 106, { size: 25, color: voided ? "#751d16" : muted, max: end - pad - 180, shorten: true });
+  if (voided) text(number, end, hero + 106, { size: 25, color: muted, align: "right", max: 325, shorten: true });
+  text(voided ? (deposit ? "Originally received" : "Original balance (C/D)") : deposit ? "Total received" : "Balance after this sale (C/D)", pad, hero + 166, { color: muted, size: 30, weight: 650 });
+  text(deposit?.totalReceived ?? account?.cd ?? "", pad, hero + 260, { size: 95, weight: 800, color: moss, max: end - pad });
+  line(pad, end, hero + 283, "#94ada0");
 
-  let y = hero + 305;
+  let y = hero + 299;
   function row(label: string, value: string, baseline: number, emphasis = false) {
     text(label, pad, baseline, { color: emphasis ? ink : muted, size: 30, weight: emphasis ? 750 : 550, max: 565 });
     text(value, end, baseline, { align: "right", size: 34, weight: 800, max: 305 });
@@ -260,7 +248,6 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
 
   if (deposit) {
     // A separate return stub keeps a refundable deposit out of the drinks balance.
-    box(edge, y, right - edge, 104, 25, "#fff");
     const mid = width / 2;
     c.fillStyle = rule;
     c.fillRect(mid, y + 21, 2, 62);
@@ -269,14 +256,14 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
     text(voided ? "Original drinks balance" : "Still owed for drinks", mid + 29, y + 36, { color: muted, size: 28, max: end - mid - 29 });
     text(data.balance, mid + 29, y + 79, { size: 36, weight: 800, max: end - mid - 29 });
     y += 118;
-    box(edge, y, right - edge, 120, 27, "#e2eddd");
-    line(pad, end, y + 16, "#96ad9d", true);
-    row(voided ? "Original deposit" : "Refundable deposit", deposit.amount, y + 60, true);
+    box(pad, y, end - pad, 120, 13, "#edf2e8");
+    line(pad + 18, end - 18, y + 16, "#96ad9d", true);
+    text(voided ? "Original deposit" : "Refundable deposit", pad + 18, y + 60, { size: 32, weight: 750 });
+    text(deposit.amount, end - 18, y + 60, { size: 34, weight: 800, align: "right", max: 305 });
     const empties = !voided && deposit.empties?.length === 1 ? deposit.empties[0] : null;
-    text(empties ?? (voided ? "Original payment only" : "Empties covered on the full receipt"), pad, y + 97, { color: "#39574a", size: 25, max: end - pad, shorten: true });
+    text(empties ?? (voided ? "Original payment only" : "Empties covered on the full receipt"), pad + 18, y + 97, { color: "#39574a", size: 25, max: end - pad - 36, shorten: true });
     y += 139;
   } else if (account) {
-    box(edge, y, right - edge, 161, 25, "#fff");
     row("Previous balance (B/D)", account.bd, y + 43);
     row("This sale", account.saleTotal, y + 88);
     row("Payment received", data.status === "unpaid" ? account.collected : "−" + account.collected, y + 133);
@@ -287,7 +274,7 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
     const cardY = y;
     let baseline = cardY + 137;
     const sectionHeight = 127 + rowsHeight;
-    box(edge, cardY, right - edge, sectionHeight, 26, "#fff");
+    line(pad, end, cardY + 6, "#94ada0");
     text("Drinks", pad, cardY + 47, { size: 37, weight: 800 });
     if (deposit && data.total) text(data.total, end, cardY + 47, { align: "right", size: 34, weight: 800, max: 296 });
     text("Drink", pad, cardY + 89, { color: muted, size: 25 });
@@ -312,7 +299,7 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
   if (deposit) paymentRows.push(["Deposit paid by", deposit.method]);
   if (paymentRows.length) {
     const h = 65 + paymentRows.length * 44;
-    box(edge, y, right - edge, h, 26, "#fff");
+    line(pad, end, y + 6, "#94ada0");
     text("Payment methods", pad, y + 47, { size: 34, weight: 800 });
     paymentRows.forEach(([label, value], index) => {
       text(label, pad, y + 88 + index * 44, { color: muted, size: 29 });
@@ -322,7 +309,7 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
   }
 
   // A real quiet zone and nearest-neighbour expansion keep the QR scannable.
-  box(edge, y, right - edge, 276, 27, "#e2eddd");
+  line(pad, end, y + 5, "#94ada0", true);
   const qr = await loadImage(qrDataUrl).catch(() => null);
   if (qr) {
     box(pad, y + 12, 252, 252, 18, "#fff");
@@ -740,7 +727,7 @@ export function ShareReceipt({
       {feedback && (
         <p role="status" aria-live="polite" className="rounded-lg bg-white/80 px-3 py-2 text-sm leading-5 text-emerald-900">
           {feedback}{" "}
-          {feedback === longReceiptMessage && <a href={url} className="mt-1 flex min-h-11 items-center font-bold no-underline">Open full receipt <span aria-hidden="true" className="ml-2">→</span></a>}
+          {feedback === longReceiptMessage && <a href={`${url}#all-drinks`} className="mt-1 flex min-h-11 items-center font-bold no-underline">Open full receipt <span aria-hidden="true" className="ml-2">→</span></a>}
         </p>
       )}
     </div>
