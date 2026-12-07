@@ -59,6 +59,25 @@ try{
    from private.checkout_complete_return_proofs p
    where (p.business_id,p.sale_id,p.request_id)=(sale.business_id,sale.id,p_request_id)
  ),'{}'::jsonb);`));
+ // This transaction is disposable. The older seed preserves a paused
+ // selected depot for recovery evidence; unselect it before checking a
+ // clean paused package, then exercise the same probe against bad state.
+ const preselected=await row("select business_id,enabled from private.full_checkout_pilot where singleton");
+ assert.equal(preselected.enabled,false,"install rehearsal cannot start with sales enabled");
+ await db.query("update private.full_checkout_pilot set business_id=null where singleton and not enabled");
+ const wrappedProbe=fs.readFileSync("docs/release-evidence/verify-paused-complete-checkout-install.sql","utf8");
+ const pauseProbe=once(once(wrappedProbe,"begin isolation level repeatable read read only;",""),"rollback;","");
+ await db.query(pauseProbe);
+ await db.query("savepoint paused_install_rejects_selected_depot");
+ try{
+   await db.query("update private.full_checkout_pilot set business_id=$1 where singleton",[d]);
+   await assert.rejects(db.query(pauseProbe),e=>e.message.includes("pilot is selected or enabled"));
+ }finally{
+   await db.query("rollback to savepoint paused_install_rejects_selected_depot");
+   await db.query("release savepoint paused_install_rejects_selected_depot");
+ }
+ await db.query(pauseProbe);
+ console.log("PASS: paused install keeps all sales off and rejects a selected pilot without exposing proof writes.");
  // Seed a synthetic third return crate and verified catalogue packaging in this
  // disposable database only. Re-enable actual stock guards before any test sale.
  await db.query("alter table public.crate_types disable trigger legacy_scope_business_write; alter table public.products disable trigger legacy_scope_business_write");
