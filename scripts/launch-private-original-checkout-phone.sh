@@ -60,7 +60,11 @@ git archive 'bc80ddb31a0eea593915caae412699645538c9d0' | tar -x -C "$app"
 cd "$app"
 export NEXT_TELEMETRY_DISABLED=1
 npm ci --no-audit --no-fund
-npm install --no-save --package-lock=false --no-audit --no-fund pg@8.16.3
+# Keep the app's lockfile install intact. The two fixture scripts alone need pg.
+mkdir -p "$root/fixture-deps"
+npm install --prefix "$root/fixture-deps" --no-package-lock --no-audit --no-fund pg@8.16.3
+if [[ ! -e node_modules/pg ]]; then ln -s "$root/fixture-deps/node_modules/pg" node_modules/pg; fi
+node -e 'if (require("pg/package.json").version !== "8.16.3") process.exit(1)'
 mkdir -p "$RUNNER_TEMP/depotflow-business-e2e/supabase"
 cp supabase/tests/business-browser/config.toml "$RUNNER_TEMP/depotflow-business-e2e/supabase/config.toml"
 sed -i 's/^project_id = "depotflow-business-browser-ci"$/project_id = "depotflow-paused-release-check"/' "$RUNNER_TEMP/depotflow-business-e2e/supabase/config.toml"
