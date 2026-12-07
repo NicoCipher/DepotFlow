@@ -1272,6 +1272,10 @@ export type Database = {
           member_kind: "owner"
         }[]
       }
+      depot_original_checkout_access: {
+        Args: { p_business_id: string }
+        Returns: string
+      }
       can_record_business_sale: {
         Args: { p_business_id: string }
         Returns: boolean
