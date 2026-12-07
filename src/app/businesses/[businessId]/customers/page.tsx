@@ -95,6 +95,7 @@ export default async function BusinessCustomersPage({
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const base=`/businesses/${businessId}`;
   const list=base+"/customers";
+  const newCustomerRequestId=randomUUID();
   const balances=isSetup&&result.data.length>0 ? await supabase.from("customer_opening_balances")
     .select("customer_id").eq("business_id",businessId).in("customer_id",result.data.map(c=>c.id)) : null;
   const recorded=balances&&!balances.error ? new Set(balances.data?.map(b=>b.customer_id)??[]) : null;
@@ -114,9 +115,14 @@ export default async function BusinessCustomersPage({
         </div>
       </header>
       {openingConfirmation?.data?.customer_id===openedId && !!openedId && <p role="status" className="flex items-center gap-2 rounded-xl border border-[var(--rule)] bg-[var(--surface-soft)] p-3 text-sm font-semibold"><CustomerIcon name="check" className="size-5"/> Opening balances saved.</p>}
+      {addedId && !created?.data && <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Couldn’t find that saved customer in this depot. Check the list before trying again.</p>}
       {query.added === "1" && created?.data && (
-        <div className="space-y-2 rounded-xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4 text-sm" role="status">
+        <div id="customer-saved" className="scroll-mt-5 space-y-2 rounded-xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4 text-sm" role="status">
           <p className="flex items-center gap-2 font-semibold"><CustomerIcon name="check" className="size-5"/> Customer saved in this depot.</p>
+          <p className="break-words font-bold">{created.data.name}</p>
+          {!isSetup && <Link className="secondary inline-flex min-h-11 items-center gap-2" href={`${list}/${created.data.id}/pay`}>
+            View customer account <CustomerIcon name="arrow" className="size-4"/>
+          </Link>}
           {isSetup && <Link className="primary flex min-h-12 items-center justify-center gap-2" href={`${list}/${created.data.id}/opening`}>
             Record old balances for {created.data.name} <CustomerIcon name="arrow" className="size-4"/>
           </Link>}
@@ -167,7 +173,7 @@ export default async function BusinessCustomersPage({
           {page<totalPages&&<Link className="secondary min-h-11" href={customerListUrl(page+1)}>Next</Link>}
         </nav>}
       </section>
-      <SetupNewCustomerForm businessId={businessId} requestId={randomUUID()}/>
+      <SetupNewCustomerForm key={newCustomerRequestId} businessId={businessId} requestId={newCustomerRequestId}/>
       {isSetup?<Link href={base+"/opening"} className="depot-flow-control gap-2">
         <CustomerIcon name="clipboard" className="size-4"/> Review opening balances <CustomerIcon name="chevron" className="size-4"/>
       </Link>:canSell?<Link href={base+"/sales"} className="primary inline-flex min-h-12 items-center justify-center gap-2">
