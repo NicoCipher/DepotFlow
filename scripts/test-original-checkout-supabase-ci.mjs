@@ -102,6 +102,26 @@ try{
  const bPage=await signIn("rehearsal-owner-b@example.test");
  assert.equal((await bPage.goto(rehearsal)).status(),404);
  assert.equal(sql("select count(*) from private.full_checkout_pilot where enabled and business_id='"+second+"'"),"0");
+ // A disabled payment capability must not hide an owned customer profile.
+ // The rehearsal uses disposable fixtures only; return to the exact pilot state.
+ const profilePath="/businesses/"+depot+"/customers/"+customer+"/pay";
+ const profileName=sql("select name from public.customers where business_id='"+depot+"' and id='"+customer+"'");
+ assert.ok(profileName);
+ sql("update private.full_checkout_pilot set enabled=false where singleton and business_id='"+depot+"'");
+ try {
+   const pausedCap=await clients.get(depot).rpc("can_record_business_customer_payment",{p_business_id:depot});
+   assert.ifError(pausedCap.error);
+   assert.equal(pausedCap.data,false);
+   assert.equal((await p.goto(app+profilePath)).status(),200);
+   await p.getByRole("heading",{name:profileName,exact:true}).waitFor();
+   await p.getByText("Payments aren’t available for this depot yet.",{exact:true}).waitFor();
+   assert.equal(await p.getByText("Outstanding debt",{exact:true}).count(),0);
+   assert.equal((await bPage.goto(app+profilePath)).status(),404);
+ } finally {
+   sql("update private.full_checkout_pilot set enabled=true where singleton and business_id='"+depot+"'");
+ }
+ assert.equal((await p.goto(rehearsal)).status(),200);
+
  const screen=p.getByRole("region",{name:"Original depot checkout"});
  await screen.getByText("Disposable checkout depot · Sales",{exact:true}).waitFor();
  // Rehearse the real checkout-to-customer form while the synthetic depot
