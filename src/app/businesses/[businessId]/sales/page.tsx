@@ -1,13 +1,18 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { depotSalesReadiness } from "@/lib/businesses/sales-availability";
+import { depotSalesReadiness,readDepotOriginalPilotAccess } from "@/lib/businesses/sales-availability";
 import { isUuid } from "@/domain/ids";
 import { businessDateInLagos } from "@/domain/opening-business-date";
-import type { SaleCatalog } from "@/domain/sale-builder";
+import { loadDepotCheckoutCatalogue } from "@/lib/businesses/checkout-catalogue";
 import { BusinessCheckout } from "./business-checkout";
+import { OriginalCheckoutRehearsal,PausedOriginalCheckoutRehearsal } from "./original-checkout-rehearsal";
+import { canRehearseOriginalCheckout,canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
 
-export default async function BusinessSalesPage({params}:{params:Promise<{businessId:string}>}) {
+export default async function BusinessSalesPage({params,searchParams}:{
+  params:Promise<{businessId:string}>;
+  searchParams:Promise<{rehearseOriginal?:string|string[]}>;
+}) {
   const {businessId}=await params;
   if(!isUuid(businessId)) notFound();
   const supabase=await createClient();
@@ -19,10 +24,18 @@ export default async function BusinessSalesPage({params}:{params:Promise<{busine
   const business=businesses?.find(item=>item.business_id===businessId&&item.member_kind==="owner"&&item.business_status==="active");
   if(listError||!business) notFound();
 
+
+  const rehearse=canRehearseOriginalCheckout((await searchParams).rehearseOriginal,
+    process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,process.env.NEXT_PUBLIC_SUPABASE_URL);
+  const allowSyntheticWrite=rehearse&&canWriteOriginalCheckoutRehearsal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
+    process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,businessId);
   // The database is the release authority. Do not depend on a public
   // Vercel environment flag that can drift from the tenant write gate.
-  const readiness = await depotSalesReadiness(supabase, businessId);
+  const pilot=rehearse?"not_selected":await readDepotOriginalPilotAccess(supabase,businessId);
+  const readiness=pilot==="ready"?"ready":pilot==="paused"?"sales_off":pilot==="unavailable"?"recovery_unavailable":await depotSalesReadiness(supabase,businessId);
   if (readiness !== "ready") {
+    if(allowSyntheticWrite||pilot==="paused") return <PausedOriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId}
+      pilot={pilot==="paused"} key={accountDepotKey}/>;
     return (
       <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
         <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
@@ -45,6 +58,7 @@ export default async function BusinessSalesPage({params}:{params:Promise<{busine
   }
 
   function checkoutUnavailable(message: string) {
+    if(pilot==="ready") return <><p role="alert">{message}</p><PausedOriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId} pilot/></>;
     return <section className="mx-auto max-w-2xl space-y-5 pb-8">
       <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
       <h1 className="text-2xl font-extrabold">Record a sale</h1>
@@ -53,53 +67,15 @@ export default async function BusinessSalesPage({params}:{params:Promise<{busine
     </section>;
   }
 
-  const [pr,cr]=await Promise.all([
-    supabase.from("products").select("id,business_id,name,size,image_url,bottles_per_crate,full_crate_price,half_crate_price,quarter_crate_price,bottle_price,is_active,crate_type_id,bottles_returnable,bottle_type,crate_type:crate_types!products_crate_type_id_fkey(business_id,name,is_legacy,pocket_count,empty_family),stock!stock_product_id_fkey(total_bottles)")
-      .eq("business_id",businessId).eq("is_active",true).order("name").order("id"),
-    supabase.from("customers").select("id,business_id,name,phone,empties_deposit_required")
-      .eq("business_id",businessId).is("archived_at",null).order("name").order("id"),
-  ]);
-  if(pr.error||cr.error||pr.data?.some(p=>p.business_id!==businessId)||cr.data?.some(c=>c.business_id!==businessId))
-    return checkoutUnavailable("Could not verify this depot's sales catalogue. New checkout is unavailable.");
+  const checkout = await loadDepotCheckoutCatalogue(supabase,businessId);
+  if(checkout.kind==="unavailable") return checkoutUnavailable(checkout.message);
+  const {catalog,depositRates}=checkout;
 
-  const [crateResult,swapResult]=await Promise.all([
-    supabase.from("crate_types").select("id,business_id,name,is_legacy,pocket_count")
-      .eq("business_id",businessId).eq("is_legacy",false).order("name").order("id"),
-    supabase.from("crate_swap_rules").select("business_id,owed_crate_type_id,returned_crate_type_id")
-      .eq("business_id",businessId).order("owed_crate_type_id").order("returned_crate_type_id"),
-  ]);
-  if(crateResult.error||swapResult.error||
-    crateResult.data?.some(row=>row.business_id!==businessId)||
-    swapResult.data?.some(row=>row.business_id!==businessId))
-    return checkoutUnavailable("Could not verify this depot's empty-container rules. New checkout is unavailable.");
-
-  const crateIds=new Set((crateResult.data??[]).map(crate=>crate.id));
-  const catalog:SaleCatalog={
-    products:(pr.data??[]).flatMap(p=>{
-      const available=p.stock?.total_bottles??null;
-      if(available===null||!Number.isSafeInteger(available)||available<0) return [];
-      return [{
-        id:p.id,name:p.name,size:p.size,image_url:p.image_url,
-        bottles_per_crate:p.bottles_per_crate,
-        full_crate_price:p.full_crate_price,half_crate_price:p.half_crate_price,
-        quarter_crate_price:p.quarter_crate_price,bottle_price:p.bottle_price,
-        available,crate_type_id:p.crate_type_id??"",
-        crate_type:p.crate_type?{
-          name:p.crate_type.name,is_legacy:p.crate_type.is_legacy,
-          pocket_count:p.crate_type.pocket_count,empty_family:p.crate_type.empty_family,
-        }:null,
-        bottles_returnable:p.bottles_returnable,bottle_type:p.bottle_type,
-      }];
-    }),
-    customers:(cr.data??[]).map(c=>({
-      id:c.id,name:c.name,phone:c.phone,empties_deposit_required:c.empties_deposit_required,
-    })),
-    crateTypes:(crateResult.data??[]).map(({id,name,is_legacy,pocket_count})=>({id,name,is_legacy,pocket_count})),
-    swapRules:(swapResult.data??[]).filter(rule=>crateIds.has(rule.owed_crate_type_id)&&crateIds.has(rule.returned_crate_type_id))
-      .map(({owed_crate_type_id,returned_crate_type_id})=>({owed_crate_type_id,returned_crate_type_id})),
-    bottleDepositPrice:null,
-    crateDepositPrices:[],
-  };
+  if(pilot==="ready"&&(!catalog.products.length||!catalog.customers.length))
+    return checkoutUnavailable("Add available drinks and a customer before recording a sale.");
+  if(rehearse||pilot==="ready") return <OriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId}
+    businessName={business.business_name} catalog={catalog} depositRates={depositRates}
+    allowSyntheticWrite={allowSyntheticWrite} pilot={pilot==="ready"}/>;
 
   return <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
     <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
@@ -117,7 +93,7 @@ export default async function BusinessSalesPage({params}:{params:Promise<{busine
       <Link href={"/businesses/" + businessId + "/drinks"} className="secondary mt-3 inline-flex min-h-11 items-center">Review drinks and stock</Link>
     </div>:null}
     <BusinessCheckout key={accountDepotKey} businessId={businessId} sessionOwnerId={sessionOwnerId}
-      form={catalog.products.length>0&&catalog.customers.length>0?{businessDate:businessDateInLagos(),catalog}:undefined} />
-    <p className="text-xs leading-5 text-stone-500">First version limitations: full crates and loose bottles only; no partial crates, refundable deposit collection for shortages, mixed payment or old-debt collection in the same checkout. Crate swaps follow this depot&apos;s configured rules. Different bottle types require an explicit accept or hold decision.</p>
+      form={catalog.products.length>0&&catalog.customers.length>0?{businessDate:businessDateInLagos(),catalog,depositRates}:undefined} />
+    <p className="text-xs leading-5 text-stone-500">First version limitations: full crates and loose bottles only; no partial crates, mixed payment or old-debt collection in the same checkout. Crate swaps follow this depot&apos;s configured rules. Different bottle types require an explicit accept or hold decision.</p>
   </section>;
 }

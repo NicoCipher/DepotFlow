@@ -5,6 +5,7 @@
  * Never accepts hosted URLs or credentials.
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { randomBytes, randomUUID } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
@@ -631,6 +632,14 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     }
   };
   await assertSalesShortcuts(false);
+  const reviewOwnerId=sql(`select user_id from private.business_memberships where business_id='${businessId}' and status='active' and member_kind='owner'`);
+  assert.match(reviewOwnerId,/^[0-9a-f-]{36}$/);
+  const reviewUrl=APP+"/api"+depot+"/checkout/review";
+  // Use the actual signed-in browser session and the HTTP entry point. No
+  // sale is submitted here. The existing fixture writes later as before.
+  const pausedReview=await page.request.post(reviewUrl,{data:{sessionOwnerId:reviewOwnerId,customerId:null}});
+  assert.equal(pausedReview.status(),503);
+  assert.equal((await pausedReview.json()).code,"network_error");
   console.log("PASS: invited owner completed opening setup through the browser; activation left sales closed.");
 
   // Now simulate the separately approved sales cutover, in the disposable
@@ -650,6 +659,42 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   const openingProductId = sql(`select id from public.products where business_id='${businessId}' and is_active and name='Goldberg'`);
   assert.match(openingCustomerId, /^[0-9a-f-]{36}$/);
   assert.match(openingProductId, /^[0-9a-f-]{36}$/);
+  const readyReview=await page.request.post(reviewUrl,{data:{sessionOwnerId:reviewOwnerId,customerId:null}});
+  assert.equal(readyReview.status(),200);
+  assert.match(readyReview.headers()["cache-control"],/no-store/);
+  const reviewed=await readyReview.json();
+  assert.equal(reviewed.businessId,businessId);
+  assert.equal(reviewed.previousBalance,null);
+  assert.deepEqual(reviewed.catalog.customers.map(item=>item.id),[openingCustomerId]);
+  assert.equal(reviewed.catalog.products.find(item=>item.id===openingProductId)?.full_crate_price,8000);
+  const foreignReview=await otherOwnerPage.request.post(reviewUrl,{data:{sessionOwnerId:reviewOwnerId,customerId:null}});
+  assert.equal(foreignReview.status(),403);
+  assert.equal("catalog" in await foreignReview.json(),false);
+  assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`),"0");
+  console.log("PASS: original checkout review reads only the authorized ready depot; paused and wrong-owner requests returned no data.");
+  // Mount the actual original checkout, not a reproduction, on the existing
+  // sale URL in the disposable stack. It uses the real depot review endpoint.
+  const rehearsalUrl=APP+depot+"/sales?rehearseOriginal=1";
+  const foreignRehearsal=await otherOwnerPage.goto(rehearsalUrl);
+  assert.equal(foreignRehearsal?.status(),404);
+  await page.goto(rehearsalUrl);
+  const originalScreen=page.getByRole("region",{name:"Original checkout rehearsal"});
+  await originalScreen.getByText(/Sales cannot be recorded here/).waitFor();
+  await originalScreen.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
+  await originalScreen.getByRole("searchbox",{name:"Search by name or phone"}).fill("E2E opening customer");
+  const reviewResponse=page.waitForResponse(resp=>resp.url()===reviewUrl&&resp.request().method()==="POST");
+  await originalScreen.getByRole("button",{name:/E2E opening customer/}).click();
+  assert.equal((await reviewResponse).status(),200);
+  await originalScreen.getByRole("heading",{name:"Choose drinks",exact:true}).waitFor();
+  const pickGoldberg=originalScreen.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Goldberg/});
+  await pickGoldberg.waitFor();
+  await pickGoldberg.click();
+  await originalScreen.getByRole("heading",{name:"Set the quantity",exact:true}).waitFor();
+  assert.equal(await originalScreen.getByRole("button",{name:/Confirm & save sale|Continue to save|Record sale/i}).count(),0);
+  assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`),"0");
+  assert.equal(sql(`select sum(total_bottles) from public.stock where business_id='${businessId}'`),"43");
+  await page.goto(APP+depot+"/sales");
+  console.log("PASS: the original checkout uses the depot’s real customer and drink catalogue in the disposable read-only rehearsal.");
   const enterPayment = page.getByRole("button", { name: "Next: Enter payment" });
   async function prepareOpeningCheckout() {
     await page.getByLabel("Customer", { exact: true }).selectOption(openingCustomerId);
@@ -659,8 +704,9 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     await page.getByRole("button", { name: "Review returned empties" }).click();
     await page.getByRole("button", { name: /Yes, all empty returns received/ }).click();
     if (await enterPayment.isVisible()) await enterPayment.click();
-    await page.getByLabel("Amount received (₦)").fill("8000");
-    await page.getByLabel("Payment method").selectOption("cash");
+    await page.getByLabel("Paying now for drinks (₦)").fill("8000");
+    await page.getByRole("button", { name: "One method", exact: true }).click();
+    await page.getByRole("combobox", { name: "Method", exact: true }).selectOption("cash");
   }
   await prepareOpeningCheckout();
   const recordSale = page.getByRole("button", { name: "Record sale", exact: true });
@@ -673,12 +719,13 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     await page.getByText("Sale recovery is unavailable. This attempt did not send a sale to the writer.", { exact: true }).waitFor();
     assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "0");
     assert.equal(sql(`select total_bottles from public.stock where product_id='${openingProductId}' and business_id='${businessId}'`), "43");
-    const interruptedReference = await page.getByText("Request reference:", { exact: false }).innerText();
-    // A fresh page load must not offer a new sale, but the unresolved
-    // reference remains visible for recovery when the service returns.
+    const interruptedReference = await page.evaluate(id => Object.entries(localStorage).find(([key])=>key.startsWith("depotflow:checkout:v1:")&&key.endsWith(":"+id))?.[1],businessId);
+    // A fresh page load must preserve the local reference without exposing it in the UI.
+    assert.match(interruptedReference, /^[0-9a-f-]{36}$/);
     await page.reload();
     await page.getByRole("heading", { name: "New checkout is paused" }).waitFor();
-    assert.equal(await page.getByText("Request reference:", { exact: false }).innerText(), interruptedReference);
+    assert.equal(await page.evaluate(id => Object.entries(localStorage).find(([key])=>key.startsWith("depotflow:checkout:v1:")&&key.endsWith(":"+id))?.[1],businessId), interruptedReference);
+    assert.equal(await page.getByText(interruptedReference, {exact:false}).count(),0);
     await page.getByRole("button", { name: "Check sale status" }).waitFor();
     assert.equal(await page.getByRole("button", { name: "Add drink to sale", includeHidden: true }).count(), 0);
     const homeDuringRecoveryOutage = await page.context().newPage();
@@ -842,7 +889,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await page.getByRole("button", { name: "Review returned empties" }).click();
   await page.getByRole("button", { name: /Yes, all empty returns received/ }).click();
   if (await enterPayment.isVisible()) await enterPayment.click();
-  await page.getByLabel("Amount received (₦)").fill("8000");
+  await page.getByLabel("Paying now for drinks (₦)").fill("8000");
   sql("update private.business_sales_gate set enabled=false where singleton");
   await recordSale.click();
   await page.getByText("Sales for this depot have not been enabled yet.", { exact: true }).waitFor();
@@ -853,8 +900,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await page.getByRole("heading", { name: "Business sales are not enabled yet" }).waitFor();
   await page.getByRole("button", { name: "Check sale status" }).click();
   await page.getByRole("button", { name: "Close if not saved", exact: true }).click();
-  const requestText = await page.getByText("Request reference:", { exact: false }).innerText();
-  const pendingId = requestText.split(": ")[1].trim();
+  const pendingId = await page.evaluate(id => Object.entries(localStorage).find(([key])=>key.startsWith("depotflow:checkout:v1:")&&key.endsWith(":"+id))?.[1],businessId);
   assert.match(pendingId, /^[0-9a-f-]{36}$/);
   assert.equal(sql(`select count(*) from private.business_sale_request_fences where business_id='${businessId}' and request_id='${pendingId}'`), "0",
     "A status check must not cancel a late write");
@@ -1384,8 +1430,28 @@ try {
   await depotHomeContext.close();
   console.log("PASS: single-depot Home, cross-owner denial, and same-owner depot switching.");
 
-  // Exercise the new tenant-specific checkout end to end as Owner A.
-  await page.goto(APP + `/businesses/${businessA}/sales`);
+  // Preserve the older tenant checkout tests for an unselected depot, but
+  // first prove the interval before the selector becomes visible is closed.
+  const tenantSalesUrl=APP + `/businesses/${businessA}/sales`;
+  assert.equal(sql("select to_regprocedure('public.depot_original_checkout_access(uuid)') is null"),"t");
+  await page.goto(tenantSalesUrl);
+  await page.getByRole("heading", { name: "New checkout is paused" }).waitFor();
+  assert.equal(await page.getByLabel("Customer").count(),0);
+  // Load the real read-only access function against the real, unselected
+  // pilot table and predicate. Do not replace the old test's tenant writer:
+  // no pilot is configured in this compatibility fixture.
+  const scopeSource=readFileSync("docs/release-evidence/candidate-scoped-full-checkout-pilot.sql","utf8");
+  const scopeBoundary="-- Hold all three rows until commit.";
+  assert.equal(scopeSource.split(scopeBoundary).length,2);
+  sql(scopeSource.split(scopeBoundary)[0]+"\ncommit;\n"+
+      readFileSync("docs/release-evidence/candidate-original-checkout-access.sql","utf8"));
+  assert.equal(sql("select count(*) from private.full_checkout_pilot where singleton and business_id is null and not enabled"),"1");
+  sql("notify pgrst, 'reload schema'");
+  for(let attempt=0;attempt<8;attempt++){
+    await page.goto(tenantSalesUrl);
+    if(await page.getByLabel("Customer").count()===1) break;
+    await delay(300);
+  }
   await page.getByRole("heading", { name: "Record a sale" }).waitFor();
   await page.getByLabel("Customer").selectOption(customerId);
   await page.getByLabel("Drink").selectOption(productId);
@@ -1401,8 +1467,9 @@ try {
   await page.getByRole("button", { name: /Accepted as replacement/ }).click();
   await page.getByRole("button", { name: "Record what happened" }).click();
   await page.getByRole("button", { name: "Next: Enter payment" }).click();
-  await page.getByLabel("Amount received (₦)").fill("3000");
-  await page.getByLabel("Payment method").selectOption("cash");
+  await page.getByLabel("Paying now for drinks (₦)").fill("3000");
+  await page.getByRole("button", { name: "One method", exact: true }).click();
+  await page.getByRole("combobox", { name: "Method", exact: true }).selectOption("cash");
   await page.getByRole("button", { name: "Record sale" }).click();
   await page.waitForFunction(() =>
     document.body.innerText.includes("Sale recorded") ||

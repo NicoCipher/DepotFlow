@@ -16,7 +16,7 @@ export type SaleDepositTerms = {
   bottleAmount: number | null;
 };
 
-type DepositComponent = {
+export type DepositComponent = {
   productId: string;
   kind: "complete-set" | "bare-crate" | "loose-bottle";
   quantity: number;
@@ -26,7 +26,7 @@ type DepositComponent = {
 
 type DepositQuote =
   | { state: "ready"; amount: number; components: DepositComponent[] }
-  | { state: "blocked"; reason: "unresolved-returns" | "unknown-crate" | "invalid-quantity" | "invalid-terms" | "price-missing" | "amount-too-large"; productId?: string };
+  | { state: "blocked"; reason: "unresolved-returns" | "unknown-crate" | "invalid-quantity" | "invalid-terms" | "price-missing" | "amount-too-large"; productId?: string; kind?: DepositComponent["kind"] };
 
 const count = (value: number) => Number.isSafeInteger(value) && value >= 0 && value <= MAX_AMOUNT;
 
@@ -64,7 +64,7 @@ export function quoteSaleDeposit(result: EmptiesMatchResult, terms: SaleDepositT
     ];
     for (const [kind, quantity, unitAmount] of charge) {
       if (!quantity) continue;
-      if (unitAmount == null || unitAmount === 0) return { state: "blocked", reason: "price-missing", productId };
+      if (unitAmount == null || unitAmount === 0) return { state: "blocked", reason: "price-missing", productId, kind };
       if (!count(unitAmount)) return { state: "blocked", reason: "invalid-terms", productId };
       const lineAmount = quantity * unitAmount;
       if (!count(lineAmount) || !count(amount + lineAmount))

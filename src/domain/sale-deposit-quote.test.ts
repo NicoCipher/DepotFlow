@@ -41,7 +41,7 @@ test("does not build a full set across different drink lines, or deduce price by
 
 test("does not mistake a missing rate for a free deposit or guess unresolved returns", () => {
   assert.deepEqual(quoteSaleDeposit(result(line()),{...terms,bottleAmount:null}),
-    {state:"blocked",reason:"price-missing",productId:"drink-a"});
+    {state:"blocked",reason:"price-missing",productId:"drink-a",kind:"loose-bottle"});
   assert.deepEqual(quoteSaleDeposit({...result(line()),unmatchedBottles:{"other-bottle":2}},terms),
     {state:"blocked",reason:"unresolved-returns"});
   assert.deepEqual(quoteSaleDeposit(result(line({cratesOwed:0,bottlesOwed:0,cratesSettled:2,bottlesSettled:24})),terms),

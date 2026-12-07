@@ -6,6 +6,11 @@ import { isUuid } from "@/domain/ids";
 import { formatNaira } from "@/domain/products";
 import { formatBusinessDate, formatStoredQuantity } from "@/domain/sales";
 import { methodLabel, receiptUrl } from "@/lib/receipts";
+import { AccountReceiptSummary } from "@/components/account-receipt-summary";
+import { readCheckoutAccountReceipt } from "@/domain/account-receipt";
+import { DepositReceiptSummary } from "@/components/deposit-receipt-summary";
+import { readDepositReceiptPayment, readReceiptEmpties, receiptEmptyPieces } from "@/domain/deposit-receipt-payment";
+import { readDepositDrinkTenders, receiptItemsMatchTotal } from "@/domain/deposit-receipt-tenders";
 import { ShareReceipt } from "@/components/share-receipt";
 
 type ReceiptBusiness = { name: string; address: string; phone: string };
@@ -20,7 +25,10 @@ export default async function BusinessSaleReceiptPage({
 
   const supabase = await createClient();
   const { data: { user }, error: authError } = await supabase.auth.getUser();
-  if (authError || !user) redirect("/sign-in?next=%2Fbusinesses");
+  if (authError || !user) {
+    const receiptPath = `/businesses/${businessId}/sales/${saleId}/receipt`;
+    redirect(`/sign-in?next=${encodeURIComponent(receiptPath)}`);
+  }
 
   const { data: businesses, error: listError } = await supabase.rpc("list_my_businesses_for_setup");
   if (listError || !businesses?.some((b) =>
@@ -29,7 +37,7 @@ export default async function BusinessSaleReceiptPage({
   }
 
   const { data: sale, error: saleError } = await supabase.from("sales")
-    .select("id,business_id,customer_id,total_amount,paid_amount,business_date,created_at,payment_method,receipt_number,verification_token,receipt_status,receipt_business,receipt_customer_name")
+    .select("id,business_id,customer_id,request_id,total_amount,paid_amount,business_date,created_at,payment_method,receipt_number,verification_token,receipt_status,receipt_business,receipt_customer_name")
     .eq("business_id", businessId)
     .eq("id", saleId)
     .maybeSingle();
@@ -43,6 +51,46 @@ export default async function BusinessSaleReceiptPage({
     .order("id");
   if (itemsError || !items) throw new Error("Could not load the saved sale details.");
 
+  const snapshot=sale.request_id
+    ? await supabase.rpc("check_business_deposit_sale_request",{
+      p_business_id:businessId,p_request_id:sale.request_id,p_close:false,
+    }) : null;
+  const detail=snapshot?.data;
+  const knownOldSchema=Boolean(snapshot?.error && ["PGRST202","42883"].includes(snapshot.error.code));
+  const hasSnapshot=Boolean(detail && typeof detail==="object" && !Array.isArray(detail) && detail.status==="saved" && detail.saleId===sale.id);
+  if (sale.request_id && !knownOldSchema && !hasSnapshot)
+    throw new Error("Could not check the saved receipt totals. Try again.");
+  const savedDeposit=hasSnapshot && detail && typeof detail==="object" && !Array.isArray(detail) ? detail.deposit : null;
+  const accountValue=hasSnapshot && detail && typeof detail==="object" && !Array.isArray(detail) ? detail.account : null;
+  const account=readCheckoutAccountReceipt(accountValue,sale.total_amount,sale.paid_amount);
+  if (accountValue!=null&&!account) throw new Error("Could not verify the saved previous balance.");
+  const deposit=readDepositReceiptPayment({
+    total:sale.total_amount,paid:sale.paid_amount,balance:sale.total_amount-sale.paid_amount,deposit:savedDeposit,priorBalancePaid:account?.paidOld,
+  });
+  if (savedDeposit!=null && !deposit) throw new Error("Could not read the saved deposit.");
+  const mixed=sale.payment_method==="mixed";
+  const verification=deposit||mixed||account ? await supabase.rpc("verify_receipt",{p_token:sale.verification_token}) : null;
+  const verified=verification?.data;
+  const publicAccount=verified&&typeof verified==="object"&&!Array.isArray(verified)
+    ? readCheckoutAccountReceipt(verified.account,verified.total,verified.amount):null;
+  const publicDeposit=verified && typeof verified==="object" && !Array.isArray(verified)
+    ? readDepositReceiptPayment({total:verified.total,paid:verified.amount,balance:verified.balance,deposit:verified.refundable_deposit,priorBalancePaid:publicAccount?.paidOld}) : null;
+  const shareTenders=mixed&&verified&&typeof verified==="object"&&!Array.isArray(verified)
+    ? readDepositDrinkTenders(verified.tenders,sale.paid_amount) : null;
+  const shareAllowed=(!deposit && !mixed && !account) || Boolean(verified && typeof verified==="object" && !Array.isArray(verified) &&
+    !verification?.error && verified.kind==="sale" && verified.number===sale.receipt_number &&
+    verified.status===sale.receipt_status && verified.method===sale.payment_method &&
+    (account?JSON.stringify(account)===JSON.stringify(publicAccount):verified.account==null) &&
+    verified.total===sale.total_amount && verified.amount===sale.paid_amount && verified.balance===sale.total_amount-sale.paid_amount &&
+    (!mixed||shareTenders) &&
+    receiptItemsMatchTotal(items.map(item=>item.line_total),sale.total_amount) &&
+    Array.isArray(verified.items) && receiptItemsMatchTotal(verified.items.map(item=>item&&typeof item==="object"&&!Array.isArray(item)?item.amount:null),sale.total_amount) &&
+    (deposit ? publicDeposit?.deposit.amount===deposit.deposit.amount && publicDeposit.deposit.method===deposit.deposit.method
+      : verified.refundable_deposit==null));
+
+  const empties=shareAllowed&&verified&&typeof verified==="object"&&!Array.isArray(verified)
+    ? readReceiptEmpties(verified.refundable_deposit) : [];
+  const details=empties.map(row=>`${receiptEmptyPieces(row)} · ${row.drink}`);
   const business = sale.receipt_business as ReceiptBusiness | null;
   if (!business?.name) throw new Error("The saved depot receipt details are incomplete.");
   const url = receiptUrl(sale.verification_token);
@@ -53,10 +101,13 @@ export default async function BusinessSaleReceiptPage({
   return (
     <div className="mx-auto w-full max-w-2xl space-y-5 pb-8">
       <nav className="flex items-center justify-between gap-3">
-        <Link href={`/businesses/${businessId}/sales`} className="quiet-link">← Back to sales</Link>
+        <Link href={`/businesses/${businessId}/sales`} className="depot-flow-control">← Back to sales</Link>
         <span className="text-xs font-bold uppercase tracking-wider text-emerald-800">Saved depot receipt</span>
       </nav>
-      <ShareReceipt
+      {deposit && <DepositReceiptSummary payment={deposit} voided={sale.receipt_status==="voided"} empties={empties} />}
+      {account&&<AccountReceiptSummary account={account} voided={sale.receipt_status==="voided"} />}
+      {!shareAllowed && <p role="status" className="rounded-xl border border-[var(--rule)] p-4 text-sm">Sharing is unavailable until the payment can be verified on the customer’s copy.</p>}
+      {shareAllowed && <ShareReceipt
         url={url}
         number={sale.receipt_number}
         qrDataUrl={qr}
@@ -68,19 +119,24 @@ export default async function BusinessSaleReceiptPage({
           customer: sale.receipt_customer_name,
           date: formatBusinessDate(sale.business_date ?? sale.created_at.slice(0, 10)),
           method: methodLabel(sale.payment_method),
-          tenders: [],
+          tenders: shareTenders?.map(tender=>({method:methodLabel(tender.method),amount:formatNaira(tender.amount)}))??[],
           amount: formatNaira(collected),
+          ...(deposit?{deposit:{amount:formatNaira(deposit.deposit.amount),method:methodLabel(deposit.deposit.method),
+            totalReceived:formatNaira(deposit.totalReceived),empties:details}}:{}),
+          ...(account?{account:{bd:formatNaira(account.bd),saleTotal:formatNaira(account.saleTotal),
+            collected:formatNaira(account.collected),cd:formatNaira(account.cd),priorPaid:formatNaira(account.paidOld),
+            priorMethod:methodLabel(account.oldDebtMethod ?? "not_recorded")}}:{}),
           total: formatNaira(sale.total_amount),
           balanceLabel: "Balance on this sale",
           balance: formatNaira(sale.total_amount - sale.paid_amount),
-          status: sale.receipt_status === "voided" ? "voided" : collected === 0 ? "unpaid" : unpaid ? "partial" : "paid",
+          status: sale.receipt_status === "voided" ? "voided" : (account?.collected ?? collected) === 0 && !deposit ? "unpaid" : (account ? account.cd>0 : unpaid) ? "partial" : "paid",
           items: items.map((item) => ({
             name: item.product_name,
             quantity: formatStoredQuantity(item, { compact: true }),
             amount: formatNaira(item.line_total),
           })),
         }}
-      />
+      />}
       <p className="text-xs leading-5 text-stone-500">
         This receipt uses the depot details and customer name saved when the sale was recorded. It does not read another depot&apos;s profile.
       </p>

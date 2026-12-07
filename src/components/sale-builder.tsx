@@ -1,11 +1,11 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
-import {
-  refreshSaleCatalog,
-  saveSale,
-  recoverSplitSale,
-} from "@/app/(shop)/record-sale/actions";
+import { originalCheckout, type CheckoutRuntime } from "./checkout-runtime";
+import { checkoutDeposit, type CheckoutDepositRates } from "@/domain/checkout-deposit";
+import { isDrinkMethod, type DrinkMethod } from "@/domain/tenant-split-payment";
+import { sharedCheckoutCollectTotal } from "@/domain/shared-depot-recovery";
+import { checkoutDraftStorage, type CheckoutDraftScope } from "@/domain/checkout-draft-scope";
 import { CustomerForm } from "./customer-form";
 import { emptyCustomer } from "@/domain/customers";
 import { ProductImage } from "@/components/product-image";
@@ -14,7 +14,6 @@ import { salePaymentTotals, debtPaymentInputError, paymentReviewIssue, needsClea
 import { allocateSplitTender } from "@/domain/sale-tenders";
 import { allocateMultiTender, emptyMultiAmounts, multiPaymentFromReceived } from "@/domain/multi-tenders";
 import { MultiPaymentPanel } from "./multi-payment-panel";
-import { requestSaleReview } from "@/domain/sale-review-http";
 import { isSaleReviewProgressMessage, saleReviewCheckingMessage, saleReviewOpeningMessage, contextualSaleReviewMessage, clearOwnSaleReviewProgress, canApplySaleBalancePreview, shouldDisableSaleDraftControls } from "@/domain/sale-review-feedback";
 import { shouldFocusSaleStep } from "@/domain/sale-step-focus";
 import { saleSaveBlocker, visibleSaleStep } from "@/domain/sale-save-action";
@@ -74,7 +73,24 @@ export function SaleBuilder({
   ownerId: string;
   initialCatalog: SaleCatalog;
 }) {
-  const sales = useSaleDrafts(ownerId);
+  return <CheckoutScreen scope={{kind:"shop",ownerId}} initialCatalog={initialCatalog} runtime={originalCheckout} />;
+}
+
+type CheckoutScreenProps = {
+  scope: CheckoutDraftScope;
+  initialCatalog: SaleCatalog;
+  runtime: CheckoutRuntime;
+};
+export function CheckoutScreen(props: CheckoutScreenProps) {
+  if(props.runtime.kind!==props.scope.kind) throw new Error("Checkout transport does not match the selected depot.");
+  // Even an in-place owner/depot switch must drop the previous view state.
+  return <CheckoutSurface key={checkoutDraftStorage(props.scope).key} {...props} />;
+}
+
+function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
+  const {ownerId}=scope;
+  const {refreshSaleCatalog,saveSale,recoverSale,requestSaleReview,readBalance,links}=runtime;
+  const sales = useSaleDrafts(scope);
   const { draft } = sales;
   const [newCustomer, setNewCustomer] = useState<{
     id: string;
@@ -90,9 +106,9 @@ export function SaleBuilder({
   const [confirmedSaveKey, setConfirmedSaveKey] = useState<string | null>(null);
   const pricingMode = draft.sellingMode === "retail" ? "retail" : "wholesale";
   const browsingMode = draft.preferredSellingMode === "retail" ? "retail" : "wholesale";
-  const splitEnabled = process.env.NEXT_PUBLIC_SPLIT_TENDER_ENABLED === "true";
-  const multiEnabled = process.env.NEXT_PUBLIC_MULTI_TENDER_ENABLED === "true";
+  const {splitEnabled,multiEnabled}=runtime;
   const [catalog, setCatalog] = useState(initialCatalog);
+  const [depositRates,setDepositRates]=useState<CheckoutDepositRates|null>(runtime.initialDepositRates??null);
   const [message, setMessage] = useState("");
   const [notice, setNotice] = useState("");
   const [oldDebt, setOldDebt] = useState<{ key: string; amount: number } | null>(null);
@@ -111,6 +127,9 @@ export function SaleBuilder({
   const keepSaleButton = useRef<HTMLButtonElement>(null);
   const cancelSaleButton = useRef<HTMLButtonElement>(null);
   const [sessionExpired, setSessionExpired] = useState(false);
+  const [recoveredReceipt, setRecoveredReceipt] = useState<{saleId:string;newlySaved?:boolean}|null>(null);
+  const [depotDepositMethod,setDepotDepositMethod]=useState<DrinkMethod|"">("");
+  const [checkedDepotDeposit,setCheckedDepotDeposit]=useState<string|null>(null);
   const [saved, setSaved] = useState<{
     id: string;
     total: number;
@@ -174,7 +193,7 @@ export function SaleBuilder({
     return () => {
       current = false;
     };
-  }, [activeId, checkAttempt]);
+  }, [activeId, checkAttempt, refreshSaleCatalog]);
 
   const customer = catalog.customers.find((c) => c.id === draft.customerId);
   const visibleMessage = currentSaleFeedback(message, customer?.id ?? null);
@@ -516,14 +535,7 @@ export function SaleBuilder({
     const timeout = window.setTimeout(() => controller.abort(), 12000);
     void (async () => {
       try {
-        const response = await fetch("/api/sales/customer-balance", {
-          method: "POST",
-          credentials: "same-origin",
-          cache: "no-store",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ customerId: customerToCheck }),
-          signal: controller.signal,
-        });
+        const response = await readBalance(customerToCheck,controller.signal);
         const payload: unknown = await response.json();
         if (!canApply()) return;
         if (response.status === 401 || response.status === 403) {
@@ -564,7 +576,7 @@ export function SaleBuilder({
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [customerToCheck, debtKey]);
+  }, [customerToCheck, debtKey, readBalance]);
   const debtErrorMessage = debtError?.key === debtKey ? debtError.message : "";
   const debtChecking = Boolean(debtKey && oldDebt?.key !== debtKey && !debtErrorMessage);
   const oldDebtAmount = debtKey && oldDebt?.key === debtKey ? oldDebt.amount : null;
@@ -598,6 +610,14 @@ export function SaleBuilder({
     try { return salePaymentTotals(total, Number(draft.paid), oldDebtAmount ?? 0, Number(draft.oldDebtPaid)); }
     catch { return null; }
   })();
+  const depotDeposit=scope.kind!=="depot"||!customer?.empties_deposit_required
+    ? {state:"none"} as const
+    : emptiesReview ? checkoutDeposit(true,emptiesReview,depositRates)
+      : {state:"blocked"} as const;
+  const collectTotal=paymentBreakdown&&depotDeposit.state!=="blocked"
+    ? scope.kind==="shop" ? paymentBreakdown.collectNow
+      : sharedCheckoutCollectTotal(Number(draft.paid),Number(draft.oldDebtPaid),depotDeposit.state==="ready"?depotDeposit.amount:0)
+    : null;
   const splitLegsPreview = (() => {
     if (!splitEnabled || draft.paymentMode !== "split") return null;
     try {
@@ -647,7 +667,12 @@ export function SaleBuilder({
     : basePaymentIssue;
   const navigationBusy = pending || reviewBusy;
   const reviewKey = saleSaveConfirmationKey(draft, oldDebtAmount, reviewTotal);
-  const finalSaveConfirmed = confirmedSaveKey === reviewKey;
+  const depositConfirmationKey=depotDeposit.state==="ready"&&depotDepositMethod
+    ? JSON.stringify([reviewKey,activeId,depotDeposit.amount,depotDeposit.revision,depotDepositMethod]):null;
+  const confirmedDeposit=depotDeposit.state==="ready"&&depotDepositMethod&&depositConfirmationKey!==null&&checkedDepotDeposit===depositConfirmationKey
+    ? {amount:depotDeposit.amount,revision:depotDeposit.revision,method:depotDepositMethod}:undefined;
+  const saveConfirmationKey=scope.kind==="depot"?JSON.stringify([reviewKey,depositConfirmationKey,Boolean(confirmedDeposit)]):reviewKey;
+  const finalSaveConfirmed = confirmedSaveKey === saveConfirmationKey;
   // Keep the first-step button mounted at the same location: repeated taps
   // activate Check again, never the distinct final Save action.
   const savePromptRef = useRef<HTMLParagraphElement>(null);
@@ -673,7 +698,9 @@ export function SaleBuilder({
       (paymentBreakdown.collectNow === 0 || draft.paymentMode !== "single" ||
         ["cash", "transfer", "pos"].includes(draft.paymentMethod))),
   });
-  const reviewSaveBlocked = reviewSaveBlocker !== null;
+  const reviewSaveBlocked = runtime.readOnly || reviewSaveBlocker !== null ||
+    (!saveUncertain && scope.kind==="depot" && (collectTotal===null || depotDeposit.state==="blocked" ||
+      (depotDeposit.state==="ready"&&!confirmedDeposit)));
   const reviewSaveGuidance = {
     catalogue: "Check current prices and stock before saving.",
     date: "Choose a sale date before saving.",
@@ -722,6 +749,15 @@ export function SaleBuilder({
     }
     previousStep.current = { step, activeId };
   }, [step, activeId]);
+  if (recoveredReceipt)
+    return (
+      <section className="space-y-4 rounded-2xl border border-emerald-200 bg-white p-5">
+        <h1 className="text-2xl font-bold text-stone-950">{recoveredReceipt.newlySaved?"Sale recorded":"Sale already recorded"}</h1>
+        <p className="text-stone-700">{recoveredReceipt.newlySaved?"Open the saved receipt.":"No second sale was recorded. Open the original receipt."}</p>
+        <Link className="primary flex min-h-11 w-full" href={links.receipt(recoveredReceipt.saleId)}>{recoveredReceipt.newlySaved?"View receipt":"View original receipt"}</Link>
+        <button className="secondary min-h-11 w-full" type="button" onClick={()=>setRecoveredReceipt(null)}>Back to checkout</button>
+      </section>
+    );
   if (saved)
     return (
       <div className="space-y-5">
@@ -763,21 +799,21 @@ export function SaleBuilder({
         <button type="button" className="primary flex w-full gap-2" onClick={() => { setSaved(null); setNotice(""); }}>
           <SaleIcon name="plus" /> Record another sale
         </button>
-        <a className="secondary flex w-full gap-2" href={"/receipts/sale/" + saved.id}>
+        <a className="secondary flex w-full gap-2" href={links.receipt(saved.id)}>
           <SaleIcon name="receipt" /> View & share customer receipt
         </a>
-        {saved.oldDebtReceiptRequestId && (
+        {saved.oldDebtReceiptRequestId && links.paymentReceipt && (
           <details className="rounded-lg border border-stone-200 px-4 py-3 text-sm">
             <summary className="cursor-pointer font-semibold text-stone-700">
               Separate old-debt payment record
             </summary>
             <p className="mt-2 text-stone-600">This accounting receipt records the old-debt payment separately from today&apos;s sale.</p>
-            <a className="secondary mt-3 flex w-full gap-2" href={"/receipts/payment/" + saved.oldDebtReceiptRequestId}>
+            <a className="secondary mt-3 flex w-full gap-2" href={links.paymentReceipt(saved.oldDebtReceiptRequestId)}>
               <SaleIcon name="receipt" /> View old-debt payment record
             </a>
           </details>
         )}
-        <a className="secondary flex w-full gap-2" href={ "/customers/" + saved.customer }>
+        <a className="secondary flex w-full gap-2" href={links.customer(saved.customer)}>
           <SaleIcon name="user" /> View customer
         </a>
         <details className="text-sm text-stone-600">
@@ -800,14 +836,14 @@ export function SaleBuilder({
           </p>
         </div>
         <Link
-          href="/sign-in?next=/record-sale"
+          href={links.signIn}
           className="primary block w-full text-center"
         >
           Sign in again
         </Link>
       </div>
     );
-  if (newCustomer)
+  if (scope.kind==="shop" && newCustomer)
     return (
       <>
         <h1>New Customer</h1>
@@ -990,7 +1026,7 @@ export function SaleBuilder({
                 </div>
               </div>
             )}
-        {step === "customer" && <PausedSalesLink ownerId={ownerId} prominent />}
+        {scope.kind==="shop" && step === "customer" && <PausedSalesLink ownerId={ownerId} prominent />}
         {notice && (
           <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-3 top-3 z-50 mx-auto flex max-w-lg items-start gap-3 rounded-xl bg-emerald-950 px-4 py-3 text-sm font-semibold text-white shadow-xl sm:top-5">
             <SaleIcon name="check" className="h-5 w-5 shrink-0" />
@@ -1039,7 +1075,7 @@ export function SaleBuilder({
                 onChange={(e) => setCustomerQuery(e.target.value)}
               />
             </div>
-            <button
+            {scope.kind==="shop" && <button
               type="button"
               className="secondary w-full gap-2 border-emerald-200 text-emerald-900"
               onClick={() => {
@@ -1048,8 +1084,9 @@ export function SaleBuilder({
               }}
             >
               <SaleIcon name="plus" className="h-5 w-5" /> Add new customer
-            </button>
-            {confirmNewCustomer && (
+            </button>}
+            {scope.kind==="depot" && links.customers && <Link href={links.customers} className="secondary w-full">Go to depot customers</Link>}
+            {scope.kind==="shop" && confirmNewCustomer && (
               <div role="group" aria-label="Confirm creating a new customer for this sale" className="rounded-xl border border-amber-200 bg-amber-50 p-4">
                 <p className="font-bold text-amber-950">Create a different customer for this sale?</p>
                 <p className="mt-1 text-sm text-amber-950">Your drinks will stay, but payments and empty-return choices for the current customer will be cleared after the new customer is created.</p>
@@ -1261,7 +1298,7 @@ export function SaleBuilder({
                           </span>
                         </button>
                         {(setupIssue || !shownPrice.available) && (
-                          <Link className="quiet-link mx-3 mb-2 inline-block text-sm" href={"/products/" + p.id + "/edit"}>
+                          <Link className="quiet-link mx-3 mb-2 inline-block text-sm" href={links.product(p.id)}>
                             {setupIssue ? "Finish drink setup" : browsingMode === "retail" ? "Set retail bottle price" : "Set wholesale crate price"}
                           </Link>
                         )}
@@ -1597,6 +1634,13 @@ export function SaleBuilder({
             catalog={catalog}
             update={update}
             onBack={() => update({ step: "drinks" })}
+            {...(scope.kind==="depot" ? {
+              businessId:scope.businessId,
+              allowDepositCheckout:(match:ReturnType<typeof matchSaleEmpties>)=>checkoutDeposit(
+                Boolean(customer?.empties_deposit_required),match,depositRates,
+              ).state==="ready",
+              describeDepositIssue:()=>({message:"The refundable deposit could not be verified. Check this depot’s deposit prices.",canOpenPrices:true}),
+            }:{})}
           />
         )}
         {step === "payment" && (
@@ -1844,9 +1888,10 @@ export function SaleBuilder({
                 <dl className="mt-4 rounded-xl border border-emerald-100 bg-gradient-to-b from-emerald-50/80 to-white dark:from-emerald-950/60 dark:to-[#192821] px-3 py-3 text-sm sm:px-4" aria-live="polite">
                   <div className="grid grid-cols-1 gap-3 min-[440px]:grid-cols-2">
                     <div className="min-w-0">
-                      <dt className="text-xs font-semibold uppercase tracking-wide text-emerald-800">Received now</dt>
+                      <dt className="text-xs font-semibold uppercase tracking-wide text-emerald-800">{scope.kind==="depot"?"Collect now":"Received now"}</dt>
                       <dd className="mt-1 break-words text-xl font-bold tabular-nums text-emerald-950 [overflow-wrap:anywhere]">
-                        {paymentBreakdown ? formatNaira(paymentBreakdown.collectNow)
+                        {scope.kind==="depot" ? collectTotal===null?"—":formatNaira(collectTotal)
+                          : paymentBreakdown ? formatNaira(paymentBreakdown.collectNow)
                           : multiEntry?.received !== null && multiEntry?.received !== undefined
                             ? formatNaira(multiEntry.received)
                           : splitEntry?.received !== null && splitEntry?.received !== undefined
@@ -1860,6 +1905,9 @@ export function SaleBuilder({
                       </dd>
                     </div>
                   </div>
+                  {depotDeposit.state==="ready"&&<div className="mt-3 flex justify-between gap-3">
+                    <dt>Refundable deposit</dt><dd className="font-semibold">{formatNaira(depotDeposit.amount)}</dd>
+                  </div>}
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-emerald-100 pt-2.5">
                     <dt className="text-stone-600">Old debt left</dt>
                     <dd className="min-w-0 break-words text-right font-semibold tabular-nums [overflow-wrap:anywhere]">
@@ -1984,6 +2032,7 @@ export function SaleBuilder({
                         return;
                       }
                       fresh = response.catalog;
+                      if(scope.kind==="depot") setDepositRates(response.depositRates??null);
                       latestDebt = response.amount;
                       setMessage(saleReviewOpeningMessage);
                       if (activeId) setVerifiedId(activeId);
@@ -2046,6 +2095,8 @@ export function SaleBuilder({
               {reviewBusy
                 ? "Checking sale…"
                 : paymentIssue ? (paymentIssue.target === "sale-method" ? "Choose payment method" : "Fix payment details to continue")
+                : scope.kind==="depot" ? collectTotal===null ? "Review sale"
+                    : `Review · Collect ${formatNaira(collectTotal)}`
                 : paymentBreakdown && paymentBreakdown.collectNow > 0
                   ? draft.paymentMode === "split"
                     ? `Review · Received ${formatNaira(paymentBreakdown.collectNow)}`
@@ -2195,7 +2246,9 @@ export function SaleBuilder({
               )}
               <div className="flex justify-between gap-3 py-3 text-lg font-semibold">
                 <dt>Total to collect now</dt>
-                <dd>{reviewTotal === undefined ? "Check drinks" : oldDebtAmount === null && Number(draft.oldDebtPaid) !== 0 ? "Check balances" : formatNaira(Number(draft.paid) + Number(draft.oldDebtPaid))}</dd>
+                <dd>{reviewTotal === undefined ? "Check drinks"
+                  : scope.kind==="depot" ? collectTotal===null?"Check payment and deposit":formatNaira(collectTotal)
+                  : oldDebtAmount === null && Number(draft.oldDebtPaid) !== 0 ? "Check balances" : formatNaira(Number(draft.paid) + Number(draft.oldDebtPaid))}</dd>
               </div>
             </dl>
             {paymentBreakdown && oldDebtAmount !== null && (
@@ -2207,6 +2260,25 @@ export function SaleBuilder({
                 {paymentBreakdown.totalOwedAfter > 0 && <p className="mt-1 text-xs text-amber-950">Includes unpaid previous debt and any unpaid amount from this sale.</p>}
               </div>
             )}
+            {scope.kind==="depot"&&<section className="rounded-xl border border-stone-200 p-3" aria-label="Collection breakdown">
+              {depotDeposit.state==="ready"&&<p>Refundable deposit: <strong>{formatNaira(depotDeposit.amount)}</strong></p>}
+              {depotDeposit.state==="blocked"&&<p className="mt-1 text-sm text-amber-900">The deposit must be verified before this sale can be recorded.</p>}
+              {depotDeposit.state==="ready"&&!runtime.readOnly&&!saveUncertain&&<div className="mt-3 space-y-2">
+                <label>How was the deposit paid?
+                  <select value={depotDepositMethod} onChange={event=>{
+                    const method=event.target.value;
+                    setDepotDepositMethod(isDrinkMethod(method)?method:"");setCheckedDepotDeposit(null);
+                  }}>
+                    <option value="">Choose a method</option><option value="cash">Cash</option><option value="transfer">Bank transfer</option><option value="pos">POS</option>
+                  </select>
+                </label>
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" disabled={!depositConfirmationKey} checked={Boolean(confirmedDeposit)}
+                    onChange={event=>setCheckedDepotDeposit(event.target.checked?depositConfirmationKey:null)}/>
+                  I collected the {formatNaira(depotDeposit.amount)} deposit
+                </label>
+              </div>}
+            </section>}
             {oldDebtAmount === null && !saveUncertain && (
               <p role="status" className="text-sm text-stone-600">Checking the customer&apos;s previous balance. Any amount still owed will be confirmed when saving.</p>
             )}
@@ -2220,11 +2292,11 @@ export function SaleBuilder({
               {!saveUncertain && finalSaveConfirmed && (
                 <div role="status" aria-live="polite" aria-label="Confirm saving sale" className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
                   <p ref={savePromptRef} tabIndex={-1} className="font-bold text-emerald-950">Save this sale?</p>
-                  <p className="mt-1 text-sm text-emerald-950">{customer?.name} · {reviewTotal === undefined ? "Check total" : formatNaira(reviewTotal)} sale · Collect {formatNaira(Number(draft.paid) + Number(draft.oldDebtPaid))}</p>
+                  <p className="mt-1 text-sm text-emerald-950">{customer?.name} · {reviewTotal === undefined ? "Check total" : formatNaira(reviewTotal)} sale · Collect {scope.kind==="shop"?formatNaira(Number(draft.paid)+Number(draft.oldDebtPaid)):collectTotal===null?"Check payment and deposit":formatNaira(collectTotal)}</p>
                   <p className="mt-1 text-xs text-stone-700">Confirm to update stock, payment and customer balance.</p>
                 </div>
               )}
-            {(saveUncertain || finalSaveConfirmed) && (
+            {!runtime.readOnly && (saveUncertain || finalSaveConfirmed) && (
               <button
                 type="button"
                 className="primary w-full"
@@ -2232,7 +2304,7 @@ export function SaleBuilder({
               onClick={() => {
                 startTransition(async () => {
                   const activeDraftId = sales.state.active?.id;
-                  if (!activeDraftId) return;
+                  if (runtime.readOnly || !activeDraftId || reviewSaveBlocked) return;
 
                   const requestId =
                     await sales.ensureRequestId(activeDraftId);
@@ -2254,16 +2326,27 @@ export function SaleBuilder({
                     return;
                   }
 
-                  let response: Awaited<ReturnType<typeof saveSale>>;
+                  let response: Awaited<ReturnType<typeof recoverSale>>;
                   try {
                     // Never re-run a split financial write while its original
                     // outcome is uncertain, even if the feature flag is still on.
                     // Reconcile the saved request under its advisory lock.
-                    response = saveUncertain && (draft.paymentMode === "split" || draft.paymentMode === "multi")
-                      ? await recoverSplitSale(requestId, draft)
-                      : await saveSale(requestId, draft);
+                    response = saveUncertain
+                      ? await recoverSale(requestId,draft)
+                      : await saveSale(requestId,draft,{
+                        ...(typeof oldDebtAmount==="number"?{previousBalance:oldDebtAmount}:{}),
+                        ...(confirmedDeposit?{deposit:confirmedDeposit}:{}),
+                      });
                   } catch {
                     setMessage(saleSaveUncertainMessage);
+                    return;
+                  }
+
+                  if ("recovered" in response && response.recovered) {
+                    setRecoveredReceipt(response.recovered);
+                    // If the browser cannot clear local storage, the original
+                    // receipt is still available; the request stays locked.
+                    if (!(await sales.complete(requestId))) setMessage(sales.error || saleSaveUncertainMessage);
                     return;
                   }
 
@@ -2359,15 +2442,15 @@ export function SaleBuilder({
               )}
               {!saveUncertain && (
                 <>
-                  <button
+                  {!runtime.readOnly && <button
                     type="button"
                     className={finalSaveConfirmed ? "secondary mt-2 w-full" : "primary w-full"}
                     disabled={reviewSaveBlocked}
                     aria-describedby={reviewSaveBlocker && reviewSaveBlocker !== "pending" ? "sale-save-blocker" : undefined}
-                    onClick={() => setConfirmedSaveKey(finalSaveConfirmed ? null : reviewKey)}
+                    onClick={() => setConfirmedSaveKey(finalSaveConfirmed ? null : saveConfirmationKey)}
                   >
                     {finalSaveConfirmed ? "Check again" : "Continue to save"}
-                  </button>
+                  </button>}
                   <button type="button" className="quiet-link mt-1 w-full text-sm font-semibold" onClick={() => update({ step: "payment" })}>
                     ← Edit payment
                   </button>

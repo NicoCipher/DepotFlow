@@ -1,0 +1,30 @@
+name: Replay paused original checkout release (disposable)
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/replay-paused-original-checkout.yml'
+      - 'scripts/check-paused-package.mjs'
+      - 'docs/release-evidence/paused-full-checkout-release.sql'
+      - 'docs/release-evidence/candidate-original-checkout-access.sql'
+      - 'supabase/migrations/**'
+permissions:
+  contents: read
+jobs:
+  exact-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save --package-lock=false --ignore-scripts @electric-sql/pglite@0.6.1
+      - run: node scripts/check-paused-package.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paused-original-checkout
+          path: ${{ runner.temp }}/depotflow-original-paused-evidence/
+          if-no-files-found: error
+          retention-days: 14

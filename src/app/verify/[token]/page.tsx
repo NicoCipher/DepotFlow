@@ -5,7 +5,10 @@ import { formatNaira } from "@/domain/products";
 import { formatBusinessDate, formatStoredQuantity } from "@/domain/sales";
 import { methodLabel } from "@/lib/receipts";
 import { CustomerIcon } from "@/components/customer-icon";
-import { readAccountReceipt } from "@/domain/account-receipt";
+import { DepositReceiptSummary } from "@/components/deposit-receipt-summary";
+import { readDepositReceiptPayment, readReceiptEmpties } from "@/domain/deposit-receipt-payment";
+import { readDepositDrinkTenders, receiptItemsMatchTotal } from "@/domain/deposit-receipt-tenders";
+import { readAccountReceipt, readCheckoutAccountReceipt } from "@/domain/account-receipt";
 
 export const dynamic = "force-dynamic";
 export const metadata = {
@@ -46,6 +49,7 @@ type PublicReceipt = {
   total?: number | null;
   balance?: number;
   account?: unknown;
+  refundable_deposit?: unknown;
   business_snapshot?: boolean;
   business?: PublicBusiness | null;
   items?: PublicReceiptItem[];
@@ -100,16 +104,80 @@ export default async function VerifyPage({
   const hasBusinessSnapshot =
     result.business_snapshot ?? Boolean(business?.name);
   const account = isSale ? readAccountReceipt(result.account) : null;
+  const tenantAccount=readCheckoutAccountReceipt(result.account,result.total,result.amount);
+  if (account?.oldDebtMethod&&!tenantAccount) throw new Error("Could not verify the previous-balance payment.");
+  const depositPayment=readDepositReceiptPayment({
+    total:result.total,paid:result.amount,balance:result.balance,deposit:result.refundable_deposit,priorBalancePaid:tenantAccount?.paidOld,
+  });
+  const drinkTenders=depositPayment && result.method==="mixed" ? readDepositDrinkTenders(result.tenders,depositPayment.drinksPaid) : null;
+  if (result.refundable_deposit!=null && (!depositPayment || result.kind!=="sale" || (result.account!=null&&!tenantAccount) ||
+    !receiptItemsMatchTotal(items.map(item=>item?.amount),depositPayment.drinksTotal) ||
+    (result.method==="mixed"&&!drinkTenders)))
+    throw new Error("Could not verify the saved deposit.");
+  if (depositPayment) {
+    const isValid=result.status==="valid";
+    return (
+      <main className="mx-auto w-full max-w-lg space-y-3 pb-8">
+        <header className="flex flex-wrap items-start justify-between gap-2.5 px-0.5 pb-1">
+          <div className="min-w-0">
+            <h1 className="text-2xl font-extrabold tracking-tight">Sale receipt</h1>
+            <p className="mt-1 break-words text-sm font-semibold">{hasBusinessSnapshot&&business?.name?business.name:"Depot details not saved"}</p>
+            <p className="mt-0.5 text-xs text-[var(--review-muted)]">{formatBusinessDate(result.date)}</p>
+          </div>
+          <p className={`flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${isValid?"depot-identity-icon":"bg-red-100 text-red-900"}`}>
+            <CustomerIcon name={isValid?"check":"attention"} className="size-4" />
+            {isValid?"Verified":"Voided"}
+          </p>
+        </header>
+        {!isValid&&<p className="rounded-xl border border-red-300 bg-red-50 p-3 text-sm font-medium text-red-950">This receipt was voided. The amounts below are from the original checkout.</p>}
+        <DepositReceiptSummary payment={depositPayment} voided={!isValid} empties={readReceiptEmpties(result.refundable_deposit)} />
+        {tenantAccount&&<AccountReceiptSummary account={tenantAccount} voided={!isValid} />}
+        <ReceiptDrinksTable items={items} total={tenantAccount?undefined:depositPayment.drinksTotal} compact />
+        {drinkTenders&&<section className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] px-4 py-3 sm:px-5" aria-label="Split payment for drinks">
+          <h2 className="text-sm font-extrabold">How drinks were paid</h2>
+          <dl className="mt-1.5 divide-y divide-[var(--rule)] text-sm">
+            {drinkTenders.map(tender=><div key={tender.method} className="flex justify-between gap-3 py-1.5">
+              <dt>{methodLabel(tender.method)}</dt><dd className="font-bold tabular-nums">{formatNaira(tender.amount)}</dd>
+            </div>)}
+          </dl>
+          <p className="pt-1 text-xs text-[var(--review-muted)]">Deposit paid separately by {methodLabel(depositPayment.deposit.method)}.</p>
+        </section>}
+        <details className="group rounded-2xl border border-[var(--rule)] px-4 py-1 sm:px-5">
+          <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 text-sm font-bold [&::-webkit-details-marker]:hidden">
+            Receipt details <CustomerIcon name="chevron" className="size-4 group-open:rotate-90" />
+          </summary>
+          <dl className="divide-y divide-[var(--rule)] border-t border-[var(--rule)] py-1 text-sm">
+            {[
+              ["Customer",result.customer],
+              ["Receipt number",result.number],
+              ...(!drinkTenders?[["Drinks paid by",result.method?methodLabel(result.method):"Not recorded"],
+                ["Deposit paid by",methodLabel(depositPayment.deposit.method)]]:[]),
+              ...(business?.address?[["Depot address",business.address]]:[]),
+              ...(business?.phone?[["Depot phone",business.phone]]:[]),
+            ].map(([label,value])=>(
+              <div key={label} className="flex justify-between gap-3 py-2">
+                <dt className="text-[var(--review-muted)]">{label}</dt>
+                <dd className="max-w-[60%] whitespace-pre-line break-words text-right font-semibold">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+      </main>
+    );
+  }
+
   const amountCollected = account ? account.collected : result.amount;
   // RPC-provided amounts are trusted only after validating the exact total.
   const tenderRows = Array.isArray(result.tenders) ? result.tenders : [];
+  const tenderTotal = tenantAccount ? tenantAccount.paidSale : amountCollected;
   const validTenders = tenderRows.length >= 2 && tenderRows.length <= 3 &&
     new Set(tenderRows.map((t) => t.method)).size === tenderRows.length &&
     tenderRows.every((t) => ["cash", "transfer", "pos"].includes(t.method) &&
       [t.amount,t.saleAmount,t.oldDebtAmount].every((n) =>
         Number.isSafeInteger(n) && n >= 0) &&
-      t.amount > 0 && t.amount === t.saleAmount + t.oldDebtAmount) &&
-    tenderRows.reduce((sum,t) => sum+t.amount,0) === amountCollected;
+      t.amount > 0 && t.amount === t.saleAmount + t.oldDebtAmount &&
+      (!tenantAccount||t.oldDebtAmount===0)) &&
+    tenderRows.reduce((sum,t) => sum+t.amount,0) === tenderTotal;
   if (result.method === "mixed" && !validTenders)
     throw new Error("Could not verify the saved payment breakdown.");
 
@@ -149,7 +217,7 @@ export default async function VerifyPage({
         </section>}
         {items.length > 0 && <ReceiptDrinksTable items={items} compact />}
         {validTenders && <section aria-label="Verified payment methods" className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] px-4 py-3 sm:px-5">
-          <h2 className="text-sm font-extrabold">How the customer paid</h2>
+          <h2 className="text-sm font-extrabold">{tenantAccount?"How drinks were paid":"How the customer paid"}</h2>
           <dl className="mt-1.5 divide-y divide-[var(--rule)] text-sm">
             {tenderRows.map(tender => <div key={tender.method} className="flex justify-between gap-3 py-1.5">
               <dt>{methodLabel(tender.method)}</dt><dd className="font-bold tabular-nums">{formatNaira(tender.amount)}</dd>
@@ -164,7 +232,7 @@ export default async function VerifyPage({
             {[
               ["Customer", result.customer],
               ["Receipt number", result.number],
-              ...(!validTenders && amountCollected > 0 ? [["Paid by", result.method ? methodLabel(result.method) : "Not recorded"]] : []),
+              ...(!validTenders && tenderTotal > 0 ? [[tenantAccount?"Drinks paid by":"Paid by", result.method ? methodLabel(result.method) : "Not recorded"]] : []),
               ...(hasBusinessSnapshot && business?.address ? [["Depot address", business.address]] : []),
               ...(hasBusinessSnapshot && business?.phone ? [["Depot phone", business.phone]] : []),
             ].map(([label, value]) => <div key={label} className="flex justify-between gap-3 py-2">
