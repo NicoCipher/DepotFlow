@@ -1,6 +1,7 @@
 import { isUuid } from "./ids.ts";
 import { quoteSaleDeposit, type DepositComponent, type SaleDepositTerms } from "./sale-deposit-quote.ts";
 import type { EmptiesMatchResult } from "./sale-empties.ts";
+import { saleProductSetupIssue, type SaleProduct } from "./sale-builder.ts";
 
 export type CheckoutDepositRates = { revision: number; terms: SaleDepositTerms; staleCrateIds?: string[] };
 export type ReviewedDeposit = { amount: number; revision: number };
@@ -32,6 +33,27 @@ export function readCheckoutDepositRates(value: unknown): CheckoutDepositRates |
       stale.some(id=>typeof id!=="string"||!isUuid(id)||ids.has(id)) || v.packagingChanged !== (stale.length > 0) ||
       (Number(v.revision)===0&&(stale.length||crates.length||v.bottleAmount!==null))) return null;
   return {revision:Number(v.revision),terms:{bottleAmount:v.bottleAmount,crates},staleCrateIds:stale};
+}
+
+/** Advisory only: the per-sale quote is still authoritative for shortages. */
+export function depositPriceAttention(products: readonly SaleProduct[], rates: CheckoutDepositRates | null):
+  "missing" | "unavailable" | null {
+  const available = products.filter(p => (p.available ?? 0) > 0 && !saleProductSetupIssue(p));
+  const sellsBottlesWithReturns = available.some(p => p.bottles_returnable);
+  const crateProducts = available.filter(p =>
+    p.full_crate_price !== null && (p.available ?? 0) >= p.bottles_per_crate && isUuid(p.crate_type_id),
+  );
+  if (!sellsBottlesWithReturns && !crateProducts.length) return null;
+  if (!rates) return "unavailable";
+
+  const prices = new Map(rates.terms.crates.map(rate => [rate.crateTypeId, rate]));
+  if (sellsBottlesWithReturns && rates.terms.bottleAmount === null) return "missing";
+  for (const p of crateProducts) {
+    const price = prices.get(p.crate_type_id);
+    if (!price || price.pockets !== p.bottles_per_crate || price.crateOnlyAmount === null ||
+      (p.bottles_returnable && price.completeAmount === null)) return "missing";
+  }
+  return null;
 }
 
 export type CheckoutDepositIssue =

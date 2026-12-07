@@ -1636,6 +1636,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
             onBack={() => update({ step: "drinks" })}
             {...(scope.kind==="depot" ? {
               businessId:scope.businessId,
+              depositPricesReturnToCheckout:true,
               allowDepositCheckout:(match:ReturnType<typeof matchSaleEmpties>)=>checkoutDeposit(
                 Boolean(customer?.empties_deposit_required),match,depositRates,
               ).state==="ready",
