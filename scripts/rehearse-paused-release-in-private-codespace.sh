@@ -16,12 +16,21 @@ if ss -ltnH | awk '{print $4}' | grep -Eq ':(54320|54321|54322|54323|54324|54325
   echo 'A local database stack already owns the test ports. Stop before installing anything.' >&2
   exit 1
 fi
-# Fail if any database/service port is already forwarded, regardless of visibility.
-port_listing="$(gh codespace ports --codespace "$CODESPACE_NAME")"
-if printf '%s\n' "$port_listing" | grep -Eq '(^|[[:space:]])5432[0-9]([[:space:]]|$)'; then
-  echo 'Database ports are forwarded in this Codespace. Refusing to start.' >&2
-  exit 1
-fi
+# Turn off editor automatic port forwarding in this private Codespace before running.
+# Read GitHub's current state, not just the local listener list. Private forwards
+# are still forwards. An unavailable port check is a hard stop.
+require_unforwarded_db_ports() {
+  local phase="$1" port_listing
+  port_listing="$(gh codespace ports --codespace "$CODESPACE_NAME")" || {
+    echo "Cannot verify Codespace port visibility ($phase)." >&2
+    exit 1
+  }
+  if grep -Eq '(^|[[:space:]])5432[0-9]([[:space:]]|$)' <<<"$port_listing"; then
+    echo "Database ports are forwarded in this Codespace ($phase). Stopping the rehearsal." >&2
+    exit 1
+  fi
+}
+require_unforwarded_db_ports 'before starting'
 root="$(mktemp -d)"
 export RUNNER_TEMP="$root/run"
 app="$root/app"
@@ -70,6 +79,7 @@ SQL
 # Supabase starts only under the newly created local project ID.
 started=true
 ( cd "$RUNNER_TEMP/depotflow-business-e2e" && timeout 10m npx --yes supabase@2.119.0 start -x storage-api,realtime,imgproxy,edge-runtime,logflare,vector,studio,postgres-meta )
+require_unforwarded_db_ports 'after services start and before baseline SQL'
 # Use a fixed loopback URL; never read a project connection string from the repository.
 export DB_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres
 db(){ psql "$DB_URL" -X -v ON_ERROR_STOP=1 "$@"; }
@@ -96,7 +106,9 @@ for f in candidate-confirm-saved-opening-crates.sql candidate-invited-depot-setu
 done
 test "$(db -Atc "select to_regclass('private.full_checkout_pilot') is null")" = t
 # The package itself aborts on a changed database, unsafe grants or active checkout.
+require_unforwarded_db_ports 'before exact migration'
 db -f "$root/package/paused-checkout-candidate.sql"
 db -f docs/release-evidence/verify-paused-complete-checkout-install.sql
+require_unforwarded_db_ports 'before recording a pass'
 echo 'PASS: exact package installed on the private isolated Codespace database with all sales off.'
 echo "Rehearsal work folder: $root"
