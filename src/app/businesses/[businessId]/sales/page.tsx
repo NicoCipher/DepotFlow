@@ -7,7 +7,7 @@ import { businessDateInLagos } from "@/domain/opening-business-date";
 import { loadDepotCheckoutCatalogue } from "@/lib/businesses/checkout-catalogue";
 import { BusinessCheckout } from "./business-checkout";
 import { OriginalCheckoutRehearsal } from "./original-checkout-rehearsal";
-import { canRehearseOriginalCheckout } from "@/domain/original-checkout-rehearsal";
+import { canRehearseOriginalCheckout,canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
 
 export default async function BusinessSalesPage({params,searchParams}:{
   params:Promise<{businessId:string}>;
@@ -68,7 +68,9 @@ export default async function BusinessSalesPage({params,searchParams}:{
     process.env.NEXT_PUBLIC_SUPABASE_URL,
   );
   if(rehearse) return <OriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId}
-    businessName={business.business_name} catalog={catalog} depositRates={depositRates}/>;
+    businessName={business.business_name} catalog={catalog} depositRates={depositRates}
+    allowSyntheticWrite={canWriteOriginalCheckoutRehearsal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
+      process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,businessId)}/>;
 
   return <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
     <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
