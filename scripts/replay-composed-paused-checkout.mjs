@@ -64,6 +64,15 @@ try {
  await db.exec(candidate);
  assert.deepEqual(await presence(),{pilot:true,proof:true,options:true});
  await go("docs/release-evidence/verify-paused-complete-checkout-install.sql");
+ if(process.env.GITHUB_ACTIONS==="true" && process.env.RUNNER_TEMP && path.isAbsolute(process.env.RUNNER_TEMP)){
+   const evidence=path.join(process.env.RUNNER_TEMP,"depotflow-paused-checkout-evidence");
+   fs.mkdirSync(evidence);
+   fs.copyFileSync(candidatePath,path.join(evidence,"paused-checkout-candidate.sql"),fs.constants.COPYFILE_EXCL);
+   fs.copyFileSync(pinFile,path.join(evidence,"reviewed-database-fingerprints.json"),fs.constants.COPYFILE_EXCL);
+   fs.writeFileSync(path.join(evidence,"README.txt"),
+     "Disposable-check evidence only. This package leaves sales off. Do not apply to a hosted project without an independent approved rehearsal.\n",
+     {flag:"wx"});
+ }
  console.log("PASS: exact composed release installs paused, refuses incorrect fingerprints and broad activation, and rollback leaves no checkout objects.");
 } finally {
  fs.rmSync(tmp,{recursive:true,force:true});
