@@ -4,6 +4,8 @@ import { notFound } from "next/navigation";
 import { CustomerIcon } from "@/components/customer-icon";
 import { SetupDrinkForm } from "@/components/setup-drink-form";
 import { loadOwnerAssortment } from "@/lib/businesses/setup";
+import { parseCatalogueCrates } from "@/domain/depot-catalogue-crate";
+import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/domain/ids";
 
 export default async function AddDepotDrinkPage({
@@ -32,7 +34,10 @@ export default async function AddDepotDrinkPage({
   const drink = snapshot.catalogue.find((x) => x.id === catalogue);
   if (!drink) notFound();
   const already = snapshot.configuredDrinks.some((x) => x.catalogueId === catalogue);
-  const hasCrates = snapshot.crateTypes.length > 0;
+  const supabase = await createClient();
+  const reference = await supabase.rpc("read_depot_crate_reference", { p_business_id: businessId });
+  const crate = (reference.error ? [] : parseCatalogueCrates(reference.data))
+    .find((row) => row.catalogueId === drink.id);
   return (
     <section className="mx-auto w-full max-w-xl space-y-5 pb-8">
       <Link href={`/businesses/${businessId}/drinks/catalogue`} className="depot-flow-control -ml-3">
@@ -44,9 +49,9 @@ export default async function AddDepotDrinkPage({
         </p>
         <h1 className="mt-2 text-2xl font-extrabold">{drink.name}</h1>
         {drink.manufacturer && <p className="mt-1 text-sm text-stone-600">{drink.manufacturer}</p>}
-        {!already && hasCrates && (
+        {!already && crate?.setupReady && (
           <p className="mt-2 text-sm leading-6 text-stone-600">
-            Confirm the packaging and selling prices for this depot.
+            DepotFlow supplies the packaging. Enter your selling prices.
           </p>
         )}
       </header>
@@ -57,19 +62,28 @@ export default async function AddDepotDrinkPage({
             Adding it again would risk duplicate pricing and stock records.
           </p>
         </div>
-      ) : !hasCrates ? (
+      ) : !crate?.setupReady ? (
         <div className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-amber-900">
           <CustomerIcon name="attention" className="mt-0.5 size-5 shrink-0" />
           <div>
             <h2 className="font-bold">Packaging confirmation needed</h2>
             <p className="mt-1 text-sm leading-6">
-              Choose the drinks you sell first. You can set a price once packaging is confirmed.
+              DepotFlow hasn’t verified the packaging for this setup step. Go back to your selected drinks to continue with the other items.
             </p>
           </div>
         </div>
       ) : (
-        <SetupDrinkForm businessId={businessId} catalogueId={drink.id}
-          productId={randomUUID()} crates={snapshot.crateTypes} />
+        <>
+          <section aria-label="Catalogue packaging" className="flex items-start gap-3 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4">
+            <CustomerIcon name="crate" className="mt-0.5 size-5 shrink-0" />
+            <div>
+              <h2 className="font-bold">{crate.label}</h2>
+              <p className="text-sm text-[var(--review-muted)]">{crate.pockets} bottles per full crate</p>
+            </div>
+          </section>
+          <SetupDrinkForm businessId={businessId} catalogueId={drink.id}
+            requestId={randomUUID()} version={crate.version} />
+        </>
       )}
     </section>
   );

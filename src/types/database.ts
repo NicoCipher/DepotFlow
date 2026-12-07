@@ -1199,6 +1199,14 @@ export type Database = {
         Args: { p_business_id: string; p_lines: Json }
         Returns: Json
       }
+      read_depot_crate_reference: {
+        Args: { p_business_id: string }
+        Returns: Json
+      }
+      add_depot_reference_drink: {
+        Args: { p_business_id: string; p_request_id: string; p_catalogue_id: string; p_reference_version: number; p_full_price: number; p_bottle_price: number | null }
+        Returns: string
+      }
       read_depot_preprice_opening: {
         Args: { p_business_id: string }
         Returns: Json

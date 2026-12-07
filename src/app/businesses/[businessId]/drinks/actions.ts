@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { parseBusinessAssortment, validateDrinkSetup } from "@/domain/business-assortment";
+import { parseBusinessAssortment } from "@/domain/business-assortment";
 import { isUuid } from "@/domain/ids";
 import { createClient } from "@/lib/supabase/server";
 
@@ -67,43 +67,31 @@ export async function addSetupDrink(
   _prior: SetupActionState, form: FormData,
 ): Promise<SetupActionState> {
   const businessId = String(form.get("business_id") ?? "");
-  const productId = String(form.get("product_id") ?? "");
+  const requestId = String(form.get("request_id") ?? "");
   const catalogueId = String(form.get("catalogue_id") ?? "");
-  const crateId = String(form.get("crate_type_id") ?? "");
-  const pack = Number(form.get("pack"));
+  const version = Number(form.get("reference_version"));
   const price = Number(form.get("full_price"));
   const bottlePrice = optionalPrice(form.get("bottle_price"));
-  const returnable = form.get("returnable") === "on";
-  const bottleType = String(form.get("bottle_type") ?? "").trim();
-  const size = String(form.get("size") ?? "").trim();
-  if (![businessId, productId, catalogueId, crateId].every(isUuid) ||
-      size.length > 120 || bottleType.length > 120) {
-    return { message: "Choose your depot, drink and exact physical crate." };
+  if (![businessId, requestId, catalogueId].every(isUuid) ||
+      !Number.isInteger(version) || version < 1 || version > 2147483647) {
+    return { message: "Reopen the drink from the catalogue and try again." };
   }
-  const validation = validateDrinkSetup({
-    price, pack, bottlePrice, returnable, bottleType,
-  });
-  if (validation) return { message: validation };
+  const validPrice = (value: number, min: number) => Number.isInteger(value) &&
+    value >= min && value <= 2147483647 && value % 50 === 0;
+  if (!validPrice(price, 50) || (bottlePrice !== null && !validPrice(bottlePrice, 0))) {
+    return { message: "Enter a selling price in ₦50 increments." };
+  }
   const verified = await verifiedSetup(businessId);
   if (!verified) return { message: unavailable };
-  // No provisional stock is added here. Counts are an independent opening
-  // step and must be saved as their own immutable physical records.
-  const { error } = await verified.supabase.rpc("add_business_catalogue_drink", {
-    p_business_id: businessId,
-    p_product_id: productId,
-    p_catalogue_product_id: catalogueId,
-    p_crate_type_id: crateId,
-    p_bottles_per_crate: pack,
-    p_full_crate_price: price,
-    p_half_crate_price: null,
-    p_quarter_crate_price: null,
-    p_bottle_price: bottlePrice,
-    p_bottles_returnable: returnable,
-    p_bottle_type: returnable ? bottleType : null,
-    p_size: size || null,
+  const { error } = await verified.supabase.rpc("add_depot_reference_drink", {
+    p_business_id: businessId, p_request_id: requestId, p_catalogue_id: catalogueId,
+    p_reference_version: version, p_full_price: price, p_bottle_price: bottlePrice,
   });
+  if (error?.message === "Existing physical crate needs reconciliation before setup") return {
+    message: "This depot already has a crate that needs checking. No drink or stock was added.",
+  };
   if (error) return {
-    message: "Could not save this drink. Check the crate pockets, returnable bottle and ₦50 pricing. It may already be configured.",
+    message: "Could not add this drink. Reopen it to check the packaging and whether it is already set up.",
   };
   revalidatePath(`/businesses/${businessId}`);
   redirect(`/businesses/${businessId}/drinks?priced=${catalogueId}`);
