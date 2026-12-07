@@ -125,6 +125,7 @@ jobs:
           node scripts/rehearse-combined-return-checkout.mjs --rollback-writer
           node scripts/rehearse-combined-return-checkout.mjs --prepare-browser
           node scripts/wire-combined-original-checkout-rehearsal.mjs
+          node_modules/.bin/next typegen
           node_modules/.bin/tsc --noEmit
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -c "notify pgrst, 'reload schema'"
           node scripts/test-original-checkout-supabase-ci.mjs
