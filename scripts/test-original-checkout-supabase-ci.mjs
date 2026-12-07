@@ -122,7 +122,8 @@ try{
  await screen.getByRole("button",{name:"Review · Collect ₦14,500",exact:true}).click();
  await screen.getByRole("heading",{name:"Review and save",exact:true}).waitFor();
  const amounts=screen.getByRole("region",{name:"Collection breakdown"});
- await amounts.getByText("₦14,500",{exact:true}).waitFor();
+ await screen.getByText("Total to collect now",{exact:true})
+   .locator("xpath=following-sibling::dd[1]").filter({hasText:/^₦14,500$/}).waitFor();
  assert.equal(await screen.getByRole("button",{name:"Continue to save",exact:true}).isEnabled(),false);
  await amounts.getByLabel("How was the deposit paid?").selectOption("transfer");
  await amounts.getByRole("checkbox",{name:/I collected the ₦6,000 deposit/}).check();
@@ -140,15 +141,25 @@ try{
    assert.equal(committed.status(),200);
    await intercepted.abort();
  });
+ const droppedResponse=p.waitForEvent("requestfailed",{
+   predicate:req=>new URL(req.url()).pathname===route&&req.method()==="POST"&&Boolean(req.headers()["next-action"]),
+ });
  await screen.getByRole("button",{name:"Confirm & save sale",exact:true}).click();
+ await droppedResponse;
  await screen.getByRole("button",{name:"Check Sale",exact:true}).waitFor();
  assert.equal(dropped,true);
  assert.equal(Number(sql("select count(*) from public.sales where business_id='"+depot+"'")),before+1,"first response was dropped after exactly one commit");
- // Recover the original request while the rehearsal screen is mounted, then
- // pause checkout and independently reload the saved receipt below.
- await screen.getByRole("button",{name:"Check Sale",exact:true}).click();
- await screen.getByRole("heading",{name:"Sale already recorded",exact:true}).waitFor();
- const originalReceipt=await screen.getByRole("link",{name:"View original receipt",exact:true}).getAttribute("href");
+ // Pause before the operator learns whether the sale committed, then
+ // reload the same route. It must find the original-screen draft reference
+ // without exposing any new-sale controls.
+ sql("update private.full_checkout_pilot set enabled=false where singleton");
+ await p.reload();
+ const paused=p.getByRole("region",{name:"Paused original checkout"});
+ await paused.getByRole("heading",{name:"Original checkout paused",exact:true}).waitFor();
+ await paused.getByRole("button",{name:"Check Sale",exact:true}).click();
+ await paused.getByText(/Sale already recorded/).waitFor();
+ const originalReceipt=await paused.getByRole("link",{name:"View original receipt",exact:true}).getAttribute("href");
+ assert.equal(await p.getByRole("button",{name:/Record sale|Confirm & save sale|Continue to save/}).count(),0);
  assert.equal(Number(sql("select count(*) from public.sales where business_id='"+depot+"'")),before+1);
  const info=JSON.parse(sql("select row_to_json(r) from (select id,verification_token from public.sales where business_id='"+depot+"' order by created_at desc,id desc limit 1) r"));
  assert.match(info.id,/^[0-9a-f-]{36}$/);
@@ -156,7 +167,6 @@ try{
  assert.equal(sql("select count(*) from private.sale_deposit_liabilities where sale_id='"+info.id+"'"),"1");
  assert.equal(sql("select total_bottles from public.stock where product_id='a7300000-0000-4000-9000-000000000041'"),"0");
  assert.equal(sql("select amount from public.money_owed where business_id='"+depot+"' and customer_id='a7300000-0000-4000-9000-000000000051'"),String(storedOpening-500));
- sql("update private.full_checkout_pilot set enabled=false where singleton");
  await p.goto(app+route+"/"+info.id+"/receipt");
  await p.getByRole("region",{name:"Payment breakdown"}).getByText("₦14,500",{exact:true}).waitFor();
  const signedOut=await b.newPage();
