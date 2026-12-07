@@ -83,13 +83,40 @@ set +a
 test "$DB_URL" = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
 test "$API_URL" = http://127.0.0.1:54321
 export NEXT_PUBLIC_SUPABASE_URL="$API_URL" NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="$PUBLISHABLE_KEY"
-site="https://${CODESPACE_NAME}-3157.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}"
+site="https://${CODESPACE_NAME}-3167.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}"
 export NEXT_PUBLIC_SITE_URL="$site"
 echo "Installing checkout candidates and synthetic stock…"
 (npm ci --no-audit --no-fund && npm install --no-save --package-lock=false pg@8.16.3 && node seed-phone.mjs &&
 psql "$DB_URL" -X -v ON_ERROR_STOP=1 -c "notify pgrst, 'reload schema'") >>"$log" 2>&1 || { tail -16 "$log"; exit 1; }
+# Codespaces forwards Server Actions with a localhost Origin and the
+# external X-Forwarded-Host. Allow only this disposable app's exact port.
+# The checkout source, including next.config.ts, is extracted into appdir.
+node --input-type=module <<'JS'
+import { readFileSync, writeFileSync } from "node:fs";
+const file = "next.config.ts";
+const input = readFileSync(file, "utf8");
+const before = 'serverActions: { bodySizeLimit: "2mb" }';
+if (input.split(before).length !== 2) throw new Error("Unexpected pinned Next config");
+writeFileSync(file, input.replace(before, 'serverActions: { bodySizeLimit: "2mb", allowedOrigins: ["localhost:3167"] }'));
+JS
 echo "Building the patched checkout app…"
 env -i PATH="$PATH" HOME="$HOME" NEXT_PUBLIC_SUPABASE_URL="$API_URL" NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="$PUBLISHABLE_KEY" NEXT_PUBLIC_SITE_URL="$site" ./node_modules/.bin/next build >>"$log" 2>&1 || { tail -16 "$log"; exit 1; }
 node prepare-phone-auth.mjs
-printf '\nOpen %s/sign-in after confirming port 3157 is Private. Stop the Codespace after testing.\n' "$site"
-env -i PATH="$PATH" HOME="$HOME" NEXT_PUBLIC_SUPABASE_URL="$API_URL" NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="$PUBLISHABLE_KEY" NEXT_PUBLIC_SITE_URL="$site" ./node_modules/.bin/next start --hostname 0.0.0.0 --port 3157
+env -i PATH="$PATH" HOME="$HOME" NEXT_PUBLIC_SUPABASE_URL="$API_URL" NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="$PUBLISHABLE_KEY" NEXT_PUBLIC_SITE_URL="$site" ./node_modules/.bin/next start --hostname 0.0.0.0 --port 3167 >>"$log" 2>&1 &
+app_pid=$!
+trap 'kill "$app_pid" 2>/dev/null || true; cleanup' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+ready=false
+for i in {1..30}; do
+  kill -0 "$app_pid" 2>/dev/null || break
+  if curl --silent --fail --max-time 2 http://127.0.0.1:3167/sign-in --output "$root/sign-in.html" &&
+     grep -qi '<form' "$root/sign-in.html"; then
+    ready=true
+    break
+  fi
+  sleep 1
+done
+if [[ "$ready" != true ]]; then tail -16 "$log"; exit 1; fi
+printf '\nLocal sign-in page is up. Keep port 3167 Private and verify external sign-in before sharing: %s/sign-in\n' "$site"
+wait "$app_pid"
