@@ -7,8 +7,8 @@ const local="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 if(process.env.GITHUB_ACTIONS!=="true" || process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY!=="I_VERIFY_DISPOSABLE_LOOPBACK_ONLY" || process.env.DB_URL!==local)
  throw new Error("Only the disposable GitHub Actions database may run this rehearsal");
 const [mode,...extra]=process.argv.slice(2);
-assert.ok(extra.length===0 && (mode===undefined || mode==="--prepare-browser"),"Unknown rehearsal mode");
-const prepareBrowser=mode==="--prepare-browser";
+assert.ok(extra.length===0 && (mode===undefined || mode==="--prepare-browser" || mode==="--verify-browser-fixture"),"Unknown rehearsal mode");
+const prepareBrowser=mode!==undefined;
 if(prepareBrowser){
  assert.equal(process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,"I_VERIFY_SYNTHETIC_WRITES_ONLY");
  assert.equal(process.env.NEXT_PUBLIC_SUPABASE_URL,"http://127.0.0.1:54321");
@@ -106,8 +106,8 @@ try{
   assert.equal((await row("select count(*)::int as count from public.sales where business_id=$1",[d])).count,saleCountBefore,"Browser fixture unexpectedly changed the sales ledger");
   // Let the original checkout rehearsal control when sale writes open.
   await db.query("update private.full_checkout_pilot set enabled=false where singleton");
-  await db.query("commit");
-  console.log("Prepared disposable browser fixture: two drinks, full swap option and deposit terms. No sale posted.");
+  await db.query(mode==="--verify-browser-fixture"?"rollback":"commit");
+  console.log("PASS: disposable browser fixture has two drinks, a full swap and deposit terms without posting a sale.");
  }else{
  const args=[d,request,customer,14000,"mixed",JSON.stringify([short,swap]),"[]","[]",balance,300,"pos",
   JSON.stringify([{method:"cash",amount:8500},{method:"transfer",amount:5500}]),rev,6000,"transfer"];
