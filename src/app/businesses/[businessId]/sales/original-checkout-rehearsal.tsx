@@ -5,9 +5,10 @@ import type { CheckoutRuntime } from "@/components/checkout-runtime";
 import { requestSharedDepotReview } from "@/domain/shared-depot-review";
 import type { SaleCatalog } from "@/domain/sale-builder";
 import type { CheckoutDepositRates } from "@/domain/checkout-deposit";
+import { saveOriginalCheckoutRehearsal,recoverOriginalCheckoutRehearsal } from "./shared-checkout-actions";
 
-export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates}:{
-  businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;depositRates:CheckoutDepositRates|null;
+export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite}:{
+  businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;depositRates:CheckoutDepositRates|null;allowSyntheticWrite:boolean;
 }) {
   const runtime=useMemo<CheckoutRuntime>(()=>{
     const scope={businessId,sessionOwnerId};
@@ -15,7 +16,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
     const noWrite=async()=>{throw new Error("This rehearsal cannot record or recover a sale.");};
     return {
       kind:"depot",
-      readOnly:true,
+      readOnly:!allowSyntheticWrite,
       initialDepositRates:depositRates,
       refreshSaleCatalog:async()=>({catalog:(await requestSharedDepotReview(scope,null)).catalog}),
       readBalance:async(customerId,signal)=>{
@@ -30,10 +31,10 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
           return {error:"No verified previous balance is available.",code:"debt_unavailable"};
         return {catalog:snapshot.catalog,amount:snapshot.previousBalance.amount,depositRates:snapshot.depositRates};
       },
-      saveSale:noWrite,
-      recoverSale:noWrite,
-      splitEnabled:false,
-      multiEnabled:false,
+      saveSale:allowSyntheticWrite ? (requestId,draft,confirmed)=>saveOriginalCheckoutRehearsal(scope,requestId,draft,confirmed) : noWrite,
+      recoverSale:allowSyntheticWrite ? requestId=>recoverOriginalCheckoutRehearsal(scope,requestId) : noWrite,
+      splitEnabled:allowSyntheticWrite,
+      multiEnabled:allowSyntheticWrite,
       links:{
         signIn:`/sign-in?next=${encodeURIComponent(root+"/sales")}`,
         receipt:id=>`${root}/sales/${id}/receipt`,
@@ -42,9 +43,9 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
         customers:`${root}/customers`,
       },
     };
-  },[businessId,sessionOwnerId,depositRates]);
+  },[businessId,sessionOwnerId,depositRates,allowSyntheticWrite]);
   return <section aria-label="Original checkout rehearsal">
-    <p className="rounded-xl bg-amber-50 p-3 text-sm font-semibold">Test only: {businessName}. Sales cannot be recorded here.</p>
+    <p className="rounded-xl bg-amber-50 p-3 text-sm font-semibold">Test only: {businessName}. {allowSyntheticWrite?"Synthetic sales only.":"Sales cannot be recorded here."}</p>
     <CheckoutScreen scope={{kind:"depot",businessId,ownerId:sessionOwnerId}} runtime={runtime} initialCatalog={catalog}/>
   </section>;
 }
