@@ -108,6 +108,8 @@ jobs:
           set +a
           npm install --no-save --package-lock=false --ignore-scripts pg@8.16.3
           node scripts/seed-full-checkout-ci.mjs
+          NEXT_PUBLIC_SUPABASE_URL="$API_URL" DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE=I_VERIFY_SYNTHETIC_WRITES_ONLY \
+            node scripts/rehearse-combined-return-checkout.mjs --verify-browser-fixture
           node scripts/rehearse-combined-return-checkout.mjs
       - name: Stop and delete disposable Supabase services
         if: always()
