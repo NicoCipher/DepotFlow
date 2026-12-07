@@ -671,6 +671,29 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   assert.equal("catalog" in await foreignReview.json(),false);
   assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`),"0");
   console.log("PASS: original checkout review reads only the authorized ready depot; paused and wrong-owner requests returned no data.");
+  // Mount the actual original checkout, not a reproduction, on the existing
+  // sale URL in the disposable stack. It uses the real depot review endpoint.
+  const rehearsalUrl=APP+depot+"/sales?rehearseOriginal=1";
+  const foreignRehearsal=await otherOwnerPage.goto(rehearsalUrl);
+  assert.equal(foreignRehearsal?.status(),404);
+  await page.goto(rehearsalUrl);
+  const originalScreen=page.getByRole("region",{name:"Original checkout rehearsal"});
+  await originalScreen.getByText(/Sales cannot be recorded here/).waitFor();
+  await originalScreen.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
+  await originalScreen.getByRole("searchbox",{name:"Search by name or phone"}).fill("E2E opening customer");
+  const reviewResponse=page.waitForResponse(resp=>resp.url()===reviewUrl&&resp.request().method()==="POST");
+  await originalScreen.getByRole("button",{name:/E2E opening customer/}).click();
+  assert.equal((await reviewResponse).status(),200);
+  await originalScreen.getByRole("heading",{name:"Choose drinks",exact:true}).waitFor();
+  const pickGoldberg=originalScreen.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Goldberg/});
+  await pickGoldberg.waitFor();
+  await pickGoldberg.click();
+  await originalScreen.getByRole("heading",{name:"Set the quantity",exact:true}).waitFor();
+  assert.equal(await originalScreen.getByRole("button",{name:/Confirm & save sale|Continue to save|Record sale/i}).count(),0);
+  assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`),"0");
+  assert.equal(sql(`select sum(total_bottles) from public.stock where business_id='${businessId}'`),"43");
+  await page.goto(APP+depot+"/sales");
+  console.log("PASS: the original checkout uses the depot’s real customer and drink catalogue in the disposable read-only rehearsal.");
   const enterPayment = page.getByRole("button", { name: "Next: Enter payment" });
   async function prepareOpeningCheckout() {
     await page.getByLabel("Customer", { exact: true }).selectOption(openingCustomerId);
