@@ -4,6 +4,9 @@ on:
     paths:
       - '.github/workflows/rehearse-combined-return-checkout.yml'
       - 'scripts/rehearse-combined-return-checkout.mjs'
+      - 'scripts/wire-combined-original-checkout-rehearsal.mjs'
+      - 'src/components/complete-return-control.tsx'
+      - 'src/domain/complete-return-checkout-bridge.ts'
       - 'docs/release-evidence/*return*.sql'
       - 'docs/release-evidence/attach-single-return-to-writer.mjs'
 permissions:
@@ -30,7 +33,13 @@ jobs:
           node-version: 22
       - name: Copy the isolated combined rehearsal into the pinned tree
         run: |
-          cp scripts/rehearse-combined-return-checkout.mjs checkout-stack/scripts/
+          cp scripts/rehearse-combined-return-checkout.mjs scripts/wire-combined-original-checkout-rehearsal.mjs checkout-stack/scripts/
+          for file in \
+            src/components/complete-return-control.tsx src/components/sale-empties-step.tsx \
+            src/domain/sale-builder.ts src/domain/complete-return-checkout-bridge.ts src/domain/complete-return-receipt.ts \
+            'src/app/businesses/[businessId]/sales/[saleId]/receipt/page.tsx' 'src/app/businesses/[businessId]/stock/page.tsx'; do
+            cp "$file" "checkout-stack/$file"
+          done
           for f in shared-return-bottle-identity.sql complete-return-atomic-candidate.sql attach-single-return-to-writer.mjs; do
             cp "docs/release-evidence/$f" checkout-stack/docs/release-evidence/
           done
@@ -99,18 +108,27 @@ jobs:
               psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f "$f"
             fi
           done
-      - name: Install checkout candidates and exercise the actual combined RPC
+      - name: Prove the combined writer and original checkout in one disposable environment
         working-directory: checkout-stack
         run: |
           set -euo pipefail
           set -a
           source "$RUNNER_TEMP/depotflow-business-status.env"
           set +a
-          npm install --no-save --package-lock=false --ignore-scripts pg@8.16.3
+          npm install --no-save --package-lock=false pg@8.16.3 playwright@1.58.2
+          npx playwright install --with-deps chromium
+          export NEXT_PUBLIC_SUPABASE_URL="$API_URL"
+          export NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="$PUBLISHABLE_KEY"
+          export NEXT_PUBLIC_SITE_URL=http://127.0.0.1:3000
+          export DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE=I_VERIFY_SYNTHETIC_WRITES_ONLY
           node scripts/seed-full-checkout-ci.mjs
-          NEXT_PUBLIC_SUPABASE_URL="$API_URL" DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE=I_VERIFY_SYNTHETIC_WRITES_ONLY \
-            node scripts/rehearse-combined-return-checkout.mjs --verify-browser-fixture
-          node scripts/rehearse-combined-return-checkout.mjs
+          node scripts/rehearse-combined-return-checkout.mjs --rollback-writer
+          node scripts/rehearse-combined-return-checkout.mjs --prepare-browser
+          export DEPOTFLOW_COMPLETE_SWAP_FIXTURE_VERSION="$(psql "$DB_URL" -X -At -v ON_ERROR_STOP=1 -c "select version from private.depot_drink_reference_links where business_id='a7300000-0000-4000-9000-000000000001' and product_id='a7300000-0000-4000-9000-000000000042'")"
+          test -n "$DEPOTFLOW_COMPLETE_SWAP_FIXTURE_VERSION"
+          node scripts/wire-combined-original-checkout-rehearsal.mjs
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -c "notify pgrst, 'reload schema'"
+          node scripts/test-original-checkout-supabase-ci.mjs
       - name: Stop and delete disposable Supabase services
         if: always()
         working-directory: ${{ runner.temp }}/depotflow-business-e2e
