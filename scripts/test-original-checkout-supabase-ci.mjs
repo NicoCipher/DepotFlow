@@ -104,6 +104,39 @@ try{
  assert.equal(sql("select count(*) from private.full_checkout_pilot where enabled and business_id='"+second+"'"),"0");
  const screen=p.getByRole("region",{name:"Original depot checkout"});
  await screen.getByText("Disposable checkout depot · Sales",{exact:true}).waitFor();
+ // Rehearse the real checkout-to-customer form while the synthetic depot
+ // is active, using the same registration switch already on in production.
+ sql("update private.business_customer_registration_gate set enabled=true where singleton");
+ const enteredName="Zed Android Customer";
+ const customerListPath="/businesses/"+depot+"/customers";
+ await screen.getByRole("navigation",{name:"Depot shortcuts"}).getByRole("link",{name:"Customers",exact:true}).click();
+ await p.getByLabel("Customer name",{exact:true}).fill(enteredName);
+ const customerNameField=p.getByLabel("Customer name",{exact:true});
+ const phoneField=p.getByLabel("Phone number",{exact:true});
+ await phoneField.fill("12");
+ await p.getByRole("button",{name:"Save customer",exact:true}).click();
+ await p.getByText("Enter a valid phone number.",{exact:true}).waitFor();
+ assert.equal(await customerNameField.inputValue(),enteredName);
+ assert.equal(await phoneField.inputValue(),"12");
+ assert.equal(sql("select count(*) from private.business_customer_registration_requests where business_id='"+depot+"' and customer_name='"+enteredName+"'"),"0");
+ await phoneField.fill("08000000063");
+ await p.getByRole("button",{name:"Save customer",exact:true}).click();
+ const savedCustomer=p.getByRole("status").filter({hasText:"Customer saved in this depot."});
+ await savedCustomer.getByText(enteredName,{exact:true}).waitFor();
+ const savedCustomerId=new URL(p.url()).searchParams.get("customer");
+ assert.match(savedCustomerId,/^[0-9a-f-]{36}$/);
+ assert.equal(sql("select count(*) from public.customers c join private.business_customer_registration_requests a on a.customer_id=c.id and a.business_id=c.business_id where c.business_id='"+depot+"' and c.id='"+savedCustomerId+"' and c.archived_at is null"),"1");
+ assert.equal(await savedCustomer.getByRole("link",{name:"View customer account",exact:true}).getAttribute("href"),customerListPath+"/"+savedCustomerId+"/pay");
+ await p.getByRole("searchbox",{name:"Find a customer"}).fill(enteredName);
+ await p.getByRole("button",{name:"Search",exact:true}).click();
+ await p.getByRole("region",{name:"Customer list"}).getByText(enteredName,{exact:true}).waitFor();
+ assert.equal((await bPage.goto(app+customerListPath+"?added=1&customer="+savedCustomerId)).status(),404);
+ await p.getByRole("link",{name:"Record a sale",exact:true}).click();
+ await p.waitForURL(rehearsal);
+ const picker=screen.getByRole("button",{name:new RegExp(enteredName)});
+ await picker.waitFor();
+ console.log("PASS: Android-size active-depot form saves one customer, independently finds the row and refreshed checkout, and denies another owner.");
+
  // Walnik's normal path: a full accepted return is the ordinary fast
  // checkout, with no custom swap form and no shortage/deposit.
  const noOpeningCustomer="a7300000-0000-4000-9000-000000000059";
