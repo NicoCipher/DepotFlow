@@ -1,5 +1,6 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { isUuid } from "@/domain/ids";
 import { validateCustomer } from "@/domain/customers";
@@ -67,5 +68,9 @@ export async function addBusinessCustomer(
       data.canOperate !== false) {
     return notSaved("Could not confirm this customer. Check your depot's customer list before trying again.");
   }
-  redirect(`/businesses/${businessId}/customers?added=1&customer=${data.customerId}`);
+  const base = `/businesses/${businessId}`;
+  revalidatePath(`${base}/customers`);
+  // Clear any prefetched checkout catalogue for this owner's selected depot.
+  revalidatePath(`${base}/sales`);
+  redirect(`${base}/customers?added=1&customer=${data.customerId}#customer-saved`);
 }
