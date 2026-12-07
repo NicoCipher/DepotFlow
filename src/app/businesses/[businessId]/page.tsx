@@ -2,7 +2,8 @@ import { parseOwnerStartingStock } from "@/domain/owner-starting-stock";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { CustomerIcon } from "@/components/customer-icon";
-import { SaleIcon } from "@/components/sale-icon";
+import { DepotDashboard } from "@/components/home-dashboard";
+import { businessDateInLagos } from "@/domain/opening-business-date";
 import { isUuid } from "@/domain/ids";
 import { setupNeedsPhysicalCount, setupOpeningSnapshot } from "@/domain/opening-readiness";
 import { depotSalesAvailable } from "@/lib/businesses/sales-availability";
@@ -27,31 +28,46 @@ export default async function DepotHome({ params }: {
 
   const base = `/businesses/${businessId}`;
   const settingUp = depot.business_status === "setup";
-  const canSell = !settingUp && await depotSalesAvailable(supabase, businessId);
+  if (!settingUp) {
+    const [canSell, result] = await Promise.all([
+      depotSalesAvailable(supabase, businessId),
+      supabase.from("sales").select("business_id,total_amount,paid_amount", { count: "exact" })
+        .eq("business_id", businessId).eq("business_date", businessDateInLagos())
+        .eq("receipt_status", "valid").limit(1000),
+    ]);
+    const rows = result.data;
+    // Never pass off a capped, partial or unverified result as a daily total.
+    const today = !result.error && rows && result.count === rows.length &&
+      rows.every(row => row.business_id === businessId &&
+        Number.isSafeInteger(row.total_amount) && row.total_amount >= 0 &&
+        Number.isSafeInteger(row.paid_amount) && row.paid_amount >= 0 && row.paid_amount <= row.total_amount)
+      ? rows.reduce((total, row) => ({
+          count: total.count + 1, value: total.value + row.total_amount, paid: total.paid + row.paid_amount,
+        }), { count: 0, value: 0, paid: 0 }) : null;
+    const dayLabel = new Intl.DateTimeFormat("en-NG", {
+      timeZone: "Africa/Lagos", weekday: "long", day: "numeric", month: "long",
+    }).format(new Date());
+    return <DepotDashboard businessId={businessId} businessName={depot.business_name} canSell={canSell}
+      canSwitch={owned.length > 1} dayLabel={dayLabel} today={today} />;
+  }
   // Keep Home's shortcut read-only. Stock independently checks setup and count permissions.
-  const [preview, stockHandoff] = settingUp
-    ? await Promise.all([supabase.rpc("preview_business_opening_readiness", { p_business_id: businessId }),
-      supabase.rpc("owner_starting_stock", { p_business_id: businessId })])
-    : [null, null];
+  const [preview, stockHandoff] = await Promise.all([supabase.rpc("preview_business_opening_readiness", { p_business_id: businessId }),
+      supabase.rpc("owner_starting_stock", { p_business_id: businessId })]);
   const startingStock = stockHandoff && !stockHandoff.error ? parseOwnerStartingStock(stockHandoff.data,businessId) : null;
   const opening = preview && !preview.error ? setupOpeningSnapshot(preview.data, businessId) : null;
   // Keep the checklist as the fallback for incomplete or uncertain readiness, and for review.
   const countNext = !startingStock && opening?.technicalChecklistComplete === false &&
     opening.physicalOpening?.changedAfterOpening === 0 && setupNeedsPhysicalCount(opening);
-  const action = settingUp
-    ? startingStock?.state === "posted"
+  const action = startingStock?.state === "posted"
       ? { href: `${base}/drinks`, title: "Continue setup", note: "Your starting stock is posted. The checklist shows what’s done and what’s next." }
       : startingStock?.state === "ready"
       ? { href: `${base}/drinks`, title: "Continue setup", note: "Your counts and prices are saved. Open the checklist to review and post starting stock." }
       : countNext
       ? { href: `${base}/stock`, title: "Count what’s on hand", note: "Start with the drinks and empties you can count today." }
-      : { href: `${base}/drinks`, title: "Continue setup", note: "Set up drinks, stock and customer opening balances at your own pace." }
-    : canSell
-      ? { href: `${base}/sales`, title: "Record a sale", note: "Choose a customer, add their drinks and take payment." }
-      : null;
+      : { href: `${base}/drinks`, title: "Continue setup", note: "Set up drinks, stock and customer opening balances at your own pace." };
   const shortcuts = [
     { href: `${base}/customers`, label: "Customers", note: "Customers and balances", icon: "person" },
-    { href: `${base}/stock`, label: "Stock", note: settingUp ? "Drinks and empties" : "See drinks and empties on hand", icon: "crate" },
+    { href: `${base}/stock`, label: "Stock", note: "Drinks and empties", icon: "crate" },
     { href: `${base}/deposit-prices`, label: "Deposit prices", note: "Prices for missing crates and bottles", icon: "return" },
   ] as const;
 
@@ -63,9 +79,9 @@ export default async function DepotHome({ params }: {
           <h1 className="mt-2 break-words text-[clamp(2rem,5vw,3.25rem)] font-extrabold leading-tight tracking-tight [overflow-wrap:anywhere]">
             {depot.business_name}
           </h1>
-          <p className={`mt-2 inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold ${settingUp ? "bg-amber-50 text-amber-900" : "bg-emerald-50 text-emerald-800"}`}>
-            <CustomerIcon name={settingUp ? "attention" : "check"} className="size-4" />
-            {settingUp ? startingStock?.state === "posted" ? "Starting stock posted" : "Setup in progress" : "Active depot"}
+          <p className={`mt-2 inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold bg-amber-50 text-amber-900`}>
+            <CustomerIcon name="attention" className="size-4" />
+            {startingStock?.state === "posted" ? "Starting stock posted" : "Setup in progress"}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -77,19 +93,18 @@ export default async function DepotHome({ params }: {
       </header>
 
       <div className="grid min-w-0 gap-5 md:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
-        {action ? (
-          <div className="rounded-3xl bg-[#084b39] p-5 text-white sm:p-7">
+        <div className="rounded-3xl bg-[#084b39] p-5 text-white sm:p-7">
             <span className="mb-3 grid size-10 place-items-center rounded-xl border border-white/20 bg-white/10">
-              {settingUp ? <CustomerIcon name={countNext ? "crate" : "clipboard"} /> : <SaleIcon name="bag" />}
+              <CustomerIcon name={countNext ? "crate" : "clipboard"} />
             </span>
             <h2 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
-              {settingUp ? (countNext ? "Next in setup" : "Get your depot ready") : "Ready for your next sale?"}
+              {countNext ? "Next in setup" : "Get your depot ready"}
             </h2>
             <p className="mt-2 max-w-sm text-sm leading-6 text-emerald-100">{action.note}</p>
             <Link href={action.href} className="mt-5 inline-flex min-h-12 items-center gap-2 rounded-xl bg-white px-4 font-extrabold text-[#084b39] no-underline hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white">
               {action.title} <CustomerIcon name="arrow" className="size-4" />
             </Link>
-            {settingUp && countNext && (
+            {countNext && (
               <div className="mt-2">
                 <Link href={`${base}/drinks`} className="inline-flex min-h-11 items-center gap-2 rounded-lg px-1 text-sm font-bold text-white no-underline hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-white">
                   <CustomerIcon name="clipboard" className="size-4" /> Setup checklist
@@ -97,15 +112,7 @@ export default async function DepotHome({ params }: {
               </div>
             )}
           </div>
-        ) : (
-          <div className="depot-focus-card rounded-3xl border p-5 sm:p-7">
-            <CustomerIcon name="attention" className="mb-4 size-6" />
-            <h2 className="text-xl font-extrabold">Sales aren’t available yet</h2>
-            <p className="mt-2 text-sm leading-6 text-stone-600">
-              You can still open this depot’s customers and stock.
-            </p>
-          </div>
-        )}
+
 
         <section aria-labelledby="depot-shortcuts" className="min-w-0">
           <h2 id="depot-shortcuts" className="mb-3 text-lg font-extrabold">Quick actions</h2>

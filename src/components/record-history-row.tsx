@@ -96,7 +96,7 @@ function RecordSummary({ item }: { item: CustomerRecord }) {
   );
 }
 
-export function RecordHistoryRow({ item }: { item: CustomerRecord }) {
+export function RecordHistoryRow({ item, navigable = true, combinedAmountLabel }: { item: CustomerRecord; navigable?: boolean; combinedAmountLabel?: string }) {
   const view = recordListView(item);
   const badge = view.tone === "danger" ? "bg-red-50 text-red-800"
     : view.tone === "warning" ? "bg-amber-50 text-amber-900"
@@ -109,10 +109,7 @@ export function RecordHistoryRow({ item }: { item: CustomerRecord }) {
     : "bg-violet-50 text-violet-800";
   const href = item.kind === "opening" ? `/records/opening/${item.id}` : item.detail;
 
-  return (
-    <li>
-      <Link href={href}
-        className="group block px-3 py-3.5 transition-colors hover:bg-emerald-50/40 focus-visible:bg-emerald-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-emerald-700 sm:px-5 sm:py-4">
+  const content = (<>
         <div className="grid grid-cols-[2.25rem_minmax(0,1fr)] items-start gap-x-3 sm:grid-cols-[2.5rem_minmax(0,1fr)]">
           <span className={`grid size-9 place-items-center rounded-xl sm:size-10 ${iconColor}`}>
             <KindIcon kind={item.kind}/>
@@ -135,7 +132,7 @@ export function RecordHistoryRow({ item }: { item: CustomerRecord }) {
                   <p className="mt-0.5 truncate text-xs leading-4 text-stone-500">{item.business_name}</p>}
               </div>
               {view.money !== null &&
-                <Amount amount={view.money} label={view.moneyLabel} voided={view.voided}/>}
+                <Amount amount={view.money} label={view.combined && combinedAmountLabel ? combinedAmountLabel : view.moneyLabel} voided={view.voided}/>}
             </div>
             <div className="mt-2">
               <RecordSummary item={item}/>
@@ -148,16 +145,16 @@ export function RecordHistoryRow({ item }: { item: CustomerRecord }) {
               </span>
               <span className="flex min-w-0 items-center gap-1 text-[10px] font-semibold text-stone-400">
                 {item.receipt_number && <span className="truncate">{item.receipt_number}</span>}
-                <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24"
+                {navigable && <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24"
                   fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"
                   strokeLinejoin="round" className="shrink-0 text-stone-400 transition-transform group-hover:translate-x-0.5">
                   <path d="m9 18 6-6-6-6"/>
-                </svg>
+                </svg>}
               </span>
             </div>
           </div>
         </div>
-      </Link>
-    </li>
-  );
+  </>);
+  return <li>{navigable ? <Link href={href} className="group block px-3 py-3.5 transition-colors hover:bg-emerald-50/40 focus-visible:bg-emerald-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-emerald-700 sm:px-5 sm:py-4">{content}</Link> :
+    <div className="px-3 py-3.5 sm:px-5 sm:py-4">{content}</div>}</li>;
 }
