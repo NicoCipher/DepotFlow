@@ -6,7 +6,7 @@ import { isUuid } from "@/domain/ids";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import { loadDepotCheckoutCatalogue } from "@/lib/businesses/checkout-catalogue";
 import { BusinessCheckout } from "./business-checkout";
-import { OriginalCheckoutRehearsal } from "./original-checkout-rehearsal";
+import { OriginalCheckoutRehearsal,PausedOriginalCheckoutRehearsal } from "./original-checkout-rehearsal";
 import { canRehearseOriginalCheckout,canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
 
 export default async function BusinessSalesPage({params,searchParams}:{
@@ -24,10 +24,17 @@ export default async function BusinessSalesPage({params,searchParams}:{
   const business=businesses?.find(item=>item.business_id===businessId&&item.member_kind==="owner"&&item.business_status==="active");
   if(listError||!business) notFound();
 
+
+  const rehearse=canRehearseOriginalCheckout((await searchParams).rehearseOriginal,
+    process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,process.env.NEXT_PUBLIC_SUPABASE_URL);
+  const allowSyntheticWrite=rehearse&&canWriteOriginalCheckoutRehearsal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
+    process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,businessId);
   // The database is the release authority. Do not depend on a public
   // Vercel environment flag that can drift from the tenant write gate.
   const readiness = await depotSalesReadiness(supabase, businessId);
   if (readiness !== "ready") {
+    if(allowSyntheticWrite) return <PausedOriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId}
+      key={accountDepotKey}/>;
     return (
       <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
         <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
@@ -62,15 +69,9 @@ export default async function BusinessSalesPage({params,searchParams}:{
   if(checkout.kind==="unavailable") return checkoutUnavailable(checkout.message);
   const {catalog,depositRates}=checkout;
 
-  const rehearse=canRehearseOriginalCheckout(
-    (await searchParams).rehearseOriginal,
-    process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
-    process.env.NEXT_PUBLIC_SUPABASE_URL,
-  );
   if(rehearse) return <OriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId}
     businessName={business.business_name} catalog={catalog} depositRates={depositRates}
-    allowSyntheticWrite={canWriteOriginalCheckoutRehearsal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
-      process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,businessId)}/>;
+    allowSyntheticWrite={allowSyntheticWrite}/>;
 
   return <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
     <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
