@@ -8,6 +8,8 @@ import { requestSaleReview } from "@/domain/sale-review-http";
 
 export type CheckoutRuntime = {
   kind: "shop" | "depot";
+  /** Rehearsal must never claim a request ID or show a save control. */
+  readOnly?: boolean;
   refreshSaleCatalog: typeof refreshSaleCatalog;
   readBalance(customerId: string, signal: AbortSignal): Promise<Response>;
   requestSaleReview: typeof requestSaleReview;
