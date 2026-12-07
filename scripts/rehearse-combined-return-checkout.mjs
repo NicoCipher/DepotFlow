@@ -60,7 +60,11 @@ try{
  await db.query("insert into private.crate_reference_exchanges(version,brought_set,wanted_set) values($1,'ci-offered','ci-wanted')",[version]);
  await db.query("delete from private.depot_crate_reference_links where business_id=$1 and crate_type_id in ($2,$3)",[d,incoming,bc]);
  await db.query("insert into private.depot_crate_reference_links(business_id,crate_type_id,version,crate_code) values($1,$2,$4,'ci-offered20'),($1,$3,$4,'ci-wanted12')",[d,incoming,bc,version]);
+ // The deterministic seed's price has not changed. Do not create a fake
+ // legacy shop price-history event by attaching a synthetic catalogue row.
+ await db.query("alter table public.products disable trigger record_product_selling_price");
  await db.query("update public.products set catalogue_product_id=$1 where id=$2 and business_id=$3",[owedCatalog,b,d]);
+ await db.query("alter table public.products enable trigger record_product_selling_price");
  await db.query("delete from private.depot_drink_reference_links where business_id=$1 and product_id=$2",[d,b]);
  await db.query("insert into private.depot_drink_reference_links(business_id,product_id,version,catalogue_id) values($1,$2,$3,$4)",[d,b,version,owedCatalog]);
  await db.query("alter table public.crate_types enable trigger legacy_scope_business_write; alter table public.products enable trigger legacy_scope_business_write");
