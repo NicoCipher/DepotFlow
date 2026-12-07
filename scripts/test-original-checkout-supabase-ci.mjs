@@ -104,31 +104,19 @@ try{
  assert.equal(sql("select count(*) from private.full_checkout_pilot where enabled and business_id='"+second+"'"),"0");
  const screen=p.getByRole("region",{name:"Original depot checkout"});
  await screen.getByText("Disposable checkout depot · Sales",{exact:true}).waitFor();
- // Exercise the same owner's price-setting link without starting or writing a sale.
- // Temporarily remove only the seeded bottle price, and restore it before the
- // existing payment tests. The immutable loopback/synthetic checks above apply.
- const priceRow=sql("select revision::text||'|'||bottle_amount::text from private.depot_deposit_term_revisions where business_id='"+depot+"' and revision=(select max(revision) from private.depot_deposit_term_revisions where business_id='"+depot+"') and bottle_amount is not null");
- if(priceRow) assert.match(priceRow,/^[1-9][0-9]*\|[1-9][0-9]*$/);
- const [priceRevision,fixtureBottlePrice]=priceRow.split("|");
- const restoreBottlePrice=priceRow
-   ? "update private.depot_deposit_term_revisions set bottle_amount="+fixtureBottlePrice+" where business_id='"+depot+"' and revision="+priceRevision
-   : null;
- const beforeDepositLink=Number(sql("select count(*) from public.sales where business_id='"+depot+"'"));
- try {
-   if(restoreBottlePrice) sql(restoreBottlePrice.replace("bottle_amount="+fixtureBottlePrice,"bottle_amount=null"));
-   await p.reload();
-   const warning=screen.getByRole("complementary",{name:"Deposit prices need attention"});
-   await warning.getByText("Sales with all empties returned can continue.",{exact:false}).waitFor();
-   await warning.getByRole("link",{name:"Set deposit prices",exact:true}).click();
-   await p.getByRole("heading",{name:"Deposit prices",exact:true}).waitFor();
-   assert.equal(new URL(p.url()).searchParams.get("from"),"checkout");
-   await p.getByRole("link",{name:"Back to checkout",exact:true}).click();
-   await p.waitForURL(rehearsal);
-   await screen.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
-   assert.equal(Number(sql("select count(*) from public.sales where business_id='"+depot+"'")),beforeDepositLink);
- } finally { if(restoreBottlePrice) sql(restoreBottlePrice); }
+ // Remove only the bottle price on the already-verified disposable fixture.
+ // Leave it unset for the accepted-full-return regression below.
+ sql("update private.depot_deposit_term_revisions set bottle_amount=null where business_id='"+depot+"' and revision=(select max(revision) from private.depot_deposit_term_revisions where business_id='"+depot+"')");
  await p.reload();
- console.log("PASS: missing deposit pricing is actionable from checkout without a sale write.");
+ const warning=screen.getByRole("complementary",{name:"Deposit prices need attention"});
+ await warning.getByText("Sales with all empties returned can continue.",{exact:false}).waitFor();
+ await warning.getByRole("link",{name:"Set deposit prices",exact:true}).click();
+ await p.getByRole("heading",{name:"Deposit prices",exact:true}).waitFor();
+ assert.equal(new URL(p.url()).searchParams.get("from"),"checkout");
+ await p.getByRole("link",{name:"Back to checkout",exact:true}).click();
+ await p.waitForURL(rehearsal);
+ await screen.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
+ assert.equal(Number(sql("select count(*) from public.sales where business_id='"+depot+"'")),before);
  // Walnik's normal path: a full accepted return is the ordinary fast
  // checkout, with no custom swap form and no shortage/deposit.
  const noOpeningCustomer="a7300000-0000-4000-9000-000000000059";
@@ -226,8 +214,46 @@ try{
  await screen.getByRole("button",{name:"Add to sale",exact:true}).click();
  await screen.getByRole("button",{name:"Next: Empty returns"}).click();
  await screen.getByRole("button",{name:/Something is different/}).click();
- await screen.getByRole("textbox",{name:"A return crate empty crates"}).fill("0");
- await screen.getByRole("textbox",{name:"Empty bottles · A return bottle"}).fill("0");
+ // Exercise a real owner price save while a draft is blocked on one missing bottle.
+ const starPack=Number(sql("select bottles_per_crate from public.products where id='a7300000-0000-4000-9000-000000000041'"));
+ assert.ok(Number.isInteger(starPack) && starPack>1);
+ const returnedCrates=screen.getByRole("textbox",{name:"A return crate empty crates"});
+ const returnedBottles=screen.getByRole("textbox",{name:"Empty bottles · A return bottle"});
+ await returnedCrates.fill("1");
+ await returnedBottles.fill(String(starPack-1));
+ const paymentNext=screen.getByRole("button",{name:"Next: Enter payment"});
+ const issue=screen.getByRole("alert").filter({hasText:"Check the deposit before taking payment"});
+ const openPrices=issue.getByRole("link",{name:"Open deposit prices",exact:true});
+ await openPrices.waitFor();
+ assert.equal(await paymentNext.isEnabled(),false);
+ const draftKey="depotflow:depot-sale-drafts:v1:"+sql("select user_id from private.business_memberships where business_id='"+depot+"' and status='active' and member_kind='owner'")+":"+depot;
+ const activeDraft=()=>p.evaluate(key=>JSON.parse(localStorage.getItem(key)||"null")?.active,draftKey);
+ const draftBeforePrices=await activeDraft();
+ assert.equal(draftBeforePrices.draft.step,"empties");
+ assert.equal(draftBeforePrices.draft.customerId,customer);
+ await openPrices.click();
+ await p.getByRole("heading",{name:"Deposit prices",exact:true}).waitFor();
+ assert.equal(new URL(p.url()).searchParams.get("from"),"checkout");
+ await p.locator("summary").filter({hasText:"One bottle"}).click();
+ await p.getByLabel("Deposit per missing bottle",{exact:true}).fill("700");
+ await p.getByRole("button",{name:"Save bottle price",exact:true}).click();
+ await p.getByText("Deposit price saved.",{exact:true}).waitFor();
+ assert.equal(new URL(p.url()).searchParams.get("from"),"checkout");
+ await p.getByRole("link",{name:"Back to checkout",exact:true}).click();
+ await p.waitForURL(rehearsal);
+ await returnedBottles.waitFor();
+ assert.equal(await returnedCrates.inputValue(),"1");
+ assert.equal(await returnedBottles.inputValue(),String(starPack-1));
+ assert.deepEqual(await activeDraft(),draftBeforePrices);
+ await paymentNext.click();
+ await screen.getByText("Refundable deposit",{exact:true})
+   .locator("xpath=following-sibling::dd[1]").filter({hasText:/^₦700$/}).waitFor();
+ assert.equal(Number(sql("select count(*) from public.sales where business_id='"+depot+"'")),before);
+ console.log("PASS: owner saved a missing bottle price, resumed the exact draft, and saw the new quote without saving a sale.");
+ // Keep the full deposit/split payment and interrupted confirmation regression unchanged.
+ await screen.getByRole("button",{name:"Back",exact:true}).click();
+ await returnedCrates.fill("0");
+ await returnedBottles.fill("0");
  await screen.getByRole("button",{name:"Next: Enter payment"}).click();
  await screen.getByRole("button",{name:"Multiple methods",exact:true}).click();
  const methods=screen.getByRole("group",{name:"Select methods received"});

@@ -33,6 +33,7 @@ type Props = {
   allowDepositCheckout?: (result: EmptiesMatchResult) => boolean;
   describeDepositIssue?: (result: EmptiesMatchResult) => { message: string; canOpenPrices: boolean } | null;
   refreshDepositPrices?: () => void;
+  depositPricesReturnToCheckout?: boolean;
 };
 
 function add(map: Record<string, string>, key: string, amount: number) {
@@ -44,7 +45,7 @@ function selectDefaultZero(event: { currentTarget: HTMLInputElement }) {
   if (event.currentTarget.value === "0") event.currentTarget.select();
 }
 
-export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, allowDepositCheckout, describeDepositIssue, refreshDepositPrices }: Props) {
+export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, allowDepositCheckout, describeDepositIssue, refreshDepositPrices, depositPricesReturnToCheckout = false }: Props) {
   const state = draft.emptiesV2;
   const [choice, setChoice] = useState({
     productId: "",
@@ -934,7 +935,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
       {scopedDepositIssue && <section role="alert" className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-amber-950">
         <p className="text-sm font-extrabold">Check the deposit before taking payment</p>
         <p className="text-sm leading-5">{scopedDepositIssue.message}</p>
-        {businessId && scopedDepositIssue.canOpenPrices && <Link href={`/businesses/${businessId}/deposit-prices`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-white px-3 text-sm font-bold text-[#104e3a] no-underline">Open deposit prices <SaleIcon name="arrow" className="size-4"/></Link>}
+        {businessId && scopedDepositIssue.canOpenPrices && <Link href={`/businesses/${businessId}/deposit-prices${depositPricesReturnToCheckout ? "?from=checkout" : ""}`} target={depositPricesReturnToCheckout ? undefined : "_blank"} rel={depositPricesReturnToCheckout ? undefined : "noopener noreferrer"} className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-white px-3 text-sm font-bold text-[#104e3a] no-underline">Open deposit prices <SaleIcon name="arrow" className="size-4"/></Link>}
         {scopedDepositIssue.canOpenPrices && refreshDepositPrices && <button type="button" onClick={refreshDepositPrices} className="ml-2 inline-flex min-h-11 items-center rounded-lg px-2 text-sm font-bold">Refresh prices</button>}
       </section>}
       <div className="sale-sticky-actions sticky z-10 -mx-4 flex items-center gap-3 border-t border-stone-200 bg-background px-4 pb-4 pt-3 sm:mx-0 sm:px-0">
