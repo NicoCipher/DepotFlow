@@ -55,10 +55,15 @@ try{
  for(let i=0;i<90;i++){try{if((await fetch(app+"/sign-in",{signal:AbortSignal.timeout(2500)})).ok){ready=true;break;}}catch{} await delay(1000);}
  assert.ok(ready,"App did not start");
  b=await chromium.launch();
- async function signIn(email){
+ async function signIn(email, initialPath="/sign-in"){
   const ctx=await b.newContext({viewport:{width:393,height:852},isMobile:true,hasTouch:true});
   const p=await ctx.newPage();
-  await p.goto(app+"/sign-in");
+  await p.goto(app+initialPath);
+  if (initialPath !== "/sign-in") {
+   const prompted=new URL(p.url());
+   assert.equal(prompted.pathname,"/sign-in");
+   assert.equal(prompted.searchParams.get("next"),initialPath);
+  }
   await p.getByLabel("Email").fill(email);
   await p.getByLabel("Password").fill(password);
   await p.getByRole("button",{name:"Sign in",exact:true}).click();
@@ -166,6 +171,15 @@ try{
  assert.equal((await p.goto(app+ordinaryReceipt)).status(),200);
  await p.getByText("Saved depot receipt",{exact:true}).waitFor();
  await p.getByRole("button",{name:"Save PNG",exact:true}).waitFor();
+ // Cover the owner opening an existing receipt after losing their session.
+ const resumed=await signIn("rehearsal-owner-a@example.test",ordinaryReceipt);
+ try {
+   assert.equal(new URL(resumed.url()).pathname,ordinaryReceipt);
+   await resumed.getByText("Saved depot receipt",{exact:true}).waitFor();
+   await resumed.getByRole("button",{name:"Save PNG",exact:true}).waitFor();
+ } finally { await resumed.context().close(); }
+ assert.equal((await bPage.goto(app+ordinaryReceipt)).status(),404);
+ assert.equal(Number(sql("select count(*) from public.sales where business_id='"+depot+"'")),before+1);
  const normalToken=sql("select verification_token from public.sales where id='"+ordinarySale+"' and business_id='"+depot+"'");
  assert.match(normalToken,/^[a-zA-Z0-9_-]+$/);
  const customerReceipt=await b.newPage();

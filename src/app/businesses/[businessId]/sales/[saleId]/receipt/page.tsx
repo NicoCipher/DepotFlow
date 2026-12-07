@@ -25,7 +25,10 @@ export default async function BusinessSaleReceiptPage({
 
   const supabase = await createClient();
   const { data: { user }, error: authError } = await supabase.auth.getUser();
-  if (authError || !user) redirect("/sign-in?next=%2Fbusinesses");
+  if (authError || !user) {
+    const receiptPath = `/businesses/${businessId}/sales/${saleId}/receipt`;
+    redirect(`/sign-in?next=${encodeURIComponent(receiptPath)}`);
+  }
 
   const { data: businesses, error: listError } = await supabase.rpc("list_my_businesses_for_setup");
   if (listError || !businesses?.some((b) =>
