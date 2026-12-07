@@ -31,6 +31,12 @@ try{
   ? (await row("select count(*)::int as count from public.sales where business_id=$1",[d])).count
   : null;
  for(const f of ["shared-return-bottle-identity.sql","complete-return-atomic-candidate.sql","candidate-owner-checkout-complete-return-options.sql"]) await setup(f);
+ const {pins}=await row(`select jsonb_build_object(
+   'writer',md5(pg_get_functiondef('private.save_business_sale_v2(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb)'::regprocedure)),
+   'guard',md5(pg_get_functiondef('private.scope_legacy_operational_write()'::regprocedure)),
+   'recovery',md5(pg_get_functiondef('public.check_business_deposit_sale_request(uuid,uuid,boolean)'::regprocedure))
+ ) pins`);
+ console.log("Disposable pre-install function fingerprints: "+JSON.stringify(pins));
  const writer=await definition("private.save_business_sale_v2(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb)");
  // Function text from pg_get_functiondef has no SQL statement terminator.
  const transformed=wireSingleReturnForRehearsal(writer.trimEnd()+";");
