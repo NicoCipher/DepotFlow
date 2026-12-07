@@ -1,5 +1,6 @@
 "use server";
 import { notFound, redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
 import { isUuid } from "@/domain/ids";
 import { isRateFingerprint, parseDepositPrice } from "@/domain/depot-deposit-price-settings";
 import { createClient } from "@/lib/supabase/server";
@@ -7,7 +8,9 @@ import { createClient } from "@/lib/supabase/server";
 export async function saveDepositPrice(businessId: string, kind: "bottle" | "crate", form: FormData) {
   if (!isUuid(businessId)) notFound();
   const path = `/businesses/${businessId}/deposit-prices`;
-  const fail = (status: string): never => redirect(`${path}?status=${status}`);
+  const fromCheckout = form.get("from_checkout") === "yes";
+  const resultPath = (status: string) => `${path}?status=${status}${fromCheckout?"&from=checkout":""}`;
+  const fail = (status: string): never => redirect(resultPath(status));
   const revision = form.get("revision");
   if (typeof revision !== "string" || !/^(0|[1-9]\d*)$/.test(revision) || !Number.isSafeInteger(Number(revision))) fail("invalid");
   if (kind !== "bottle" && kind !== "crate") fail("invalid");
@@ -34,5 +37,6 @@ export async function saveDepositPrice(businessId: string, kind: "bottle" | "cra
   if (error?.code === "55000") fail("packaging");
   if (error?.code === "22023") fail("invalid");
   if (error) fail("unknown");
-  redirect(`${path}?status=saved`);
+  revalidatePath(`/businesses/${businessId}/sales`);
+  redirect(resultPath("saved"));
 }
