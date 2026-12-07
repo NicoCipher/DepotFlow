@@ -1,6 +1,7 @@
 "use server";
 
 import { prepareSharedDepotSale, sharedDepotReceiptPath, type ConfirmedDepotPayment } from "@/domain/shared-depot-checkout";
+import { sharedCheckoutRecovery } from "@/domain/shared-depot-recovery";
 import type { SaleDraft } from "@/domain/sale-builder";
 import { checkBusinessSale, saveBusinessSale } from "./actions";
 
@@ -27,4 +28,11 @@ export async function recoverSharedDepotSale(scope:SharedScope,requestId:string)
   const result=await checkBusinessSale({...scope,requestId,close:false});
   if(result.kind!=="saved") return result;
   return {...result,receipt:sharedDepotReceiptPath(scope.businessId,result.saleId)};
+}
+
+/** Implements the original checkout screen’s recovery contract.
+ * No unavailable read or missing receipt can unlock a pending draft. */
+export async function recoverSharedDepotSaleForOriginal(scope:SharedScope,requestId:string) {
+  try { return sharedCheckoutRecovery(await recoverSharedDepotSale(scope,requestId)); }
+  catch { return sharedCheckoutRecovery({kind:"unavailable"}); }
 }
