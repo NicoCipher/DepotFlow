@@ -234,9 +234,13 @@ try{
  await openPrices.click();
  await p.getByRole("heading",{name:"Deposit prices",exact:true}).waitFor();
  assert.equal(new URL(p.url()).searchParams.get("from"),"checkout");
- await p.locator("summary").filter({hasText:"One bottle"}).click();
- await p.getByLabel("Deposit per missing bottle",{exact:true}).fill("700");
- await p.getByRole("button",{name:"Save bottle price",exact:true}).click();
+ const bottleEditor=p.locator("details").filter({has:p.locator("summary").filter({hasText:"One bottle"})});
+ await bottleEditor.locator("summary").click();
+ await p.locator("details[open]").filter({has:p.locator('input[name="bottle"]')}).waitFor();
+ // The wrapping label also contains a visual currency prefix; the actual
+ // named input within the opened editor is the stable form contract.
+ await bottleEditor.locator('input[name="bottle"]').fill("700");
+ await bottleEditor.getByRole("button",{name:"Save bottle price",exact:true}).click();
  await p.getByText("Deposit price saved.",{exact:true}).waitFor();
  assert.equal(new URL(p.url()).searchParams.get("from"),"checkout");
  await p.getByRole("link",{name:"Back to checkout",exact:true}).click();
