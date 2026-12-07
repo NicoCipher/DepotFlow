@@ -27,9 +27,10 @@ const messages: Record<string, string> = {
 };
 export default async function DepositPrices({ params, searchParams }: {
   params: Promise<{ businessId: string }>;
-  searchParams: Promise<{ status?: string }>;
+  searchParams: Promise<{ status?: string; from?: string }>;
 }) {
-  const [{ businessId },{ status }] = await Promise.all([params,searchParams]);
+  const [{ businessId },{ status, from }] = await Promise.all([params,searchParams]);
+  const fromCheckout = from === "checkout";
   if (!isUuid(businessId)) notFound();
   const supabase = await createClient();
   const { data: { user }, error: authError } = await supabase.auth.getUser();
@@ -46,7 +47,7 @@ export default async function DepositPrices({ params, searchParams }: {
   const saveClass = "primary w-full min-h-12 rounded-xl px-4 text-sm font-bold sm:w-auto";
   return <main className="mx-auto w-full max-w-2xl space-y-4 pb-10">
     <header>
-      <Link href={`/businesses/${businessId}`} className="depot-flow-control -ml-3 mb-2 w-fit"><CustomerIcon name="chevron" className="size-4 rotate-180"/> Depot Home</Link>
+      <Link href={`/businesses/${businessId}${fromCheckout?"/sales":""}`} className="depot-flow-control -ml-3 mb-2 w-fit"><CustomerIcon name="chevron" className="size-4 rotate-180"/> {fromCheckout?"Back to checkout":"Depot Home"}</Link>
       <div className="flex items-start gap-3 rounded-2xl bg-[#093e30] p-4 text-white sm:p-5">
         <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/10 text-[#c1ebd5]"><CustomerIcon name="return" className="size-5"/></span>
         <div className="min-w-0">
@@ -68,6 +69,7 @@ export default async function DepositPrices({ params, searchParams }: {
           </summary>
           <form action={saveDepositPrice.bind(null,businessId,"bottle")} className="space-y-3 border-t border-[var(--rule)] bg-[var(--surface-soft)] px-3.5 py-4">
             <input type="hidden" name="revision" value={settings.revision} />
+            {fromCheckout && <input type="hidden" name="from_checkout" value="yes" />}
             <PriceField name="bottle" label="Deposit per missing bottle" value={settings.bottleAmount} />
             <button className={saveClass} type="submit">Save bottle price</button>
           </form>
@@ -90,6 +92,7 @@ export default async function DepositPrices({ params, searchParams }: {
               </summary>
               <form action={saveDepositPrice.bind(null,businessId,"crate")} className="space-y-3 border-t border-[var(--rule)] bg-[var(--surface-soft)] px-3.5 py-4">
                 <input type="hidden" name="revision" value={settings.revision} />
+            {fromCheckout && <input type="hidden" name="from_checkout" value="yes" />}
                 <input type="hidden" name="crate" value={crate.id} />
                 <input type="hidden" name="fingerprint" value={crate.physicalIdentity} />
                 {changed && <p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-950">This crate changed. Its old prices were not carried over. Enter new prices or leave both blank to clear them.</p>}
