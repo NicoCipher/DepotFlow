@@ -190,6 +190,36 @@ try{
  await confirmedLegs.getByText("Cash",{exact:true}).waitFor();
  await confirmedLegs.getByText(/Transfer/i).waitFor();
  await customerReceipt.close();
+ // The new Home must read this depot's ledger, and Records must link to
+ // the same saved receipt, without borrowing any old single-shop route.
+ const appHome=app+"/businesses/"+depot;
+ const recordsPath="/businesses/"+depot+"/records";
+ const ownerRecords=p.getByRole("heading",{name:"Records",exact:true});
+ const receiptNumber=sql("select receipt_number from public.sales where id='"+ordinarySale+"' and business_id='"+depot+"'");
+ assert.ok(receiptNumber);
+ assert.equal((await p.goto(appHome)).status(),200);
+ await p.getByRole("heading",{name:"Your shop today",exact:true}).waitFor();
+ const quick=p.getByRole("region",{name:"Quick actions",exact:true});
+ for(const [label,suffix] of [["Customers","customers"],["Stock","stock"],["Records","records"]]) {
+   assert.equal(await quick.getByRole("link",{name:new RegExp("^"+label)}).getAttribute("href"),"/businesses/"+depot+"/"+suffix);
+ }
+ const observedDay=sql("select business_date from public.sales where id='"+ordinarySale+"' and business_id='"+depot+"'");
+ assert.match(observedDay,/^\d{4}-\d{2}-\d{2}$/);
+ const expectedTotal=Number(sql("select coalesce(sum(total_amount),0) from public.sales where business_id='"+depot+"' and business_date='"+observedDay+"' and receipt_status='valid'"));
+ await p.getByRole("region",{name:"Today’s sales",exact:true}).getByText("₦"+expectedTotal.toLocaleString("en-NG"),{exact:true}).first().waitFor();
+ await quick.getByRole("link",{name:/^Records/}).click();
+ await ownerRecords.waitFor();
+ const row=p.getByRole("link").filter({hasText:receiptNumber});
+ await row.waitFor();
+ assert.equal(await row.getAttribute("href"),ordinaryReceipt);
+ await row.click();
+ await p.getByText("Saved depot receipt",{exact:true}).waitFor();
+ assert.equal((await bPage.goto(app+recordsPath)).status(),404);
+ const hidden=await clients.get(second).from("sales").select("id").eq("business_id",depot).eq("id",ordinarySale);
+ assert.ifError(hidden.error);
+ assert.deepEqual(hidden.data,[]);
+ console.log("PASS: Depot Home uses its own totals, Records reopens the same sale, and the other owner cannot read either list or sale.");
+
  before+=1;
  console.log("PASS: original checkout accepts a normal full return in one choice and records exactly one sale without a deposit.");
  await p.goto(rehearsal);

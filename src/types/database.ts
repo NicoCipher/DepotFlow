@@ -228,6 +228,7 @@ export type Database = {
       }
       customer_payments: {
         Row: {
+          business_id: string | null
           amount: number
           business_date: string
           created_at: string
@@ -244,6 +245,7 @@ export type Database = {
           receipt_status: string
         }
         Insert: {
+          business_id?: string | null
           amount: number
           business_date: string
           created_at?: string
@@ -260,6 +262,7 @@ export type Database = {
           receipt_status?: string
         }
         Update: {
+          business_id?: string | null
           amount?: number
           business_date?: string
           created_at?: string

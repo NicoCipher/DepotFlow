@@ -92,6 +92,115 @@ function AttentionRow({
   );
 }
 
+function SaleHero({ href, scoped = false }: { href: string; scoped?: boolean }) {
+  return (
+    <Link href={href} aria-label={scoped ? "Record a sale" : undefined}
+            className="group relative isolate flex min-h-[280px] flex-1 flex-col justify-between overflow-hidden rounded-[1.5rem] bg-[#084b39] p-5 text-white shadow-[0_12px_28px_rgba(5,54,40,0.14)] transition-[box-shadow,transform] motion-safe:hover:-translate-y-0.5 hover:shadow-[0_16px_34px_rgba(5,54,40,0.2)] sm:min-h-[310px] sm:p-7 md:min-h-[340px] xl:p-8">
+            <span aria-hidden="true" className="pointer-events-none absolute -right-24 -top-24 -z-10 size-72 rounded-full border-[46px] border-white/[0.045] sm:size-96" />
+            <span aria-hidden="true" className="pointer-events-none absolute -bottom-44 right-2 -z-10 size-80 rounded-full bg-emerald-300/[0.075] blur-2xl" />
+            <span className="relative">
+              <span className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.13em] text-emerald-100">
+                <HomeIcon name="cart" size={16}/> Daily work
+              </span>
+              <span className="mt-5 block max-w-[20ch] text-[clamp(1.95rem,4.2vw,3.1rem)] font-extrabold leading-[1.07] tracking-[-0.04em] text-white">
+                Ready for your next sale?
+              </span>
+              <span className="mt-3 block max-w-md text-sm leading-6 text-emerald-100/90 sm:text-base">
+                Choose a customer, add their drinks and take payment.
+              </span>
+            </span>
+            <span className="relative mt-7 flex flex-wrap items-center justify-between gap-4">
+              <span className="inline-flex min-h-12 items-center gap-3 rounded-xl bg-white px-5 py-3 text-sm font-extrabold text-emerald-950 transition-colors group-hover:bg-emerald-50 sm:text-base">
+                Record a sale <HomeIcon name="arrow" size={19}/>
+              </span>
+              <span className="hidden text-right text-xs font-medium text-emerald-100/75 sm:block">Customer → Drinks → Payment</span>
+            </span>
+          </Link>
+  );
+}
+
+type TodaySales = { paid: number; value: number; count: number };
+
+function MoneyHighlights({ recordsHref, snapshot, recordsLabel = "View sales", title = "Today’s money",
+  paidLabel = "Money received", paidDescription = "Payments collected today, including old debts",
+}: {
+  recordsHref: string; snapshot: TodaySales | null; recordsLabel?: string; title?: string;
+  paidLabel?: string; paidDescription?: string;
+}) {
+  return (
+    <section aria-labelledby="money-heading" className="min-w-0">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 lg:mb-4">
+            <h2 id="money-heading" className="text-lg font-extrabold tracking-tight text-stone-950">{title}</h2>
+            <Link href={recordsHref} className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm font-bold text-emerald-800 hover:bg-emerald-50">
+              {recordsLabel} <HomeIcon name="arrow" size={17}/>
+            </Link>
+          </div>
+          {snapshot === null ? <p role="status" className="rounded-2xl border border-stone-200 bg-white p-5 text-sm text-stone-700">Couldn’t load today’s totals. You can still open Records.</p> : <div className="grid min-w-0 gap-3 sm:grid-cols-2 md:grid-cols-1">
+            <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-emerald-200 bg-[#E7F3E9] p-5 sm:p-6">
+              <span className="flex items-center justify-between gap-3">
+                <span className="text-sm font-semibold text-emerald-950">{paidLabel}</span>
+                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/65 text-emerald-800"><HomeIcon name="wallet" size={21}/></span>
+              </span>
+              <span className="mt-3 block min-w-0 break-words text-[clamp(1.65rem,3.15vw,2.45rem)] font-extrabold leading-tight tracking-[-0.045em] text-[#0C4B37] [overflow-wrap:anywhere]">{formatNaira(snapshot.paid)}</span>
+              <span className="mt-2 text-xs leading-5 text-emerald-900/90 sm:text-sm">{paidDescription}</span>
+            </div>
+            <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-stone-200 bg-white p-5 shadow-[0_2px_8px_rgba(22,40,30,0.025)] sm:p-6">
+              <span className="flex items-center justify-between gap-3">
+                <span className="text-sm font-semibold text-stone-800">Sales value</span>
+                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#F6F2E9] text-stone-700"><HomeIcon name="sales" size={21}/></span>
+              </span>
+              <span className="mt-3 block min-w-0 break-words text-[clamp(1.65rem,3.15vw,2.45rem)] font-extrabold leading-tight tracking-[-0.045em] text-stone-950 [overflow-wrap:anywhere]">{formatNaira(snapshot.value)}</span>
+              <span className="mt-2 text-xs leading-5 text-stone-600 sm:text-sm">
+                {snapshot.count} {snapshot.count === 1 ? "sale" : "sales"} recorded today · Includes unpaid sales
+              </span>
+            </div>
+          </div>}
+        </section>
+  );
+}
+
+export function DepotDashboard({ businessId, businessName, dayLabel, canSell, canSwitch, today }: {
+  businessId: string; businessName: string; dayLabel: string; canSell: boolean; canSwitch: boolean; today: TodaySales | null;
+}) {
+  const base = `/businesses/${businessId}`;
+  const actions: typeof quickActions = [
+    { href: `${base}/customers`, icon: "people", title: "Customers", description: "View customers and balances", colour: "bg-blue-50 text-blue-800" },
+    { href: `${base}/stock`, icon: "box", title: "Stock", description: "View drinks and empties", colour: "bg-amber-50 text-amber-800" },
+    { href: `${base}/records`, icon: "sales", title: "Records", description: "See saved sales and debt payments", colour: "bg-emerald-50 text-emerald-800" },
+    { href: `${base}/deposit-prices`, icon: "settings", title: "Deposit prices", description: "Set prices for missing empties", colour: "bg-violet-50 text-violet-800" },
+  ];
+  return (
+    <div className="mx-auto min-w-0 max-w-6xl space-y-7 pb-8 sm:space-y-8">
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-800">{dayLabel}</p>
+          <h1 className="mt-2 text-[clamp(1.9rem,4vw,2.75rem)] font-extrabold tracking-[-0.035em]">Your shop today</h1>
+          <p className="mt-1 break-words text-sm font-semibold text-[var(--review-muted)]">{businessName}</p>
+        </div>
+        {canSwitch && <Link href="/businesses" className="depot-flow-control">Switch depot <HomeIcon name="arrow" size={17}/></Link>}
+      </header>
+      <div className="grid min-w-0 gap-4 md:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] md:gap-5">
+        <section aria-label="Start a sale" className="flex min-w-0 flex-col">
+          {canSell ? <SaleHero href={`${base}/sales`} scoped /> :
+            <div className="rounded-3xl border border-amber-200 bg-amber-50 p-5 text-amber-950">
+              <h2 className="text-lg font-extrabold">Sales aren’t available right now</h2>
+              <p className="mt-2 text-sm leading-6">You can still view this depot’s records, customers and stock.</p>
+            </div>}
+        </section>
+        <MoneyHighlights recordsHref={`${base}/records?range=today`} recordsLabel="View today’s sales"
+          title="Today’s sales" paidLabel="Paid on today’s sales" paidDescription="Drink payments only. Excludes deposits and old debt."
+          snapshot={today} />
+      </div>
+      <section aria-labelledby="depot-quick-actions">
+        <h2 id="depot-quick-actions" className="mb-3 text-lg font-extrabold sm:text-xl">Quick actions</h2>
+        <div className="grid min-w-0 grid-cols-2 gap-3 md:grid-cols-4">
+          {actions.map(action => <QuickAction key={action.href} action={action} />)}
+        </div>
+      </section>
+    </div>
+  );
+}
+
 export function HomeDashboard({
   ownerId, dayLabel, snapshot, emptiesCustomers, heldCrates, heldBottles, drinksNeedingSetup,
 }: {
@@ -132,59 +241,11 @@ export function HomeDashboard({
 
       <div className="grid min-w-0 gap-4 md:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] md:items-stretch md:gap-5">
         <section aria-label="Start a sale" className="flex min-w-0 flex-col gap-3">
-          <Link href="/record-sale"
-            className="group relative isolate flex min-h-[280px] flex-1 flex-col justify-between overflow-hidden rounded-[1.5rem] bg-[#084b39] p-5 text-white shadow-[0_12px_28px_rgba(5,54,40,0.14)] transition-[box-shadow,transform] motion-safe:hover:-translate-y-0.5 hover:shadow-[0_16px_34px_rgba(5,54,40,0.2)] sm:min-h-[310px] sm:p-7 md:min-h-[340px] xl:p-8">
-            <span aria-hidden="true" className="pointer-events-none absolute -right-24 -top-24 -z-10 size-72 rounded-full border-[46px] border-white/[0.045] sm:size-96" />
-            <span aria-hidden="true" className="pointer-events-none absolute -bottom-44 right-2 -z-10 size-80 rounded-full bg-emerald-300/[0.075] blur-2xl" />
-            <span className="relative">
-              <span className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.13em] text-emerald-100">
-                <HomeIcon name="cart" size={16}/> Daily work
-              </span>
-              <span className="mt-5 block max-w-[20ch] text-[clamp(1.95rem,4.2vw,3.1rem)] font-extrabold leading-[1.07] tracking-[-0.04em] text-white">
-                Ready for your next sale?
-              </span>
-              <span className="mt-3 block max-w-md text-sm leading-6 text-emerald-100/90 sm:text-base">
-                Choose a customer, add their drinks and take payment.
-              </span>
-            </span>
-            <span className="relative mt-7 flex flex-wrap items-center justify-between gap-4">
-              <span className="inline-flex min-h-12 items-center gap-3 rounded-xl bg-white px-5 py-3 text-sm font-extrabold text-emerald-950 transition-colors group-hover:bg-emerald-50 sm:text-base">
-                Record a sale <HomeIcon name="arrow" size={19}/>
-              </span>
-              <span className="hidden text-right text-xs font-medium text-emerald-100/75 sm:block">Customer → Drinks → Payment</span>
-            </span>
-          </Link>
+          <SaleHero href="/record-sale" />
           <PausedSalesLink ownerId={ownerId} prominent />
         </section>
 
-        <section aria-labelledby="money-heading" className="min-w-0">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 lg:mb-4">
-            <h2 id="money-heading" className="text-lg font-extrabold tracking-tight text-stone-950">Today&apos;s money</h2>
-            <Link href="/sales" className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm font-bold text-emerald-800 hover:bg-emerald-50">
-              View sales <HomeIcon name="arrow" size={17}/>
-            </Link>
-          </div>
-          <div className="grid min-w-0 gap-3 sm:grid-cols-2 md:grid-cols-1">
-            <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-emerald-200 bg-[#E7F3E9] p-5 sm:p-6">
-              <span className="flex items-center justify-between gap-3">
-                <span className="text-sm font-semibold text-emerald-950">Money received</span>
-                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/65 text-emerald-800"><HomeIcon name="wallet" size={21}/></span>
-              </span>
-              <span className="mt-3 block min-w-0 break-words text-[clamp(1.65rem,3.15vw,2.45rem)] font-extrabold leading-tight tracking-[-0.045em] text-[#0C4B37] [overflow-wrap:anywhere]">{formatNaira(snapshot.received)}</span>
-              <span className="mt-2 text-xs leading-5 text-emerald-900/90 sm:text-sm">Payments collected today, including old debts</span>
-            </div>
-            <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-stone-200 bg-white p-5 shadow-[0_2px_8px_rgba(22,40,30,0.025)] sm:p-6">
-              <span className="flex items-center justify-between gap-3">
-                <span className="text-sm font-semibold text-stone-800">Sales value</span>
-                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#F6F2E9] text-stone-700"><HomeIcon name="sales" size={21}/></span>
-              </span>
-              <span className="mt-3 block min-w-0 break-words text-[clamp(1.65rem,3.15vw,2.45rem)] font-extrabold leading-tight tracking-[-0.045em] text-stone-950 [overflow-wrap:anywhere]">{formatNaira(snapshot.sales_value)}</span>
-              <span className="mt-2 text-xs leading-5 text-stone-600 sm:text-sm">
-                {snapshot.sales_count} {snapshot.sales_count === 1 ? "sale" : "sales"} recorded today · Includes unpaid sales
-              </span>
-            </div>
-          </div>
-        </section>
+        <MoneyHighlights recordsHref="/sales" snapshot={{paid:snapshot.received,value:snapshot.sales_value,count:snapshot.sales_count}} />
       </div>
 
       <div className="grid min-w-0 gap-7 md:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] md:items-start md:gap-5">

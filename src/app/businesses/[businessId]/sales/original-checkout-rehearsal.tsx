@@ -52,7 +52,13 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
     };
   },[businessId,sessionOwnerId,depositRates,allowSyntheticWrite,pilot]);
   return <section aria-label={pilot?"Original depot checkout":"Original checkout rehearsal"}>
-    {pilot ? <p className="mb-3 text-sm font-semibold">{businessName} · Sales</p> :
+    {pilot ? <>
+      <nav aria-label="Depot shortcuts" className="mb-2 flex flex-wrap gap-x-2 gap-y-1">
+        {[["", "Depot Home"], ["/customers", "Customers"], ["/records", "Records"], ["/stock", "Stock"]].map(([suffix, label]) =>
+          <Link key={label} href={`/businesses/${businessId}${suffix}`} className="depot-flow-control">{label}</Link>)}
+      </nav>
+      <p className="mb-3 text-sm font-semibold">{businessName} · Sales</p>
+    </> :
       <p className="rounded-xl bg-amber-50 p-3 text-sm font-semibold">Test only: {businessName}. {allowSyntheticWrite?"Synthetic sales only.":"Sales cannot be recorded here."}</p>}
     <CheckoutScreen scope={{kind:"depot",businessId,ownerId:sessionOwnerId}} runtime={runtime} initialCatalog={catalog}/>
   </section>;
