@@ -41,11 +41,11 @@ try{
  await db.query(once(check,checkoutTail,checkoutTail.slice(0,-1)+` || coalesce((
    select jsonb_build_object('completeReturn',jsonb_build_object(
      'version',p.proof->'version',
-     'receivedCrate',p.proof->'receivedCrate'-'id',
+     'receivedCrate',(p.proof->'receivedCrate')-'id',
      'receivedBottles',(select jsonb_agg(jsonb_build_object(
         'name',x.value->'name','quantity',x.value->'quantity','stockKey',x.ordinality::text) order by x.ordinality)
        from jsonb_array_elements(p.proof->'receivedBottles') with ordinality x),
-     'settled',p.proof->'settled'-'sealedLine'))
+     'settled',(p.proof->'settled')-'sealedLine'))
    from private.checkout_complete_return_proofs p
    where (p.business_id,p.sale_id,p.request_id)=(sale.business_id,sale.id,p_request_id)
  ),'{}'::jsonb);`));
