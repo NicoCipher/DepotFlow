@@ -836,7 +836,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await page.getByText("Sale recorded", { exact: true }).waitFor();
   console.log("PASS: response lost after commit; reloaded checkout recovered the original receipt with writes paused.");
   await page.getByRole("link", { name: /View and share receipt/ }).click();
-  await page.getByText("Saved depot receipt", { exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Sale receipt", exact: true }).waitFor();
   const receiptPath = new URL(page.url()).pathname;
   const saleId = receiptPath.split("/").at(-2);
   assert.equal(receiptPath, `${depot}/sales/${saleId}/receipt`);
@@ -908,7 +908,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await page.getByText("Sale was not saved. The original request is closed and cannot save later.", { exact: true }).waitFor();
   assert.equal(sql(`select count(*) from private.business_sale_request_fences where business_id='${businessId}' and request_id='${pendingId}'`), "1");
   await page.goto(APP + receiptPath);
-  await page.getByText("Saved depot receipt", { exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Sale receipt", exact: true }).waitFor();
   console.log("PASS: turning sales off blocked an already open checkout and preserved the committed receipt.");
 
   // Independently order both races with real writer transactions in PG17.
@@ -1486,7 +1486,11 @@ try {
   const receiptLink = page.locator('a[href^="/businesses/"][href$="/receipt"]');
   await receiptLink.waitFor({ state: "visible", timeout: 10000 });
   await receiptLink.click();
-  await page.getByText("Saved depot receipt", { exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Sale receipt", exact: true }).waitFor();
+  const totals = page.getByRole("region", { name: "Sale totals" });
+  for (const [label, value] of [["Sale total", "₦8,000"], ["Amount paid", "₦3,000"], ["Unpaid on this sale", "₦5,000"]]) {
+    assert.equal(await totals.getByText(label, { exact: true }).locator("xpath=following-sibling::dd[1]").innerText(), value);
+  }
   await page.getByRole("button", { name: "Share receipt" }).waitFor();
   const saleMatch = page.url().match(/\/businesses\/[0-9a-f-]+\/sales\/([0-9a-f-]+)\/receipt$/);
   assert.ok(saleMatch, "Successful checkout did not open its tenant receipt");
