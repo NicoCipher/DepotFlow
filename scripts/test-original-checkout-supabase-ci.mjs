@@ -129,7 +129,15 @@ try{
  await screen.getByRole("button",{name:"Continue to save",exact:true}).click();
  await screen.getByRole("status",{name:"Confirm saving sale"}).waitFor();
  await screen.getByRole("button",{name:"Confirm & save sale",exact:true}).click();
- await p.waitForFunction(async()=>document.body.textContent?.includes("Sale recorded")||document.body.textContent?.includes("Sale saved"),{},{timeout:15_000});
+ // Do not scan body text: the original UI also renders save-related copy
+ // before a successful write. Wait for its actual persisted-sale view.
+ try {
+   await p.getByRole("heading",{name:"Sale recorded",exact:true}).waitFor({timeout:15_000});
+   await p.getByRole("link",{name:"View receipt",exact:true}).waitFor({timeout:5_000});
+ } catch(cause) {
+   const notices=[...await p.getByRole("alert").allTextContents(),...await p.getByRole("status").allTextContents()];
+   throw new Error("Normal checkout did not reach its saved receipt: "+notices.filter(Boolean).join(" | ").slice(0,600),{cause});
+ }
  assert.equal(Number(sql("select count(*) from public.sales where business_id='"+depot+"'")),before+1);
  const ordinarySale=sql("select id from public.sales where business_id='"+depot+"' order by created_at desc,id desc limit 1");
  assert.match(ordinarySale,/^[0-9a-f-]{36}$/);
