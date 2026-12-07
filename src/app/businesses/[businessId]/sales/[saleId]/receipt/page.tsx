@@ -11,6 +11,7 @@ import { readCheckoutAccountReceipt } from "@/domain/account-receipt";
 import { DepositReceiptSummary } from "@/components/deposit-receipt-summary";
 import { readDepositReceiptPayment, readReceiptEmpties, receiptEmptyPieces } from "@/domain/deposit-receipt-payment";
 import { readDepositDrinkTenders, receiptItemsMatchTotal } from "@/domain/deposit-receipt-tenders";
+import { ReceiptDrinksTable } from "@/components/receipt-drinks-table";
 import { ShareReceipt } from "@/components/share-receipt";
 import { readOwnerCompleteReturnReceipt } from "@/domain/complete-return-receipt";
 
@@ -97,13 +98,32 @@ export default async function BusinessSaleReceiptPage({
   const qr = await QRCode.toDataURL(url, { width: 224, margin: 1, errorCorrectionLevel: "M" });
   const unpaid = sale.total_amount > sale.paid_amount;
   const collected = sale.paid_amount;
+  const receiptDate = formatBusinessDate(sale.business_date ?? sale.created_at.slice(0, 10));
+  const voided = sale.receipt_status === "voided";
 
   return (
     <div className="mx-auto w-full max-w-2xl space-y-5 pb-8">
       <nav className="flex items-center justify-between gap-3">
         <Link href={`/businesses/${businessId}/sales`} className="depot-flow-control">← Back to sales</Link>
-        <span className="text-xs font-bold uppercase tracking-wider text-emerald-800">Saved depot receipt</span>
       </nav>
+      <header className="rounded-3xl bg-emerald-950 px-5 py-5 text-white sm:px-6" aria-label="Saved sale">
+        <p className="text-xs font-bold uppercase tracking-wide text-emerald-100">{business.name}</p>
+        <h1 className="mt-2 text-2xl font-extrabold tracking-tight sm:text-3xl">
+          {voided ? "Receipt voided" : "Sale recorded"}
+        </h1>
+        {!account && <>
+          <p className="mt-2 text-xs font-semibold text-emerald-100">Sale value</p>
+          <p className="text-3xl font-extrabold tabular-nums">{formatNaira(sale.total_amount)}</p>
+        </>}
+        <p className="mt-3 break-words text-sm font-semibold text-emerald-50">{sale.receipt_customer_name}</p>
+        <div className="mt-4 flex flex-wrap justify-between gap-2 border-t border-white/20 pt-3 text-xs text-emerald-100">
+          <span>{receiptDate}</span>
+          <span>{sale.receipt_number}</span>
+        </div>
+      </header>
+      {items.length>0 && <ReceiptDrinksTable items={items.map(item=>({
+        ...item,name:item.product_name,amount:item.line_total,
+      }))} />}
       {completeReturn && <section aria-label="Complete crate swap" className="grid gap-3 rounded-2xl border border-stone-200 p-4 text-sm">
         <div className="flex items-baseline justify-between gap-2">
           <h2 className="font-semibold text-stone-900">Crate swap</h2>
@@ -137,7 +157,7 @@ export default async function BusinessSaleReceiptPage({
           businessPhone: business.phone ?? "",
           title: "Sale Receipt",
           customer: sale.receipt_customer_name,
-          date: formatBusinessDate(sale.business_date ?? sale.created_at.slice(0, 10)),
+          date: receiptDate,
           method: methodLabel(sale.payment_method),
           tenders: shareTenders?.map(tender=>({method:methodLabel(tender.method),amount:formatNaira(tender.amount)}))??[],
           amount: formatNaira(collected),
@@ -157,9 +177,6 @@ export default async function BusinessSaleReceiptPage({
           })),
         }}
       />}
-      <p className="text-xs leading-5 text-stone-500">
-        This receipt uses the depot details and customer name saved when the sale was recorded. It does not read another depot&apos;s profile.
-      </p>
     </div>
   );
 }
