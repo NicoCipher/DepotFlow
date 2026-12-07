@@ -68,7 +68,7 @@ export default async function BusinessSalesPage({params,searchParams}:{
     process.env.NEXT_PUBLIC_SUPABASE_URL,
   );
   if(rehearse) return <OriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId}
-    businessName={business.business_name} catalog={catalog}/>;
+    businessName={business.business_name} catalog={catalog} depositRates={depositRates}/>;
 
   return <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
     <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
