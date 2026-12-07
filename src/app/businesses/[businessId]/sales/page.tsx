@@ -121,6 +121,5 @@ export default async function BusinessSalesPage({params}:{params:Promise<{busine
     </div>:null}
     <BusinessCheckout key={accountDepotKey} businessId={businessId} sessionOwnerId={sessionOwnerId}
       form={catalog.products.length>0&&catalog.customers.length>0?{businessDate:businessDateInLagos(),catalog,depositRates}:undefined} />
-    <p className="text-xs leading-5 text-stone-500">First version limitations: full crates and loose bottles only; no partial crates, mixed payment or old-debt collection in the same checkout. Crate swaps follow this depot&apos;s configured rules. Different bottle types require an explicit accept or hold decision.</p>
   </section>;
 }
