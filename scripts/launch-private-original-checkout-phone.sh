@@ -10,7 +10,7 @@ case "$(git remote get-url origin)" in
   https://github.com/NicoCipher/DepotFlow|https://github.com/NicoCipher/DepotFlow.git|git@github.com:NicoCipher/DepotFlow.git) ;;
   *) echo 'Use the verified DepotFlow Codespace repository.' >&2; exit 1;;
 esac
-git cat-file -e '48289890d6b44b35e6ff1ce820acd4fff4638a05^{commit}'
+git cat-file -e '5ede603ecaf96224b9f0e5715dd70ea67d3ba1a9^{commit}'
 docker info >/dev/null
 if ss -ltnH | awk '{print $4}' | grep -Eq ':(54320|54321|54322|54323|54324|54325|54326|54327|54328|54329)$'; then
   echo 'A local database stack already owns the test ports. Stop before installing anything.' >&2
@@ -56,7 +56,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-git archive '48289890d6b44b35e6ff1ce820acd4fff4638a05' | tar -x -C "$app"
+git archive '5ede603ecaf96224b9f0e5715dd70ea67d3ba1a9' | tar -x -C "$app"
 cd "$app"
 export NEXT_TELEMETRY_DISABLED=1
 npm ci --no-audit --no-fund
