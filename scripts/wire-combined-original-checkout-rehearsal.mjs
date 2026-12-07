@@ -147,8 +147,11 @@ edit("scripts/test-original-checkout-supabase-ci.mjs",s=>{
  assert.equal(await p.getByRole("table",{name:"Drinks purchased"}).getByRole("rowheader").count(),2);
  await p.goto(app+"/businesses/"+depot+"/stock");
  await p.getByRole("heading",{name:"Empty stock",exact:true}).waitFor();
- await p.getByText("Rehearsal 20-pocket crate",{exact:true}).first().waitFor();
- await p.getByText("Rehearsal return only",{exact:true}).first().waitFor();`);
+ const emptyStock=p.getByRole("region",{name:"Empty stock"});
+ const crateRow=emptyStock.getByRole("listitem").filter({has:emptyStock.getByText("Rehearsal 20-pocket crate · 20 pockets",{exact:true})});
+ await crateRow.getByText(String(beforeCrates+1),{exact:true}).waitFor();
+ const bottleRow=emptyStock.getByRole("listitem").filter({has:emptyStock.getByText("Rehearsal return only",{exact:true})});
+ await bottleRow.getByText(String(beforeBottles+20),{exact:true}).waitFor();`);
  s=add(s," console.log(\"PASS: original Android-size checkout",` assert.equal(await signedOut.getByText(/Rehearsal return only/).count(),0);
  assert.equal(Number(sql("select count(*) from public.sales where business_id='"+depot+"'")),before+1);`);
  return s;
