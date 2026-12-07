@@ -174,8 +174,8 @@ export function DepotDashboard({ businessId, businessName, dayLabel, canSell, ca
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-800">{dayLabel}</p>
-          <h1 className="mt-2 text-[clamp(1.9rem,4vw,2.75rem)] font-extrabold tracking-[-0.035em]">Your shop today</h1>
-          <p className="mt-1 break-words text-sm font-semibold text-[var(--review-muted)]">{businessName}</p>
+          <h1 className="mt-2 break-words text-[clamp(1.9rem,4vw,2.75rem)] font-extrabold tracking-[-0.035em]">{businessName}</h1>
+          <h2 className="mt-1 text-sm font-semibold text-[var(--review-muted)]">Your shop today</h2>
         </div>
         {canSwitch && <Link href="/businesses" className="depot-flow-control">Switch depot <HomeIcon name="arrow" size={17}/></Link>}
       </header>
