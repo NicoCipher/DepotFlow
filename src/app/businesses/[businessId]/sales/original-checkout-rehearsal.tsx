@@ -7,7 +7,8 @@ import { CheckoutScreen } from "@/components/sale-builder";
 import type { CheckoutRuntime } from "@/components/checkout-runtime";
 import { requestSharedDepotReview } from "@/domain/shared-depot-review";
 import type { SaleCatalog } from "@/domain/sale-builder";
-import type { CheckoutDepositRates } from "@/domain/checkout-deposit";
+import { depositPriceAttention, type CheckoutDepositRates } from "@/domain/checkout-deposit";
+import { CustomerIcon } from "@/components/customer-icon";
 import { saveOriginalCheckoutRehearsal,recoverOriginalCheckoutRehearsal,saveOriginalDepotPilotSale,recoverOriginalDepotPilotSale } from "./shared-checkout-actions";
 
 export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite,pilot=false}:{
@@ -51,9 +52,25 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
       },
     };
   },[businessId,sessionOwnerId,depositRates,allowSyntheticWrite,pilot]);
+  const priceAttention=pilot?depositPriceAttention(catalog.products,depositRates):null;
   return <section aria-label={pilot?"Original depot checkout":"Original checkout rehearsal"}>
     {pilot ? <p className="mb-3 text-sm font-semibold">{businessName} · Sales</p> :
       <p className="rounded-xl bg-amber-50 p-3 text-sm font-semibold">Test only: {businessName}. {allowSyntheticWrite?"Synthetic sales only.":"Sales cannot be recorded here."}</p>}
+    {priceAttention && <aside aria-label="Deposit prices need attention" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-950 sm:px-4">
+      <div className="flex min-w-0 flex-1 items-start gap-2">
+        <CustomerIcon name="return" className="mt-0.5 size-5 shrink-0" />
+        <div>
+          <p className="text-sm font-bold">Deposit prices need attention</p>
+          <p className="mt-0.5 text-xs leading-5 text-amber-900">{priceAttention==="missing"
+            ?"Set prices for missing crates or bottles. Sales with all empties returned can continue."
+            :"Couldn’t check deposit prices. Sales with all empties returned can continue."}</p>
+        </div>
+      </div>
+      <Link href={`/businesses/${businessId}/deposit-prices?from=checkout`} className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg border border-amber-400 bg-white px-3 text-sm font-bold text-amber-950 hover:bg-amber-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+        {priceAttention==="missing"?"Set deposit prices":"Check deposit prices"}
+        <CustomerIcon name="chevron" className="size-4 rotate-180" />
+      </Link>
+    </aside>}
     <CheckoutScreen scope={{kind:"depot",businessId,ownerId:sessionOwnerId}} runtime={runtime} initialCatalog={catalog}/>
   </section>;
 }
