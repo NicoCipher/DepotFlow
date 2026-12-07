@@ -2246,7 +2246,9 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               )}
               <div className="flex justify-between gap-3 py-3 text-lg font-semibold">
                 <dt>Total to collect now</dt>
-                <dd>{reviewTotal === undefined ? "Check drinks" : oldDebtAmount === null && Number(draft.oldDebtPaid) !== 0 ? "Check balances" : formatNaira(Number(draft.paid) + Number(draft.oldDebtPaid))}</dd>
+                <dd>{reviewTotal === undefined ? "Check drinks"
+                  : scope.kind==="depot" ? collectTotal===null?"Check payment and deposit":formatNaira(collectTotal)
+                  : oldDebtAmount === null && Number(draft.oldDebtPaid) !== 0 ? "Check balances" : formatNaira(Number(draft.paid) + Number(draft.oldDebtPaid))}</dd>
               </div>
             </dl>
             {paymentBreakdown && oldDebtAmount !== null && (
@@ -2260,7 +2262,6 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
             )}
             {scope.kind==="depot"&&<section className="rounded-xl border border-stone-200 p-3" aria-label="Collection breakdown">
               {depotDeposit.state==="ready"&&<p>Refundable deposit: <strong>{formatNaira(depotDeposit.amount)}</strong></p>}
-              <p>Collect now: <strong>{collectTotal===null?"Check payment and deposit":formatNaira(collectTotal)}</strong></p>
               {depotDeposit.state==="blocked"&&<p className="mt-1 text-sm text-amber-900">The deposit must be verified before this sale can be recorded.</p>}
               {depotDeposit.state==="ready"&&!runtime.readOnly&&!saveUncertain&&<div className="mt-3 space-y-2">
                 <label>How was the deposit paid?
