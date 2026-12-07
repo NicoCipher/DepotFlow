@@ -678,7 +678,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
       (paymentBreakdown.collectNow === 0 || draft.paymentMode !== "single" ||
         ["cash", "transfer", "pos"].includes(draft.paymentMethod))),
   });
-  const reviewSaveBlocked = reviewSaveBlocker !== null;
+  const reviewSaveBlocked = runtime.readOnly || reviewSaveBlocker !== null;
   const reviewSaveGuidance = {
     catalogue: "Check current prices and stock before saving.",
     date: "Choose a sale date before saving.",
@@ -2230,7 +2230,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   <p className="mt-1 text-xs text-stone-700">Confirm to update stock, payment and customer balance.</p>
                 </div>
               )}
-            {(saveUncertain || finalSaveConfirmed) && (
+            {!runtime.readOnly && (saveUncertain || finalSaveConfirmed) && (
               <button
                 type="button"
                 className="primary w-full"
@@ -2238,7 +2238,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               onClick={() => {
                 startTransition(async () => {
                   const activeDraftId = sales.state.active?.id;
-                  if (!activeDraftId) return;
+                  if (runtime.readOnly || !activeDraftId) return;
 
                   const requestId =
                     await sales.ensureRequestId(activeDraftId);
@@ -2365,7 +2365,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               )}
               {!saveUncertain && (
                 <>
-                  <button
+                  {!runtime.readOnly && <button
                     type="button"
                     className={finalSaveConfirmed ? "secondary mt-2 w-full" : "primary w-full"}
                     disabled={reviewSaveBlocked}
@@ -2373,7 +2373,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                     onClick={() => setConfirmedSaveKey(finalSaveConfirmed ? null : reviewKey)}
                   >
                     {finalSaveConfirmed ? "Check again" : "Continue to save"}
-                  </button>
+                  </button>}
                   <button type="button" className="quiet-link mt-1 w-full text-sm font-semibold" onClick={() => update({ step: "payment" })}>
                     ← Edit payment
                   </button>
