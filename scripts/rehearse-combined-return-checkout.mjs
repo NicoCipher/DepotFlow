@@ -7,8 +7,8 @@ const local="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 if(process.env.GITHUB_ACTIONS!=="true" || process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY!=="I_VERIFY_DISPOSABLE_LOOPBACK_ONLY" || process.env.DB_URL!==local)
  throw new Error("Only the disposable GitHub Actions database may run this rehearsal");
 const [mode,...extra]=process.argv.slice(2);
-assert.ok(extra.length===0 && (mode===undefined || mode==="--prepare-browser" || mode==="--verify-browser-fixture"),"Unknown rehearsal mode");
-const prepareBrowser=mode!==undefined;
+assert.ok(extra.length===0 && (mode===undefined || mode==="--prepare-browser" || mode==="--verify-browser-fixture" || mode==="--rollback-writer"),"Unknown rehearsal mode");
+const prepareBrowser=mode==="--prepare-browser" || mode==="--verify-browser-fixture";
 if(prepareBrowser){
  assert.equal(process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,"I_VERIFY_SYNTHETIC_WRITES_ONLY");
  assert.equal(process.env.NEXT_PUBLIC_SUPABASE_URL,"http://127.0.0.1:54321");
@@ -130,7 +130,7 @@ try{
  const token=(await row("select verification_token from public.sales where business_id=$1 and id=$2",[d,saved.id])).verification_token;
  const publicReceipt=(await row("select public.verify_receipt($1) receipt",[token])).receipt;
  assert.equal(Object.hasOwn(publicReceipt,"completeReturn"),false);
- await db.query("commit");
+ await db.query(mode==="--rollback-writer"?"rollback":"commit");
  console.log("PASS: installed disposable checkout combined split payments, prior balance, a separate deposit and a full swap; exact replay did not add stock");
  }
 } catch(error){
