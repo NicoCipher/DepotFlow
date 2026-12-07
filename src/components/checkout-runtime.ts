@@ -5,7 +5,12 @@ import {
   recoverSplitSale,
 } from "@/app/(shop)/record-sale/actions";
 import { requestSaleReview, type SaleReviewResult } from "@/domain/sale-review-http";
+import type { ConfirmedDepotPayment } from "@/domain/shared-depot-checkout";
 import type { CheckoutDepositRates } from "@/domain/checkout-deposit";
+
+type CheckoutSaveResponse=Awaited<ReturnType<typeof saveSale>> |
+  {recovered:{saleId:string;newlySaved?:boolean};error?:undefined} |
+  {error:string;code:"sale_not_saved"|"save_uncertain"};
 
 export type CheckoutRuntime = {
   kind: "shop" | "depot";
@@ -15,9 +20,8 @@ export type CheckoutRuntime = {
   readBalance(customerId: string, signal: AbortSignal): Promise<Response>;
   requestSaleReview(customerId:string,signal?:AbortSignal):Promise<SaleReviewResult & {depositRates?:CheckoutDepositRates|null}>;
   initialDepositRates?:CheckoutDepositRates|null;
-  saveSale: typeof saveSale;
-  recoverSale(requestId:Parameters<typeof saveSale>[0],draft:Parameters<typeof saveSale>[1]):
-    Promise<Awaited<ReturnType<typeof saveSale>> | {recovered:{saleId:string};error?:undefined}>;
+  saveSale(requestId:string,draft:Parameters<typeof saveSale>[1],confirmed:ConfirmedDepotPayment):Promise<CheckoutSaveResponse>;
+  recoverSale(requestId:string,draft:Parameters<typeof saveSale>[1]):Promise<CheckoutSaveResponse>;
   splitEnabled: boolean;
   multiEnabled: boolean;
   links: {
