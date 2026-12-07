@@ -12,6 +12,7 @@ import { DepositReceiptSummary } from "@/components/deposit-receipt-summary";
 import { readDepositReceiptPayment, readReceiptEmpties, receiptEmptyPieces } from "@/domain/deposit-receipt-payment";
 import { readDepositDrinkTenders, receiptItemsMatchTotal } from "@/domain/deposit-receipt-tenders";
 import { ShareReceipt } from "@/components/share-receipt";
+import { readOwnerCompleteReturnReceipt } from "@/domain/complete-return-receipt";
 
 type ReceiptBusiness = { name: string; address: string; phone: string };
 
@@ -58,6 +59,8 @@ export default async function BusinessSaleReceiptPage({
   if (sale.request_id && !knownOldSchema && !hasSnapshot)
     throw new Error("Could not check the saved receipt totals. Try again.");
   const savedDeposit=hasSnapshot && detail && typeof detail==="object" && !Array.isArray(detail) ? detail.deposit : null;
+  const swapValue=hasSnapshot && detail && typeof detail==="object" && !Array.isArray(detail) ? detail.completeReturn : null;
+  const completeReturn=readOwnerCompleteReturnReceipt(swapValue);
   const accountValue=hasSnapshot && detail && typeof detail==="object" && !Array.isArray(detail) ? detail.account : null;
   const account=readCheckoutAccountReceipt(accountValue,sale.total_amount,sale.paid_amount);
   if (accountValue!=null&&!account) throw new Error("Could not verify the saved previous balance.");
@@ -101,6 +104,26 @@ export default async function BusinessSaleReceiptPage({
         <Link href={`/businesses/${businessId}/sales`} className="depot-flow-control">← Back to sales</Link>
         <span className="text-xs font-bold uppercase tracking-wider text-emerald-800">Saved depot receipt</span>
       </nav>
+      {completeReturn && <section aria-label="Complete crate swap" className="grid gap-3 rounded-2xl border border-stone-200 p-4 text-sm">
+        <div className="flex items-baseline justify-between gap-2">
+          <h2 className="font-semibold text-stone-900">Crate swap</h2>
+          {sale.receipt_status==="voided" && <span className="text-xs text-stone-600">Voided sale</span>}
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <h3 className="text-xs font-semibold text-stone-600">Received</h3>
+            <p>1 {completeReturn.received.crateName} · {completeReturn.received.pockets} pockets</p>
+            <ul>
+              {completeReturn.received.emptyBottles.map((bottle,index)=><li key={index}>{bottle.quantity} {bottle.name} empty bottles</li>)}
+            </ul>
+          </div>
+          <div>
+            <h3 className="text-xs font-semibold text-stone-600">Settled on this sale</h3>
+            <p>1 {completeReturn.settled.drinkName} crate · {completeReturn.settled.bottles} bottles</p>
+          </div>
+        </div>
+      </section>}
+      {swapValue!=null && !completeReturn && <p role="status" className="text-sm text-stone-700">The saved crate swap details are unavailable.</p>}
       {deposit && <DepositReceiptSummary payment={deposit} voided={sale.receipt_status==="voided"} empties={empties} />}
       {account&&<AccountReceiptSummary account={account} voided={sale.receipt_status==="voided"} />}
       {!shareAllowed && <p role="status" className="rounded-xl border border-[var(--rule)] p-4 text-sm">Sharing is unavailable until the payment can be verified on the customer’s copy.</p>}
