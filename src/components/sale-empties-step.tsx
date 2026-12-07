@@ -423,6 +423,21 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
               }}>Swap a full crate</button>
           )}
         </div>
+        {state.mode === "actual" && completeReturnReview && <CompleteReturnControl {...completeReturnReview} />}
+        {confirmedSwap && !completeReturnReview?.invalid && (
+          <section aria-label="Other empty returns" className="space-y-2 rounded-xl border border-stone-200 p-3">
+            {otherReturnsOmitted ? <>
+              <p role="status" className="text-sm font-semibold">No other empties recorded.</p>
+              <button type="button" className="secondary min-h-11" onClick={()=>{
+                setNoOtherReturns(null);
+                setVerifiedOtherReturns(null);
+              }}>Edit other returns</button>
+            </> : <>
+              <p className="text-sm font-semibold">Did anything else come back?</p>
+              <button type="button" className="secondary min-h-11" onClick={confirmNoOtherReturns}>No other empties came back</button>
+            </>}
+          </section>
+        )}
         {totalExpectedBottles > 0 && !confirmedSwap && !swapFirst && (
           <button
             type="button"
@@ -531,21 +546,6 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
       {confirmedSwap && <p id="confirmed-swap-mode-note" className="text-sm text-stone-700">
         Remove the swap before choosing all expected empties.
       </p>}
-      {state.mode === "actual" && completeReturnReview && <CompleteReturnControl {...completeReturnReview} />}
-      {confirmedSwap && !completeReturnReview?.invalid && (
-        <section aria-label="Other empty returns" className="space-y-2 rounded-xl border border-stone-200 p-3">
-          {otherReturnsOmitted ? <>
-            <p role="status" className="text-sm font-semibold">No other empties recorded.</p>
-            <button type="button" className="secondary min-h-11" onClick={()=>{
-              setNoOtherReturns(null);
-              setVerifiedOtherReturns(null);
-            }}>Edit other returns</button>
-          </> : <>
-            <p className="text-sm font-semibold">Did anything else come back?</p>
-            <button type="button" className="secondary min-h-11" onClick={confirmNoOtherReturns}>No other empties came back</button>
-          </>}
-        </section>
-      )}
       {showReturnCounts && !otherReturnsOmitted && (
         <section aria-labelledby="returned-quantity-heading" className="space-y-4">
           <div>
