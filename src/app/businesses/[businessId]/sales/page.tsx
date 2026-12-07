@@ -6,8 +6,13 @@ import { isUuid } from "@/domain/ids";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import { loadDepotCheckoutCatalogue } from "@/lib/businesses/checkout-catalogue";
 import { BusinessCheckout } from "./business-checkout";
+import { OriginalCheckoutRehearsal } from "./original-checkout-rehearsal";
+import { canRehearseOriginalCheckout } from "@/domain/original-checkout-rehearsal";
 
-export default async function BusinessSalesPage({params}:{params:Promise<{businessId:string}>}) {
+export default async function BusinessSalesPage({params,searchParams}:{
+  params:Promise<{businessId:string}>;
+  searchParams:Promise<{rehearseOriginal?:string|string[]}>;
+}) {
   const {businessId}=await params;
   if(!isUuid(businessId)) notFound();
   const supabase=await createClient();
@@ -56,6 +61,14 @@ export default async function BusinessSalesPage({params}:{params:Promise<{busine
   const checkout = await loadDepotCheckoutCatalogue(supabase,businessId);
   if(checkout.kind==="unavailable") return checkoutUnavailable(checkout.message);
   const {catalog,depositRates}=checkout;
+
+  const rehearse=canRehearseOriginalCheckout(
+    (await searchParams).rehearseOriginal,
+    process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
+    process.env.NEXT_PUBLIC_SUPABASE_URL,
+  );
+  if(rehearse) return <OriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId}
+    businessName={business.business_name} catalog={catalog}/>;
 
   return <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
     <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
