@@ -30,7 +30,7 @@ try{
  const saleCountBefore=prepareBrowser
   ? (await row("select count(*)::int as count from public.sales where business_id=$1",[d])).count
   : null;
- for(const f of ["shared-return-bottle-identity.sql","complete-return-atomic-candidate.sql"]) await setup(f);
+ for(const f of ["shared-return-bottle-identity.sql","complete-return-atomic-candidate.sql","candidate-owner-checkout-complete-return-options.sql"]) await setup(f);
  const writer=await definition("private.save_business_sale_v2(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb)");
  // Function text from pg_get_functiondef has no SQL statement terminator.
  const transformed=wireSingleReturnForRehearsal(writer.trimEnd()+";");
@@ -80,6 +80,28 @@ try{
  await db.query("alter table public.crate_types enable trigger legacy_scope_business_write; alter table public.products enable trigger legacy_scope_business_write");
  await db.query("select set_config('request.jwt.claim.sub',$1,true)",[u]);
  await db.query("update private.full_checkout_pilot set business_id=$1,enabled=true where singleton",[d]);
+ const {grantAuth,grantAnon}=await row(`select
+   has_function_privilege('authenticated','public.owner_checkout_complete_return_options(uuid,uuid[])','EXECUTE') as "grantAuth",
+   has_function_privilege('anon','public.owner_checkout_complete_return_options(uuid,uuid[])','EXECUTE') as "grantAnon"`);
+ assert.deepEqual([grantAuth,grantAnon],[true,false]);
+ const optionsFor=async (business,drinks)=>(await row("select public.owner_checkout_complete_return_options($1,$2) result",[business,drinks])).result;
+ const quote=await optionsFor(d,[a,b]);
+ assert.equal(quote.businessId,d);
+ assert.equal(quote.version,version);
+ assert.equal(quote.options.length,1);
+ assert.deepEqual(quote.options.map(x=>[x.owedProductId,x.offeredCatalogueId,x.crateTypeId,x.incomingPockets,x.outgoingPockets,x.incomingStockKeys]),[
+   [b,catalog,incoming,20,12,["catalogue-bottle:"+catalog]],
+ ]);
+ async function expectOptionsDenied(business){
+   await db.query("savepoint options_must_be_denied");
+   try{await assert.rejects(optionsFor(business,[b]),e=>e.code==="42501");}
+   finally{await db.query("rollback to savepoint options_must_be_denied"); await db.query("release savepoint options_must_be_denied");}
+ }
+ await expectOptionsDenied("a7300000-0000-4000-9000-000000000002");
+ await db.query("select set_config('request.jwt.claim.sub',$1,true)",["a7300000-0000-4000-8000-000000000003"]);
+ await expectOptionsDenied(d);
+ await db.query("select set_config('request.jwt.claim.sub',$1,true)",[u]);
+ console.log("PASS: checkout option reads exactly one published swap for its scoped owner only.");
  const {balance}=await row("select public.owner_checkout_previous_balance($1,$2) balance",[d,customer]);
  assert.ok(Number(balance)>=300);
  const {terms}=await row("select private.owner_depot_deposit_terms($1) terms",[d]);
@@ -106,6 +128,7 @@ try{
   assert.equal((await row("select count(*)::int as count from public.sales where business_id=$1",[d])).count,saleCountBefore,"Browser fixture unexpectedly changed the sales ledger");
   // Let the original checkout rehearsal control when sale writes open.
   await db.query("update private.full_checkout_pilot set enabled=false where singleton");
+  await expectOptionsDenied(d);
   await db.query(mode==="--verify-browser-fixture"?"rollback":"commit");
   console.log("PASS: disposable browser fixture has two drinks, a full swap and deposit terms without posting a sale.");
  }else{
@@ -121,6 +144,7 @@ try{
  assert.equal((await row("select quantity from public.empty_bottle_stock where business_id=$1 and bottle_type=$2",[d,"catalogue-bottle:"+catalog])).quantity,20);
  assert.equal((await row("select count(*)::int count from public.products where business_id=$1 and catalogue_product_id=$2",[d,catalog])).count,0);
  await db.query("update private.full_checkout_pilot set enabled=false where singleton");
+  await expectOptionsDenied(d);
  const recovered=(await row("select public.check_business_deposit_sale_request($1,$2) receipt",[d,request])).receipt;
  assert.equal(recovered.status,"saved"); assert.equal(recovered.deposit.amount,6000);
  assert.equal(recovered.completeReturn.receivedCrate.pockets,20);
