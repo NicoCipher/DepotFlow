@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { checkoutDeposit, depositCheckoutIssueText, type CheckoutDepositRates, type CheckoutDepositIssue } from "@/domain/checkout-deposit";
 import { matchSaleEmpties } from "@/domain/sale-empties";
@@ -7,11 +7,16 @@ import { drinkMethods, splitDrinkInputs, type DrinkMethod } from "@/domain/tenan
 import { SaleIcon } from "@/components/sale-icon";
 import { CustomerIcon } from "@/components/customer-icon";
 import { formatNaira } from "@/domain/products";
-import { emptySaleDraft, reviewedLine, type SaleCatalog, type SaleDraft } from "@/domain/sale-builder";
+import { emptySaleDraft, matchesSaleCustomer, reviewedLine, type SaleCatalog, type SaleDraft } from "@/domain/sale-builder";
 import { SaleEmptiesStep } from "@/components/sale-empties-step";
 import { getCheckoutPreviousBalance, type saveBusinessSale } from "./actions";
 
 type Line = { productId:string; crates:number; bottles:number };
+const steps = [
+  { id: "drinks", label: "Customer & drinks" },
+  { id: "empties", label: "Empty returns" },
+  { id: "payment", label: "Payment" },
+] as const;
 
 function emptyEmptiesState(): SaleDraft["emptiesV2"] {
   return {
@@ -30,6 +35,7 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
   const products=catalog.products;
   const customers=catalog.customers;
   const [customerId,setCustomerId]=useState("");
+  const [customerQuery,setCustomerQuery]=useState("");
   const [productId,setProductId]=useState(products[0]?.id??"");
   const [crates,setCrates]=useState("1");
   const [bottles,setBottles]=useState("0");
@@ -49,6 +55,25 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
   const [emptiesV2,setEmptiesV2]=useState<SaleDraft["emptiesV2"]>(emptyEmptiesState);
   const [message,setMessage]=useState("");
   const [busy,startTransition]=useTransition();
+  const stepHeading=useRef<HTMLHeadingElement>(null);
+  const lastStep=useRef(step);
+  useEffect(()=>{
+    if(lastStep.current===step) return;
+    lastStep.current=step;
+    stepHeading.current?.focus({preventScroll:true});
+    stepHeading.current?.scrollIntoView({block:"start"});
+  },[step]);
+
+  const activeStep=steps.findIndex(item=>item.id===step);
+  const customerSearch=customerQuery.trim().toLowerCase();
+  // Keep the selected option mounted even if the operator searches again.
+  // Name-only queries must not become a match against an empty phone number.
+  const isPhoneQuery=/^\+?[\d\s().-]+$/.test(customerSearch)&&/\d/.test(customerSearch);
+  const matchingCustomers=customers.filter(customer=>customer.name.toLowerCase().includes(customerSearch)||
+    (isPhoneQuery&&matchesSaleCustomer(customer,customerSearch)));
+  const visibleCustomers=customerSearch
+    ? customers.filter(customer=>customer.id===customerId||matchingCustomers.includes(customer))
+    : customers;
 
   const total=useMemo(()=>lines.reduce((sum,line)=>{
     const p=products.find(x=>x.id===line.productId);
@@ -171,12 +196,31 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
   }
 
   return <div className="space-y-5">
+    {activeStep>=0&&<section aria-label="Checkout progress" className="space-y-2">
+      <h2 ref={stepHeading} tabIndex={-1} className="scroll-mt-6 text-sm font-semibold">
+        Step {activeStep+1} of {steps.length}: {steps[activeStep].label}
+      </h2>
+      <ol className="grid grid-cols-3 gap-1.5 text-xs">
+        {steps.map((item,index)=><li key={item.id} aria-current={index===activeStep?"step":undefined}
+          className={`border-t-2 pt-1.5 ${index===activeStep?"border-emerald-700 font-semibold text-emerald-900":index<activeStep?"border-emerald-300 text-stone-700":"border-stone-200 text-stone-600"}`}>
+          {item.label}
+        </li>)}
+      </ol>
+    </section>}
     <section className="space-y-2">
+      {step==="drinks"&&customers.length>1&&<div className="space-y-1">
+        <label className="block text-sm font-semibold" htmlFor="business-sale-customer-search">Find a customer</label>
+        <input id="business-sale-customer-search" className="min-h-11 w-full" type="search" value={customerQuery}
+          placeholder="Name or phone number" onChange={e=>setCustomerQuery(e.target.value)}/>
+        {customerSearch&&!matchingCustomers.length&&<p className="text-sm text-stone-700" role="status">
+          No matches. {customerId?"Your selected customer is unchanged.":"Try a different name or number."}
+        </p>}
+      </div>}
       <label className="block text-sm font-semibold" htmlFor="business-sale-customer">Customer</label>
-      <select id="business-sale-customer" className="w-full" value={customerId}
-        onChange={e=>{setCustomerId(e.target.value);resetEmpties();}}>
+      <select id="business-sale-customer" className="min-h-11 w-full" value={customerId}
+        onChange={e=>{setCustomerId(e.target.value);setCustomerQuery("");resetEmpties();}}>
         <option value="">Choose customer</option>
-        {customers.map(c=><option key={c.id} value={c.id}>{c.name}{c.empties_deposit_required?" · deposit required":""}</option>)}
+        {visibleCustomers.map(c=><option key={c.id} value={c.id}>{c.name}{c.empties_deposit_required?" · deposit required":""}</option>)}
       </select>
     </section>
 
