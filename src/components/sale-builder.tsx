@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { originalCheckout, type CheckoutRuntime } from "./checkout-runtime";
 import { checkoutDeposit, type CheckoutDepositRates } from "@/domain/checkout-deposit";
+import { isDrinkMethod, type DrinkMethod } from "@/domain/tenant-split-payment";
 import { sharedCheckoutCollectTotal } from "@/domain/shared-depot-recovery";
 import { checkoutDraftStorage, type CheckoutDraftScope } from "@/domain/checkout-draft-scope";
 import { CustomerForm } from "./customer-form";
@@ -126,7 +127,9 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   const keepSaleButton = useRef<HTMLButtonElement>(null);
   const cancelSaleButton = useRef<HTMLButtonElement>(null);
   const [sessionExpired, setSessionExpired] = useState(false);
-  const [recoveredReceipt, setRecoveredReceipt] = useState<string|null>(null);
+  const [recoveredReceipt, setRecoveredReceipt] = useState<{saleId:string;newlySaved?:boolean}|null>(null);
+  const [depotDepositMethod,setDepotDepositMethod]=useState<DrinkMethod|"">("");
+  const [checkedDepotDeposit,setCheckedDepotDeposit]=useState<string|null>(null);
   const [saved, setSaved] = useState<{
     id: string;
     total: number;
@@ -664,7 +667,12 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
     : basePaymentIssue;
   const navigationBusy = pending || reviewBusy;
   const reviewKey = saleSaveConfirmationKey(draft, oldDebtAmount, reviewTotal);
-  const finalSaveConfirmed = confirmedSaveKey === reviewKey;
+  const depositConfirmationKey=depotDeposit.state==="ready"&&depotDepositMethod
+    ? JSON.stringify([reviewKey,activeId,depotDeposit.amount,depotDeposit.revision,depotDepositMethod]):null;
+  const confirmedDeposit=depotDeposit.state==="ready"&&depotDepositMethod&&depositConfirmationKey!==null&&checkedDepotDeposit===depositConfirmationKey
+    ? {amount:depotDeposit.amount,revision:depotDeposit.revision,method:depotDepositMethod}:undefined;
+  const saveConfirmationKey=scope.kind==="depot"?JSON.stringify([reviewKey,depositConfirmationKey,Boolean(confirmedDeposit)]):reviewKey;
+  const finalSaveConfirmed = confirmedSaveKey === saveConfirmationKey;
   // Keep the first-step button mounted at the same location: repeated taps
   // activate Check again, never the distinct final Save action.
   const savePromptRef = useRef<HTMLParagraphElement>(null);
@@ -691,7 +699,8 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
         ["cash", "transfer", "pos"].includes(draft.paymentMethod))),
   });
   const reviewSaveBlocked = runtime.readOnly || reviewSaveBlocker !== null ||
-    (!saveUncertain && scope.kind==="depot" && (collectTotal===null || depotDeposit.state!=="none"));
+    (!saveUncertain && scope.kind==="depot" && (collectTotal===null || depotDeposit.state==="blocked" ||
+      (depotDeposit.state==="ready"&&!confirmedDeposit)));
   const reviewSaveGuidance = {
     catalogue: "Check current prices and stock before saving.",
     date: "Choose a sale date before saving.",
@@ -743,9 +752,9 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   if (recoveredReceipt)
     return (
       <section className="space-y-4 rounded-2xl border border-emerald-200 bg-white p-5">
-        <h1 className="text-2xl font-bold text-stone-950">Sale already recorded</h1>
-        <p className="text-stone-700">No second sale was recorded. Open the original receipt.</p>
-        <Link className="primary flex min-h-11 w-full" href={links.receipt(recoveredReceipt)}>View original receipt</Link>
+        <h1 className="text-2xl font-bold text-stone-950">{recoveredReceipt.newlySaved?"Sale recorded":"Sale already recorded"}</h1>
+        <p className="text-stone-700">{recoveredReceipt.newlySaved?"Open the saved receipt.":"No second sale was recorded. Open the original receipt."}</p>
+        <Link className="primary flex min-h-11 w-full" href={links.receipt(recoveredReceipt.saleId)}>{recoveredReceipt.newlySaved?"View receipt":"View original receipt"}</Link>
         <button className="secondary min-h-11 w-full" type="button" onClick={()=>setRecoveredReceipt(null)}>Back to checkout</button>
       </section>
     );
@@ -1625,6 +1634,13 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
             catalog={catalog}
             update={update}
             onBack={() => update({ step: "drinks" })}
+            {...(scope.kind==="depot" ? {
+              businessId:scope.businessId,
+              allowDepositCheckout:(match:ReturnType<typeof matchSaleEmpties>)=>checkoutDeposit(
+                Boolean(customer?.empties_deposit_required),match,depositRates,
+              ).state==="ready",
+              describeDepositIssue:()=>({message:"The refundable deposit could not be verified. Check this depot’s deposit prices.",canOpenPrices:true}),
+            }:{})}
           />
         )}
         {step === "payment" && (
@@ -2245,7 +2261,22 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
             {scope.kind==="depot"&&<section className="rounded-xl border border-stone-200 p-3" aria-label="Collection breakdown">
               {depotDeposit.state==="ready"&&<p>Refundable deposit: <strong>{formatNaira(depotDeposit.amount)}</strong></p>}
               <p>Collect now: <strong>{collectTotal===null?"Check payment and deposit":formatNaira(collectTotal)}</strong></p>
-              {depotDeposit.state!=="none"&&<p className="mt-1 text-sm text-amber-900">The deposit must be verified and confirmed before this sale can be recorded.</p>}
+              {depotDeposit.state==="blocked"&&<p className="mt-1 text-sm text-amber-900">The deposit must be verified before this sale can be recorded.</p>}
+              {depotDeposit.state==="ready"&&!runtime.readOnly&&!saveUncertain&&<div className="mt-3 space-y-2">
+                <label>How was the deposit paid?
+                  <select value={depotDepositMethod} onChange={event=>{
+                    const method=event.target.value;
+                    setDepotDepositMethod(isDrinkMethod(method)?method:"");setCheckedDepotDeposit(null);
+                  }}>
+                    <option value="">Choose a method</option><option value="cash">Cash</option><option value="transfer">Bank transfer</option><option value="pos">POS</option>
+                  </select>
+                </label>
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" disabled={!depositConfirmationKey} checked={Boolean(confirmedDeposit)}
+                    onChange={event=>setCheckedDepotDeposit(event.target.checked?depositConfirmationKey:null)}/>
+                  I collected the {formatNaira(depotDeposit.amount)} deposit
+                </label>
+              </div>}
             </section>}
             {oldDebtAmount === null && !saveUncertain && (
               <p role="status" className="text-sm text-stone-600">Checking the customer&apos;s previous balance. Any amount still owed will be confirmed when saving.</p>
@@ -2272,7 +2303,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               onClick={() => {
                 startTransition(async () => {
                   const activeDraftId = sales.state.active?.id;
-                  if (runtime.readOnly || !activeDraftId) return;
+                  if (runtime.readOnly || !activeDraftId || reviewSaveBlocked) return;
 
                   const requestId =
                     await sales.ensureRequestId(activeDraftId);
@@ -2301,14 +2332,17 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                     // Reconcile the saved request under its advisory lock.
                     response = saveUncertain
                       ? await recoverSale(requestId,draft)
-                      : await saveSale(requestId,draft);
+                      : await saveSale(requestId,draft,{
+                        ...(typeof oldDebtAmount==="number"?{previousBalance:oldDebtAmount}:{}),
+                        ...(confirmedDeposit?{deposit:confirmedDeposit}:{}),
+                      });
                   } catch {
                     setMessage(saleSaveUncertainMessage);
                     return;
                   }
 
                   if ("recovered" in response && response.recovered) {
-                    setRecoveredReceipt(response.recovered.saleId);
+                    setRecoveredReceipt(response.recovered);
                     // If the browser cannot clear local storage, the original
                     // receipt is still available; the request stays locked.
                     if (!(await sales.complete(requestId))) setMessage(sales.error || saleSaveUncertainMessage);
@@ -2412,7 +2446,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                     className={finalSaveConfirmed ? "secondary mt-2 w-full" : "primary w-full"}
                     disabled={reviewSaveBlocked}
                     aria-describedby={reviewSaveBlocker && reviewSaveBlocker !== "pending" ? "sale-save-blocker" : undefined}
-                    onClick={() => setConfirmedSaveKey(finalSaveConfirmed ? null : reviewKey)}
+                    onClick={() => setConfirmedSaveKey(finalSaveConfirmed ? null : saveConfirmationKey)}
                   >
                     {finalSaveConfirmed ? "Check again" : "Continue to save"}
                   </button>}
