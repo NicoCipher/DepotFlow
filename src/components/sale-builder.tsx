@@ -1,11 +1,8 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
-import {
-  refreshSaleCatalog,
-  saveSale,
-  recoverSplitSale,
-} from "@/app/(shop)/record-sale/actions";
+import { originalCheckout, type CheckoutRuntime } from "./checkout-runtime";
+import { checkoutDraftStorage, type CheckoutDraftScope } from "@/domain/checkout-draft-scope";
 import { CustomerForm } from "./customer-form";
 import { emptyCustomer } from "@/domain/customers";
 import { ProductImage } from "@/components/product-image";
@@ -14,7 +11,6 @@ import { salePaymentTotals, debtPaymentInputError, paymentReviewIssue, needsClea
 import { allocateSplitTender } from "@/domain/sale-tenders";
 import { allocateMultiTender, emptyMultiAmounts, multiPaymentFromReceived } from "@/domain/multi-tenders";
 import { MultiPaymentPanel } from "./multi-payment-panel";
-import { requestSaleReview } from "@/domain/sale-review-http";
 import { isSaleReviewProgressMessage, saleReviewCheckingMessage, saleReviewOpeningMessage, contextualSaleReviewMessage, clearOwnSaleReviewProgress, canApplySaleBalancePreview, shouldDisableSaleDraftControls } from "@/domain/sale-review-feedback";
 import { shouldFocusSaleStep } from "@/domain/sale-step-focus";
 import { saleSaveBlocker, visibleSaleStep } from "@/domain/sale-save-action";
@@ -74,7 +70,24 @@ export function SaleBuilder({
   ownerId: string;
   initialCatalog: SaleCatalog;
 }) {
-  const sales = useSaleDrafts(ownerId);
+  return <CheckoutScreen scope={{kind:"shop",ownerId}} initialCatalog={initialCatalog} runtime={originalCheckout} />;
+}
+
+type CheckoutScreenProps = {
+  scope: CheckoutDraftScope;
+  initialCatalog: SaleCatalog;
+  runtime: CheckoutRuntime;
+};
+export function CheckoutScreen(props: CheckoutScreenProps) {
+  if(props.runtime.kind!==props.scope.kind) throw new Error("Checkout transport does not match the selected depot.");
+  // Even an in-place owner/depot switch must drop the previous view state.
+  return <CheckoutSurface key={checkoutDraftStorage(props.scope).key} {...props} />;
+}
+
+function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
+  const {ownerId}=scope;
+  const {refreshSaleCatalog,saveSale,recoverSale,requestSaleReview,readBalance,links}=runtime;
+  const sales = useSaleDrafts(scope);
   const { draft } = sales;
   const [newCustomer, setNewCustomer] = useState<{
     id: string;
@@ -90,8 +103,7 @@ export function SaleBuilder({
   const [confirmedSaveKey, setConfirmedSaveKey] = useState<string | null>(null);
   const pricingMode = draft.sellingMode === "retail" ? "retail" : "wholesale";
   const browsingMode = draft.preferredSellingMode === "retail" ? "retail" : "wholesale";
-  const splitEnabled = process.env.NEXT_PUBLIC_SPLIT_TENDER_ENABLED === "true";
-  const multiEnabled = process.env.NEXT_PUBLIC_MULTI_TENDER_ENABLED === "true";
+  const {splitEnabled,multiEnabled}=runtime;
   const [catalog, setCatalog] = useState(initialCatalog);
   const [message, setMessage] = useState("");
   const [notice, setNotice] = useState("");
@@ -174,7 +186,7 @@ export function SaleBuilder({
     return () => {
       current = false;
     };
-  }, [activeId, checkAttempt]);
+  }, [activeId, checkAttempt, refreshSaleCatalog]);
 
   const customer = catalog.customers.find((c) => c.id === draft.customerId);
   const visibleMessage = currentSaleFeedback(message, customer?.id ?? null);
@@ -516,14 +528,7 @@ export function SaleBuilder({
     const timeout = window.setTimeout(() => controller.abort(), 12000);
     void (async () => {
       try {
-        const response = await fetch("/api/sales/customer-balance", {
-          method: "POST",
-          credentials: "same-origin",
-          cache: "no-store",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ customerId: customerToCheck }),
-          signal: controller.signal,
-        });
+        const response = await readBalance(customerToCheck,controller.signal);
         const payload: unknown = await response.json();
         if (!canApply()) return;
         if (response.status === 401 || response.status === 403) {
@@ -564,7 +569,7 @@ export function SaleBuilder({
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [customerToCheck, debtKey]);
+  }, [customerToCheck, debtKey, readBalance]);
   const debtErrorMessage = debtError?.key === debtKey ? debtError.message : "";
   const debtChecking = Boolean(debtKey && oldDebt?.key !== debtKey && !debtErrorMessage);
   const oldDebtAmount = debtKey && oldDebt?.key === debtKey ? oldDebt.amount : null;
@@ -763,21 +768,21 @@ export function SaleBuilder({
         <button type="button" className="primary flex w-full gap-2" onClick={() => { setSaved(null); setNotice(""); }}>
           <SaleIcon name="plus" /> Record another sale
         </button>
-        <a className="secondary flex w-full gap-2" href={"/receipts/sale/" + saved.id}>
+        <a className="secondary flex w-full gap-2" href={links.receipt(saved.id)}>
           <SaleIcon name="receipt" /> View & share customer receipt
         </a>
-        {saved.oldDebtReceiptRequestId && (
+        {saved.oldDebtReceiptRequestId && links.paymentReceipt && (
           <details className="rounded-lg border border-stone-200 px-4 py-3 text-sm">
             <summary className="cursor-pointer font-semibold text-stone-700">
               Separate old-debt payment record
             </summary>
             <p className="mt-2 text-stone-600">This accounting receipt records the old-debt payment separately from today&apos;s sale.</p>
-            <a className="secondary mt-3 flex w-full gap-2" href={"/receipts/payment/" + saved.oldDebtReceiptRequestId}>
+            <a className="secondary mt-3 flex w-full gap-2" href={links.paymentReceipt(saved.oldDebtReceiptRequestId)}>
               <SaleIcon name="receipt" /> View old-debt payment record
             </a>
           </details>
         )}
-        <a className="secondary flex w-full gap-2" href={ "/customers/" + saved.customer }>
+        <a className="secondary flex w-full gap-2" href={links.customer(saved.customer)}>
           <SaleIcon name="user" /> View customer
         </a>
         <details className="text-sm text-stone-600">
@@ -800,14 +805,14 @@ export function SaleBuilder({
           </p>
         </div>
         <Link
-          href="/sign-in?next=/record-sale"
+          href={links.signIn}
           className="primary block w-full text-center"
         >
           Sign in again
         </Link>
       </div>
     );
-  if (newCustomer)
+  if (scope.kind==="shop" && newCustomer)
     return (
       <>
         <h1>New Customer</h1>
@@ -990,7 +995,7 @@ export function SaleBuilder({
                 </div>
               </div>
             )}
-        {step === "customer" && <PausedSalesLink ownerId={ownerId} prominent />}
+        {scope.kind==="shop" && step === "customer" && <PausedSalesLink ownerId={ownerId} prominent />}
         {notice && (
           <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-3 top-3 z-50 mx-auto flex max-w-lg items-start gap-3 rounded-xl bg-emerald-950 px-4 py-3 text-sm font-semibold text-white shadow-xl sm:top-5">
             <SaleIcon name="check" className="h-5 w-5 shrink-0" />
@@ -1039,7 +1044,7 @@ export function SaleBuilder({
                 onChange={(e) => setCustomerQuery(e.target.value)}
               />
             </div>
-            <button
+            {scope.kind==="shop" && <button
               type="button"
               className="secondary w-full gap-2 border-emerald-200 text-emerald-900"
               onClick={() => {
@@ -1048,8 +1053,9 @@ export function SaleBuilder({
               }}
             >
               <SaleIcon name="plus" className="h-5 w-5" /> Add new customer
-            </button>
-            {confirmNewCustomer && (
+            </button>}
+            {scope.kind==="depot" && links.customers && <Link href={links.customers} className="secondary w-full">Go to depot customers</Link>}
+            {scope.kind==="shop" && confirmNewCustomer && (
               <div role="group" aria-label="Confirm creating a new customer for this sale" className="rounded-xl border border-amber-200 bg-amber-50 p-4">
                 <p className="font-bold text-amber-950">Create a different customer for this sale?</p>
                 <p className="mt-1 text-sm text-amber-950">Your drinks will stay, but payments and empty-return choices for the current customer will be cleared after the new customer is created.</p>
@@ -1261,7 +1267,7 @@ export function SaleBuilder({
                           </span>
                         </button>
                         {(setupIssue || !shownPrice.available) && (
-                          <Link className="quiet-link mx-3 mb-2 inline-block text-sm" href={"/products/" + p.id + "/edit"}>
+                          <Link className="quiet-link mx-3 mb-2 inline-block text-sm" href={links.product(p.id)}>
                             {setupIssue ? "Finish drink setup" : browsingMode === "retail" ? "Set retail bottle price" : "Set wholesale crate price"}
                           </Link>
                         )}
@@ -2259,9 +2265,9 @@ export function SaleBuilder({
                     // Never re-run a split financial write while its original
                     // outcome is uncertain, even if the feature flag is still on.
                     // Reconcile the saved request under its advisory lock.
-                    response = saveUncertain && (draft.paymentMode === "split" || draft.paymentMode === "multi")
-                      ? await recoverSplitSale(requestId, draft)
-                      : await saveSale(requestId, draft);
+                    response = saveUncertain
+                      ? await recoverSale(requestId,draft)
+                      : await saveSale(requestId,draft);
                   } catch {
                     setMessage(saleSaveUncertainMessage);
                     return;
