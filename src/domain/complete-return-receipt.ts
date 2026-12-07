@@ -2,7 +2,7 @@ type Row = Record<string, unknown>;
 const record=(raw:unknown):Row|null=>raw!==null&&typeof raw==="object"&&!Array.isArray(raw)?raw as Row:null;
 const positive=(raw:unknown,max:number):raw is number=>typeof raw==="number"&&Number.isSafeInteger(raw)&&raw>0&&raw<=max;
 const uuid=/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i;
-const label=(raw:unknown):raw is string=>typeof raw==="string"&&raw.trim()===raw&&raw.length>0&&raw.length<=120&&!uuid.test(raw)&&!/[\u0000-\u001f\u007f]/.test(raw);
+const label=(raw:unknown):raw is string=>typeof raw==="string"&&raw.trim()===raw&&raw.length>0&&raw.length<=120&&!uuid.test(raw)&&![...raw].some(char=>char.charCodeAt(0)<32||char.charCodeAt(0)===127);
 
 export type OwnerCompleteReturnReceipt = {
   received: {crateName:string;pockets:number;emptyBottles:{name:string;quantity:number}[]};
