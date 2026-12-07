@@ -40,7 +40,7 @@ jobs:
             'src/app/businesses/[businessId]/sales/[saleId]/receipt/page.tsx' 'src/app/businesses/[businessId]/stock/page.tsx'; do
             cp "$file" "checkout-stack/$file"
           done
-          for f in shared-return-bottle-identity.sql complete-return-atomic-candidate.sql attach-single-return-to-writer.mjs; do
+          for f in shared-return-bottle-identity.sql complete-return-atomic-candidate.sql attach-single-return-to-writer.mjs candidate-owner-checkout-complete-return-options.sql; do
             cp "docs/release-evidence/$f" checkout-stack/docs/release-evidence/
           done
       - name: Prepare isolated Supabase project with repository migrations
