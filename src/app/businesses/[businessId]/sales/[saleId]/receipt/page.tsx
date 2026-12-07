@@ -11,6 +11,7 @@ import { readCheckoutAccountReceipt } from "@/domain/account-receipt";
 import { DepositReceiptSummary } from "@/components/deposit-receipt-summary";
 import { readDepositReceiptPayment, readReceiptEmpties, receiptEmptyPieces } from "@/domain/deposit-receipt-payment";
 import { readDepositDrinkTenders, receiptItemsMatchTotal } from "@/domain/deposit-receipt-tenders";
+import { ReceiptDrinksTable } from "@/components/receipt-drinks-table";
 import { ShareReceipt } from "@/components/share-receipt";
 
 type ReceiptBusiness = { name: string; address: string; phone: string };
@@ -97,6 +98,11 @@ export default async function BusinessSaleReceiptPage({
   const qr = await QRCode.toDataURL(url, { width: 224, margin: 1, errorCorrectionLevel: "M" });
   const unpaid = sale.total_amount > sale.paid_amount;
   const collected = sale.paid_amount;
+  const voided = sale.receipt_status === "voided";
+  const date = formatBusinessDate(sale.business_date ?? sale.created_at.slice(0, 10));
+  const paymentStatus = voided ? "Voided"
+    : account ? account.cd > 0 ? "Customer balance outstanding" : "Paid in full"
+    : collected === 0 ? "Payment pending" : unpaid ? "Partly paid" : "Paid in full";
 
   return (
     <div className="mx-auto w-full max-w-2xl space-y-5 pb-8">
@@ -105,12 +111,38 @@ export default async function BusinessSaleReceiptPage({
           <Link href={`/businesses/${businessId}/records`} className="depot-flow-control">← Records</Link>
           <Link href={`/businesses/${businessId}/sales`} className="depot-flow-control">Back to sales</Link>
         </div>
-        <span className="text-xs font-bold uppercase tracking-wider text-emerald-800">Saved depot receipt</span>
       </nav>
+      <header className="overflow-hidden rounded-3xl bg-emerald-950 px-5 py-6 text-white sm:px-7 sm:py-7">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm font-bold text-emerald-50">{business.name}</p>
+          <p className="text-xs text-emerald-100">{sale.receipt_number}</p>
+        </div>
+        <h1 className="mt-4 text-2xl font-extrabold text-white">{voided ? "Receipt voided" : "Sale receipt"}</h1>
+        <p className="mt-2 break-words text-sm font-semibold text-emerald-50">{sale.receipt_customer_name}</p>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/20 pt-4 text-xs text-emerald-100">
+          <span>{date}</span>
+          <span className="rounded-full bg-white/15 px-3 py-1 font-bold text-white">{paymentStatus}</span>
+        </div>
+      </header>
+      {voided && <p role="status" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-950">This receipt was voided. Do not treat it as a valid payment.</p>}
+      <ReceiptDrinksTable items={items.map(item => ({ ...item, name: item.product_name, amount: item.line_total }))} />
+      {!account && <section aria-label="Sale totals" className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] px-4 py-3 sm:px-5">
+        <h2 className="text-sm font-extrabold">Sale totals</h2>
+        <dl className="mt-2 divide-y divide-[var(--rule)] text-sm">
+          {[
+            ["Sale total", formatNaira(sale.total_amount)],
+            [deposit ? "Paid for drinks" : "Amount paid", formatNaira(collected)],
+            ["Unpaid on this sale", formatNaira(sale.total_amount - collected)],
+            ...(collected > 0 && !mixed && !deposit ? [["Paid by", methodLabel(sale.payment_method)]] : []),
+          ].map(([label, value]) => <div key={label} className="flex justify-between gap-3 py-2">
+            <dt>{label}</dt><dd className="text-right font-bold tabular-nums">{value}</dd>
+          </div>)}
+        </dl>
+      </section>}
       {deposit && <DepositReceiptSummary payment={deposit} voided={sale.receipt_status==="voided"} empties={empties} />}
       {account&&<AccountReceiptSummary account={account} voided={sale.receipt_status==="voided"} />}
       {!shareAllowed && <p role="status" className="rounded-xl border border-[var(--rule)] p-4 text-sm">Sharing is unavailable until the payment can be verified on the customer’s copy.</p>}
-      {shareAllowed && <ShareReceipt
+      {shareAllowed && <section aria-label="Receipt sharing" className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] p-3 sm:p-4"><ShareReceipt
         url={url}
         number={sale.receipt_number}
         qrDataUrl={qr}
@@ -120,7 +152,7 @@ export default async function BusinessSaleReceiptPage({
           businessPhone: business.phone ?? "",
           title: "Sale Receipt",
           customer: sale.receipt_customer_name,
-          date: formatBusinessDate(sale.business_date ?? sale.created_at.slice(0, 10)),
+          date,
           method: methodLabel(sale.payment_method),
           tenders: shareTenders?.map(tender=>({method:methodLabel(tender.method),amount:formatNaira(tender.amount)}))??[],
           amount: formatNaira(collected),
@@ -139,10 +171,7 @@ export default async function BusinessSaleReceiptPage({
             amount: formatNaira(item.line_total),
           })),
         }}
-      />}
-      <p className="text-xs leading-5 text-stone-500">
-        This receipt uses the depot details and customer name saved when the sale was recorded. It does not read another depot&apos;s profile.
-      </p>
+      /></section>}
     </div>
   );
 }

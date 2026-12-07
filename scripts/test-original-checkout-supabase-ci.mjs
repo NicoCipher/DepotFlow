@@ -202,13 +202,13 @@ try{
  assert.equal(await p.getByRole("link",{name:"View receipt",exact:true}).getAttribute("href"),ordinaryReceipt);
  assert.deepEqual(sql("select total_amount::text||'|'||paid_amount::text from public.sales where id='"+ordinarySale+"' and business_id='"+depot+"'").split("|").map(Number),[ordinaryPrice,ordinaryPrice]);
  assert.equal((await p.goto(app+ordinaryReceipt)).status(),200);
- await p.getByText("Saved depot receipt",{exact:true}).waitFor();
+ await p.getByRole("heading",{name:"Sale receipt",exact:true}).waitFor();
  await p.getByRole("button",{name:"Save PNG",exact:true}).waitFor();
  // Cover the owner opening an existing receipt after losing their session.
  const resumed=await signIn("rehearsal-owner-a@example.test",ordinaryReceipt);
  try {
    assert.equal(new URL(resumed.url()).pathname,ordinaryReceipt);
-   await resumed.getByText("Saved depot receipt",{exact:true}).waitFor();
+   await resumed.getByRole("heading",{name:"Sale receipt",exact:true}).waitFor();
    await resumed.getByRole("button",{name:"Save PNG",exact:true}).waitFor();
  } finally { await resumed.context().close(); }
  assert.equal((await bPage.goto(app+ordinaryReceipt)).status(),404);
@@ -246,7 +246,18 @@ try{
  await row.waitFor();
  assert.equal(await row.getAttribute("href"),ordinaryReceipt);
  await row.click();
- await p.getByText("Saved depot receipt",{exact:true}).waitFor();
+ await p.getByRole("heading",{name:"Sale receipt",exact:true}).waitFor();
+ const ownerDrinks=p.getByRole("table",{name:"Drinks purchased"});
+ const expectedDrink=sql("select product_name from public.sale_items where business_id='"+depot+"' and sale_id='"+ordinarySale+"'");
+ await ownerDrinks.getByRole("rowheader",{name:expectedDrink,exact:true}).waitFor();
+ const ownerTotals=p.getByRole("region",{name:"Sale totals"});
+ const ordinaryFormatted="₦"+new Intl.NumberFormat("en-NG").format(ordinaryPrice);
+ for(const label of ["Sale total","Amount paid"]){
+   const rowValue=ownerTotals.getByText(label,{exact:true}).locator("xpath=following-sibling::dd[1]");
+   assert.equal(await rowValue.innerText(),ordinaryFormatted);
+ }
+ await ownerTotals.getByText("Unpaid on this sale",{exact:true}).locator("xpath=following-sibling::dd[1]").filter({hasText:/^₦0$/}).waitFor();
+
  assert.equal((await bPage.goto(app+recordsPath)).status(),404);
  const hidden=await clients.get(second).from("sales").select("id").eq("business_id",depot).eq("id",ordinarySale);
  assert.ifError(hidden.error);
