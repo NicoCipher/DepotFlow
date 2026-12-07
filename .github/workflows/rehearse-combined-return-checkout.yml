@@ -124,9 +124,8 @@ jobs:
           node scripts/seed-full-checkout-ci.mjs
           node scripts/rehearse-combined-return-checkout.mjs --rollback-writer
           node scripts/rehearse-combined-return-checkout.mjs --prepare-browser
-          export DEPOTFLOW_COMPLETE_SWAP_FIXTURE_VERSION="$(psql "$DB_URL" -X -At -v ON_ERROR_STOP=1 -c "select version from private.depot_drink_reference_links where business_id='a7300000-0000-4000-9000-000000000001' and product_id='a7300000-0000-4000-9000-000000000042'")"
-          test -n "$DEPOTFLOW_COMPLETE_SWAP_FIXTURE_VERSION"
           node scripts/wire-combined-original-checkout-rehearsal.mjs
+          node_modules/.bin/tsc --noEmit
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -c "notify pgrst, 'reload schema'"
           node scripts/test-original-checkout-supabase-ci.mjs
       - name: Stop and delete disposable Supabase services
