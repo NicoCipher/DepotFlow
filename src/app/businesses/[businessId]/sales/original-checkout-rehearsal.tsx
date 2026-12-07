@@ -8,18 +8,21 @@ import type { CheckoutRuntime } from "@/components/checkout-runtime";
 import { requestSharedDepotReview } from "@/domain/shared-depot-review";
 import type { SaleCatalog } from "@/domain/sale-builder";
 import type { CheckoutDepositRates } from "@/domain/checkout-deposit";
-import { saveOriginalCheckoutRehearsal,recoverOriginalCheckoutRehearsal } from "./shared-checkout-actions";
+import { saveOriginalCheckoutRehearsal,recoverOriginalCheckoutRehearsal,saveOriginalDepotPilotSale,recoverOriginalDepotPilotSale } from "./shared-checkout-actions";
 
-export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite}:{
-  businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;depositRates:CheckoutDepositRates|null;allowSyntheticWrite:boolean;
+export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite,pilot=false}:{
+  businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;depositRates:CheckoutDepositRates|null;allowSyntheticWrite:boolean;pilot?:boolean;
 }) {
   const runtime=useMemo<CheckoutRuntime>(()=>{
     const scope={businessId,sessionOwnerId};
     const root=`/businesses/${businessId}`;
+    const canWrite=pilot||allowSyntheticWrite;
+    const save=pilot?saveOriginalDepotPilotSale:saveOriginalCheckoutRehearsal;
+    const recover=pilot?recoverOriginalDepotPilotSale:recoverOriginalCheckoutRehearsal;
     const noWrite=async()=>{throw new Error("This rehearsal cannot record or recover a sale.");};
     return {
       kind:"depot",
-      readOnly:!allowSyntheticWrite,
+      readOnly:!canWrite,
       initialDepositRates:depositRates,
       refreshSaleCatalog:async()=>({catalog:(await requestSharedDepotReview(scope,null)).catalog}),
       readBalance:async(customerId,signal)=>{
@@ -35,10 +38,10 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
           return {error:"Could not check the recorded previous balance.",code:"debt_unavailable"};
         return {catalog:snapshot.catalog,amount:snapshot.previousBalance.state==="recorded"?snapshot.previousBalance.amount:0,depositRates:snapshot.depositRates};
       },
-      saveSale:allowSyntheticWrite ? (requestId,draft,confirmed)=>saveOriginalCheckoutRehearsal(scope,requestId,draft,confirmed) : noWrite,
-      recoverSale:allowSyntheticWrite ? requestId=>recoverOriginalCheckoutRehearsal(scope,requestId) : noWrite,
-      splitEnabled:allowSyntheticWrite,
-      multiEnabled:allowSyntheticWrite,
+      saveSale:canWrite ? (requestId,draft,confirmed)=>save(scope,requestId,draft,confirmed) : noWrite,
+      recoverSale:canWrite ? requestId=>recover(scope,requestId) : noWrite,
+      splitEnabled:canWrite,
+      multiEnabled:canWrite,
       links:{
         signIn:`/sign-in?next=${encodeURIComponent(root+"/sales")}`,
         receipt:id=>`${root}/sales/${id}/receipt`,
@@ -47,16 +50,17 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
         customers:`${root}/customers`,
       },
     };
-  },[businessId,sessionOwnerId,depositRates,allowSyntheticWrite]);
-  return <section aria-label="Original checkout rehearsal">
-    <p className="rounded-xl bg-amber-50 p-3 text-sm font-semibold">Test only: {businessName}. {allowSyntheticWrite?"Synthetic sales only.":"Sales cannot be recorded here."}</p>
+  },[businessId,sessionOwnerId,depositRates,allowSyntheticWrite,pilot]);
+  return <section aria-label={pilot?"Original depot checkout":"Original checkout rehearsal"}>
+    {pilot ? <p className="mb-3 text-sm font-semibold">{businessName} · Sales</p> :
+      <p className="rounded-xl bg-amber-50 p-3 text-sm font-semibold">Test only: {businessName}. {allowSyntheticWrite?"Synthetic sales only.":"Sales cannot be recorded here."}</p>}
     <CheckoutScreen scope={{kind:"depot",businessId,ownerId:sessionOwnerId}} runtime={runtime} initialCatalog={catalog}/>
   </section>;
 }
 
 /** Same test route after a pause. Check only the pending original-screen
  * reference; the paused surface has neither a catalogue nor a sale action. */
-export function PausedOriginalCheckoutRehearsal({businessId,sessionOwnerId}:{businessId:string;sessionOwnerId:string}) {
+export function PausedOriginalCheckoutRehearsal({businessId,sessionOwnerId,pilot=false}:{businessId:string;sessionOwnerId:string;pilot?:boolean}) {
   const sales=useSaleDrafts({kind:"depot",businessId,ownerId:sessionOwnerId});
   const [busy,start]=useTransition();
   const [message,setMessage]=useState("");
@@ -73,7 +77,8 @@ export function PausedOriginalCheckoutRehearsal({businessId,sessionOwnerId}:{bus
       <button type="button" className="secondary min-h-11" disabled={busy} onClick={()=>start(async()=>{
         setMessage("");
         try {
-          const result=await recoverOriginalCheckoutRehearsal({businessId,sessionOwnerId},resumeId);
+          const recover=pilot?recoverOriginalDepotPilotSale:recoverOriginalCheckoutRehearsal;
+          const result=await recover({businessId,sessionOwnerId},resumeId);
           if("recovered" in result && result.recovered) {
             setReceiptId(result.recovered.saleId);
             // Keep the original reference after failed cleanup rather than replacing it.
