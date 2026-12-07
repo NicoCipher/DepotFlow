@@ -104,6 +104,31 @@ try{
  assert.equal(sql("select count(*) from private.full_checkout_pilot where enabled and business_id='"+second+"'"),"0");
  const screen=p.getByRole("region",{name:"Original depot checkout"});
  await screen.getByText("Disposable checkout depot · Sales",{exact:true}).waitFor();
+ // Exercise the same owner's price-setting link without starting or writing a sale.
+ // Temporarily remove only the seeded bottle price, and restore it before the
+ // existing payment tests. The immutable loopback/synthetic checks above apply.
+ const priceRow=sql("select revision::text||'|'||bottle_amount::text from private.depot_deposit_term_revisions where business_id='"+depot+"' and revision=(select max(revision) from private.depot_deposit_term_revisions where business_id='"+depot+"') and bottle_amount is not null");
+ if(priceRow) assert.match(priceRow,/^[1-9][0-9]*\|[1-9][0-9]*$/);
+ const [priceRevision,fixtureBottlePrice]=priceRow.split("|");
+ const restoreBottlePrice=priceRow
+   ? "update private.depot_deposit_term_revisions set bottle_amount="+fixtureBottlePrice+" where business_id='"+depot+"' and revision="+priceRevision
+   : null;
+ const beforeDepositLink=Number(sql("select count(*) from public.sales where business_id='"+depot+"'"));
+ try {
+   if(restoreBottlePrice) sql(restoreBottlePrice.replace("bottle_amount="+fixtureBottlePrice,"bottle_amount=null"));
+   await p.reload();
+   const warning=screen.getByRole("complementary",{name:"Deposit prices need attention"});
+   await warning.getByText("Sales with all empties returned can continue.",{exact:false}).waitFor();
+   await warning.getByRole("link",{name:"Set deposit prices",exact:true}).click();
+   await p.getByRole("heading",{name:"Deposit prices",exact:true}).waitFor();
+   assert.equal(new URL(p.url()).searchParams.get("from"),"checkout");
+   await p.getByRole("link",{name:"Back to checkout",exact:true}).click();
+   await p.waitForURL(rehearsal);
+   await screen.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
+   assert.equal(Number(sql("select count(*) from public.sales where business_id='"+depot+"'")),beforeDepositLink);
+ } finally { if(restoreBottlePrice) sql(restoreBottlePrice); }
+ await p.reload();
+ console.log("PASS: missing deposit pricing is actionable from checkout without a sale write.");
  // Walnik's normal path: a full accepted return is the ordinary fast
  // checkout, with no custom swap form and no shortage/deposit.
  const noOpeningCustomer="a7300000-0000-4000-9000-000000000059";
