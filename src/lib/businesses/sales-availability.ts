@@ -32,5 +32,23 @@ export async function depotSalesAvailable(
   supabase: SupabaseClient,
   businessId: string,
 ): Promise<boolean> {
-  return (await depotSalesReadiness(supabase, businessId)) === "ready";
+  const pilot=await readDepotOriginalPilotAccess(supabase,businessId);
+  return pilot==="ready" || (pilot==="not_selected" && (await depotSalesReadiness(supabase,businessId))==="ready");
+}
+
+export async function readDepotOriginalPilotAccess(
+  supabase:SupabaseClient,businessId:string,
+):Promise<"ready"|"paused"|"not_selected"|"unavailable"> {
+  const {data,error}=await supabase.rpc("depot_original_checkout_access",{p_business_id:businessId});
+  if(error) return ["PGRST202","42883"].includes(error.code)?"not_selected":"unavailable";
+  if(data==="not_selected"||data==="paused") return data;
+  if(data!=="ready") return "unavailable";
+  // The selected checkout needs its own full-payment recovery API.
+  // A never-used reference reads state only; it is never closed by this probe.
+  const recovery=await supabase.rpc("check_business_deposit_sale_request",{
+    p_business_id:businessId,p_request_id:randomUUID(),p_close:false,
+  });
+  const result=recovery.data;
+  return !recovery.error && result && typeof result==="object" && !Array.isArray(result) && result.status==="unknown"
+    ? "ready" : "unavailable";
 }
