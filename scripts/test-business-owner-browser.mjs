@@ -631,6 +631,14 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     }
   };
   await assertSalesShortcuts(false);
+  const reviewOwnerId=sql(`select user_id from private.business_memberships where business_id='${businessId}' and status='active' and member_kind='owner'`);
+  assert.match(reviewOwnerId,/^[0-9a-f-]{36}$/);
+  const reviewUrl=APP+depot+"/checkout/review";
+  // Use the actual signed-in browser session and the HTTP entry point. No
+  // sale is submitted here. The existing fixture writes later as before.
+  const pausedReview=await page.request.post(reviewUrl,{data:{sessionOwnerId:reviewOwnerId,customerId:null}});
+  assert.equal(pausedReview.status(),503);
+  assert.equal((await pausedReview.json()).code,"network_error");
   console.log("PASS: invited owner completed opening setup through the browser; activation left sales closed.");
 
   // Now simulate the separately approved sales cutover, in the disposable
@@ -650,6 +658,19 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   const openingProductId = sql(`select id from public.products where business_id='${businessId}' and is_active and name='Goldberg'`);
   assert.match(openingCustomerId, /^[0-9a-f-]{36}$/);
   assert.match(openingProductId, /^[0-9a-f-]{36}$/);
+  const readyReview=await page.request.post(reviewUrl,{data:{sessionOwnerId:reviewOwnerId,customerId:null}});
+  assert.equal(readyReview.status(),200);
+  assert.match(readyReview.headers()["cache-control"],/no-store/);
+  const reviewed=await readyReview.json();
+  assert.equal(reviewed.businessId,businessId);
+  assert.equal(reviewed.previousBalance,null);
+  assert.deepEqual(reviewed.catalog.customers.map(item=>item.id),[openingCustomerId]);
+  assert.equal(reviewed.catalog.products.find(item=>item.id===openingProductId)?.full_crate_price,8000);
+  const foreignReview=await otherOwnerPage.request.post(reviewUrl,{data:{sessionOwnerId:reviewOwnerId,customerId:null}});
+  assert.equal(foreignReview.status(),403);
+  assert.equal("catalog" in await foreignReview.json(),false);
+  assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`),"0");
+  console.log("PASS: original checkout review reads only the authorized ready depot; paused and wrong-owner requests returned no data.");
   const enterPayment = page.getByRole("button", { name: "Next: Enter payment" });
   async function prepareOpeningCheckout() {
     await page.getByLabel("Customer", { exact: true }).selectOption(openingCustomerId);
