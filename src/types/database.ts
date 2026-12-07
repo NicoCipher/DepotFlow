@@ -347,14 +347,17 @@ export type Database = {
       empty_bottle_stock: {
         Row: {
           bottle_type: string
+          business_id: string | null
           quantity: number
         }
         Insert: {
           bottle_type: string
+          business_id?: string | null
           quantity?: number
         }
         Update: {
           bottle_type?: string
+          business_id?: string | null
           quantity?: number
         }
         Relationships: []
