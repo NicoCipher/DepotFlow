@@ -24,15 +24,16 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
       refreshSaleCatalog:async()=>({catalog:(await requestSharedDepotReview(scope,null)).catalog}),
       readBalance:async(customerId,signal)=>{
         const snapshot=await requestSharedDepotReview(scope,customerId,signal);
-        if(snapshot.previousBalance?.state!=="recorded")
-          return Response.json({error:"No verified previous balance is available."},{status:503});
-        return Response.json({amount:snapshot.previousBalance.amount});
+        if(!snapshot.previousBalance)
+          return Response.json({error:"Could not check the recorded previous balance."},{status:503});
+        // Zero means no amount is recorded for collection, not a verified opening entry.
+        return Response.json({amount:snapshot.previousBalance.state==="recorded"?snapshot.previousBalance.amount:0});
       },
       requestSaleReview:async(customerId,signal)=>{
         const snapshot=await requestSharedDepotReview(scope,customerId,signal);
-        if(snapshot.previousBalance?.state!=="recorded")
-          return {error:"No verified previous balance is available.",code:"debt_unavailable"};
-        return {catalog:snapshot.catalog,amount:snapshot.previousBalance.amount,depositRates:snapshot.depositRates};
+        if(!snapshot.previousBalance)
+          return {error:"Could not check the recorded previous balance.",code:"debt_unavailable"};
+        return {catalog:snapshot.catalog,amount:snapshot.previousBalance.state==="recorded"?snapshot.previousBalance.amount:0,depositRates:snapshot.depositRates};
       },
       saveSale:allowSyntheticWrite ? (requestId,draft,confirmed)=>saveOriginalCheckoutRehearsal(scope,requestId,draft,confirmed) : noWrite,
       recoverSale:allowSyntheticWrite ? requestId=>recoverOriginalCheckoutRehearsal(scope,requestId) : noWrite,
