@@ -1,6 +1,7 @@
 "use server";
 
 import { prepareSharedDepotSale, sharedDepotReceiptPath, type ConfirmedDepotPayment } from "@/domain/shared-depot-checkout";
+import { canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
 import { sharedCheckoutRecovery } from "@/domain/shared-depot-recovery";
 import type { SaleDraft } from "@/domain/sale-builder";
 import { checkBusinessSale, saveBusinessSale } from "./actions";
@@ -35,4 +36,24 @@ export async function recoverSharedDepotSale(scope:SharedScope,requestId:string)
 export async function recoverSharedDepotSaleForOriginal(scope:SharedScope,requestId:string) {
   try { return sharedCheckoutRecovery(await recoverSharedDepotSale(scope,requestId)); }
   catch { return sharedCheckoutRecovery({kind:"unavailable"}); }
+}
+
+function canWriteRehearsal(businessId:unknown) {
+  return canWriteOriginalCheckoutRehearsal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
+    process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,businessId);
+}
+
+export async function saveOriginalCheckoutRehearsal(scope:SharedScope,requestId:string,draft:SaleDraft,confirmed:ConfirmedDepotPayment) {
+  if(!canWriteRehearsal(scope?.businessId)) throw new Error("This checkout rehearsal cannot record sales outside the disposable test.");
+  const result=await saveSharedDepotSale(scope,requestId,draft,confirmed);
+  if(result.kind==="saved") return {recovered:{saleId:result.sale.id,newlySaved:true}} as const;
+  // Only the existing writer's database-fenced refusal may release the
+  // request. A local validation error does not prove a prior delivery lost.
+  if(result.kind==="rejected") return {error:result.message,code:"sale_not_saved"} as const;
+  return {error:result.message,code:"save_uncertain"} as const;
+}
+
+export async function recoverOriginalCheckoutRehearsal(scope:SharedScope,requestId:string) {
+  if(!canWriteRehearsal(scope?.businessId)) throw new Error("This checkout rehearsal cannot check sales outside the disposable test.");
+  return recoverSharedDepotSaleForOriginal(scope,requestId);
 }
