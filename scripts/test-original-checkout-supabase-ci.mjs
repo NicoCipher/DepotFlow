@@ -46,7 +46,7 @@ for(const [expected,email] of [[depot,"rehearsal-owner-a@example.test"],[second,
  assert.deepEqual(own.data.map(row=>row.business_id),[expected]);
  clients.set(expected,auth);
 }
-const before=Number(sql("select count(*) from public.sales where business_id='"+depot+"'"));
+let before=Number(sql("select count(*) from public.sales where business_id='"+depot+"'"));
 const route="/businesses/"+depot+"/sales";
 const child=spawn(process.execPath,["node_modules/next/dist/bin/next","dev","--hostname","127.0.0.1","--port","3000"],{stdio:"inherit",env:process.env});
 let b;
@@ -94,6 +94,52 @@ try{
  assert.equal((await bPage.goto(rehearsal)).status(),404);
  assert.equal(sql("select count(*) from private.full_checkout_pilot where enabled and business_id='"+second+"'"),"0");
  const screen=p.getByRole("region",{name:"Original checkout rehearsal"});
+ await screen.getByText(/Synthetic sales only/).waitFor();
+ // Walnik's normal path: a full accepted return is the ordinary fast
+ // checkout, with no custom swap form and no shortage/deposit.
+ const ordinaryCustomer=screen.getByRole("button",{name:/Demo Customer/});
+ const ordinaryProduct="a7300000-0000-4000-9000-000000000042";
+ const ordinaryStock=()=>Number(sql("select total_bottles from public.stock where product_id='"+ordinaryProduct+"'"));
+ const ordinaryBefore=ordinaryStock();
+ const ordinaryName=sql("select name from public.products where id='"+ordinaryProduct+"'");
+ const ordinaryPrice=Number(sql("select full_crate_price from public.products where id='"+ordinaryProduct+"'"));
+ const pack=Number(sql("select bottles_per_crate from public.products where id='"+ordinaryProduct+"'"));
+ assert.ok(ordinaryPrice>0 && pack>0 && ordinaryBefore>=pack);
+ await ordinaryCustomer.click();
+ await screen.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:ordinaryName}).click();
+ await screen.getByLabel(/Whole crates/).fill("1");
+ await screen.getByRole("button",{name:"Add to sale",exact:true}).click();
+ await screen.getByRole("button",{name:"Next: Empty returns"}).click();
+ await screen.getByRole("button",{name:/Yes, all empty returns received/}).click();
+ assert.equal(await screen.getByRole("region",{name:"Enter what actually came back"}).count(),0);
+ assert.equal(await screen.getByRole("region",{name:"Complete crate swap"}).count(),0);
+ await screen.getByRole("button",{name:"Next: Enter payment"}).click();
+ await screen.getByRole("button",{name:"Multiple methods",exact:true}).click();
+ const paymentChoices=screen.getByRole("group",{name:"Select methods received"});
+ const firstLeg=Math.floor(ordinaryPrice/2), secondLeg=ordinaryPrice-firstLeg;
+ for (const [method,amount] of [["Cash",firstLeg],["Transfer",secondLeg]]) {
+   const button=paymentChoices.getByRole("button",{name:method,exact:true});
+   if(await button.getAttribute("aria-pressed")!=="true") await button.click();
+   await screen.getByLabel(method+" received (₦)",{exact:true}).fill(String(amount));
+ }
+ const ordinaryTotal="₦"+ordinaryPrice.toLocaleString("en-NG");
+ await screen.getByRole("button",{name:"Review · Collect "+ordinaryTotal,exact:true}).click();
+ const normalBreakdown=screen.getByRole("region",{name:"Collection breakdown"});
+ assert.equal(await normalBreakdown.getByLabel("How was the deposit paid?").count(),0);
+ await screen.getByRole("button",{name:"Continue to save",exact:true}).click();
+ await screen.getByRole("status",{name:"Confirm saving sale"}).waitFor();
+ await screen.getByRole("button",{name:"Confirm & save sale",exact:true}).click();
+ await p.waitForFunction(async()=>document.body.textContent?.includes("Sale recorded")||document.body.textContent?.includes("Sale saved"),{},{timeout:15_000});
+ assert.equal(Number(sql("select count(*) from public.sales where business_id='"+depot+"'")),before+1);
+ const ordinarySale=sql("select id from public.sales where business_id='"+depot+"' order by created_at desc,id desc limit 1");
+ assert.match(ordinarySale,/^[0-9a-f-]{36}$/);
+ assert.equal(sql("select count(*) from private.sale_deposit_liabilities where sale_id='"+ordinarySale+"'"),"0");
+ assert.equal(ordinaryStock(),ordinaryBefore-pack);
+ await p.goto(app+route+"/"+ordinarySale+"/receipt");
+ await p.getByRole("region",{name:"Payment breakdown"}).getByText(ordinaryTotal,{exact:true}).waitFor();
+ before+=1;
+ console.log("PASS: original checkout accepts a normal full return in one choice and records exactly one sale without a deposit.");
+ await p.goto(rehearsal);
  await screen.getByText(/Synthetic sales only/).waitFor();
  await screen.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
  await screen.getByRole("button",{name:/Demo Customer/}).click();
