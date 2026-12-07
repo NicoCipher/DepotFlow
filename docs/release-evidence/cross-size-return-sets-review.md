@@ -54,3 +54,39 @@ a versioned, tenant-scoped receiving identity for the returned catalogue
 bottle, plus an explicit persisted allocation from the set to the sale line.
 Keep the actual receipt and the smaller settlement separately auditable inside
 one transaction. Do not broaden the deposit-refund gate in this PR.
+
+## Owner-visible acceptance
+
+A database-only pass is not checkout acceptance. At this revision the depot
+stock page renders crate balances only beside active selling products and does
+not select loose empty bottle balances. The signed-in receipt renders empties
+from deposit data, so a normal no-deposit swap has no saved swap breakdown.
+
+Run one full Star Radler-to-Goldberg swap in the existing checkout in a
+disposable tenant, with Star Radler **not** in that tenant's selling assortment.
+Seed unrelated pre-existing crate and bottle stock to make deltas observable.
+After committing, lose the response and recover the receipt from the original
+checkout. Verify all of the following:
+
+- Current stock visibly shows the **one actual NB 20-pocket crate** and **20
+  Star Radler empty bottles** received, including when Radler is absent from
+  the selling list. Use a label from the verified catalogue; do not show raw
+  keys. Do not render the same empty crate balance once per selling drink.
+- The signed-in receipt reads the saved allocation, not today's policy or a
+  refundable-deposit calculation. It distinguishes **received: one NB
+  20-pocket crate with 20 Star Radler empties** from **settled: one Goldberg
+  crate and 12 Goldberg bottles**. No deposit amount, credit or refund is
+  invented for the eight-bottle physical difference, and no receipt line is
+  duplicated on retry or recovery.
+- One original sale and one matching allocation exist; stock and obligation
+  deltas are exact and unchanged on re-open. The catalogue picker still has
+  no Radler selling product. A second tenant sees none of this tenant's stock
+  or saved allocations, even if both depots share the catalogue identity.
+- A partial/mismatched return and a failure after staging stock leave the sale,
+  stock, obligations, and allocations unchanged. Include the reverse approved
+  swap when both sellable package and physical-return mappings exist. Existing
+  same-size swaps, exact returns, empty-stock opening counts, and no-return
+  receipts remain unchanged.
+
+The signed-in receipt is the acceptance destination. This does not change the
+information exposed by a public receipt link or its QR code.
