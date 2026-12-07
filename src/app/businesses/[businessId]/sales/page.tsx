@@ -5,6 +5,7 @@ import { depotSalesReadiness } from "@/lib/businesses/sales-availability";
 import { isUuid } from "@/domain/ids";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import { loadDepotCheckoutCatalogue } from "@/lib/businesses/checkout-catalogue";
+import {rehearsalCompleteReturnOptions} from "./rehearsal-complete-return-option";
 import { BusinessCheckout } from "./business-checkout";
 import { OriginalCheckoutRehearsal,PausedOriginalCheckoutRehearsal } from "./original-checkout-rehearsal";
 import { canRehearseOriginalCheckout,canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
@@ -71,6 +72,7 @@ export default async function BusinessSalesPage({params,searchParams}:{
 
   if(rehearse) return <OriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId}
     businessName={business.business_name} catalog={catalog} depositRates={depositRates}
+    completeReturnChoices={allowSyntheticWrite?await rehearsalCompleteReturnOptions(supabase,businessId,catalog.products.map(p=>p.id)):[]}
     allowSyntheticWrite={allowSyntheticWrite}/>;
 
   return <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">

@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import {CompleteReturnControl, type CompleteReturnChoice} from "@/components/complete-return-control";
+import {matchCheckoutReturns, type ObservedCompleteReturn} from "@/domain/complete-return-checkout-bridge";
 import { SaleIcon } from "@/components/sale-icon";
 import { EmptyQuantityRow } from "@/components/empty-quantity-row";
 import { BulkEmptyReturnGroup } from "@/components/bulk-empty-return-group";
@@ -33,6 +35,13 @@ type Props = {
   allowDepositCheckout?: (result: EmptiesMatchResult) => boolean;
   describeDepositIssue?: (result: EmptiesMatchResult) => { message: string; canOpenPrices: boolean } | null;
   refreshDepositPrices?: () => void;
+  completeReturnReview?: {
+    choices:readonly CompleteReturnChoice[];
+    invalid?:boolean;
+    confirmed:ObservedCompleteReturn|null;
+    onConfirm:(observed:ObservedCompleteReturn)=>void;
+    onRemove:()=>void;
+  };
 };
 
 function add(map: Record<string, string>, key: string, amount: number) {
@@ -44,7 +53,7 @@ function selectDefaultZero(event: { currentTarget: HTMLInputElement }) {
   if (event.currentTarget.value === "0") event.currentTarget.select();
 }
 
-export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, allowDepositCheckout, describeDepositIssue, refreshDepositPrices }: Props) {
+export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, allowDepositCheckout, describeDepositIssue, refreshDepositPrices, completeReturnReview }: Props) {
   const state = draft.emptiesV2;
   const [choice, setChoice] = useState({
     productId: "",
@@ -166,10 +175,23 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
     Object.keys(returnedCrateErrors).length > 0 ||
     Object.keys(returnedBottleErrors).length > 0;
 
+  const confirmedSwap=completeReturnReview?.confirmed;
+  const [verifiedOtherReturns,setVerifiedOtherReturns]=useState<string|null>(null);
+  const otherReturnsKey=confirmedSwap?JSON.stringify({swap:confirmedSwap,empties:state}):null;
+  const otherReturnsChecked=Boolean(otherReturnsKey&&verifiedOtherReturns===otherReturnsKey);
+  function assessReturns(candidate:SaleDraft):EmptiesMatchResult {
+    if(completeReturnReview?.invalid) throw new Error("Remove the unavailable swap and check the empties again.");
+    if(!confirmedSwap) return matchSaleEmpties(candidate,catalog);
+    const option=completeReturnReview?.choices.find(choice=>choice.version===confirmedSwap.version &&
+      choice.owedProductId===confirmedSwap.owedProductId &&
+      choice.offeredCatalogueId===confirmedSwap.offeredCatalogueId && choice.crateTypeId===confirmedSwap.crateTypeId);
+    if(!option) throw new Error("Remove the unavailable swap and check the empties again.");
+    return matchCheckoutReturns(candidate,catalog,{option,observed:confirmedSwap}).match;
+  }
   let result: EmptiesMatchResult | null = null;
   let error = "";
   try {
-    if (!hasFieldErrors) result = matchSaleEmpties(draft, catalog);
+    if (!hasFieldErrors) result = assessReturns(draft);
   } catch (cause) {
     error =
       cause instanceof Error ? cause.message : "Check the returned empties.";
@@ -244,7 +266,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
   const physicalCratesDiffer = draft.lines.some(
     (line) => state.cratesTaken[line.productId] !== undefined && Number(state.cratesTaken[line.productId]) !== line.quantity.crates,
   );
-  const actualHasException = actualCratesDiffer || actualBottlesDiffer || physicalCratesDiffer || (state.decisions?.length ?? 0) > 0;
+  const actualHasException = Boolean(confirmedSwap) || actualCratesDiffer || actualBottlesDiffer || physicalCratesDiffer || (state.decisions?.length ?? 0) > 0;
 
   const unmatchedCrateTypes = Object.entries(result?.unmatchedCrates ?? {}).filter(([, count]) => count > 0);
   const unmatchedBottleTypes = Object.entries(result?.unmatchedBottles ?? {}).filter(([, count]) => count > 0);
@@ -284,7 +306,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
       }],
     };
     try {
-      matchSaleEmpties({ ...draft, emptiesV2: next }, catalog);
+      assessReturns({ ...draft, emptiesV2: next });
       update({ emptiesV2: next });
       setChoiceError("");
     } catch (cause) {
@@ -327,10 +349,11 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
           <button
             type="button"
             aria-pressed={exactConfirmed}
+            aria-describedby={confirmedSwap?"confirmed-swap-mode-note":undefined}
             className={"flex min-h-24 items-start justify-between gap-3 rounded-xl border-2 p-4 text-left disabled:opacity-60 " + (exactConfirmed ? "border-emerald-800 bg-emerald-50 text-emerald-950" : "border-stone-200 bg-white text-stone-900 hover:border-emerald-300")}
-            disabled={!expected || hasFieldErrors}
+            disabled={!expected || hasFieldErrors || Boolean(confirmedSwap)}
             onClick={() => {
-              if (!expected) return;
+              if (!expected || confirmedSwap) return;
               setExtraCrates([]);
               setExtraBottles([]);
               update({
@@ -358,6 +381,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
             type="button"
             aria-pressed={state.mode === "actual" && !noBottlesSelected}
             className={"flex min-h-24 items-start justify-between gap-3 rounded-xl border-2 p-4 text-left " + (state.mode === "actual" && !noBottlesSelected ? "border-emerald-800 bg-emerald-50 text-emerald-950" : "border-stone-200 bg-white text-stone-900 hover:border-emerald-300")}
+            disabled={Boolean(confirmedSwap)}
             onClick={useActualReturns}
           >
             <span>
@@ -369,7 +393,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
             </span>
           </button>
         </div>
-        {totalExpectedBottles > 0 && (
+        {totalExpectedBottles > 0 && !confirmedSwap && (
           <button
             type="button"
             disabled={!expected}
@@ -470,12 +494,22 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
         </details>
       )}
 
+      {completeReturnReview?.invalid && <div role="alert" className="space-y-2 text-sm">
+        <p>This saved crate swap is no longer valid.</p>
+        <button type="button" className="secondary min-h-11" onClick={completeReturnReview.onRemove}>Remove swap</button>
+      </div>}
+      {confirmedSwap && <p id="confirmed-swap-mode-note" className="text-sm text-stone-700">
+        Remove the swap before choosing all expected empties.
+      </p>}
+      {state.mode === "actual" && completeReturnReview && <CompleteReturnControl {...completeReturnReview} />}
       {state.mode === "actual" && (
         <section aria-labelledby="returned-quantity-heading" className="space-y-4">
           <div>
             <h3 id="returned-quantity-heading" className="text-lg font-bold text-stone-950">Enter what actually came back</h3>
             <p className="mt-1 text-sm leading-5 text-stone-600">
-              We filled in the expected empty crate amounts to save time. Check the crates and change any that did not come back. For empty bottles, use 0 when none came back.
+              {confirmedSwap
+                ? "Enter only other empties that came back. The crate used for the swap is already counted separately."
+                : "We filled in the expected empty crate amounts to save time. Check the crates and change any that did not come back. For empty bottles, use 0 when none came back."}
             </p>
           </div>
           {visibleBulkGroups.length > 0 && (
@@ -704,7 +738,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
                     };
                     const next = { ...state, decisions: [...(state.decisions ?? []), nextChoice] };
                     try {
-                      matchSaleEmpties({ ...draft, emptiesV2: next }, catalog);
+                      assessReturns({ ...draft, emptiesV2: next });
                       update({ emptiesV2: next });
                       setChoice({ productId: "", kind: "crate", returnedType: "", quantity: "", decision: "hold" });
                       setShowAdvancedDecision(false);
@@ -937,6 +971,11 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
         {businessId && scopedDepositIssue.canOpenPrices && <Link href={`/businesses/${businessId}/deposit-prices`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-white px-3 text-sm font-bold text-[#104e3a] no-underline">Open deposit prices <SaleIcon name="arrow" className="size-4"/></Link>}
         {scopedDepositIssue.canOpenPrices && refreshDepositPrices && <button type="button" onClick={refreshDepositPrices} className="ml-2 inline-flex min-h-11 items-center rounded-lg px-2 text-sm font-bold">Refresh prices</button>}
       </section>}
+      {confirmedSwap && <label className="flex min-h-11 items-center gap-3 rounded-xl border border-stone-200 p-3 text-sm font-semibold">
+        <input type="checkbox" checked={otherReturnsChecked}
+          onChange={e=>setVerifiedOtherReturns(e.target.checked?otherReturnsKey:null)} />
+        I checked the counts for the other empty crates and bottles.
+      </label>}
       <div className="sale-sticky-actions sticky z-10 -mx-4 flex items-center gap-3 border-t border-stone-200 bg-background px-4 pb-4 pt-3 sm:mx-0 sm:px-0">
         <button
           type="button"
@@ -949,10 +988,10 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
           type="button"
           className="primary min-w-0 flex-1"
           disabled={
-            hasFieldErrors || !result || (state.mode === "exact" && !exactConfirmed) || (state.mode === "actual" && !actualHasException) || hasUnmatchedSaleEmpties(result) || Boolean(error) || depositBlocked
+            hasFieldErrors || !result || (Boolean(confirmedSwap) && !otherReturnsChecked) || (state.mode === "exact" && !exactConfirmed) || (state.mode === "actual" && !actualHasException) || hasUnmatchedSaleEmpties(result) || Boolean(error) || depositBlocked
           }
           onClick={() => {
-            if (result) update(paymentStepAfterEmpties(draft, result));
+            if (result && (!confirmedSwap || otherReturnsChecked)) update(paymentStepAfterEmpties(draft, result));
           }}
         >
           Next: Enter payment
