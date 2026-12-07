@@ -6,6 +6,13 @@ import { wireSingleReturnForRehearsal } from "../docs/release-evidence/attach-si
 const local="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 if(process.env.GITHUB_ACTIONS!=="true" || process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY!=="I_VERIFY_DISPOSABLE_LOOPBACK_ONLY" || process.env.DB_URL!==local)
  throw new Error("Only the disposable GitHub Actions database may run this rehearsal");
+const [mode,...extra]=process.argv.slice(2);
+assert.ok(extra.length===0 && (mode===undefined || mode==="--prepare-browser"),"Unknown rehearsal mode");
+const prepareBrowser=mode==="--prepare-browser";
+if(prepareBrowser){
+ assert.equal(process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,"I_VERIFY_SYNTHETIC_WRITES_ONLY");
+ assert.equal(process.env.NEXT_PUBLIC_SUPABASE_URL,"http://127.0.0.1:54321");
+}
 const db=new pg.Client({connectionString:local});
 await db.connect();
 const row=async(sql,args=[])=>(await db.query(sql,args)).rows[0];
@@ -20,6 +27,9 @@ const definition=async(sig)=>(await row("select pg_get_functiondef($1::regproced
 const once=(source,from,to)=>{assert.equal(source.split(from).length,2,"Installed function anchor changed: "+from);return source.replace(from,()=>to);};
 try{
  await db.query("begin");
+ const saleCountBefore=prepareBrowser
+  ? (await row("select count(*)::int as count from public.sales where business_id=$1",[d])).count
+  : null;
  for(const f of ["shared-return-bottle-identity.sql","complete-return-atomic-candidate.sql"]) await setup(f);
  const writer=await definition("private.save_business_sale_v2(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb)");
  // Function text from pg_get_functiondef has no SQL statement terminator.
@@ -83,6 +93,22 @@ try{
  const short=await makeLine(a,ac,8000,20,"A return bottle");
  const swap=await makeLine(b,bc,6000,12,"B return bottle");
  Object.assign(swap,{returnedCrates:1,returnedBottles:12,completeReturnSet:{version,owedProductId:b,offeredCatalogueId:catalog,crateTypeId:incoming,bottles:Array(20).fill(catalog)}});
+ if(prepareBrowser){
+  // The browser must be the first writer. Verify the setup rather than
+  // posting a synthetic sale through the RPC ahead of it.
+  const {priorProofs}=await row('select count(*)::int as "priorProofs" from private.checkout_complete_return_proofs where business_id=$1',[d]);
+  assert.equal(priorProofs,0,"Browser fixture already contains a verified swap");
+  for(const line of [short,swap]){
+   assert.ok(line.expected.stock>=line.expected.size,"Not enough fixture stock for a whole crate");
+  }
+  assert.equal(Number(updated.terms.revision)>=1,true,"Missing deposit terms revision");
+  assert.equal(await row("select id from public.products where business_id=$1 and catalogue_product_id=$2",[d,catalog]),undefined,"Return-only bottle is in the sale catalogue");
+  assert.equal((await row("select count(*)::int as count from public.sales where business_id=$1",[d])).count,saleCountBefore,"Browser fixture unexpectedly changed the sales ledger");
+  // Let the original checkout rehearsal control when sale writes open.
+  await db.query("update private.full_checkout_pilot set enabled=false where singleton");
+  await db.query("commit");
+  console.log("Prepared disposable browser fixture: two drinks, full swap option and deposit terms. No sale posted.");
+ }else{
  const args=[d,request,customer,14000,"mixed",JSON.stringify([short,swap]),"[]","[]",balance,300,"pos",
   JSON.stringify([{method:"cash",amount:8500},{method:"transfer",amount:5500}]),rev,6000,"transfer"];
  const pay=async()=>(await row("select public.save_business_sale_with_previous_balance($1,$2,$3,current_date,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) receipt",args)).receipt;
@@ -106,6 +132,7 @@ try{
  assert.equal(Object.hasOwn(publicReceipt,"completeReturn"),false);
  await db.query("commit");
  console.log("PASS: installed disposable checkout combined split payments, prior balance, a separate deposit and a full swap; exact replay did not add stock");
+ }
 } catch(error){
  await db.query("rollback").catch(()=>{});
  console.error(error.message,error.code,error.detail,error.where);
