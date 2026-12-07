@@ -183,7 +183,7 @@ export function DepotDashboard({ businessId, businessName, dayLabel, canSell, ca
         <section aria-label="Start a sale" className="flex min-w-0 flex-col">
           {canSell ? <SaleHero href={`${base}/sales`} scoped /> :
             <div className="rounded-3xl border border-amber-200 bg-amber-50 p-5 text-amber-950">
-              <h2 className="text-lg font-extrabold">Sales aren’t available right now</h2>
+              <h2 className="text-lg font-extrabold">Sales aren’t available yet</h2>
               <p className="mt-2 text-sm leading-6">You can still view this depot’s records, customers and stock.</p>
             </div>}
         </section>
