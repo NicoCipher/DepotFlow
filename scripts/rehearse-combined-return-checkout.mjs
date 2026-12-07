@@ -34,6 +34,21 @@ try{
   guard=once(guard,anchor,anchor+"\n      if private.complete_checkout_return_proves(new.business_id,new.sale_id,'"+kind+"',new."+field+"::text,new.quantity) then return new; end if;");
  }
  await db.query(guard);
+ // Extend the existing authenticated recovery response; do not add a public
+ // sale lookup. Keys and audit IDs are not included even in the owner payload.
+ const check=await definition("public.check_business_deposit_sale_request(uuid,uuid,boolean)");
+ const checkoutTail="'owing',sale.total_amount-sale.paid_amount,'deposit',deposit,'account',sale.account_receipt);";
+ await db.query(once(check,checkoutTail,checkoutTail.slice(0,-1)+` || coalesce((
+   select jsonb_build_object('completeReturn',jsonb_build_object(
+     'version',p.proof->'version',
+     'receivedCrate',p.proof->'receivedCrate'-'id',
+     'receivedBottles',(select jsonb_agg(jsonb_build_object(
+        'name',x.value->'name','quantity',x.value->'quantity','stockKey',x.ordinality::text) order by x.ordinality)
+       from jsonb_array_elements(p.proof->'receivedBottles') with ordinality x),
+     'settled',p.proof->'settled'-'sealedLine'))
+   from private.checkout_complete_return_proofs p
+   where (p.business_id,p.sale_id,p.request_id)=(sale.business_id,sale.id,p_request_id)
+ ),'{}'::jsonb);`));
  // Seed a synthetic third return crate and verified catalogue packaging in this
  // disposable database only. Re-enable actual stock guards before any test sale.
  await db.query("alter table public.crate_types disable trigger legacy_scope_business_write; alter table public.products disable trigger legacy_scope_business_write");
@@ -78,6 +93,13 @@ try{
  await db.query("update private.full_checkout_pilot set enabled=false where singleton");
  const recovered=(await row("select public.check_business_deposit_sale_request($1,$2) receipt",[d,request])).receipt;
  assert.equal(recovered.status,"saved"); assert.equal(recovered.deposit.amount,6000);
+ assert.equal(recovered.completeReturn.receivedCrate.pockets,20);
+ assert.equal(recovered.completeReturn.receivedBottles[0].quantity,20);
+ assert.equal(recovered.completeReturn.settled.bottles,12);
+ assert.ok(!JSON.stringify(recovered.completeReturn).includes(catalog),"The owner response leaked a catalogue UUID");
+ const token=(await row("select verification_token from public.sales where business_id=$1 and id=$2",[d,saved.id])).verification_token;
+ const publicReceipt=(await row("select public.verify_receipt($1) receipt",[token])).receipt;
+ assert.equal(Object.hasOwn(publicReceipt,"completeReturn"),false);
  await db.query("commit");
  console.log("PASS: installed disposable checkout combined split payments, prior balance, a separate deposit and a full swap; exact replay did not add stock");
 } catch(error){
