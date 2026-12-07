@@ -1,0 +1,40 @@
+name: Rehearse complete checkout returns (disposable)
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/rehearse-complete-checkout-returns.yml"
+      - "docs/release-evidence/*return*.sql"
+      - "docs/release-evidence/attach-single-return-to-writer.mjs"
+      - "docs/release-evidence/rehearse-*.mjs"
+      - "supabase/migrations/20261115200028_stage_tenant_business_sales.sql"
+permissions:
+  contents: read
+
+jobs:
+  isolated-return-writes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run return identity, atomic write, and original writer cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture=$(mktemp -d)
+          # Use in-memory PostgreSQL. No project configuration, database URI,
+          # secrets or hosted database are needed.
+          files=(shared-return-bottle-identity.sql complete-return-atomic-candidate.sql
+                 rehearse-shared-return-bottle-identity.mjs rehearse-atomic.mjs
+                 attach-single-return-to-writer.mjs rehearse-original-writer.mjs)
+          for f in "${files[@]}"; do
+            cp "docs/release-evidence/$f" "$fixture/$f"
+          done
+          npm --prefix "$fixture" install --ignore-scripts --no-fund --no-audit --save-exact @electric-sql/pglite@0.6.1
+          node "$fixture/rehearse-shared-return-bottle-identity.mjs"
+          node "$fixture/rehearse-atomic.mjs"
+          node "$fixture/rehearse-original-writer.mjs" "$PWD/supabase/migrations/20261115200028_stage_tenant_business_sales.sql"

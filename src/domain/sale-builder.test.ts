@@ -529,3 +529,29 @@ test("multi-method drafts restore selected POS methods and invalidate confirmed 
   assert.deepEqual(switchedCustomer.multiReceived,{ cash:"0", transfer:"0", pos:"0" });
   assert.deepEqual(switchedCustomer.multiOldDebt,{ cash:"0", transfer:"0", pos:"0" });
 });
+
+test("restores observed crate swap on the same drink but not a changed line or customer",()=>{
+  const crateTypeId="00000000-0000-4000-8000-000000000011";
+  const offeredCatalogueId="00000000-0000-4000-8000-000000000012";
+  const owedProductId="00000000-0000-4000-8000-000000000013";
+  const observed={version:1,crateTypeId,offeredCatalogueId,owedProductId,bottles:Array<string>(20).fill(offeredCatalogueId)};
+  const draft={
+    ...emptySaleDraft,step:"review",customerId:"original",
+    lines:[{productId:owedProductId,quantity:{crates:1,bottles:0,fraction:0}}],
+    emptiesV2:{...emptySaleDraft.emptiesV2,mode:"actual",completeReturnSet:observed},
+  };
+  const restored=readSaleDraft(JSON.stringify(draft));
+  assert.equal(restored.step,"review");
+  assert.deepEqual(restored.emptiesV2.completeReturnSet,observed);
+  assert.equal(changeSaleCustomer(restored,"other").emptiesV2?.completeReturnSet,undefined);
+  const stale=readSaleDraft(JSON.stringify({...draft,lines:[]}));
+  assert.equal(stale.step,"empties");
+  assert.equal(stale.emptiesV2.completeReturnSet,null);
+  for(const bottles of [[null],Array(121).fill(offeredCatalogueId)]){
+    const invalid=readSaleDraft(JSON.stringify({...draft,emptiesV2:{
+      ...draft.emptiesV2,completeReturnSet:{...observed,bottles},
+    }}));
+    assert.equal(invalid.step,"empties");
+    assert.equal(invalid.emptiesV2.completeReturnSet,null);
+  }
+});

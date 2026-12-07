@@ -41,7 +41,7 @@ export default async function NewDepotStockPage({
   if (listError || !business) notFound();
 
   if (business.business_status === "active") {
-    const [{ data: canReceive, error: receiveGateError }, productsResult, emptiesResult, canSell] =
+    const [{ data: canReceive, error: receiveGateError }, productsResult, emptiesResult, bottleStock, crateTypes, canSell] =
       await Promise.all([
         supabase.rpc("can_receive_business_stock", { p_business_id: businessId }),
         supabase.from("products")
@@ -49,18 +49,36 @@ export default async function NewDepotStockPage({
           .eq("business_id", businessId).eq("is_active", true)
           .order("name").order("id"),
         supabase.from("empty_crate_stock")
-          .select("business_id,crate_type_id,quantity")
+          .select("business_id,crate_type_id,crate_type,quantity").order("crate_type")
           .eq("business_id", businessId),
+        supabase.from("empty_bottle_stock").select("business_id,bottle_type,quantity").eq("business_id",businessId).order("bottle_type"),
+        supabase.from("crate_types").select("id,business_id,pocket_count").eq("business_id",businessId),
         depotSalesAvailable(supabase, businessId),
       ]);
-    if (receiveGateError || productsResult.error || emptiesResult.error ||
+    if (receiveGateError || productsResult.error || emptiesResult.error || bottleStock.error || crateTypes.error ||
         productsResult.data?.some((p) => p.business_id !== businessId) ||
-        emptiesResult.data?.some((e) => e.business_id !== businessId)) {
+        emptiesResult.data?.some((e) => e.business_id !== businessId) ||
+        bottleStock.data?.some((e) => e.business_id !== businessId) ||
+        crateTypes.data?.some((e) => e.business_id !== businessId)) {
       throw new Error("Could not verify this depot's current stock.");
     }
-    const emptyByCrate = new Map(
-      (emptiesResult.data ?? []).map((row) => [row.crate_type_id, row.quantity]),
-    );
+    const cratePockets=new Map((crateTypes.data??[]).map(row=>[row.id,row.pocket_count]));
+    const emptyCrates=(emptiesResult.data??[]).filter(row=>row.quantity>0);
+    const bottleRows=(bottleStock.data??[]).filter(row=>row.quantity>0);
+    const cataloguePrefix="catalogue-bottle:";
+    const catalogueIds=Array.from(new Set(bottleRows
+      .filter(row=>row.bottle_type.startsWith(cataloguePrefix))
+      .map(row=>row.bottle_type.slice(cataloguePrefix.length)).filter(isUuid)));
+    const names=new Map<string,string>();
+    for(let i=0;i<catalogueIds.length;i+=100) {
+      const {data,error}=await supabase.from("product_catalogue").select("id,name").in("id",catalogueIds.slice(i,i+100));
+      if(error) throw new Error("Could not verify the names of returned bottles.");
+      for(const item of data??[]) names.set(item.id,item.name);
+    }
+    const visibleBottleName=(key:string)=>key.startsWith(cataloguePrefix)
+      ? names.get(key.slice(cataloguePrefix.length))??"Unverified bottle type"
+      : isUuid(key)?"Unverified bottle type":key;
+    const visibleCrateName=(name:string|null)=>!name||isUuid(name)?"Unverified crate type":name;
     return (
       <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
         <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
@@ -70,7 +88,7 @@ export default async function NewDepotStockPage({
           </p>
           <h1 className="text-2xl font-extrabold text-stone-950">Current stock</h1>
           <p className="text-sm leading-6 text-stone-600">
-            These are the drinks and empty crates currently recorded for this depot.
+            Drinks, empty crates and empty bottles recorded for this depot.
           </p>
         </header>
         <div className="flex flex-wrap gap-2">
@@ -92,16 +110,12 @@ export default async function NewDepotStockPage({
           <ul className="divide-y divide-stone-200 rounded-2xl border border-stone-200 bg-white">
             {productsResult.data.map((product) => {
               const stock = product.stock?.total_bottles ?? 0;
-              const emptyCrates = emptyByCrate.get(product.crate_type_id) ?? 0;
               return (
                 <li key={product.id} className="flex items-center justify-between gap-3 p-4">
                   <div className="min-w-0">
                     <strong className="block break-words">{product.name} {product.size}</strong>
                     <p className="mt-1 text-sm text-stone-600">
                       {stock.toLocaleString("en-NG")} bottles · {product.bottles_per_crate} per crate
-                    </p>
-                    <p className="text-xs text-stone-500">
-                      {emptyCrates.toLocaleString("en-NG")} matching empty crates recorded
                     </p>
                   </div>
                   {canReceive ? (
@@ -119,6 +133,29 @@ export default async function NewDepotStockPage({
             No active drinks are configured for this depot.
           </p>
         )}
+        <section aria-labelledby="return-stock" className="space-y-3">
+          <h2 id="return-stock" className="text-lg font-bold text-stone-950">Empty stock</h2>
+          {emptyCrates.length>0 || bottleRows.length>0 ? <div className="grid gap-3 sm:grid-cols-2">
+            {emptyCrates.length>0 && <section className="rounded-2xl border border-stone-200 p-4">
+              <h3 className="pb-2 font-semibold">Empty crates</h3>
+              <ul className="divide-y divide-stone-100">
+                {emptyCrates.map(row=><li key={row.crate_type_id} className="flex justify-between gap-3 py-2 text-sm">
+                  <span>{visibleCrateName(row.crate_type)}{cratePockets.get(row.crate_type_id) ? ` · ${cratePockets.get(row.crate_type_id)} pockets` : ""}</span>
+                  <span className="shrink-0 tabular-nums">{row.quantity.toLocaleString("en-NG")}</span>
+                </li>)}
+              </ul>
+            </section>}
+            {bottleRows.length>0 && <section className="rounded-2xl border border-stone-200 p-4">
+              <h3 className="pb-2 font-semibold">Empty bottles</h3>
+              <ul className="divide-y divide-stone-100">
+                {bottleRows.map(row=><li key={row.bottle_type} className="flex justify-between gap-3 py-2 text-sm">
+                  <span>{visibleBottleName(row.bottle_type)}</span>
+                  <span className="shrink-0 tabular-nums">{row.quantity.toLocaleString("en-NG")}</span>
+                </li>)}
+              </ul>
+            </section>}
+          </div> : <p className="text-sm text-stone-600">No empty stock recorded.</p>}
+        </section>
       </section>
     );
   }

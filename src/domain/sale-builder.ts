@@ -1,3 +1,4 @@
+import { isUuid } from "./ids.ts";
 import { formatQuantity, toBottles, validateStock } from "./quantity.ts";
 import { normalizePhone } from "./customers.ts";
 import { formatNaira } from "./products.ts";
@@ -283,6 +284,28 @@ export function matchesSaleCustomer(customer: SaleCustomer, query: string) {
     customer.name.toLowerCase().includes(term) || customer.phone.includes(phone)
   );
 }
+export type DraftCompleteReturn = {
+  version:number;
+  owedProductId:string;
+  offeredCatalogueId:string;
+  crateTypeId:string;
+  bottles:string[];
+};
+
+/** An unfinished draft can remember what the cashier saw, but never which
+ * options are authorized. Recheck the latter from the depot on every save. */
+export function readDraftCompleteReturn(value:unknown):DraftCompleteReturn|null {
+  if(!value||typeof value!=="object"||Array.isArray(value)) return null;
+  const row=value as Record<string,unknown>;
+  const {version,owedProductId,offeredCatalogueId,crateTypeId,bottles}=row;
+  if(typeof version!=="number"||!Number.isSafeInteger(version)||version<1||
+    typeof owedProductId!=="string"||typeof offeredCatalogueId!=="string"||typeof crateTypeId!=="string"||
+    !isUuid(owedProductId)||!isUuid(offeredCatalogueId)||!isUuid(crateTypeId)||
+    !Array.isArray(bottles)||bottles.length<1||bottles.length>120||
+    !bottles.every(id=>typeof id==="string"&&isUuid(id))) return null;
+  return {version,owedProductId,offeredCatalogueId,crateTypeId,bottles:[...bottles]};
+}
+
 export type SaleDraft = {
   customerId: string;
   lines: DraftLine[];
@@ -310,6 +333,8 @@ export type SaleDraft = {
   returns: Record<string, { crates: string; bottles: string }>;
   emptiesV2: {
     decisions?: { productId: string; kind: "crate" | "bottle"; returnedType: string; quantity: string; decision: "accept" | "hold" }[];
+    /** Null preserves invalid/stale local evidence so it cannot disappear silently. */
+    completeReturnSet?:DraftCompleteReturn|null;
     mode: "exact" | "actual";
     confirmedAllReturned?: string | null;
     cratesTaken: Record<string, string>;
@@ -338,7 +363,7 @@ export function hasCustomerBoundSaleWork(draft: SaleDraft): boolean {
     Object.values(draft.multiOldDebt).some(value => Number(value) > 0) ||
     Number(draft.splitCash) > 0 || Number(draft.splitTransfer) > 0 ||
     Boolean(draft.splitCashToSale) || Boolean(empties.confirmedAllReturned) ||
-    (empties.decisions?.length ?? 0) > 0 ||
+    (empties.decisions?.length ?? 0) > 0 || empties.completeReturnSet!==undefined ||
     Object.values(empties.cratesTaken).some((value) => Number(value) > 0) ||
     Object.values(empties.returnedCrates).some((value) => Number(value) > 0) ||
     Object.values(empties.returnedBottles).some((value) => Number(value) > 0);
@@ -362,6 +387,7 @@ export function changeSaleCustomer(draft: SaleDraft, customerId: string): Partia
     splitCashToSale: "",
     emptiesV2: {
       ...draft.emptiesV2,
+      completeReturnSet:undefined,
       mode: "exact",
       confirmedAllReturned: null,
       decisions: [],
@@ -497,6 +523,12 @@ export function readSaleDraft(raw: string | null): SaleDraft {
       typeof d.emptiesV2 === "object" &&
       !Array.isArray(d.emptiesV2);
     const rawEmpties = hasV2Empties ? d.emptiesV2 : {};
+    const hasSavedReturn=Object.hasOwn(rawEmpties,"completeReturnSet");
+    const observed=hasSavedReturn&&rawEmpties.mode==="actual"
+      ? readDraftCompleteReturn(rawEmpties.completeReturnSet) : null;
+    const swapLine=observed&&d.lines.find((line:DraftLine)=>line.productId===observed.owedProductId);
+    const verifiedShape=observed&&swapLine&&swapLine.quantity.crates===1&&swapLine.quantity.bottles===0&&
+      swapLine.quantity.fraction===0&&!swapLine.quantity.eighths ? observed : null;
     const legacyNeedsReentry = !hasV2Empties && d.allEmpties === false;
     const unconfirmedExact = !legacyNeedsReentry && rawEmpties.mode !== "actual" &&
       (typeof rawEmpties.confirmedAllReturned !== "string" || !rawEmpties.confirmedAllReturned);
@@ -504,7 +536,7 @@ export function readSaleDraft(raw: string | null): SaleDraft {
       ...emptySaleDraft,
       ...d,
       step:
-        (legacyNeedsReentry || unconfirmedExact) && (d.step === "payment" || d.step === "review")
+        (legacyNeedsReentry || unconfirmedExact || (hasSavedReturn&&!verifiedShape)) && (d.step === "payment" || d.step === "review")
           ? "empties"
           : d.step === "check"
             ? "drinks"
@@ -529,6 +561,7 @@ export function readSaleDraft(raw: string | null): SaleDraft {
       allEmpties: typeof d.allEmpties === "boolean" ? d.allEmpties : true,
       returns,
       emptiesV2: {
+        ...(hasSavedReturn?{completeReturnSet:verifiedShape}:{}),
         mode:
           hasV2Empties && rawEmpties.mode === "actual"
             ? "actual"
