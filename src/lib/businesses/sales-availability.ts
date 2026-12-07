@@ -40,7 +40,7 @@ export async function readDepotOriginalPilotAccess(
   supabase:SupabaseClient,businessId:string,
 ):Promise<"ready"|"paused"|"not_selected"|"unavailable"> {
   const {data,error}=await supabase.rpc("depot_original_checkout_access",{p_business_id:businessId});
-  if(error) return ["PGRST202","42883"].includes(error.code)?"not_selected":"unavailable";
+  if(error) return "unavailable";
   if(data==="not_selected"||data==="paused") return data;
   if(data!=="ready") return "unavailable";
   // The selected checkout needs its own full-payment recovery API.
@@ -50,5 +50,5 @@ export async function readDepotOriginalPilotAccess(
   });
   const result=recovery.data;
   return !recovery.error && result && typeof result==="object" && !Array.isArray(result) && result.status==="unknown"
-    ? "ready" : "unavailable";
+    ? "ready" : "paused";
 }
