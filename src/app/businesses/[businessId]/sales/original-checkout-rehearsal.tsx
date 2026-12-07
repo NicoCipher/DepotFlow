@@ -45,7 +45,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
       links:{
         signIn:`/sign-in?next=${encodeURIComponent(root+"/sales")}`,
         receipt:id=>`${root}/sales/${id}/receipt`,
-        customer:id=>`${root}/customers/${id}`,
+        customer:id=>`${root}/customers/${id}/pay`,
         product:()=>`${root}/drinks`,
         customers:`${root}/customers`,
       },

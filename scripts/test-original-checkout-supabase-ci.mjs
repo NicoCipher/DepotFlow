@@ -167,6 +167,17 @@ try{
  assert.equal(openingRows(),"0","taking full payment must not invent a customer opening balance");
  const ordinaryReceipt=route+"/"+ordinarySale+"/receipt";
  assert.equal(await p.getByRole("link",{name:"View receipt",exact:true}).getAttribute("href"),ordinaryReceipt);
+ // The completed sale should open the same owner-only account route that
+ // the Customers list uses, without requiring a second sale or payment.
+ const accountPath="/businesses/"+depot+"/customers/"+noOpeningCustomer+"/pay";
+ const viewCustomer=p.getByRole("link",{name:"View customer",exact:true});
+ assert.equal(await viewCustomer.getAttribute("href"),accountPath);
+ await viewCustomer.click();
+ await p.waitForURL(app+accountPath);
+ await p.getByRole("heading",{name:"No Opening Balance",exact:true}).waitFor();
+ assert.equal((await bPage.goto(app+accountPath)).status(),404);
+ assert.equal(Number(sql("select count(*) from public.sales where business_id='"+depot+"'")),before+1);
+ console.log("PASS: View customer opens the exact depot account after saving the sale; the other owner is denied.");
  assert.deepEqual(sql("select total_amount::text||'|'||paid_amount::text from public.sales where id='"+ordinarySale+"' and business_id='"+depot+"'").split("|").map(Number),[ordinaryPrice,ordinaryPrice]);
  assert.equal((await p.goto(app+ordinaryReceipt)).status(),200);
  await p.getByText("Saved depot receipt",{exact:true}).waitFor();
