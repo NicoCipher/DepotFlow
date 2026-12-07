@@ -2,6 +2,8 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { originalCheckout, type CheckoutRuntime } from "./checkout-runtime";
+import { checkoutDeposit, type CheckoutDepositRates } from "@/domain/checkout-deposit";
+import { sharedCheckoutCollectTotal } from "@/domain/shared-depot-recovery";
 import { checkoutDraftStorage, type CheckoutDraftScope } from "@/domain/checkout-draft-scope";
 import { CustomerForm } from "./customer-form";
 import { emptyCustomer } from "@/domain/customers";
@@ -105,6 +107,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   const browsingMode = draft.preferredSellingMode === "retail" ? "retail" : "wholesale";
   const {splitEnabled,multiEnabled}=runtime;
   const [catalog, setCatalog] = useState(initialCatalog);
+  const [depositRates,setDepositRates]=useState<CheckoutDepositRates|null>(runtime.initialDepositRates??null);
   const [message, setMessage] = useState("");
   const [notice, setNotice] = useState("");
   const [oldDebt, setOldDebt] = useState<{ key: string; amount: number } | null>(null);
@@ -123,6 +126,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   const keepSaleButton = useRef<HTMLButtonElement>(null);
   const cancelSaleButton = useRef<HTMLButtonElement>(null);
   const [sessionExpired, setSessionExpired] = useState(false);
+  const [recoveredReceipt, setRecoveredReceipt] = useState<string|null>(null);
   const [saved, setSaved] = useState<{
     id: string;
     total: number;
@@ -603,6 +607,14 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
     try { return salePaymentTotals(total, Number(draft.paid), oldDebtAmount ?? 0, Number(draft.oldDebtPaid)); }
     catch { return null; }
   })();
+  const depotDeposit=scope.kind!=="depot"||!customer?.empties_deposit_required
+    ? {state:"none"} as const
+    : emptiesReview ? checkoutDeposit(true,emptiesReview,depositRates)
+      : {state:"blocked"} as const;
+  const collectTotal=paymentBreakdown&&depotDeposit.state!=="blocked"
+    ? scope.kind==="shop" ? paymentBreakdown.collectNow
+      : sharedCheckoutCollectTotal(Number(draft.paid),Number(draft.oldDebtPaid),depotDeposit.state==="ready"?depotDeposit.amount:0)
+    : null;
   const splitLegsPreview = (() => {
     if (!splitEnabled || draft.paymentMode !== "split") return null;
     try {
@@ -678,7 +690,8 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
       (paymentBreakdown.collectNow === 0 || draft.paymentMode !== "single" ||
         ["cash", "transfer", "pos"].includes(draft.paymentMethod))),
   });
-  const reviewSaveBlocked = runtime.readOnly || reviewSaveBlocker !== null;
+  const reviewSaveBlocked = runtime.readOnly || reviewSaveBlocker !== null ||
+    (!saveUncertain && scope.kind==="depot" && (collectTotal===null || depotDeposit.state!=="none"));
   const reviewSaveGuidance = {
     catalogue: "Check current prices and stock before saving.",
     date: "Choose a sale date before saving.",
@@ -727,6 +740,15 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
     }
     previousStep.current = { step, activeId };
   }, [step, activeId]);
+  if (recoveredReceipt)
+    return (
+      <section className="space-y-4 rounded-2xl border border-emerald-200 bg-white p-5">
+        <h1 className="text-2xl font-bold text-stone-950">Sale already recorded</h1>
+        <p className="text-stone-700">No second sale was recorded. Open the original receipt.</p>
+        <Link className="primary flex min-h-11 w-full" href={links.receipt(recoveredReceipt)}>View original receipt</Link>
+        <button className="secondary min-h-11 w-full" type="button" onClick={()=>setRecoveredReceipt(null)}>Back to checkout</button>
+      </section>
+    );
   if (saved)
     return (
       <div className="space-y-5">
@@ -1850,9 +1872,10 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 <dl className="mt-4 rounded-xl border border-emerald-100 bg-gradient-to-b from-emerald-50/80 to-white dark:from-emerald-950/60 dark:to-[#192821] px-3 py-3 text-sm sm:px-4" aria-live="polite">
                   <div className="grid grid-cols-1 gap-3 min-[440px]:grid-cols-2">
                     <div className="min-w-0">
-                      <dt className="text-xs font-semibold uppercase tracking-wide text-emerald-800">Received now</dt>
+                      <dt className="text-xs font-semibold uppercase tracking-wide text-emerald-800">{scope.kind==="depot"?"Collect now":"Received now"}</dt>
                       <dd className="mt-1 break-words text-xl font-bold tabular-nums text-emerald-950 [overflow-wrap:anywhere]">
-                        {paymentBreakdown ? formatNaira(paymentBreakdown.collectNow)
+                        {scope.kind==="depot" ? collectTotal===null?"—":formatNaira(collectTotal)
+                          : paymentBreakdown ? formatNaira(paymentBreakdown.collectNow)
                           : multiEntry?.received !== null && multiEntry?.received !== undefined
                             ? formatNaira(multiEntry.received)
                           : splitEntry?.received !== null && splitEntry?.received !== undefined
@@ -1866,6 +1889,9 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                       </dd>
                     </div>
                   </div>
+                  {depotDeposit.state==="ready"&&<div className="mt-3 flex justify-between gap-3">
+                    <dt>Refundable deposit</dt><dd className="font-semibold">{formatNaira(depotDeposit.amount)}</dd>
+                  </div>}
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-emerald-100 pt-2.5">
                     <dt className="text-stone-600">Old debt left</dt>
                     <dd className="min-w-0 break-words text-right font-semibold tabular-nums [overflow-wrap:anywhere]">
@@ -1990,6 +2016,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                         return;
                       }
                       fresh = response.catalog;
+                      if(scope.kind==="depot") setDepositRates(response.depositRates??null);
                       latestDebt = response.amount;
                       setMessage(saleReviewOpeningMessage);
                       if (activeId) setVerifiedId(activeId);
@@ -2052,6 +2079,8 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               {reviewBusy
                 ? "Checking sale…"
                 : paymentIssue ? (paymentIssue.target === "sale-method" ? "Choose payment method" : "Fix payment details to continue")
+                : scope.kind==="depot" ? collectTotal===null ? "Review sale"
+                    : `Review · Collect ${formatNaira(collectTotal)}`
                 : paymentBreakdown && paymentBreakdown.collectNow > 0
                   ? draft.paymentMode === "split"
                     ? `Review · Received ${formatNaira(paymentBreakdown.collectNow)}`
@@ -2213,6 +2242,11 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 {paymentBreakdown.totalOwedAfter > 0 && <p className="mt-1 text-xs text-amber-950">Includes unpaid previous debt and any unpaid amount from this sale.</p>}
               </div>
             )}
+            {scope.kind==="depot"&&<section className="rounded-xl border border-stone-200 p-3" aria-label="Collection breakdown">
+              {depotDeposit.state==="ready"&&<p>Refundable deposit: <strong>{formatNaira(depotDeposit.amount)}</strong></p>}
+              <p>Collect now: <strong>{collectTotal===null?"Check payment and deposit":formatNaira(collectTotal)}</strong></p>
+              {depotDeposit.state!=="none"&&<p className="mt-1 text-sm text-amber-900">The deposit must be verified and confirmed before this sale can be recorded.</p>}
+            </section>}
             {oldDebtAmount === null && !saveUncertain && (
               <p role="status" className="text-sm text-stone-600">Checking the customer&apos;s previous balance. Any amount still owed will be confirmed when saving.</p>
             )}
@@ -2226,7 +2260,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               {!saveUncertain && finalSaveConfirmed && (
                 <div role="status" aria-live="polite" aria-label="Confirm saving sale" className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
                   <p ref={savePromptRef} tabIndex={-1} className="font-bold text-emerald-950">Save this sale?</p>
-                  <p className="mt-1 text-sm text-emerald-950">{customer?.name} · {reviewTotal === undefined ? "Check total" : formatNaira(reviewTotal)} sale · Collect {formatNaira(Number(draft.paid) + Number(draft.oldDebtPaid))}</p>
+                  <p className="mt-1 text-sm text-emerald-950">{customer?.name} · {reviewTotal === undefined ? "Check total" : formatNaira(reviewTotal)} sale · Collect {scope.kind==="shop"?formatNaira(Number(draft.paid)+Number(draft.oldDebtPaid)):collectTotal===null?"Check payment and deposit":formatNaira(collectTotal)}</p>
                   <p className="mt-1 text-xs text-stone-700">Confirm to update stock, payment and customer balance.</p>
                 </div>
               )}
@@ -2260,7 +2294,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                     return;
                   }
 
-                  let response: Awaited<ReturnType<typeof saveSale>>;
+                  let response: Awaited<ReturnType<typeof recoverSale>>;
                   try {
                     // Never re-run a split financial write while its original
                     // outcome is uncertain, even if the feature flag is still on.
@@ -2270,6 +2304,14 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                       : await saveSale(requestId,draft);
                   } catch {
                     setMessage(saleSaveUncertainMessage);
+                    return;
+                  }
+
+                  if ("recovered" in response && response.recovered) {
+                    setRecoveredReceipt(response.recovered.saleId);
+                    // If the browser cannot clear local storage, the original
+                    // receipt is still available; the request stays locked.
+                    if (!(await sales.complete(requestId))) setMessage(sales.error || saleSaveUncertainMessage);
                     return;
                   }
 
