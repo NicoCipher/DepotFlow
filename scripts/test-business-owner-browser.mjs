@@ -435,6 +435,18 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   assert.equal(await page.getByLabel("Exact physical crate").count(), 0);
   assert.equal(await page.getByLabel("Bottles per crate").count(), 0);
   assert.equal(sql(`select count(*) from public.crate_types where business_id='${businessId}'`), "0");
+  // Check the actual database contract independently; roll back before the UI saves.
+  const fixtureOwner = sql(`select user_id from private.business_memberships
+    where business_id='${businessId}' and member_kind='owner' and status='active'`);
+  const selectedCatalogue = new URL(APP + addHref).searchParams.get("catalogue");
+  assert.match(fixtureOwner, /^[\da-f-]{36}$/);
+  assert.match(selectedCatalogue, /^[\da-f-]{36}$/);
+  execFileSync("psql", [DB, "-X", "-v", "ON_ERROR_STOP=1", "-c", `begin;
+    set local role authenticated;
+    set local request.jwt.claim.sub='${fixtureOwner}';
+    select public.add_depot_reference_drink(
+      '${businessId}',gen_random_uuid(),'${selectedCatalogue}',1,8000,500);
+    rollback;`], { stdio: ["ignore", "ignore", "inherit"] });
   await page.getByLabel("Your selling price per full crate").fill("8000");
   await page.getByLabel("Selling price per loose bottle").fill("500");
   await page.getByRole("button", { name: "Add drink to this depot" }).click();
