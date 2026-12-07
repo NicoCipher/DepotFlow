@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
+import { checkoutDraftStorage, type CheckoutDraftScope } from "@/domain/checkout-draft-scope";
 import { withBoundedSaleDraftLock } from "@/domain/sale-draft-lock";
 import { transitionSaleToReview } from "@/domain/sale-review-transition";
 import {
@@ -32,14 +33,16 @@ function subscribe(callback: () => void) {
   };
 }
 const serverSnapshot = () => "";
-export function useSaleDrafts(ownerId: string) {
-  const key = `depotflow:sale-drafts:v2:${ownerId}`;
-  const previousKey = `depotflow:sale-builder:v1:${ownerId}`;
+export function useSaleDrafts(owner: string | CheckoutDraftScope) {
+  const scope: CheckoutDraftScope = typeof owner === "string" ? {kind:"shop",ownerId:owner} : owner;
+  const { ownerId }=scope;
+  const { key, previousKey }=checkoutDraftStorage(scope);
   const [error, setError] = useState("");
   const getSnapshot = useCallback(() => {
     try {
       const saved = localStorage.getItem(key);
       if (saved !== null) return saved;
+      if (previousKey===null) return "";
       const previous = readSaleDraft(sessionStorage.getItem(previousKey));
       return previous !== emptySaleDraft
         ? JSON.stringify({
@@ -77,7 +80,7 @@ export function useSaleDrafts(ownerId: string) {
         if (localStorage.getItem(key) !== serialized)
           throw new Error("The unfinished sale was not saved on this device.");
         try {
-          sessionStorage.removeItem(previousKey);
+          if(previousKey!==null) sessionStorage.removeItem(previousKey);
         } catch {
           /* New storage is already persisted. */
         }
