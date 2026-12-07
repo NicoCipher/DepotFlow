@@ -29,7 +29,7 @@ export default async function BusinessSalesPage({params,searchParams}:{
   const rehearse=canRehearseOriginalCheckout((await searchParams).rehearseOriginal,
     process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,process.env.NEXT_PUBLIC_SUPABASE_URL);
   const allowSyntheticWrite=rehearse&&canWriteOriginalCheckoutRehearsal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
-    process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,businessId);
+    process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,businessId,process.env);
   // The database is the release authority. Do not depend on a public
   // Vercel environment flag that can drift from the tenant write gate.
   const readiness = await depotSalesReadiness(supabase, businessId);

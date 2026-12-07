@@ -9,7 +9,7 @@ export async function rehearsalCompleteReturnOptions(
 ):Promise<CompleteReturnChoice[]> {
   if(process.env.DEPOTFLOW_COMPLETE_RETURN_E2E!=="I_VERIFY_SYNTHETIC_COMBINED_ONLY") return [];
   if(!canWriteOriginalCheckoutRehearsal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
-    process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,businessId)) return [];
+    process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,businessId,process.env)) return [];
   const requested=new Set(productIds);
   if(!requested.size) return [];
   const {data,error}=await client.rpc("owner_checkout_complete_return_options",{p_business_id:businessId,p_owed_products:[...requested]});
