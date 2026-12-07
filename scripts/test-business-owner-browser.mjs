@@ -633,7 +633,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await assertSalesShortcuts(false);
   const reviewOwnerId=sql(`select user_id from private.business_memberships where business_id='${businessId}' and status='active' and member_kind='owner'`);
   assert.match(reviewOwnerId,/^[0-9a-f-]{36}$/);
-  const reviewUrl=APP+depot+"/checkout/review";
+  const reviewUrl=APP+"/api"+depot+"/checkout/review";
   // Use the actual signed-in browser session and the HTTP entry point. No
   // sale is submitted here. The existing fixture writes later as before.
   const pausedReview=await page.request.post(reviewUrl,{data:{sessionOwnerId:reviewOwnerId,customerId:null}});
