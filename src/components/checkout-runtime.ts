@@ -4,7 +4,8 @@ import {
   saveSale,
   recoverSplitSale,
 } from "@/app/(shop)/record-sale/actions";
-import { requestSaleReview } from "@/domain/sale-review-http";
+import { requestSaleReview, type SaleReviewResult } from "@/domain/sale-review-http";
+import type { CheckoutDepositRates } from "@/domain/checkout-deposit";
 
 export type CheckoutRuntime = {
   kind: "shop" | "depot";
@@ -12,9 +13,11 @@ export type CheckoutRuntime = {
   readOnly?: boolean;
   refreshSaleCatalog: typeof refreshSaleCatalog;
   readBalance(customerId: string, signal: AbortSignal): Promise<Response>;
-  requestSaleReview: typeof requestSaleReview;
+  requestSaleReview(customerId:string,signal?:AbortSignal):Promise<SaleReviewResult & {depositRates?:CheckoutDepositRates|null}>;
+  initialDepositRates?:CheckoutDepositRates|null;
   saveSale: typeof saveSale;
-  recoverSale: typeof saveSale;
+  recoverSale(requestId:Parameters<typeof saveSale>[0],draft:Parameters<typeof saveSale>[1]):
+    Promise<Awaited<ReturnType<typeof saveSale>> | {recovered:{saleId:string};error?:undefined}>;
   splitEnabled: boolean;
   multiEnabled: boolean;
   links: {
