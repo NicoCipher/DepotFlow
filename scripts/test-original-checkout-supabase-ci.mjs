@@ -87,14 +87,18 @@ try{
  }
 
  console.log("PASS: real Supabase API returned the synthetic owner's matching previous balance.");
- const rehearsal=app+route+"?rehearseOriginal=1";
- const check=await p.goto(rehearsal);
- assert.equal(check.status(),200);
+ const rehearsal=app+route;
+ const home=await p.goto(app+"/businesses/"+depot);
+ assert.equal(home.status(),200);
+ const startSale=p.getByRole("link",{name:"Record a sale",exact:true});
+ assert.equal(await startSale.getAttribute("href"),route);
+ await startSale.click();
+ await p.waitForURL(rehearsal);
  const bPage=await signIn("rehearsal-owner-b@example.test");
  assert.equal((await bPage.goto(rehearsal)).status(),404);
  assert.equal(sql("select count(*) from private.full_checkout_pilot where enabled and business_id='"+second+"'"),"0");
- const screen=p.getByRole("region",{name:"Original checkout rehearsal"});
- await screen.getByText(/Synthetic sales only/).waitFor();
+ const screen=p.getByRole("region",{name:"Original depot checkout"});
+ await screen.getByText("Disposable checkout depot · Sales",{exact:true}).waitFor();
  // Walnik's normal path: a full accepted return is the ordinary fast
  // checkout, with no custom swap form and no shortage/deposit.
  const noOpeningCustomer="a7300000-0000-4000-9000-000000000059";
@@ -175,7 +179,7 @@ try{
  before+=1;
  console.log("PASS: original checkout accepts a normal full return in one choice and records exactly one sale without a deposit.");
  await p.goto(rehearsal);
- await screen.getByText(/Synthetic sales only/).waitFor();
+ await screen.getByText("Disposable checkout depot · Sales",{exact:true}).waitFor();
  await screen.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
  await screen.getByRole("button",{name:/Demo Customer/}).click();
  await screen.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Star Radler/}).click();
