@@ -4,9 +4,10 @@ import { CheckoutScreen } from "@/components/sale-builder";
 import type { CheckoutRuntime } from "@/components/checkout-runtime";
 import { requestSharedDepotReview } from "@/domain/shared-depot-review";
 import type { SaleCatalog } from "@/domain/sale-builder";
+import type { CheckoutDepositRates } from "@/domain/checkout-deposit";
 
-export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog}:{
-  businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;
+export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates}:{
+  businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;depositRates:CheckoutDepositRates|null;
 }) {
   const runtime=useMemo<CheckoutRuntime>(()=>{
     const scope={businessId,sessionOwnerId};
@@ -15,6 +16,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
     return {
       kind:"depot",
       readOnly:true,
+      initialDepositRates:depositRates,
       refreshSaleCatalog:async()=>({catalog:(await requestSharedDepotReview(scope,null)).catalog}),
       readBalance:async(customerId,signal)=>{
         const snapshot=await requestSharedDepotReview(scope,customerId,signal);
@@ -26,7 +28,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
         const snapshot=await requestSharedDepotReview(scope,customerId,signal);
         if(snapshot.previousBalance?.state!=="recorded")
           return {error:"No verified previous balance is available.",code:"debt_unavailable"};
-        return {catalog:snapshot.catalog,amount:snapshot.previousBalance.amount};
+        return {catalog:snapshot.catalog,amount:snapshot.previousBalance.amount,depositRates:snapshot.depositRates};
       },
       saveSale:noWrite,
       recoverSale:noWrite,
@@ -40,7 +42,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
         customers:`${root}/customers`,
       },
     };
-  },[businessId,sessionOwnerId]);
+  },[businessId,sessionOwnerId,depositRates]);
   return <section aria-label="Original checkout rehearsal">
     <p className="rounded-xl bg-amber-50 p-3 text-sm font-semibold">Test only: {businessName}. Sales cannot be recorded here.</p>
     <CheckoutScreen scope={{kind:"depot",businessId,ownerId:sessionOwnerId}} runtime={runtime} initialCatalog={catalog}/>
