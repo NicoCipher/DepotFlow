@@ -78,7 +78,7 @@ export default async function NewDepotStockPage({
     const visibleBottleName=(key:string)=>key.startsWith(cataloguePrefix)
       ? names.get(key.slice(cataloguePrefix.length))??"Unverified bottle type"
       : isUuid(key)?"Unverified bottle type":key;
-    const visibleCrateName=(name:string)=>isUuid(name)?"Unverified crate type":name;
+    const visibleCrateName=(name:string|null)=>!name||isUuid(name)?"Unverified crate type":name;
     return (
       <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
         <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
