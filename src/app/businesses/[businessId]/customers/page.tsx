@@ -95,6 +95,7 @@ export default async function BusinessCustomersPage({
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const base=`/businesses/${businessId}`;
   const list=base+"/customers";
+  const newCustomerRequestId=randomUUID();
   const balances=isSetup&&result.data.length>0 ? await supabase.from("customer_opening_balances")
     .select("customer_id").eq("business_id",businessId).in("customer_id",result.data.map(c=>c.id)) : null;
   const recorded=balances&&!balances.error ? new Set(balances.data?.map(b=>b.customer_id)??[]) : null;
@@ -172,7 +173,7 @@ export default async function BusinessCustomersPage({
           {page<totalPages&&<Link className="secondary min-h-11" href={customerListUrl(page+1)}>Next</Link>}
         </nav>}
       </section>
-      <SetupNewCustomerForm businessId={businessId} requestId={randomUUID()}/>
+      <SetupNewCustomerForm key={newCustomerRequestId} businessId={businessId} requestId={newCustomerRequestId}/>
       {isSetup?<Link href={base+"/opening"} className="depot-flow-control gap-2">
         <CustomerIcon name="clipboard" className="size-4"/> Review opening balances <CustomerIcon name="chevron" className="size-4"/>
       </Link>:canSell?<Link href={base+"/sales"} className="primary inline-flex min-h-12 items-center justify-center gap-2">

@@ -111,7 +111,15 @@ try{
  const customerListPath="/businesses/"+depot+"/customers";
  await screen.getByRole("navigation",{name:"Depot shortcuts"}).getByRole("link",{name:"Customers",exact:true}).click();
  await p.getByLabel("Customer name",{exact:true}).fill(enteredName);
- await p.getByLabel("Phone number",{exact:true}).fill("08000000063");
+ const customerNameField=p.getByLabel("Customer name",{exact:true});
+ const phoneField=p.getByLabel("Phone number",{exact:true});
+ await phoneField.fill("12");
+ await p.getByRole("button",{name:"Save customer",exact:true}).click();
+ await p.getByText("Enter a valid phone number.",{exact:true}).waitFor();
+ assert.equal(await customerNameField.inputValue(),enteredName);
+ assert.equal(await phoneField.inputValue(),"12");
+ assert.equal(sql("select count(*) from private.business_customer_registration_requests where business_id='"+depot+"' and customer_name='"+enteredName+"'"),"0");
+ await phoneField.fill("08000000063");
  await p.getByRole("button",{name:"Save customer",exact:true}).click();
  const savedCustomer=p.getByRole("status").filter({hasText:"Customer saved in this depot."});
  await savedCustomer.getByText(enteredName,{exact:true}).waitFor();

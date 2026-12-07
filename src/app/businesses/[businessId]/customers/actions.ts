@@ -3,11 +3,11 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { isUuid } from "@/domain/ids";
-import { validateCustomer } from "@/domain/customers";
+import { validateCustomer, type CustomerErrors } from "@/domain/customers";
 import { loadOwnerAssortment } from "@/lib/businesses/setup";
 import { createClient } from "@/lib/supabase/server";
 
-export type NewBusinessCustomerState = { message: string; saved: boolean };
+export type NewBusinessCustomerState = { message: string; saved: boolean; errors?: CustomerErrors };
 const notSaved = (message: string): NewBusinessCustomerState => ({ message, saved: false });
 
 /** Add a customer to this tenant. Setup businesses are checked against the
@@ -51,7 +51,7 @@ export async function addBusinessCustomer(
     address: String(form.get("address") ?? ""),
   });
   if (!checked.valid) {
-    return notSaved(Object.values(checked.errors)[0] ?? "Check the customer details.");
+    return { ...notSaved("Check the highlighted customer details."), errors: checked.errors };
   }
 
   const { data, error } = await supabase.rpc("register_business_customer", {
@@ -62,6 +62,8 @@ export async function addBusinessCustomer(
     p_customer_business_name: checked.data.business_name,
     p_address: checked.data.address,
   });
+  if (error?.code === "42501") return notSaved("This account can’t add customers to this depot right now. Your details are still here.");
+  if (error?.code === "22023") return notSaved("DepotFlow couldn’t use these details. Check the fields and try again.");
   if (error || !data || typeof data !== "object" || Array.isArray(data) ||
       data.businessId !== businessId || data.requestId !== requestId ||
       typeof data.customerId !== "string" || !isUuid(data.customerId) ||
