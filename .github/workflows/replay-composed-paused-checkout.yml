@@ -1,0 +1,26 @@
+name: Replay exact paused checkout migration (disposable)
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/replay-composed-paused-checkout.yml'
+      - 'scripts/assemble-paused-complete-checkout.mjs'
+      - 'scripts/replay-composed-paused-checkout.mjs'
+      - 'docs/release-evidence/*checkout*.sql'
+      - 'docs/release-evidence/shared-return-bottle-identity.sql'
+      - 'docs/release-evidence/complete-return-atomic-candidate.sql'
+      - 'supabase/migrations/**'
+permissions:
+  contents: read
+jobs:
+  exact-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save --package-lock=false --ignore-scripts @electric-sql/pglite@0.6.1
+      - run: node scripts/replay-composed-paused-checkout.mjs
