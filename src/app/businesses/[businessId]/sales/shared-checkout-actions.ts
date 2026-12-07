@@ -5,6 +5,9 @@ import { canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-re
 import { sharedCheckoutRecovery } from "@/domain/shared-depot-recovery";
 import type { SaleDraft } from "@/domain/sale-builder";
 import { checkBusinessSale, saveBusinessSale } from "./actions";
+import { createClient } from "@/lib/supabase/server";
+import { readDepotOriginalPilotAccess } from "@/lib/businesses/sales-availability";
+import { isUuid } from "@/domain/ids";
 
 type SharedScope = {businessId:string;sessionOwnerId:string};
 
@@ -45,6 +48,10 @@ function canWriteRehearsal(businessId:unknown) {
 
 export async function saveOriginalCheckoutRehearsal(scope:SharedScope,requestId:string,draft:SaleDraft,confirmed:ConfirmedDepotPayment) {
   if(!canWriteRehearsal(scope?.businessId)) throw new Error("This checkout rehearsal cannot record sales outside the disposable test.");
+  return runOriginalSale(scope,requestId,draft,confirmed);
+}
+
+async function runOriginalSale(scope:SharedScope,requestId:string,draft:SaleDraft,confirmed:ConfirmedDepotPayment) {
   const result=await saveSharedDepotSale(scope,requestId,draft,confirmed);
   if(result.kind==="saved") return {recovered:{saleId:result.sale.id,newlySaved:true}} as const;
   // Only the existing writer's database-fenced refusal may release the
@@ -55,5 +62,26 @@ export async function saveOriginalCheckoutRehearsal(scope:SharedScope,requestId:
 
 export async function recoverOriginalCheckoutRehearsal(scope:SharedScope,requestId:string) {
   if(!canWriteRehearsal(scope?.businessId)) throw new Error("This checkout rehearsal cannot check sales outside the disposable test.");
+  return recoverSharedDepotSaleForOriginal(scope,requestId);
+}
+
+async function originalPilotAccess(scope:SharedScope) {
+  if(!isUuid(scope?.businessId)||!isUuid(scope?.sessionOwnerId)) return "unavailable";
+  const supabase=await createClient();
+  const {data:{user},error}=await supabase.auth.getUser();
+  if(error||user?.id!==scope.sessionOwnerId) return "unavailable";
+  return readDepotOriginalPilotAccess(supabase,scope.businessId);
+}
+
+export async function saveOriginalDepotPilotSale(scope:SharedScope,requestId:string,draft:SaleDraft,confirmed:ConfirmedDepotPayment) {
+  if(await originalPilotAccess(scope)!=="ready")
+    return {error:"New sales are paused. If you already submitted this sale, check it before trying again.",code:"save_uncertain"} as const;
+  return runOriginalSale(scope,requestId,draft,confirmed);
+}
+
+export async function recoverOriginalDepotPilotSale(scope:SharedScope,requestId:string) {
+  const access=await originalPilotAccess(scope);
+  if(access!=="ready"&&access!=="paused")
+    return sharedCheckoutRecovery({kind:"unavailable"});
   return recoverSharedDepotSaleForOriginal(scope,requestId);
 }
