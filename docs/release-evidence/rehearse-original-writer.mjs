@@ -78,6 +78,8 @@ create function fixture_proof_gate() returns trigger language plpgsql as $$
 declare key text;
 begin
  key:=case tg_argv[0] when 'crate' then to_jsonb(new)->>'crate_type_id' else to_jsonb(new)->>'bottle_type' end;
+ if tg_argv[0]='crate' and key='${regular}' and new.quantity=1 then return new; end if;
+ if tg_argv[0]='bottle' and key='Life' and new.quantity=12 then return new; end if;
  if not private.complete_checkout_return_proves(new.business_id,new.sale_id,tg_argv[0],key,new.quantity)
   then raise exception 'Unproved return'; end if;
  return new;
@@ -125,6 +127,7 @@ alter table public.sale_items alter column id set default gen_random_uuid(),add 
 `);
 const source=await readFile(process.argv[2],'utf8');
 const exactValidator=source.slice(source.indexOf('CREATE OR REPLACE FUNCTION private.check_business_sale_empty_choices'),source.indexOf('CREATE OR REPLACE FUNCTION private.save_business_sale_v2'));
+await db.exec("create table public.crate_swap_rules(business_id uuid,owed_crate_type_id uuid,returned_crate_type_id uuid)");
 await db.exec(exactValidator);
 await db.exec(wireSingleReturnForRehearsal(source));
 const line={productId:product,quantity:{crates:1,fraction:0,bottles:0},returnedCrates:1,returnedBottles:12,
@@ -132,7 +135,7 @@ const line={productId:product,quantity:{crates:1,fraction:0,bottles:0},returnedC
  completeReturnSet:{version:1,owedProductId:product,offeredCatalogueId:radler,crateTypeId:crate,bottles:Array(20).fill(radler)}};
 const save=async(l=line,paid=10000,crates=[],bottles=[])=>(await db.query(
  "select private.save_business_sale_v2($1,$2,$3,current_date,$4,'cash',$5,$6,$7) result",
- [depot,request,other,paid,[l],crates,bottles])).rows[0].result;
+ [depot,request,other,paid,Array.isArray(l)?l:[l],crates,bottles])).rows[0].result;
 const snapshot=async()=>(await db.query(`select
  (select count(*)::int from public.sales) sales,
  (select count(*)::int from private.checkout_complete_return_proofs) proofs,
@@ -158,7 +161,7 @@ async function reject(name,fn,pattern){
  console.log('PASS '+name);
 }
 await reject('mixed complete and ordinary paths cannot post the same return twice',
- ()=>save(line,10000,[{crateTypeId:crate,quantity:1}]),/Use one verified complete return/);
+ ()=>save(line,10000,[{crateTypeId:crate,quantity:1}]),/Ordinary returns need their own/);
 await reject('partial return cannot bypass current-sale shortage',()=>save({...line,completeReturnSet:{...line.completeReturnSet,bottles:Array(19).fill(radler)}}));
 await reject('stale price still rejects the original sale',()=>save({...line,expected:{...line.expected,full:9800}}),/Price or product details changed/);
 await reject('overpayment still rejects the original sale',()=>save(line,10100),/Amount paid cannot exceed/);
@@ -169,4 +172,24 @@ await reject('failure after writing the sale and crate rolls back both',async()=
  await db.exec('alter table public.empty_bottle_stock add constraint fixture_max check(quantity<=10)');
  return save();
 },/fixture_max/);
+
+const ordinary={...line,productId:second,returnedCrates:0,returnedBottles:0,expected:{...line.expected,full:6000,bottleType:'Life'}};
+delete ordinary.completeReturnSet;
+await db.exec(`insert into public.products(business_id,id,bottles_returnable,bottle_type,is_active,crate_type_id,bottles_per_crate,name,size,crate_type,full_crate_price,bottle_price)
+ values('${depot}','${second}',true,'Life',true,'${regular}',12,'Life','60 cl','Regular NB',6000,900);
+ insert into public.stock values('${second}','${depot}',36);`);
+await db.exec('begin');
+await assert.rejects(()=>save([ordinary,line],16000),/requires an empties deposit/);
+await db.exec('rollback');
+console.log('PASS a separate shortage still requires a deposit when a swap line is fully settled');
+await db.exec('begin');
+const withOrdinary={...ordinary,returnedCrates:1,returnedBottles:12};
+const two=await save([withOrdinary,line],16000,[{crateTypeId:regular,quantity:1}],[{bottleType:'Life',quantity:12}]);
+assert.equal(two.total,16000);
+assert.equal((await db.query('select count(*)::int c from public.sale_items')).rows[0].c,2);
+assert.equal((await db.query('select count(*)::int c from private.checkout_complete_return_proofs')).rows[0].c,1);
+assert.equal((await db.query('select sum(quantity)::int c from public.sale_empty_bottle_returns')).rows[0].c,32);
+assert.equal((await db.query('select count(*)::int c from public.bottle_obligations')).rows[0].c,0);
+await db.exec('rollback');
+console.log('PASS ordinary and complete returns settle separate sale lines in one sale');
 await db.close();
