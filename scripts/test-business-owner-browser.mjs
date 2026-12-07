@@ -5,6 +5,7 @@
  * Never accepts hosted URLs or credentials.
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { randomBytes, randomUUID } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
@@ -1429,8 +1430,28 @@ try {
   await depotHomeContext.close();
   console.log("PASS: single-depot Home, cross-owner denial, and same-owner depot switching.");
 
-  // Exercise the new tenant-specific checkout end to end as Owner A.
-  await page.goto(APP + `/businesses/${businessA}/sales`);
+  // Preserve the older tenant checkout tests for an unselected depot, but
+  // first prove the interval before the selector becomes visible is closed.
+  const tenantSalesUrl=APP + `/businesses/${businessA}/sales`;
+  assert.equal(sql("select to_regprocedure('public.depot_original_checkout_access(uuid)') is null"),"t");
+  await page.goto(tenantSalesUrl);
+  await page.getByRole("heading", { name: "New checkout is paused" }).waitFor();
+  assert.equal(await page.getByLabel("Customer").count(),0);
+  // Load the real read-only access function against the real, unselected
+  // pilot table and predicate. Do not replace the old test's tenant writer:
+  // no pilot is configured in this compatibility fixture.
+  const scopeSource=readFileSync("docs/release-evidence/candidate-scoped-full-checkout-pilot.sql","utf8");
+  const scopeBoundary="-- Hold all three rows until commit.";
+  assert.equal(scopeSource.split(scopeBoundary).length,2);
+  sql(scopeSource.split(scopeBoundary)[0]+"\ncommit;\n"+
+      readFileSync("docs/release-evidence/candidate-original-checkout-access.sql","utf8"));
+  assert.equal(sql("select count(*) from private.full_checkout_pilot where singleton and business_id is null and not enabled"),"1");
+  sql("notify pgrst, 'reload schema'");
+  for(let attempt=0;attempt<8;attempt++){
+    await page.goto(tenantSalesUrl);
+    if(await page.getByLabel("Customer").count()===1) break;
+    await delay(300);
+  }
   await page.getByRole("heading", { name: "Record a sale" }).waitFor();
   await page.getByLabel("Customer").selectOption(customerId);
   await page.getByLabel("Drink").selectOption(productId);
