@@ -18,56 +18,85 @@ const add=(s,target,extra)=>once(s,target,extra+"\n"+target);
 const sales="src/app/businesses/[businessId]/sales/";
 write(sales+"rehearsal-complete-return-option.ts",`import "server-only";
 import {canWriteOriginalCheckoutRehearsal} from "@/domain/original-checkout-rehearsal";
+import {isUuid} from "@/domain/ids";
+import type {createClient} from "@/lib/supabase/server";
 import type {CompleteReturnChoice} from "@/components/complete-return-control";
 
-// Temporary fixture authority. This module cannot offer or authorize swaps
-// in any hosted environment. Postgres independently verifies its rule and stock.
-export function rehearsalCompleteReturnOption(businessId:string):CompleteReturnChoice|null {
+export async function rehearsalCompleteReturnOptions(
+  client:Awaited<ReturnType<typeof createClient>>,businessId:string,productIds:string[],
+):Promise<CompleteReturnChoice[]> {
   if(!canWriteOriginalCheckoutRehearsal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
-    process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,businessId)) return null;
-  const raw=process.env.DEPOTFLOW_COMPLETE_SWAP_FIXTURE_VERSION;
-  if(!raw||!/^\\d+$/.test(raw)) return null;
-  const version=Number(raw);
-  if(!Number.isSafeInteger(version)||version<1) return null;
-  const offeredCatalogueId="a7300000-0000-4000-9000-000000000089";
-  return {version,owedProductId:"a7300000-0000-4000-9000-000000000042",
-    crateTypeId:"a7300000-0000-4000-9000-000000000088",offeredCatalogueId,
-    outgoingPockets:12,incomingPockets:20,compatibleBottleIds:[offeredCatalogueId],
-    incomingStockKeys:["catalogue-bottle:"+offeredCatalogueId],
-    offeredLabel:"Rehearsal return only",owedLabel:"Rehearsal Goldberg reference"};
+    process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,businessId)) return [];
+  const requested=new Set(productIds);
+  if(!requested.size) return [];
+  const {data,error}=await client.rpc("owner_checkout_complete_return_options",{p_business_id:businessId,p_owed_products:[...requested]});
+  if(error||!data||typeof data!=="object"||Array.isArray(data)||data.businessId!==businessId||
+    !Array.isArray(data.options)||data.options.length>100) throw new Error("Could not verify return choices for this depot.");
+  const result:CompleteReturnChoice[]=[];
+  const ids=new Set<string>();
+  for(const option of data.options){
+    if(!option||typeof option!=="object"||Array.isArray(option)) throw new Error("Cannot verify this return choice.");
+    const {version,owedProductId,offeredCatalogueId,crateTypeId,incomingPockets,outgoingPockets,
+      compatibleBottleIds,incomingStockKeys,offeredLabel,owedLabel}=option;
+    if(typeof version!=="number"||!Number.isSafeInteger(version)||version<1||version!==data.version||
+      typeof owedProductId!=="string"||!isUuid(owedProductId)||!requested.has(owedProductId)||
+      typeof offeredCatalogueId!=="string"||!isUuid(offeredCatalogueId)||typeof crateTypeId!=="string"||!isUuid(crateTypeId)||
+      typeof incomingPockets!=="number"||!Number.isSafeInteger(incomingPockets)||incomingPockets<1||incomingPockets>120||
+      typeof outgoingPockets!=="number"||!Number.isSafeInteger(outgoingPockets)||outgoingPockets<1||outgoingPockets>120||incomingPockets===outgoingPockets||
+      !Array.isArray(compatibleBottleIds)||compatibleBottleIds.length!==1||compatibleBottleIds[0]!==offeredCatalogueId||
+      !Array.isArray(incomingStockKeys)||incomingStockKeys.length!==1||typeof incomingStockKeys[0]!=="string"||!incomingStockKeys[0].trim()||
+      typeof offeredLabel!=="string"||!offeredLabel.trim()||typeof owedLabel!=="string"||!owedLabel.trim()){
+      throw new Error("Cannot verify this return choice.");
+    }
+    const key=[owedProductId,offeredCatalogueId,crateTypeId].join(":");
+    if(ids.has(key)) throw new Error("Cannot verify an ambiguous return choice.");
+    ids.add(key);
+    result.push({version,owedProductId,offeredCatalogueId,crateTypeId,incomingPockets,outgoingPockets,
+      compatibleBottleIds:[offeredCatalogueId],incomingStockKeys:[incomingStockKeys[0]],offeredLabel,owedLabel});
+  }
+  return result;
 }
 `);
+edit("src/types/database.ts",s=>{
+ s=add(s,"      owner_checkout_deposit_rates: {",`      owner_checkout_complete_return_options: {
+        Args: { p_business_id: string; p_owed_products: string[] };
+        Returns: Json;
+      };`);
+ return once(s,"      empty_bottle_stock: {\n        Row: {","      empty_bottle_stock: {\n        Row: {\n          business_id: string");
+});
 edit("src/components/checkout-runtime.ts",s=>{
  s=add(s,'import type { CheckoutDepositRates }','import type {CompleteReturnChoice} from "@/components/complete-return-control";');
- return add(s,"  initialDepositRates?:","  completeReturnChoice?:CompleteReturnChoice|null;");
+ return add(s,"  initialDepositRates?:","  completeReturnChoices?:CompleteReturnChoice[];");
 });
 edit(sales+"page.tsx",s=>{
- s=add(s,'import { BusinessCheckout }','import {rehearsalCompleteReturnOption} from "./rehearsal-complete-return-option";');
- return once(s,"    allowSyntheticWrite={allowSyntheticWrite}/>;", "    completeReturnChoice={allowSyntheticWrite?rehearsalCompleteReturnOption(businessId):null}\n    allowSyntheticWrite={allowSyntheticWrite}/>;");
+ s=add(s,'import { BusinessCheckout }','import {rehearsalCompleteReturnOptions} from "./rehearsal-complete-return-option";');
+ return once(s,"    allowSyntheticWrite={allowSyntheticWrite}/>;", "    completeReturnChoices={allowSyntheticWrite?await rehearsalCompleteReturnOptions(supabase,businessId,catalog.products.map(p=>p.id)):[]}\n    allowSyntheticWrite={allowSyntheticWrite}/>;");
 });
 edit(sales+"original-checkout-rehearsal.tsx",s=>{
  s=add(s,'import type { CheckoutRuntime }','import type {CompleteReturnChoice} from "@/components/complete-return-control";');
- s=once(s,"catalog,depositRates,allowSyntheticWrite}:{","catalog,depositRates,allowSyntheticWrite,completeReturnChoice}:{");
- s=add(s,"  businessId:string;sessionOwnerId:string;businessName:string;","  completeReturnChoice?:CompleteReturnChoice|null;");
- s=add(s,"      initialDepositRates:depositRates,","      completeReturnChoice,");
- return once(s,"},[businessId,sessionOwnerId,depositRates,allowSyntheticWrite]);","},[businessId,sessionOwnerId,depositRates,allowSyntheticWrite,completeReturnChoice]);");
+ s=once(s,"catalog,depositRates,allowSyntheticWrite}:{","catalog,depositRates,allowSyntheticWrite,completeReturnChoices}:{");
+ s=add(s,"  businessId:string;sessionOwnerId:string;businessName:string;","  completeReturnChoices?:CompleteReturnChoice[];");
+ s=add(s,"      initialDepositRates:depositRates,","      completeReturnChoices,");
+ return once(s,"},[businessId,sessionOwnerId,depositRates,allowSyntheticWrite]);","},[businessId,sessionOwnerId,depositRates,allowSyntheticWrite,completeReturnChoices]);");
 });
 edit("src/components/sale-builder.tsx",s=>{
  s=add(s,'import { SaleEmptiesStep }','import {matchCheckoutReturns} from "@/domain/complete-return-checkout-bridge";');
- s=add(s,"  let emptiesReview: ReturnType<typeof matchSaleEmpties> | undefined;",`  const swapChoice=runtime.completeReturnChoice;
+ s=add(s,"  let emptiesReview: ReturnType<typeof matchSaleEmpties> | undefined;",`  const swapChoices=runtime.completeReturnChoices??[];
   const observedSwap=draft.emptiesV2.completeReturnSet;
   function currentReturnMatch(candidate:SaleDraft, currentCatalog:SaleCatalog) {
     const observed=candidate.emptiesV2.completeReturnSet;
     if(observed===undefined) return matchSaleEmpties(candidate,currentCatalog);
+    const swapChoice=observed&&swapChoices.find(option=>option.version===observed.version &&
+      option.owedProductId===observed.owedProductId&&option.offeredCatalogueId===observed.offeredCatalogueId&&option.crateTypeId===observed.crateTypeId);
     if(!observed||!swapChoice) throw new Error("Remove the unavailable swap and review the empty returns.");
     return matchCheckoutReturns(candidate,currentCatalog,{option:swapChoice,observed}).match;
   }`);
  s=once(s,"    emptiesReview = matchSaleEmpties(draft, catalog);","    emptiesReview = currentReturnMatch(draft,catalog);");
  s=once(s,"                      matchSaleEmpties(draft, fresh);","                      currentReturnMatch(draft,fresh);");
- s=add(s,"            onBack={() => update({ step: \"drinks\" })}",`            {...(runtime.kind==="depot"&&(swapChoice||observedSwap!==undefined)?{
+ s=add(s,"            onBack={() => update({ step: \"drinks\" })}",`            {...(runtime.kind==="depot"&&(swapChoices.length>0||observedSwap!==undefined)?{
               completeReturnReview:{
-                choices:swapChoice&&draft.lines.some(line=>line.productId===swapChoice.owedProductId&&
-                  line.quantity.crates===1&&line.quantity.bottles===0&&line.quantity.fraction===0&&!line.quantity.eighths)?[swapChoice]:[],
+                choices:swapChoices.filter(option=>draft.lines.some(line=>line.productId===option.owedProductId&&
+                  line.quantity.crates===1&&line.quantity.bottles===0&&line.quantity.fraction===0&&!line.quantity.eighths)),
                 confirmed:observedSwap??null,
                 invalid:observedSwap===null,
                 onConfirm:observed=>update({emptiesV2:{...draft.emptiesV2,completeReturnSet:observed}}),
@@ -89,7 +118,7 @@ edit("src/components/sale-empties-step.tsx",s=>{
 edit(sales+"actions.ts",s=>{
  s=add(s,'import { actualSaleEmpties,',`import {matchCheckoutReturns,type ObservedCompleteReturn} from "@/domain/complete-return-checkout-bridge";
 import {readDraftCompleteReturn} from "@/domain/sale-builder";
-import {rehearsalCompleteReturnOption} from "./rehearsal-complete-return-option";`);
+import {rehearsalCompleteReturnOptions} from "./rehearsal-complete-return-option";`);
  s=once(s,`  let actual;
   try{
     empties=matchSaleEmpties(draft,fresh);`,`  let actual;
@@ -98,7 +127,9 @@ import {rehearsalCompleteReturnOption} from "./rehearsal-complete-return-option"
     const proposed=draft.emptiesV2.completeReturnSet;
     if(proposed!==undefined){
       const observed=readDraftCompleteReturn(proposed);
-      const option=rehearsalCompleteReturnOption(input.businessId);
+      const options=observed?await rehearsalCompleteReturnOptions(supabase,input.businessId,[observed.owedProductId]):[];
+      const option=observed&&options.find(choice=>choice.version===observed.version&&choice.owedProductId===observed.owedProductId&&
+        choice.offeredCatalogueId===observed.offeredCatalogueId&&choice.crateTypeId===observed.crateTypeId);
       if(!observed||!option) return rejectBeforeWrite("Remove the unavailable swap and review the empty returns.");
       const result=matchCheckoutReturns(draft,fresh,{option,observed});
       empties=result.match;
