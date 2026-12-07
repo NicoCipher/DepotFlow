@@ -10,17 +10,15 @@ import type { SetupAction } from "@/domain/depot-setup-next";
 import { saveSharedDrinkSelection } from "@/app/businesses/[businessId]/drinks/catalogue/actions";
 import { eligibleDrinkChoices, parseSavedDrinkChoices, type SharedDrinkSelection } from "@/domain/depot-drink-draft";
 
-import type { CatalogueCrate } from "@/domain/depot-catalogue-crate";
-
 type Drink = { id: string; name: string; manufacturer: string | null; image: string | null };
 type Draft = { ids: string[]; savedIds: string[]; reviewing: boolean; error: boolean };
 
 export function DepotDrinkSelection({
-  businessId, shared, countedIds, draftKey, base, name, catalogue, configuredIds, catalogueCrates, nextCount, preprice, initialQuery, initialReview,
+  businessId, shared, countedIds, draftKey, base, name, catalogue, configuredIds, hasCrates, nextCount, preprice, initialQuery, initialReview,
 }: {
   businessId: string; shared: SharedDrinkSelection | null; countedIds: string[];
   draftKey: string; base: string; name: string; catalogue: Drink[];
-  configuredIds: (string | null)[]; catalogueCrates: CatalogueCrate[]; nextCount: SetupAction | null; preprice: PrepriceOpening | null; initialQuery: string; initialReview: boolean;
+  configuredIds: (string | null)[]; hasCrates: boolean; nextCount: SetupAction | null; preprice: PrepriceOpening | null; initialQuery: string; initialReview: boolean;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [query, setQuery] = useState(initialQuery);
@@ -58,8 +56,6 @@ export function DepotDrinkSelection({
   const selected = new Set(draft?.ids);
   const picks = catalogue.filter((item) => selected.has(item.id) && !configured.has(item.id));
   const count = picks.length;
-  const crates = new Map(catalogueCrates.map(row => [row.catalogueId, row]));
-  const ready = picks.filter(item => crates.get(item.id)?.setupReady);
   const guidedHere = preprice && (preprice.step !== "drink" ||
     picks.some(item => item.id === preprice.catalogueId));
   const countAction = nextCount?.kind === "drinks" || (nextCount?.kind === "empties" && count === 0) ? nextCount : null;
@@ -126,20 +122,20 @@ export function DepotDrinkSelection({
           </header>
           <section aria-labelledby="drink-selection-next" className="space-y-3 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4 sm:p-5">
             <div className="flex items-start gap-3">
-              <CustomerIcon name={countAction?.icon ?? (ready.length > 0 && count ? "money" : count ? "attention" : "bottle")}
+              <CustomerIcon name={countAction?.icon ?? (hasCrates && count ? "money" : count ? "attention" : "bottle")}
                 className="mt-0.5 size-5 shrink-0" />
               <div className="space-y-1">
                 {countAction && <p className="text-xs font-semibold text-[var(--review-muted)]">Next step</p>}
                 <h2 id="drink-selection-next" className="font-bold">
                   {countAction?.label ?? (guidedHere ? preprice.step === "drink" ? "Goldberg is ready to count" :
-                    "Continue opening setup from the checklist" : !count ? "No new drinks selected." : ready.length === 0 ? "Waiting for packaging confirmation" :
-                    count === 1 ? "Set the selling price" : "Choose a drink to set up")}
+                    "Continue opening setup from the checklist" : !count ? "No new drinks selected." : !hasCrates ? "Waiting for packaging confirmation" :
+                    count === 1 ? "Check packaging and set the price" : "Choose a drink to set up")}
                 </h2>
                 <p className="text-sm leading-6 text-[var(--review-muted)]">
                   {countAction?.description ?? (guidedHere ?
-                    "Your next action is on the setup checklist. Other drinks without verified packaging stay pending." : !count ? "You can add drinks whenever you’re ready." : ready.length === 0 ?
+                    "Your next action is on the setup checklist. Other drinks without verified packaging stay pending." : !count ? "You can add drinks whenever you’re ready." : !hasCrates ?
                     "Your choices are saved. DepotFlow needs to confirm the right packaging before you can continue." :
-                    "DepotFlow supplies the crate for verified drinks. You set the selling price.")}
+                    "Check the exact packaging for the drink before setting its selling price.")}
                 </p>
               </div>
             </div>
@@ -147,27 +143,22 @@ export function DepotDrinkSelection({
               <Link href={countAction.href} className="primary w-full gap-2 sm:w-auto">
                 {countAction.label} <CustomerIcon name="arrow" className="size-4 shrink-0" />
               </Link>
-            ) : !guidedHere && ready.length > 0 && count === 1 ? (
+            ) : !guidedHere && hasCrates && count === 1 ? (
               <Link href={setupHref(picks[0].id)} className="primary w-full gap-2 sm:w-auto">
                 Set up {picks[0].name} <CustomerIcon name="arrow" className="size-4 shrink-0" />
               </Link>
             ) : null}
           </section>
           {count > 0 && (
-            <details open={!guidedHere && !countAction && ready.length > 0 && count > 1}
+            <details open={!guidedHere && !countAction && hasCrates && count > 1}
               className="rounded-xl border border-[var(--rule)] bg-[var(--surface)]">
               <summary className="min-h-11 cursor-pointer p-3 text-sm font-semibold">
-                {!guidedHere && !countAction && ready.length > 0 && count > 1 ? "Drinks to set up" : "Review choices"}
+                {!guidedHere && !countAction && hasCrates && count > 1 ? "Drinks to set up" : "Review choices"}
               </summary>
               <ul className="divide-y divide-[var(--rule)] border-t border-[var(--rule)] px-4">
                 {picks.map((item) => <li key={item.id} className="flex min-h-12 flex-wrap items-center justify-between gap-2 py-1">
-                  <span className="min-w-0 break-words text-sm">
-                    <strong>{item.name}</strong>
-                    {crates.get(item.id)?.setupReady && <span className="block text-xs text-[var(--review-muted)]">
-                      {crates.get(item.id)?.label} · {crates.get(item.id)?.pockets} pockets
-                    </span>}
-                  </span>
-                  {!guidedHere && crates.get(item.id)?.setupReady && (count > 1 || countAction) && <Link href={setupHref(item.id)}
+                  <strong className="min-w-0 break-words text-sm">{item.name}</strong>
+                  {!guidedHere && hasCrates && (count > 1 || countAction) && <Link href={setupHref(item.id)}
                     className="depot-flow-control" aria-label={`Set up ${item.name}`}>
                     Set up <CustomerIcon name="chevron" className="size-4" />
                   </Link>}

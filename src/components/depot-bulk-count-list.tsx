@@ -15,7 +15,7 @@ function watch(notify: () => void) {
 const loading = () => null;
 
 export function DepotBulkCountList({ businessId, storageKey, sharedIds, results, catalogue, crateReviewPending = false }: {
-  businessId: string; storageKey: string; crateReviewPending?: boolean; sharedIds?: string[]; results: BulkDrinkCount[]; catalogue: { id: string; name: string }[];
+  businessId: string; storageKey: string; crateReviewPending?: boolean; sharedIds?: string[]; results: BulkDrinkCount[]; catalogue: { id: string; name: string; crateLabel?: string }[];
 }) {
   const local = useSyncExternalStore(watch, () => {
     try { return localStorage.getItem(storageKey) ?? ""; } catch { return ""; }
@@ -43,13 +43,14 @@ export function DepotBulkCountList({ businessId, storageKey, sharedIds, results,
   const savedCount = counted.length;
   const formId = `drink-counts-${businessId}`;
   const renderDrink = (r: BulkDrinkCount) => {
-    const label = catalogue.find(x => x.id === r.catalogueId)?.name ?? "Saved drink";
+    const drink = catalogue.find(x => x.id === r.catalogueId);
+    const label = drink?.name ?? "Saved drink";
     const pack = r.countPackKind === "carton_cans" ? "carton" : r.countPackKind === "pack_bottles" ? "pack" : "crate";
     const unit = r.countPackKind === "carton_cans" ? "can" : "bottle";
     return (
       <fieldset key={r.catalogueId} className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] p-4">
         <legend className="px-2 text-lg font-bold">{label}</legend>
-        <p className="text-sm text-[var(--review-muted)]">{r.pockets === null ? "Count each bottle or can individually." : `${r.pockets} ${unit}s per ${pack}`}</p>
+        <p className="text-sm text-[var(--review-muted)]">{drink?.crateLabel && <>{drink.crateLabel} · </>}{r.pockets === null ? "Count each bottle or can individually." : `${r.pockets} ${unit}s per ${pack}`}</p>
         {r.looseBottles !== null ? (
           <>
           <div className="mt-2 flex items-start gap-2 text-sm">
