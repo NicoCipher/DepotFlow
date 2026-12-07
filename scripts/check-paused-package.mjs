@@ -1,5 +1,7 @@
 // In-process disposable PostgreSQL; never accepts a connection string.
 import fs from "node:fs";
+import path from "node:path";
+import { createHash } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
 import { uuid_ossp } from "@electric-sql/pglite/contrib/uuid_ossp";
@@ -20,21 +22,46 @@ for(const file of fs.readdirSync("supabase/migrations").filter(f=>f.endsWith(".s
 for(const file of ["candidate-confirm-saved-opening-crates.sql","candidate-invited-depot-setup.sql","candidate-owner-starting-stock.sql"]) await go("docs/release-evidence/"+file);
 await go("docs/release-evidence/candidate-post-on-hand-opening-stock.sql");
 await go("docs/release-evidence/candidate-owner-empty-return-handoff.sql");
-const bundle=fs.readFileSync("docs/release-evidence/paused-full-checkout-release.sql","utf8");
+const sha256=s=>createHash("sha256").update(s).digest("hex");
+const baseline=fs.readFileSync("docs/release-evidence/paused-full-checkout-release.sql","utf8");
+if(sha256(baseline)!=="44b4843f41396470016a1b6cec6c0b6f7170401f31672f1fd1dcff952e061e08")
+ throw new Error("Paused base changed; review before composing the release");
+const access=fs.readFileSync("docs/release-evidence/candidate-original-checkout-access.sql","utf8");
+if(!/^--[^\n]*\n--[^\n]*\nbegin;\n/.test(access)||!/\ncommit;\s*$/.test(access))
+ throw new Error("Unexpected transaction boundary in original checkout access");
+const scoped=access.replace(/^--[^\n]*\n--[^\n]*\nbegin;\n/,"").replace(/\ncommit;\s*$/,"");
+const boundary="\ndo $release_result$";
+if(baseline.split(boundary).length!==2) throw new Error("Paused base validation boundary changed");
+const bundle=baseline.replace(boundary,()=> "\n-- BEGIN SOURCE: candidate-original-checkout-access.sql\n"+scoped+"\n"+boundary);
+const accessExists=async ()=>(await db.query("select to_regprocedure('public.depot_original_checkout_access(uuid)') is not null as present")).rows[0].present;
 const exists=async ()=>(await db.query("select to_regclass('private.full_checkout_pilot') is not null as present")).rows[0].present;
 if(await exists()) throw new Error("Unexpected installed pilot before rehearsal");
 await db.exec("update private.business_sales_gate set enabled=true where singleton");
 try{await db.exec(bundle);throw new Error("Package accepted a broad enabled gate");}catch(e){if(!e.message.includes("gates must remain OFF"))throw e;}
 await db.exec("rollback; update private.business_sales_gate set enabled=false where singleton");
-if(await exists()) throw new Error("Gate rejection left pilot objects behind");
+if(await exists()||await accessExists()) throw new Error("Gate rejection left pilot objects behind");
 try{
  await db.exec(bundle.replace(/commit;\s*$/,"do $forced$begin raise exception 'forced late failure';end $forced$;"));
  throw new Error("Expected test failure");
 }catch(e){if(e.message!=="forced late failure"){console.error(e.code,e.detail,e.where,e);throw e;}}
 await db.exec("rollback;");
-if(await exists()||(await db.query("select to_regclass('private.sale_deposit_liabilities') is not null as present")).rows[0].present)
+if(await exists()||await accessExists()||(await db.query("select to_regclass('private.sale_deposit_liabilities') is not null as present")).rows[0].present)
  throw new Error("Failed transaction left sale or pilot schema installed");
 await db.exec(bundle);
-if(!await exists()) throw new Error("Expected paused pilot schema");
+if(!await exists()||!await accessExists()) throw new Error("Expected paused pilot schema with scoped route access");
+const verification=await db.query(`select
+ (select not enabled and business_id is null from private.full_checkout_pilot where singleton) as pilot_off,
+ (select not enabled from private.business_sales_gate where singleton) as sales_off,
+ (select not enabled from private.business_customer_payment_gate where singleton) as payments_off,
+ not has_function_privilege('anon','public.depot_original_checkout_access(uuid)','execute') as anonymous_denied,
+ has_function_privilege('authenticated','public.depot_original_checkout_access(uuid)','execute') as owner_endpoint`);
+if(!Object.values(verification.rows[0]).every(v=>v===true)) throw new Error("Release did not preserve pause and access boundaries");
+if(process.env.GITHUB_ACTIONS==="true" && process.env.RUNNER_TEMP) {
+ const output=path.join(process.env.RUNNER_TEMP,"depotflow-original-paused-evidence");
+ fs.mkdirSync(output,{recursive:true});
+ fs.writeFileSync(path.join(output,"paused-original-checkout.sql"),bundle);
+ fs.writeFileSync(path.join(output,"SHA256SUMS"),sha256(bundle)+"  paused-original-checkout.sql\n");
+ fs.writeFileSync(path.join(output,"validation.json"),JSON.stringify({commit:process.env.GITHUB_SHA,baseSha256:sha256(baseline),sha256:sha256(bundle),...verification.rows[0]},null,2)+"\n");
+}
 console.log("PASS: release bundle installs atomically, rejects a broad enabled gate and rolls back final-step failures; no depot selected and both tenant gates off.");
 } finally { await db.close(); }
