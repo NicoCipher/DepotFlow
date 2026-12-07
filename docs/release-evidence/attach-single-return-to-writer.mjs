@@ -10,7 +10,7 @@ export function wireSingleReturnForRehearsal(source) {
     sql=sql.replace(anchor,replacement);
   };
   swap('  v_has_shortage boolean := false;', '  v_has_shortage boolean := false;\n  v_complete jsonb;\n  v_complete_line jsonb;\n  v_complete_index integer;');
-  swap('  perform pg_catalog.pg_advisory_xact_lock(', `  select value->'completeReturnSet',value,ord::integer-1 into v_complete,v_complete_line,v_complete_index
+  swap('  select * into v_sale from public.sales where business_id=p_business_id and request_id=p_request_id;', `  select value->'completeReturnSet',value,ord::integer-1 into v_complete,v_complete_line,v_complete_index
     from jsonb_array_elements(p_lines) with ordinality x(value,ord) where value ? 'completeReturnSet' limit 1;
   if v_complete is not null then
     if jsonb_typeof(v_complete) is distinct from 'object'
@@ -25,7 +25,7 @@ export function wireSingleReturnForRehearsal(source) {
     end if;
     v_payload:=v_payload||jsonb_build_object('completeReturnSet',v_complete);
   end if;
-  perform pg_catalog.pg_advisory_xact_lock(`);
+  select * into v_sale from public.sales where business_id=p_business_id and request_id=p_request_id;`);
   swap('  if v_actual_crates_total<v_settled_crates_total\n    or v_actual_bottles_total<v_settled_bottles_total then',
     `  if v_actual_crates_total < v_settled_crates_total - coalesce((v_complete_line->>'returnedCrates')::int,0)
     or v_actual_bottles_total < v_settled_bottles_total - coalesce((v_complete_line->>'returnedBottles')::int,0) then`);
