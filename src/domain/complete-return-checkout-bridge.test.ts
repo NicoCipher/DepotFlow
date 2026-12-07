@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {matchCheckoutReturns,sealCompleteReturnOnSale} from "./complete-return-checkout-bridge.ts";
 import {emptySaleDraft,type SaleCatalog,type SaleProduct} from "./sale-builder.ts";
 const [sold,incoming,crate,another]=[1,2,3,4].map(n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0"));
-const base={productId:sold,quantity:{crates:1,fraction:0,bottles:0},cratesTaken:1,returnedCrates:0,returnedBottles:0};
+const base={productId:sold,quantity:{crates:1,fraction:0 as const,bottles:0},cratesTaken:1,returnedCrates:0,returnedBottles:0};
 const other={...base,productId:another};
 const option={version:1,owedProductId:sold,offeredCatalogueId:incoming,crateTypeId:crate,incomingPockets:20,outgoingPockets:12,
  compatibleBottleIds:[incoming],incomingStockKeys:["Radler", "catalogue-bottle:"+incoming]};
