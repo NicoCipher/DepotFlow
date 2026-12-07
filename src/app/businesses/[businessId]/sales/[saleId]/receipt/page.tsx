@@ -100,8 +100,11 @@ export default async function BusinessSaleReceiptPage({
 
   return (
     <div className="mx-auto w-full max-w-2xl space-y-5 pb-8">
-      <nav className="flex items-center justify-between gap-3">
-        <Link href={`/businesses/${businessId}/sales`} className="depot-flow-control">← Back to sales</Link>
+      <nav aria-label="Receipt navigation" className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-1">
+          <Link href={`/businesses/${businessId}/records`} className="depot-flow-control">← Records</Link>
+          <Link href={`/businesses/${businessId}/sales`} className="depot-flow-control">Back to sales</Link>
+        </div>
         <span className="text-xs font-bold uppercase tracking-wider text-emerald-800">Saved depot receipt</span>
       </nav>
       {deposit && <DepositReceiptSummary payment={deposit} voided={sale.receipt_status==="voided"} empties={empties} />}

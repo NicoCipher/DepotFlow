@@ -96,7 +96,7 @@ function RecordSummary({ item }: { item: CustomerRecord }) {
   );
 }
 
-export function RecordHistoryRow({ item, navigable = true }: { item: CustomerRecord; navigable?: boolean }) {
+export function RecordHistoryRow({ item, navigable = true, combinedAmountLabel }: { item: CustomerRecord; navigable?: boolean; combinedAmountLabel?: string }) {
   const view = recordListView(item);
   const badge = view.tone === "danger" ? "bg-red-50 text-red-800"
     : view.tone === "warning" ? "bg-amber-50 text-amber-900"
@@ -132,7 +132,7 @@ export function RecordHistoryRow({ item, navigable = true }: { item: CustomerRec
                   <p className="mt-0.5 truncate text-xs leading-4 text-stone-500">{item.business_name}</p>}
               </div>
               {view.money !== null &&
-                <Amount amount={view.money} label={view.moneyLabel} voided={view.voided}/>}
+                <Amount amount={view.money} label={view.combined && combinedAmountLabel ? combinedAmountLabel : view.moneyLabel} voided={view.voided}/>}
             </div>
             <div className="mt-2">
               <RecordSummary item={item}/>

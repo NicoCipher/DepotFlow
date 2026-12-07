@@ -298,6 +298,42 @@ try{
  assert.equal(sql("select amount from public.money_owed where business_id='"+depot+"' and customer_id='a7300000-0000-4000-9000-000000000051'"),String(storedOpening-500));
  await p.goto(app+route+"/"+info.id+"/receipt");
  await p.getByRole("region",{name:"Payment breakdown"}).getByText("₦14,500",{exact:true}).waitFor();
+
+ // The owner can reconcile the combined checkout from their own workspace.
+ // Derive the exact payment from the immutable scoped receipt, not time or amount alone.
+ const combined=JSON.parse(sql("select row_to_json(r) from (select business_date,receipt_number,account_receipt->>'debtPaymentReference' as debt_ref from public.sales where id='"+info.id+"' and business_id='"+depot+"') r"));
+ assert.match(combined.business_date,/^\d{4}-\d{2}-\d{2}$/);
+ assert.match(combined.debt_ref,/^[A-Za-z0-9_-]{1,40}$/);
+ const debt=sql("select id from public.customer_payments where business_id='"+depot+"' and customer_id='"+customer+"' and receipt_number='"+combined.debt_ref+"' and amount=1000 and receipt_status='valid'");
+ assert.match(debt,/^[0-9a-f-]{36}$/);
+ const [exactPaid,exactValue]=sql("select coalesce(sum(paid_amount),0)::text||'|'||coalesce(sum(total_amount),0)::text from public.sales where business_id='"+depot+"' and business_date='"+combined.business_date+"' and receipt_status='valid'").split("|").map(Number);
+ const naira=n=>"₦"+n.toLocaleString("en-NG");
+ await p.goto(appHome);
+ const today=p.getByRole("region",{name:"Today’s sales",exact:true});
+ await today.getByText("Paid on today’s sales",{exact:true}).locator("xpath=../..").getByText(naira(exactPaid),{exact:true}).waitFor();
+ await today.getByText("Sales value",{exact:true}).locator("xpath=../..").getByText(naira(exactValue),{exact:true}).waitFor();
+ await p.getByRole("region",{name:"Quick actions",exact:true}).getByRole("link",{name:/^Records/}).click();
+ const combinedRow=p.getByRole("link").filter({hasText:combined.receipt_number});
+ await combinedRow.getByText("Sale + debt",{exact:true}).waitFor();
+ await combinedRow.getByText("Drinks + debt paid",{exact:true}).waitFor();
+ await p.getByRole("link",{name:"Debt payments",exact:true}).click();
+ const paymentRow=p.getByRole("listitem").filter({hasText:combined.debt_ref});
+ await paymentRow.getByText("₦1,000",{exact:true}).waitFor();
+ assert.equal(await paymentRow.count(),1);
+ await paymentRow.getByText(/During purchase/).waitFor();
+ const paymentTabUrl=p.url();
+ assert.equal((await bPage.goto(paymentTabUrl)).status(),404);
+ const hiddenPayment=await clients.get(second).from("customer_payments").select("id").eq("business_id",depot).eq("id",debt);
+ assert.ifError(hiddenPayment.error);
+ assert.deepEqual(hiddenPayment.data,[]);
+ await paymentRow.getByRole("link").click();
+ await p.getByRole("region",{name:"Payment breakdown"}).getByText("₦14,500",{exact:true}).waitFor();
+ await p.getByRole("navigation",{name:"Receipt navigation"}).getByRole("link",{name:/Records/}).click();
+ await ownerRecords.waitFor();
+ await combinedRow.click();
+ await p.getByRole("region",{name:"Payment breakdown"}).getByText("₦14,500",{exact:true}).waitFor();
+ console.log("PASS: depot sales totals exclude deposits and debt; the payment and sale lead back to the same receipt without leaking to another owner.");
+
  const signedOut=await b.newPage();
  await signedOut.goto(app+"/verify/"+info.verification_token);
  await signedOut.getByRole("region",{name:"Payment breakdown"}).getByText("₦14,500",{exact:true}).waitFor();
