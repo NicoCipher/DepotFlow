@@ -299,9 +299,10 @@ export function readDraftCompleteReturn(value:unknown):DraftCompleteReturn|null 
   const row=value as Record<string,unknown>;
   const {version,owedProductId,offeredCatalogueId,crateTypeId,bottles}=row;
   if(typeof version!=="number"||!Number.isSafeInteger(version)||version<1||
+    typeof owedProductId!=="string"||typeof offeredCatalogueId!=="string"||typeof crateTypeId!=="string"||
     !isUuid(owedProductId)||!isUuid(offeredCatalogueId)||!isUuid(crateTypeId)||
     !Array.isArray(bottles)||bottles.length<1||bottles.length>120||
-    !bottles.every(id=>isUuid(id))) return null;
+    !bottles.every(id=>typeof id==="string"&&isUuid(id))) return null;
   return {version,owedProductId,offeredCatalogueId,crateTypeId,bottles:[...bottles]};
 }
 
