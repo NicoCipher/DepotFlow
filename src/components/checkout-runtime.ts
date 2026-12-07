@@ -6,6 +6,7 @@ import {
 } from "@/app/(shop)/record-sale/actions";
 import { requestSaleReview, type SaleReviewResult } from "@/domain/sale-review-http";
 import type { ConfirmedDepotPayment } from "@/domain/shared-depot-checkout";
+import type {CompleteReturnChoice} from "@/components/complete-return-control";
 import type { CheckoutDepositRates } from "@/domain/checkout-deposit";
 
 type CheckoutSaveResponse=Awaited<ReturnType<typeof saveSale>> |
@@ -19,6 +20,7 @@ export type CheckoutRuntime = {
   refreshSaleCatalog: typeof refreshSaleCatalog;
   readBalance(customerId: string, signal: AbortSignal): Promise<Response>;
   requestSaleReview(customerId:string,signal?:AbortSignal):Promise<SaleReviewResult & {depositRates?:CheckoutDepositRates|null}>;
+  completeReturnChoices?:CompleteReturnChoice[];
   initialDepositRates?:CheckoutDepositRates|null;
   saveSale(requestId:string,draft:Parameters<typeof saveSale>[1],confirmed:ConfirmedDepotPayment):Promise<CheckoutSaveResponse>;
   recoverSale(requestId:string,draft:Parameters<typeof saveSale>[1]):Promise<CheckoutSaveResponse>;

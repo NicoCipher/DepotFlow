@@ -20,6 +20,7 @@ import { saleSaveBlocker, visibleSaleStep } from "@/domain/sale-save-action";
 import { useSaleDrafts } from "./sale-draft-session";
 import { hasSaleWork } from "@/domain/sale-drafts";
 import { PausedSalesLink } from "./paused-sales-link";
+import {matchCheckoutReturns} from "@/domain/complete-return-checkout-bridge";
 import { SaleEmptiesStep } from "./sale-empties-step";
 import {
   matchSaleEmpties,
@@ -455,9 +456,19 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   } catch {
     /* Review requires a fresh snapshot. */
   }
+  const swapChoices=runtime.completeReturnChoices??[];
+  const observedSwap=draft.emptiesV2.completeReturnSet;
+  function currentReturnMatch(candidate:SaleDraft, currentCatalog:SaleCatalog) {
+    const observed=candidate.emptiesV2.completeReturnSet;
+    if(observed===undefined) return matchSaleEmpties(candidate,currentCatalog);
+    const swapChoice=observed&&swapChoices.find(option=>option.version===observed.version &&
+      option.owedProductId===observed.owedProductId&&option.offeredCatalogueId===observed.offeredCatalogueId&&option.crateTypeId===observed.crateTypeId);
+    if(!observed||!swapChoice) throw new Error("Remove the unavailable swap and review the empty returns.");
+    return matchCheckoutReturns(candidate,currentCatalog,{option:swapChoice,observed}).match;
+  }
   let emptiesReview: ReturnType<typeof matchSaleEmpties> | undefined;
   try {
-    emptiesReview = matchSaleEmpties(draft, catalog);
+    emptiesReview = currentReturnMatch(draft,catalog);
   } catch {
     /* The empties step explains what needs to be corrected. */
   }
@@ -1633,6 +1644,16 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
             draft={draft}
             catalog={catalog}
             update={update}
+            {...(runtime.kind==="depot"&&(swapChoices.length>0||observedSwap!==undefined)?{
+              completeReturnReview:{
+                choices:swapChoices.filter(option=>draft.lines.some(line=>line.productId===option.owedProductId&&
+                  line.quantity.crates===1&&line.quantity.bottles===0&&line.quantity.fraction===0&&!line.quantity.eighths)),
+                confirmed:observedSwap??null,
+                invalid:observedSwap===null,
+                onConfirm:observed=>update({emptiesV2:{...draft.emptiesV2,completeReturnSet:observed}}),
+                onRemove:()=>update({emptiesV2:{...draft.emptiesV2,completeReturnSet:undefined}}),
+              },
+            }:{})}
             onBack={() => update({ step: "drinks" })}
             {...(scope.kind==="depot" ? {
               businessId:scope.businessId,
@@ -2056,7 +2077,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                       setDebtError(null);
                       salePaymentTotals(total!, Number(draft.paid), latestDebt, Number(draft.oldDebtPaid));
                       setCatalog(fresh);
-                      matchSaleEmpties(draft, fresh);
+                      currentReturnMatch(draft,fresh);
                       const lines = draft.lines.map((line) => {
                         const p = fresh.products.find(
                           (item) => item.id === line.productId,

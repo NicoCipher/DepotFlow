@@ -346,6 +346,7 @@ export type Database = {
       }
       empty_bottle_stock: {
         Row: {
+          business_id: string
           bottle_type: string
           quantity: number
         }
@@ -1291,6 +1292,10 @@ export type Database = {
           p_crate_only_amount: number | null;
           p_bottle_amount: number | null;
         };
+        Returns: Json;
+      };
+      owner_checkout_complete_return_options: {
+        Args: { p_business_id: string; p_owed_products: string[] };
         Returns: Json;
       };
       owner_checkout_deposit_rates: {

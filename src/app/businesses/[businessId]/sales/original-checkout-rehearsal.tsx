@@ -4,13 +4,15 @@ import { useMemo,useState,useTransition } from "react";
 import { useSaleDrafts } from "@/components/sale-draft-session";
 import { isUuid } from "@/domain/ids";
 import { CheckoutScreen } from "@/components/sale-builder";
+import type {CompleteReturnChoice} from "@/components/complete-return-control";
 import type { CheckoutRuntime } from "@/components/checkout-runtime";
 import { requestSharedDepotReview } from "@/domain/shared-depot-review";
 import type { SaleCatalog } from "@/domain/sale-builder";
 import type { CheckoutDepositRates } from "@/domain/checkout-deposit";
 import { saveOriginalCheckoutRehearsal,recoverOriginalCheckoutRehearsal } from "./shared-checkout-actions";
 
-export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite}:{
+export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite,completeReturnChoices}:{
+  completeReturnChoices?:CompleteReturnChoice[];
   businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;depositRates:CheckoutDepositRates|null;allowSyntheticWrite:boolean;
 }) {
   const runtime=useMemo<CheckoutRuntime>(()=>{
@@ -20,6 +22,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
     return {
       kind:"depot",
       readOnly:!allowSyntheticWrite,
+      completeReturnChoices,
       initialDepositRates:depositRates,
       refreshSaleCatalog:async()=>({catalog:(await requestSharedDepotReview(scope,null)).catalog}),
       readBalance:async(customerId,signal)=>{
@@ -46,7 +49,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
         customers:`${root}/customers`,
       },
     };
-  },[businessId,sessionOwnerId,depositRates,allowSyntheticWrite]);
+  },[businessId,sessionOwnerId,depositRates,allowSyntheticWrite,completeReturnChoices]);
   return <section aria-label="Original checkout rehearsal">
     <p className="rounded-xl bg-amber-50 p-3 text-sm font-semibold">Test only: {businessName}. {allowSyntheticWrite?"Synthetic sales only.":"Sales cannot be recorded here."}</p>
     <CheckoutScreen scope={{kind:"depot",businessId,ownerId:sessionOwnerId}} runtime={runtime} initialCatalog={catalog}/>

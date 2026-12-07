@@ -6,6 +6,9 @@ import { isDrinkMethod, readSplitDrinkPayment, type DrinkMethod, type DrinkTende
 import { readAccountReceipt, type AccountReceipt } from "@/domain/account-receipt";
 import { isUuid } from "@/domain/ids";
 import { emptySaleDraft, reviewedLine, saleProductSetupIssue, type SaleCatalog, type SaleDraft, type DraftLine } from "@/domain/sale-builder";
+import {matchCheckoutReturns,type ObservedCompleteReturn} from "@/domain/complete-return-checkout-bridge";
+import {readDraftCompleteReturn} from "@/domain/sale-builder";
+import {rehearsalCompleteReturnOptions} from "./rehearsal-complete-return-option";
 import { actualSaleEmpties, assertSaleEmptiesResolved, cratesTakenFor, hasConfirmedAllReturned, matchSaleEmpties } from "@/domain/sale-empties";
 
 type ReviewedTerms = Omit<NonNullable<DraftLine["reviewExpected"]>, "stock">;
@@ -179,12 +182,26 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
   };
   let empties;
   let actual;
+  let completeReturnSet:ObservedCompleteReturn|undefined;
   try{
-    empties=matchSaleEmpties(draft,fresh);
+    const proposed=draft.emptiesV2.completeReturnSet;
+    if(proposed!==undefined){
+      const observed=readDraftCompleteReturn(proposed);
+      const options=observed?await rehearsalCompleteReturnOptions(supabase,input.businessId,[observed.owedProductId]):[];
+      const option=observed&&options.find(choice=>choice.version===observed.version&&choice.owedProductId===observed.owedProductId&&
+        choice.offeredCatalogueId===observed.offeredCatalogueId&&choice.crateTypeId===observed.crateTypeId);
+      if(!observed||!option) return rejectBeforeWrite("Remove the unavailable swap and review the empty returns.");
+      const result=matchCheckoutReturns(draft,fresh,{option,observed});
+      empties=result.match;
+      actual=result.actual;
+      completeReturnSet=result.completeReturnSet;
+    }else{
+      empties=matchSaleEmpties(draft,fresh);
+      actual=actualSaleEmpties(draft,fresh);
+    }
     if(draft.emptiesV2.mode==="exact"&&!hasConfirmedAllReturned(draft,empties))
       return rejectBeforeWrite("Confirm that all expected empty crates and bottles came back, or enter the actual amounts returned.");
     assertSaleEmptiesResolved(empties);
-    actual=actualSaleEmpties(draft,fresh);
   }catch(cause){
     return rejectBeforeWrite(cause instanceof Error?cause.message:"Check the returned empty containers.");
   }
@@ -226,6 +243,7 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
       ...(empties.decisions.length?{
         emptyDecisions:empties.decisions.filter(choice=>choice.productId===line.productId),
       }:{}),
+      ...(completeReturnSet?.owedProductId===line.productId?{completeReturnSet}:{}),
       expected:line.reviewExpected,
     };
   });
