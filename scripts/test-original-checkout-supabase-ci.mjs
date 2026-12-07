@@ -97,7 +97,19 @@ try{
  await screen.getByText(/Synthetic sales only/).waitFor();
  // Walnik's normal path: a full accepted return is the ordinary fast
  // checkout, with no custom swap form and no shortage/deposit.
- const ordinaryCustomer=screen.getByRole("button",{name:/Demo Customer/});
+ const noOpeningCustomer="a7300000-0000-4000-9000-000000000059";
+ // Provision only a synthetic customer, using the same transactional setup
+ // as the existing fixture. Re-enable scope writes before opening checkout.
+ sql(`begin;
+   alter table public.customers disable trigger legacy_scope_business_write;
+   insert into public.customers(id,name,phone,business_id,empties_deposit_required)
+     values ('${noOpeningCustomer}','No Opening Balance','08000000059','${depot}',false);
+   alter table public.customers enable trigger legacy_scope_business_write;
+   commit;`);
+ const openingRows=()=>sql("select count(*) from public.money_owed where business_id='"+depot+"' and customer_id='"+noOpeningCustomer+"'");
+ assert.equal(openingRows(),"0");
+ const ordinaryCustomer=screen.getByRole("button",{name:/No Opening Balance/});
+ await p.reload();
  const ordinaryProduct="a7300000-0000-4000-9000-000000000042";
  const ordinaryStock=()=>Number(sql("select total_bottles from public.stock where product_id='"+ordinaryProduct+"'"));
  const ordinaryBefore=ordinaryStock();
@@ -143,6 +155,7 @@ try{
  assert.match(ordinarySale,/^[0-9a-f-]{36}$/);
  assert.equal(sql("select count(*) from private.sale_deposit_liabilities where sale_id='"+ordinarySale+"'"),"0");
  assert.equal(ordinaryStock(),ordinaryBefore-pack);
+ assert.equal(openingRows(),"0","taking full payment must not invent a customer opening balance");
  const ordinaryReceipt=route+"/"+ordinarySale+"/receipt";
  assert.equal(await p.getByRole("link",{name:"View receipt",exact:true}).getAttribute("href"),ordinaryReceipt);
  assert.deepEqual(sql("select total_amount::text||'|'||paid_amount::text from public.sales where id='"+ordinarySale+"' and business_id='"+depot+"'").split("|").map(Number),[ordinaryPrice,ordinaryPrice]);
