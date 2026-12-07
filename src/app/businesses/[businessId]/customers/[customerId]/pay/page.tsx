@@ -36,37 +36,29 @@ export default async function BusinessCustomerPaymentPage({
     "can_record_business_customer_payment",
     { p_business_id: businessId },
   );
-  if (paymentGateError || canRecordPayment !== true) {
-    return (
-      <section className="mx-auto w-full max-w-xl space-y-4">
-        <Link href={`/businesses/${businessId}/customers`} className="quiet-link">← Customers</Link>
-        <h1 className="text-2xl font-extrabold">Debt payments are not enabled</h1>
-        <p className="text-sm leading-6 text-stone-600">
-          This depot can view customer accounts, but the separate debt-payment gate is still OFF. No payment can be recorded from this screen.
-        </p>
-      </section>
-    );
-  }
-
-  const [customerResult, balanceResult] = await Promise.all([
-    supabase.from("customers")
-      .select("id,business_id,name,phone")
-      .eq("id", customerId).eq("business_id", businessId)
-      .is("archived_at", null).maybeSingle(),
-    supabase.from("money_owed")
-      .select("amount,business_id,customer_id")
-      .eq("business_id", businessId).eq("customer_id", customerId)
-      .maybeSingle(),
-  ]);
+  // Viewing an owned customer's profile must not depend on whether this
+  // depot can collect payments. Keep the ledger and payment form gated.
+  const paymentAvailable = !paymentGateError && canRecordPayment === true;
+  const customerResult = await supabase.from("customers")
+    .select("id,business_id,name,phone")
+    .eq("id", customerId).eq("business_id", businessId)
+    .is("archived_at", null).maybeSingle();
   if (customerResult.error || !customerResult.data ||
       customerResult.data.business_id !== businessId) notFound();
-  if (balanceResult.error ||
-      (balanceResult.data && (balanceResult.data.business_id !== businessId ||
+
+  const balanceResult = paymentAvailable
+    ? await supabase.from("money_owed")
+      .select("amount,business_id,customer_id")
+      .eq("business_id", businessId).eq("customer_id", customerId)
+      .maybeSingle()
+    : null;
+  if (balanceResult?.error ||
+      (balanceResult?.data && (balanceResult.data.business_id !== businessId ||
         balanceResult.data.customer_id !== customerId))) {
     throw new Error("Could not verify this customer's balance.");
   }
 
-  const owed = balanceResult.data?.amount ?? 0;
+  const owed = balanceResult?.data?.amount ?? 0;
   return (
     <section className="mx-auto w-full max-w-xl space-y-5 pb-8">
       <Link href={`/businesses/${businessId}/customers`} className="quiet-link">
@@ -79,25 +71,33 @@ export default async function BusinessCustomerPaymentPage({
         <h1 className="text-2xl font-extrabold">{customerResult.data.name}</h1>
         <p className="text-sm text-stone-600">{customerResult.data.phone}</p>
       </header>
-      <section className="rounded-2xl border border-stone-200 bg-stone-50 p-4">
-        <p className="text-sm font-semibold text-stone-600">Outstanding debt</p>
-        <p className="mt-1 text-3xl font-bold tabular-nums">
-          ₦{owed.toLocaleString("en-NG")}
+      {!paymentAvailable ? (
+        <p className="rounded-xl bg-stone-50 p-4 text-sm text-stone-700">
+          {paymentGateError ? "Payment information couldn’t load. Try again in a moment." : "Payments aren’t available for this depot yet."}
         </p>
-      </section>
-      {owed > 0 ? (
-        <BusinessCustomerPaymentForm
-          businessId={businessId}
-          customerId={customerId}
-          customerName={customerResult.data.name}
-          requestId={randomUUID()}
-          businessDate={lagosBusinessDate()}
-          outstanding={owed}
-        />
       ) : (
-        <p className="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-900">
-          This customer has no outstanding money debt. Empty-container obligations and refundable deposits are tracked separately.
-        </p>
+        <>
+          <section className="rounded-2xl border border-stone-200 bg-stone-50 p-4">
+            <p className="text-sm font-semibold text-stone-600">Outstanding debt</p>
+            <p className="mt-1 text-3xl font-bold tabular-nums">
+              ₦{owed.toLocaleString("en-NG")}
+            </p>
+          </section>
+          {owed > 0 ? (
+            <BusinessCustomerPaymentForm
+              businessId={businessId}
+              customerId={customerId}
+              customerName={customerResult.data.name}
+              requestId={randomUUID()}
+              businessDate={lagosBusinessDate()}
+              outstanding={owed}
+            />
+          ) : (
+            <p className="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-900">
+              This customer has no outstanding money debt. Empty-container obligations and refundable deposits are tracked separately.
+            </p>
+          )}
+        </>
       )}
     </section>
   );
