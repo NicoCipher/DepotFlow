@@ -60,7 +60,7 @@ declare
   cust constant uuid := 'aac00000-0000-4000-8000-000000000021';
   req constant uuid := 'aac00000-0000-4000-8000-000000000051';
   dt constant date := (now() at time zone 'Africa/Lagos')::date;
-  complete constant jsonb := '[{"brewery":"IB","quantity":2}]';
+  complete constant jsonb := '[{"brewery":"NB","quantity":28},{"brewery":"IB","quantity":28},{"brewery":"GN","quantity":13}]';
   accepted constant text := 'Owner accepted the pickup as settling this balance';
   snapshot jsonb;
   saved jsonb;
@@ -84,6 +84,7 @@ begin
   saved:=public.record_customer_empty_intake_by_agreement(depot,cust,req,dt,complete,'[]','[]',snapshot,accepted);
   if saved ->>'settlementKind' is distinct from 'agreement'
      or saved ->'settledBalance' is distinct from snapshot
+     or saved ->'complete' is distinct from complete
      or saved ->'bottleCredits' <> '[]'::jsonb or saved ->>'stockPosted' is distinct from 'false' then
     raise exception 'Wrong agreement receipt: %',saved;
   end if;
@@ -94,7 +95,7 @@ begin
     raise exception 'Agreement retry did not return original receipt';
   end if;
   begin
-    perform public.record_customer_empty_intake_by_agreement(depot,cust,req,dt,'[{"brewery":"IB","quantity":3}]','[]','[]',snapshot,accepted);
+    perform public.record_customer_empty_intake_by_agreement(depot,cust,req,dt,'[{"brewery":"NB","quantity":28},{"brewery":"IB","quantity":29},{"brewery":"GN","quantity":13}]','[]','[]',snapshot,accepted);
     raise exception 'Changed physical counts replayed';
   exception when invalid_parameter_value then null; end;
 end;
