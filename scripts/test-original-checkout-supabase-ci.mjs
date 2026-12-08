@@ -658,7 +658,12 @@ try{
    },theme);
    assert.ok(ratios.every(ratio=>ratio>=4.5),`Unreadable customer balance in ${theme}: ${ratios}`);
  }
- await walkin.getByRole("heading",{name:"Record a debt payment",exact:true}).waitFor();
+ const togglePayment=walkin.getByRole("button",{name:"Record payment",exact:true});
+ await togglePayment.waitFor();
+ assert.equal(await togglePayment.getAttribute("aria-expanded"),"false");
+ assert.equal(await walkin.getByLabel("Amount received (₦)",{exact:true}).isVisible(),false);
+ await togglePayment.click();
+ await walkin.getByRole("form",{name:"Record a debt payment",exact:true}).waitFor();
  const paymentAmount=walkin.getByLabel("Amount received (₦)",{exact:true});
  await paymentAmount.waitFor();
  assert.equal(await paymentAmount.getAttribute("max"),String(storedOpening-500));

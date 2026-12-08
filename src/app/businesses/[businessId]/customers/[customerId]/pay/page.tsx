@@ -101,34 +101,38 @@ export default async function BusinessCustomerPaymentPage({
   ].sort((a, b) => (b.date ?? "").localeCompare(a.date ?? "") ||
       (b.createdAt ?? "").localeCompare(a.createdAt ?? "") || a.id.localeCompare(b.id)).slice(0, limit);
   const owed = balanceResult?.data?.amount ?? null;
+  const canReturnEmpties = actualReturnAccess.data === true && !actualReturnAccess.error;
+  const canReturnDeposits = returns.data === true && !returns.error;
+  const showPayment = paymentAvailable && owed !== null && owed > 0;
+  const returnLinks = <>
+    {canReturnEmpties &&
+      <Link className="secondary inline-flex min-h-11 items-center" href={`/businesses/${businessId}/customers/${customerId}/returns/receive`}>Return empties</Link>}
+    {canReturnDeposits &&
+      <Link className="secondary inline-flex min-h-11 items-center" href={`/businesses/${businessId}/customers/${customerId}/returns`}>{canReturnEmpties ? "Deposit returns" : "Return empties"}</Link>}
+  </>;
   return (
     <section className="mx-auto w-full max-w-xl space-y-4 pb-8">
       <Link href={`/businesses/${businessId}/customers`} className="depot-flow-control">
         ← Customers
       </Link>
-      <CustomerAccountHeader name={customerResult.data.name} phone={customerResult.data.phone}
-        subtitle={business.business_name}/>
-      {paymentAvailable && <CustomerAccountBalances money={owed}/>}
-      {((actualReturnAccess.data === true && !actualReturnAccess.error) || (returns.data === true && !returns.error)) && <div className="flex flex-wrap gap-2" role="group" aria-label="Returns">
-        {actualReturnAccess.data === true && !actualReturnAccess.error &&
-          <Link className="secondary inline-flex min-h-11 items-center" href={`/businesses/${businessId}/customers/${customerId}/returns/receive`}>Return empties</Link>}
-        {returns.data === true && !returns.error &&
-          <Link className="secondary inline-flex min-h-11 items-center" href={`/businesses/${businessId}/customers/${customerId}/returns`}>{actualReturnAccess.data === true ? "Deposit returns" : "Return empties"}</Link>}
-      </div>}
+      <CustomerAccountHeader name={customerResult.data.name} phone={customerResult.data.phone} compact/>
+      {paymentAvailable && <CustomerAccountBalances money={owed} compact/>}
       <Suspense><DepotCustomerEmptiesOwed businessId={businessId} customerId={customerId}/></Suspense>
+      {!showPayment && (canReturnEmpties || canReturnDeposits) && <div className="flex flex-wrap gap-2" role="group" aria-label="Customer actions">{returnLinks}</div>}
       {!paymentAvailable ? (
         <p className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-4 text-sm text-[var(--review-muted)]">
           {paymentGateError ? "Payment information couldn’t load. Try again in a moment." : "Payments aren’t available for this depot yet."}
         </p>
       ) : (
         <>
-          {owed !== null && owed > 0 ? (
+          {showPayment ? (
             <BusinessCustomerPaymentForm
               businessId={businessId}
               customerId={customerId}
               requestId={randomUUID()}
               businessDate={lagosBusinessDate()}
               outstanding={owed}
+              returnLinks={returnLinks}
             />
           ) : (
             <p className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-4 text-sm text-[var(--review-muted)]">

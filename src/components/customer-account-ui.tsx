@@ -61,10 +61,20 @@ export function CustomerDirectoryCard({ name, phone, subtitle, href, balances, a
   </li>;
 }
 
-export function CustomerAccountHeader({ name, phone, subtitle, archived, manageHref }: Identity & {
-  archived?: boolean; manageHref?: string;
+export function CustomerAccountHeader({ name, phone, subtitle, archived, manageHref, compact }: Identity & {
+  archived?: boolean; manageHref?: string; compact?: boolean;
 }) {
   const contact = phone?.replace(/[^+0-9]/g, "");
+  if (compact) return <header className="flex items-start justify-between gap-3">
+    <div className="min-w-0">
+      <h1 className="m-0 wrap-break-word text-2xl font-bold tracking-tight sm:text-3xl">{name}</h1>
+      {phone && <p className="mt-1 wrap-break-word text-sm tabular-nums text-[var(--review-muted)]">{phone}</p>}
+    </div>
+    {contact && phone && <a href={`tel:${contact}`} aria-label={`Call ${name} at ${phone}`}
+      className="depot-flow-control size-11 shrink-0 justify-center rounded-xl border border-[var(--rule)] no-underline">
+      <CustomerIcon name="phone" className="size-5" />
+    </a>}
+  </header>;
   return <header className="space-y-2">
     <div>
       <h1 className="m-0 wrap-break-word text-3xl font-bold tracking-tight sm:text-4xl">{name}</h1>
@@ -81,26 +91,27 @@ export function CustomerAccountHeader({ name, phone, subtitle, archived, manageH
   </header>;
 }
 
-export function CustomerAccountBalances({ money, crates, bottles, attention, deposit }: Balances & {
-  attention?: boolean; deposit?: number;
+export function CustomerAccountBalances({ money, crates, bottles, attention, deposit, compact }: Balances & {
+  attention?: boolean; deposit?: number; compact?: boolean;
 }) {
   const tiles = [
     { label: "Money owed", icon: "money" as const, value: money === null ? "Not recorded" : formatNaira(money), highlight: (money ?? 0) > 0 },
     ...(crates === undefined ? [] : [{ label: "Empty crates owed", icon: "crate" as const, value: crates }]),
     ...(bottles === undefined ? [] : [{ label: "Empty bottles owed", icon: "bottle" as const, value: bottles }]),
   ];
+  const oneLine = compact && tiles.length === 1 && attention === undefined && deposit === undefined;
   return <section aria-labelledby="customer-balances" className="min-w-0">
-    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+    <div className={oneLine ? "sr-only" : "mb-2 flex flex-wrap items-center justify-between gap-2"}>
       <h2 id="customer-balances" className="text-xl font-semibold">Current balances</h2>
       {attention !== undefined && <Attention value={attention}/>}
     </div>
     <div className={`grid gap-2 ${tiles.length > 1 ? "grid-cols-2 sm:grid-cols-3" : ""}`}>
       {tiles.map((tile, i) => <div key={tile.label} data-balance-tone={"highlight" in tile && tile.highlight ? "due" : "neutral"}
-        className={`customer-account-balance min-w-0 rounded-2xl border px-4 py-3 ${i === 0 && tiles.length > 1 ? "col-span-2 sm:col-span-1" : ""}`}>
+        className={`customer-account-balance min-w-0 rounded-2xl border px-4 py-3 ${oneLine ? "flex flex-wrap items-center justify-between gap-x-3 gap-y-1" : ""} ${i === 0 && tiles.length > 1 ? "col-span-2 sm:col-span-1" : ""}`}>
         <div data-balance-label className="flex items-center gap-2 text-sm font-semibold">
           <CustomerIcon name={tile.icon} className="size-4 shrink-0"/>{tile.label}
         </div>
-        <p className="mt-1 wrap-break-word text-2xl font-bold tracking-tight tabular-nums sm:text-3xl">{tile.value}</p>
+        <p className={`max-w-full wrap-break-word font-bold tracking-tight tabular-nums ${oneLine ? "text-xl" : "mt-1 text-2xl sm:text-3xl"}`}>{tile.value}</p>
       </div>)}
     </div>
     {deposit !== undefined && <p className="mt-2 px-1 text-sm text-stone-600">
