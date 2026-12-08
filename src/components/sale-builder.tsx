@@ -10,6 +10,7 @@ import { sharedCheckoutCollectTotal } from "@/domain/shared-depot-recovery";
 import { checkoutDraftStorage, type CheckoutDraftScope } from "@/domain/checkout-draft-scope";
 import { CustomerForm } from "./customer-form";
 import { emptyCustomer } from "@/domain/customers";
+import { isUuid } from "@/domain/ids";
 import { ProductImage } from "@/components/product-image";
 import { SaleIcon } from "@/components/sale-icon";
 import { SalePriceCheck } from "@/components/sale-price-check";
@@ -132,7 +133,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   const keepSaleButton = useRef<HTMLButtonElement>(null);
   const cancelSaleButton = useRef<HTMLButtonElement>(null);
   const [sessionExpired, setSessionExpired] = useState(false);
-  const [recoveredReceipt, setRecoveredReceipt] = useState<{saleId:string;newlySaved?:boolean}|null>(null);
+  const [recoveredReceipt, setRecoveredReceipt] = useState<{saleId:string;newlySaved?:boolean;customerId?:string}|null>(null);
   const [depotDepositMethod,setDepotDepositMethod]=useState<DrinkMethod|"">("");
   const [checkedDepotDeposit,setCheckedDepotDeposit]=useState<string|null>(null);
   const [saved, setSaved] = useState<{
@@ -778,6 +779,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
         <h1 className="text-2xl font-bold text-stone-950">{recoveredReceipt.newlySaved?"Sale recorded":"Sale already recorded"}</h1>
         <p className="text-stone-700">{recoveredReceipt.newlySaved?"Open the saved receipt.":"No second sale was recorded. Open the original receipt."}</p>
         <Link className="primary flex min-h-11 w-full" href={links.receipt(recoveredReceipt.saleId)}>{recoveredReceipt.newlySaved?"View receipt":"View original receipt"}</Link>
+        {recoveredReceipt.customerId && <Link className="secondary flex min-h-11 w-full" href={links.customer(recoveredReceipt.customerId)}>View customer</Link>}
         <button className="secondary min-h-11 w-full" type="button" onClick={()=>setRecoveredReceipt(null)}>Back to checkout</button>
       </section>
     );
@@ -2418,7 +2420,12 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   }
 
                   if ("recovered" in response && response.recovered) {
-                    setRecoveredReceipt(response.recovered);
+                    // A recovered request has no confirmed customer in this response.
+                    // Link only after a freshly confirmed save of the captured draft.
+                    const customerId = scope.kind === "depot" && !saveUncertain &&
+                      "newlySaved" in response.recovered && response.recovered.newlySaved &&
+                      isUuid(draft.customerId) ? draft.customerId : undefined;
+                    setRecoveredReceipt({ ...response.recovered, customerId });
                     // If the browser cannot clear local storage, the original
                     // receipt is still available; the request stays locked.
                     if (!(await sales.complete(requestId))) setMessage(sales.error || saleSaveUncertainMessage);

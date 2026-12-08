@@ -221,6 +221,10 @@ try{
  assert.match(savedCustomerId,/^[0-9a-f-]{36}$/);
  assert.equal(sql("select count(*) from public.customers c join private.business_customer_registration_requests a on a.customer_id=c.id and a.business_id=c.business_id where c.business_id='"+depot+"' and c.id='"+savedCustomerId+"' and c.archived_at is null and c.phone is null"),"1");
  assert.equal(await savedCustomer.getByRole("link",{name:"View customer account",exact:true}).getAttribute("href"),customerListPath+"/"+savedCustomerId+"/pay");
+ await savedCustomer.getByRole("link",{name:"View customer account",exact:true}).click();
+ await p.getByRole("heading",{name:enteredName,exact:true}).waitFor();
+ await p.getByRole("link",{name:/Customers/}).click();
+ await p.waitForURL(app+customerListPath);
  await p.getByRole("searchbox",{name:"Find a customer"}).fill(enteredName);
  await p.getByRole("button",{name:"Search",exact:true}).click();
  await p.getByRole("region",{name:"Customer list"}).getByText(enteredName,{exact:true}).waitFor();
@@ -358,6 +362,15 @@ try{
  assert.equal(openingRows(),"0","taking full payment must not invent a customer opening balance");
  const ordinaryReceipt=route+"/"+ordinarySale+"/receipt";
  assert.equal(await p.getByRole("link",{name:"View receipt",exact:true}).getAttribute("href"),ordinaryReceipt);
+ const accountPath="/businesses/"+depot+"/customers/"+noOpeningCustomer+"/pay";
+ const viewCustomer=p.getByRole("link",{name:"View customer",exact:true});
+ assert.equal(await viewCustomer.getAttribute("href"),accountPath);
+ await viewCustomer.click();
+ await p.waitForURL(app+accountPath);
+ await p.getByRole("heading",{name:"No Opening Balance",exact:true}).waitFor();
+ assert.equal((await bPage.goto(app+accountPath)).status(),404);
+ assert.equal(Number(sql("select count(*) from public.sales where business_id='"+depot+"'")),before+1);
+ console.log("PASS: View customer opens the exact depot account after saving the sale; the other owner is denied.");
  assert.deepEqual(sql("select total_amount::text||'|'||paid_amount::text from public.sales where id='"+ordinarySale+"' and business_id='"+depot+"'").split("|").map(Number),[ordinaryPrice,ordinaryPrice]);
  assert.equal((await p.goto(app+ordinaryReceipt)).status(),200);
  await p.getByRole("heading",{name:"Sale receipt",exact:true}).waitFor();
