@@ -14,7 +14,7 @@ export default async function BusinessCustomersPage({
   params, searchParams,
 }: {
   params: Promise<{ businessId: string }>;
-  searchParams: Promise<{ opened?: string; added?: string; customer?: string; q?: string; page?: string }>;
+  searchParams: Promise<{ opened?: string; added?: string; customer?: string; q?: string; page?: string; task?: string }>;
 }) {
   const { businessId } = await params;
   if (!isUuid(businessId)) notFound();
@@ -48,6 +48,7 @@ export default async function BusinessCustomersPage({
   }
 
   const query = await searchParams;
+  const task = !isSetup && (query.task === "payment" || query.task === "returns") ? query.task : null;
   const search = (query.q ?? "").trim().replace(/\s+/g, " ").slice(0, 120);
   const rawPage = Number(query.page ?? "1");
   const page = Number.isSafeInteger(rawPage) && rawPage > 0
@@ -57,6 +58,7 @@ export default async function BusinessCustomersPage({
   const customerListUrl = (nextPage: number) => {
     const params = new URLSearchParams();
     if (search) params.set("q", search);
+    if (task) params.set("task", task);
     if (nextPage > 1) params.set("page", String(nextPage));
     const suffix = params.toString();
     return `/businesses/${businessId}/customers${suffix ? `?${suffix}` : ""}`;
@@ -67,12 +69,15 @@ export default async function BusinessCustomersPage({
     .eq("business_id", businessId)
     .is("archived_at", null);
   if (search) request = request.or(customerSearchFilter(search));
-  const [result, canSell, customerLinkSchema] = await Promise.all([
+  const [result, canSell, customerLinkSchema, taskAccess] = await Promise.all([
     request.order("name", { ascending: true })
       .order("id", { ascending: true }).range(offset, offset + pageSize - 1),
     !isSetup && depotSalesAvailable(supabase, businessId),
     supabase.from("walk_in_sale_customers").select("sale_id", { head: true }).eq("business_id", businessId).limit(1),
+    task ? supabase.rpc(task === "payment" ? "can_record_business_customer_payment" : "can_view_customer_deposit_returns",
+      { p_business_id: businessId }) : null,
   ]);
+  const activeTask = taskAccess?.data === true && !taskAccess.error ? task : null;
   if (result.error || !result.data || result.count === null ||
       result.data.some((customer) => customer.business_id !== businessId)) {
     throw new Error("Could not verify the selected depot's customers.");
@@ -96,6 +101,7 @@ export default async function BusinessCustomersPage({
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const base=`/businesses/${businessId}`;
   const list=base+"/customers";
+  const clearSearch = task ? `${list}?task=${task}` : list;
   const newCustomerRequestId=randomUUID();
   const balances=isSetup&&result.data.length>0 ? await supabase.from("customer_opening_balances")
     .select("customer_id").eq("business_id",businessId).in("customer_id",result.data.map(c=>c.id)) : null;
@@ -112,9 +118,10 @@ export default async function BusinessCustomersPage({
           <h1 className="mt-1 break-words text-2xl font-extrabold tracking-tight">Customers</h1>
           <p className="mt-1 text-sm text-[var(--review-muted)]">{isSetup?
             "Add customers, then record what was outstanding before DepotFlow. You can do one customer at a time."
-            :"Manage customer accounts for this depot."}</p>
+            :activeTask === "payment" ? "Choose a customer to record a debt payment." : activeTask === "returns" ? "Choose a customer to see returns from deposit sales." : "Manage customer accounts for this depot."}</p>
         </div>
       </header>
+      {task && !activeTask && <p role="status" className="rounded-xl bg-stone-100 p-3 text-sm text-stone-700">This action isn’t available right now. You can still view customer accounts.</p>}
       {openingConfirmation?.data?.customer_id===openedId && !!openedId && <p role="status" className="flex items-center gap-2 rounded-xl border border-[var(--rule)] bg-[var(--surface-soft)] p-3 text-sm font-semibold"><CustomerIcon name="check" className="size-5"/> Opening balances saved.</p>}
       {addedId && !created?.data && <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Couldn’t find that saved customer in this depot. Check the list before trying again.</p>}
       {query.added === "1" && created?.data && (
@@ -135,15 +142,17 @@ export default async function BusinessCustomersPage({
           {total>0&&<a href="#add-customer" className="depot-flow-control text-sm">+ Add customer</a>}
         </div>
         <form className="flex flex-wrap items-center gap-2" action={list} method="get">
+          {task && <input type="hidden" name="task" value={task}/>}
           <label className="sr-only" htmlFor="business-customer-search">Find a customer</label>
           <input className="min-h-11 min-w-0 flex-1" id="business-customer-search" name="q" type="search"
             maxLength={120} defaultValue={search} placeholder="Search name or phone" />
           <button className="secondary min-h-11 shrink-0" type="submit">Search</button>
-          {search&&<Link className="depot-flow-control self-center" href={list}>Clear</Link>}
+          {search&&<Link className="depot-flow-control self-center" href={clearSearch}>Clear</Link>}
         </form>
         {result.data.length>0 ? !isSetup ? <CustomerDirectoryCards>
           {result.data.map(customer => <CustomerDirectoryCard key={customer.id} name={customer.name}
-            phone={customer.phone} href={`${list}/${customer.id}/pay`}/>)}
+            phone={customer.phone} href={`${list}/${customer.id}/${activeTask === "returns" ? "returns" : "pay"}`}
+            actionLabel={activeTask === "returns" ? "View returns" : activeTask === "payment" ? "View payment account" : undefined}/>)}
         </CustomerDirectoryCards> : <ul className="space-y-2">
             {result.data.map(customer=>{
               const saved=recorded?.has(customer.id);

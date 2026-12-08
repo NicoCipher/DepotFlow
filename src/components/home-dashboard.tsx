@@ -45,29 +45,40 @@ function HomeIcon({ name, size = 22 }: { name: IconName; size?: number }) {
   );
 }
 
-const quickActions: { href: string; icon: IconName; title: string; description: string; colour: string }[] = [
-  { href: "/stock/receive", icon: "receive", title: "Receive stock", description: "Add a delivery", colour: "bg-emerald-50 text-emerald-800" },
-  { href: "/customers", icon: "payment", title: "Record payment", description: "Choose a customer", colour: "bg-blue-50 text-blue-800" },
-  { href: "/stock/count", icon: "count", title: "Count stock", description: "Check what is here", colour: "bg-amber-50 text-amber-800" },
-  { href: "/empties", icon: "empties", title: "Customer empties", description: "Crates & bottles owed", colour: "bg-violet-50 text-violet-800" },
-];
+const homeActions = [
+  { id: "receive", icon: "receive", title: "Receive stock", description: "Add a delivery", colour: "bg-emerald-50 text-emerald-800" },
+  { id: "payment", icon: "payment", title: "Record payment", description: "Choose a customer", colour: "bg-blue-50 text-blue-800" },
+  { id: "count", icon: "count", title: "Count stock", description: "Check what is here", colour: "bg-amber-50 text-amber-800" },
+  { id: "empties", icon: "empties", title: "Customer empties", description: "Crates & bottles owed", colour: "bg-violet-50 text-violet-800" },
+] as const;
+type HomeAction = (typeof homeActions)[number];
+type ActionTarget = { href: string; note?: string } | { reason: string };
+type HomeTargets = Record<HomeAction["id"], ActionTarget>;
+const originalTargets: HomeTargets = {
+  receive: { href: "/stock/receive" }, payment: { href: "/customers" },
+  count: { href: "/stock/count" }, empties: { href: "/empties" },
+};
+const homeLinks = ["Customers", "Stock", "Records", "Deposit prices"] as const;
+type HomeLinks = Record<(typeof homeLinks)[number], string>;
 
-function QuickAction({ action }: { action: (typeof quickActions)[number] }) {
-  return (
-    <Link href={action.href}
-      className="group flex min-h-36 min-w-0 flex-col justify-between rounded-2xl border border-stone-200/90 bg-white p-4 shadow-[0_2px_8px_rgba(22,40,30,0.025)] transition-[border-color,box-shadow,transform] motion-safe:hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow-md focus-visible:outline-emerald-700 sm:min-h-40 sm:p-5">
-      <span className={`inline-grid size-11 place-items-center rounded-xl ${action.colour}`}>
-        <HomeIcon name={action.icon} size={23} />
+function QuickAction({ action, target }: { action: HomeAction; target: ActionTarget }) {
+  const available = "href" in target;
+  const className = "group flex min-h-36 min-w-0 flex-col justify-between rounded-2xl border p-4 text-left no-underline sm:min-h-40 sm:p-5";
+  const content = <>
+    <span className={`inline-grid size-11 place-items-center rounded-xl ${available ? action.colour : "bg-stone-200 text-stone-600"}`}>
+      <HomeIcon name={action.icon} size={23}/>
+    </span>
+    <span className="mt-4 flex min-w-0 items-end justify-between gap-1">
+      <span className="min-w-0">
+        <strong className={`block text-[15px] font-bold leading-5 sm:text-base ${available ? "text-stone-950" : "text-stone-700"}`}>{action.title}</strong>
+        <span className="mt-1 block text-xs leading-4 text-stone-600 sm:text-sm">{available ? target.note ?? action.description : target.reason}</span>
       </span>
-      <span className="mt-4 flex min-w-0 items-end justify-between gap-1">
-        <span className="min-w-0">
-          <strong className="block text-[15px] font-bold leading-5 text-stone-950 sm:text-base">{action.title}</strong>
-          <span className="mt-1 block text-xs leading-4 text-stone-600 sm:text-sm">{action.description}</span>
-        </span>
-        <span className="shrink-0 text-emerald-800 motion-safe:transition-transform motion-safe:group-hover:translate-x-1"><HomeIcon name="arrow" size={18}/></span>
-      </span>
-    </Link>
-  );
+      {available && <span className="shrink-0 text-emerald-800 motion-safe:transition-transform motion-safe:group-hover:translate-x-1"><HomeIcon name="arrow" size={18}/></span>}
+    </span>
+  </>;
+  return available
+    ? <Link href={target.href} className={`${className} border-stone-200/90 bg-white shadow-[0_2px_8px_rgba(22,40,30,0.025)] hover:border-emerald-300 hover:shadow-md focus-visible:outline-emerald-700`}>{content}</Link>
+    : <button type="button" disabled className={`${className} cursor-not-allowed border-stone-200 bg-stone-100`}>{content}</button>;
 }
 
 function AttentionRow({
@@ -92,31 +103,34 @@ function AttentionRow({
   );
 }
 
-function SaleHero({ href, scoped = false }: { href: string; scoped?: boolean }) {
-  return (
-    <Link href={href} aria-label={scoped ? "Record a sale" : undefined}
-            className="group relative isolate flex min-h-[280px] flex-1 flex-col justify-between overflow-hidden rounded-[1.5rem] bg-[#084b39] p-5 text-white shadow-[0_12px_28px_rgba(5,54,40,0.14)] transition-[box-shadow,transform] motion-safe:hover:-translate-y-0.5 hover:shadow-[0_16px_34px_rgba(5,54,40,0.2)] sm:min-h-[310px] sm:p-7 md:min-h-[340px] xl:p-8">
+function SaleHero({ href, scoped = false }: { href: string | null; scoped?: boolean }) {
+  const frame = "group relative isolate flex min-h-[280px] flex-1 flex-col justify-between overflow-hidden rounded-[1.5rem] p-5 text-left sm:min-h-[310px] sm:p-7 md:min-h-[340px] xl:p-8";
+  const content = <>
             <span aria-hidden="true" className="pointer-events-none absolute -right-24 -top-24 -z-10 size-72 rounded-full border-[46px] border-white/[0.045] sm:size-96" />
             <span aria-hidden="true" className="pointer-events-none absolute -bottom-44 right-2 -z-10 size-80 rounded-full bg-emerald-300/[0.075] blur-2xl" />
             <span className="relative">
-              <span className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.13em] text-emerald-100">
+              <span className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.13em]">
                 <HomeIcon name="cart" size={16}/> Daily work
               </span>
-              <span className="mt-5 block max-w-[20ch] text-[clamp(1.95rem,4.2vw,3.1rem)] font-extrabold leading-[1.07] tracking-[-0.04em] text-white">
-                Ready for your next sale?
+              <span className="mt-5 block max-w-[20ch] text-[clamp(1.95rem,4.2vw,3.1rem)] font-extrabold leading-[1.07] tracking-[-0.04em] ">
+                {href ? "Ready for your next sale?" : "Sales aren’t available yet"}
               </span>
-              <span className="mt-3 block max-w-md text-sm leading-6 text-emerald-100/90 sm:text-base">
-                Choose a customer, add their drinks and take payment.
+              <span className={`mt-3 block max-w-md text-sm leading-6 sm:text-base ${href ? "text-emerald-100/90" : "text-stone-600"}`}>
+                {href ? "Choose a customer, add their drinks and take payment." : "You can still view this depot’s records, customers and stock."}
               </span>
             </span>
             <span className="relative mt-7 flex flex-wrap items-center justify-between gap-4">
               <span className="inline-flex min-h-12 items-center gap-3 rounded-xl bg-white px-5 py-3 text-sm font-extrabold text-emerald-950 transition-colors group-hover:bg-emerald-50 sm:text-base">
                 Record a sale <HomeIcon name="arrow" size={19}/>
               </span>
-              <span className="hidden text-right text-xs font-medium text-emerald-100/75 sm:block">Customer → Drinks → Payment</span>
+              <span className="hidden text-right text-xs font-medium sm:block">Customer → Drinks → Payment</span>
             </span>
-          </Link>
-  );
+
+  </>;
+  return href
+    ? <Link href={href} aria-label={scoped ? "Record a sale" : undefined}
+        className={`${frame} bg-[#084b39] text-white no-underline shadow-[0_12px_28px_rgba(5,54,40,0.14)] hover:shadow-[0_16px_34px_rgba(5,54,40,0.2)]`}>{content}</Link>
+    : <button type="button" disabled className={`${frame} cursor-not-allowed border border-stone-200 bg-stone-100 text-stone-700`}>{content}</button>;
 }
 
 type TodaySales = { paid: number; value: number; count: number };
@@ -161,11 +175,11 @@ function MoneyHighlights({ recordsHref, snapshot, recordsLabel = "View sales", t
 
 /** Both active-home routes render this layout; their data and actions are supplied by their own route. */
 function ShopHomeLayout({ dayLabel, title, subtitle, headerAction, sale, money,
-  actions, quickTitle = "Quick actions", quickHint, attention, footer,
+  targets, navigation, attention, footer,
 }: {
   dayLabel: string; title: string; subtitle: ReactNode; headerAction?: ReactNode;
-  sale: ReactNode; money: Parameters<typeof MoneyHighlights>[0]; actions: typeof quickActions;
-  quickTitle?: string; quickHint?: string; attention?: ReactNode; footer?: ReactNode;
+  sale: ReactNode; money: Parameters<typeof MoneyHighlights>[0]; targets: HomeTargets; navigation: HomeLinks;
+  attention?: ReactNode; footer?: ReactNode;
 }) {
   return (
     <div className="mx-auto min-w-0 max-w-6xl space-y-7 pb-8 sm:space-y-8 lg:space-y-10">
@@ -181,44 +195,49 @@ function ShopHomeLayout({ dayLabel, title, subtitle, headerAction, sale, money,
         <section aria-label="Start a sale" className="flex min-w-0 flex-col gap-3">{sale}</section>
         <MoneyHighlights {...money}/>
       </div>
-      <div className={`grid min-w-0 gap-7 ${attention ? "md:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] md:items-start md:gap-5" : ""}`}>
+      <div className="grid min-w-0 gap-7 md:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] md:items-start md:gap-5">
         <section aria-labelledby="quick-heading" className="min-w-0">
           <div className="mb-4">
-            <h2 id="quick-heading" className="text-lg font-extrabold tracking-tight text-stone-950 sm:text-xl">{quickTitle}</h2>
-            {quickHint && <p className="mt-1 text-sm text-stone-600">{quickHint}</p>}
+            <h2 id="quick-heading" className="text-lg font-extrabold tracking-tight text-stone-950 sm:text-xl">Quick actions</h2>
           </div>
-          <div className={`grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-4 ${attention ? "md:grid-cols-2 xl:grid-cols-4" : ""}`}>
-            {actions.map(action => <QuickAction key={action.href} action={action}/>)}
+          <div className="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-4 md:grid-cols-2 xl:grid-cols-4">
+            {homeActions.map(action => <QuickAction key={action.id} action={action} target={targets[action.id]}/>)}
           </div>
         </section>
-        {attention}
+        {attention ?? <section aria-labelledby="attention-heading">
+          <h2 id="attention-heading" className="mb-4 text-lg font-extrabold tracking-tight sm:text-xl">Things to check</h2>
+          <p className="rounded-2xl border border-stone-200 bg-stone-100 p-5 text-sm text-stone-600">
+            This depot’s summary isn’t available yet. Open Stock or Customers to check the details.
+          </p>
+        </section>}
       </div>
+      <nav aria-label="Shop pages" className="flex flex-wrap gap-2">
+        {homeLinks.map(label => <Link key={label} href={navigation[label]} className="depot-flow-control no-underline">{label}</Link>)}
+      </nav>
       {footer}
     </div>
   );
 }
 
-export function DepotDashboard({ businessId, businessName, dayLabel, canSell, canSwitch, today }: {
+export function DepotDashboard({ businessId, businessName, dayLabel, canSell, canSwitch, today, canReceive, canPay, canReturn }: {
   businessId: string; businessName: string; dayLabel: string; canSell: boolean; canSwitch: boolean; today: TodaySales | null;
+  canReceive: boolean; canPay: boolean; canReturn: boolean;
 }) {
   const base = `/businesses/${businessId}`;
-  const actions: typeof quickActions = [
-    { href: `${base}/customers`, icon: "people", title: "Customers", description: "View customers and balances", colour: "bg-blue-50 text-blue-800" },
-    { href: `${base}/stock`, icon: "box", title: "Stock", description: "View drinks and empties", colour: "bg-amber-50 text-amber-800" },
-    { href: `${base}/records`, icon: "sales", title: "Records", description: "See saved sales and debt payments", colour: "bg-emerald-50 text-emerald-800" },
-    { href: `${base}/deposit-prices`, icon: "settings", title: "Deposit prices", description: "Set prices for missing empties", colour: "bg-violet-50 text-violet-800" },
-  ];
+  const targets: HomeTargets = {
+    receive: canReceive ? { href: `${base}/stock#receive-stock`, note: "Choose a drink to receive" } : { reason: "Receiving isn’t available for this depot yet." },
+    payment: canPay ? { href: `${base}/customers?task=payment` } : { reason: "Payments aren’t available for this depot yet." },
+    count: { reason: "Active stock counts aren’t available for this depot yet." },
+    empties: canReturn ? { href: `${base}/customers?task=returns`, note: "Find returns from deposit sales" } : { reason: "Customer returns aren’t available for this depot yet." },
+  };
   return <ShopHomeLayout dayLabel={dayLabel} title={businessName} subtitle={<h2>Your shop today</h2>}
     headerAction={canSwitch && <Link href="/businesses" className="depot-flow-control">Switch depot <HomeIcon name="arrow" size={17}/></Link>}
-    sale={canSell ? <SaleHero href={`${base}/sales`} scoped/> :
-      <div className="rounded-3xl border border-amber-200 bg-amber-50 p-5 text-amber-950">
-        <h2 className="text-lg font-extrabold">Sales aren’t available yet</h2>
-        <p className="mt-2 text-sm leading-6">You can still view this depot’s records, customers and stock.</p>
-      </div>}
+    sale={<SaleHero href={canSell ? `${base}/sales` : null} scoped/>}
     money={{ recordsHref: `${base}/records?range=today`, recordsLabel: "View today’s sales",
       title: "Today’s sales", paidLabel: "Paid on today’s sales",
       paidDescription: "Drink payments only. Excludes deposits and old debt.", snapshot: today }}
-    actions={actions}/>;
+    targets={targets} navigation={{ Customers: `${base}/customers`, Stock: `${base}/stock`,
+      Records: `${base}/records`, "Deposit prices": `${base}/deposit-prices` }}/>;
 }
 
 export function HomeDashboard({
@@ -249,7 +268,7 @@ export function HomeDashboard({
     </Link>}
     sale={<><SaleHero href="/record-sale"/><PausedSalesLink ownerId={ownerId} prominent/></>}
     money={{ recordsHref: "/sales", snapshot: { paid: snapshot.received, value: snapshot.sales_value, count: snapshot.sales_count } }}
-    actions={quickActions} quickTitle="What would you like to do?" quickHint="The most common jobs, one tap away."
+    targets={originalTargets} navigation={{ Customers: "/customers", Stock: "/stock", Records: "/sales", "Deposit prices": "/empties-rules" }}
     attention={
         <section aria-labelledby="attention-heading" className="min-w-0">
           <div className="mb-4 flex flex-wrap items-start justify-between gap-3">

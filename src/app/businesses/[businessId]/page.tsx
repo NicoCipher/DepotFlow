@@ -29,11 +29,14 @@ export default async function DepotHome({ params }: {
   const base = `/businesses/${businessId}`;
   const settingUp = depot.business_status === "setup";
   if (!settingUp) {
-    const [canSell, result] = await Promise.all([
+    const [canSell, result, receiving, payment, returns] = await Promise.all([
       depotSalesAvailable(supabase, businessId),
       supabase.from("sales").select("business_id,total_amount,paid_amount", { count: "exact" })
         .eq("business_id", businessId).eq("business_date", businessDateInLagos())
         .eq("receipt_status", "valid").limit(1000),
+      supabase.rpc("can_receive_business_stock", { p_business_id: businessId }),
+      supabase.rpc("can_record_business_customer_payment", { p_business_id: businessId }),
+      supabase.rpc("can_view_customer_deposit_returns", { p_business_id: businessId }),
     ]);
     const rows = result.data;
     // Never pass off a capped, partial or unverified result as a daily total.
@@ -48,7 +51,10 @@ export default async function DepotHome({ params }: {
       timeZone: "Africa/Lagos", weekday: "long", day: "numeric", month: "long",
     }).format(new Date());
     return <DepotDashboard businessId={businessId} businessName={depot.business_name} canSell={canSell}
-      canSwitch={owned.length > 1} dayLabel={dayLabel} today={today} />;
+      canSwitch={owned.length > 1} dayLabel={dayLabel} today={today}
+      canReceive={!receiving.error && receiving.data === true}
+      canPay={!payment.error && payment.data === true}
+      canReturn={!returns.error && returns.data === true} />;
   }
   // Keep Home's shortcut read-only. Stock independently checks setup and count permissions.
   const [preview, stockHandoff] = await Promise.all([supabase.rpc("preview_business_opening_readiness", { p_business_id: businessId }),
