@@ -7,6 +7,9 @@ import {
   normalizePhone,
   possibleCustomerPhoneForms,
   exactCustomerNameFilter,
+  customerPhoneSearchPrefixes,
+  customerSuggestionFilter,
+  rankCustomerSuggestions,
   sameCustomerDetails,
   validateCustomer,
 } from "./customers.ts";
@@ -117,4 +120,21 @@ test("possible matches normalize Nigerian phone variants and keep blank numbers 
   assert.deepEqual(possibleCustomerPhoneForms(""), []);
   assert.deepEqual(possibleCustomerPhoneForms("12"), []);
   assert.equal(exactCustomerNameFilter("Ada, D_*%"), "name.ilike." + JSON.stringify("Ada, D\\_\\*\\%"));
+});
+
+test("shortlists surname fragments and partial Nigerian phones without marking them duplicates", () => {
+  const existing = [
+    { id: "a", name: "Aunty Kenny", phone: "+2349110001234" },
+    { id: "b", name: "Kenny", phone: "08110000003" },
+    { id: "c", name: "Aunty Ada", phone: null },
+  ];
+  assert.deepEqual(rankCustomerSuggestions(existing, {name:"  Kenny ", phone:""}), [
+    existing[1], {...existing[0], close:true},
+  ]);
+  assert.deepEqual(rankCustomerSuggestions(existing, {name:"Ken", phone:""}).map(row=>[row.id,row.close]), [["b",true],["a",true]]);
+  assert.deepEqual(rankCustomerSuggestions(existing, {name:"", phone:"091100"}), [{...existing[0], close:true}]);
+  assert.deepEqual(rankCustomerSuggestions(existing, {name:"", phone:"+234 911 000 1234"}), [existing[0]]);
+  assert.deepEqual(rankCustomerSuggestions(existing, {name:"K", phone:"09"}), []);
+  assert.deepEqual(customerPhoneSearchPrefixes("091100"), ["091100","+23491100","23491100"]);
+  assert.ok(customerSuggestionFilter("Kenny","").includes("%Kenny%"));
 });

@@ -180,7 +180,7 @@ export default async function BusinessCustomersPage({
           {page<totalPages&&<Link className="secondary min-h-11" href={customerListUrl(page+1)}>Next</Link>}
         </nav>}
       </section>
-      <SetupNewCustomerForm key={newCustomerRequestId} businessId={businessId} requestId={newCustomerRequestId} phoneOptional={!customerLinkSchema.error}/>
+      <SetupNewCustomerForm key={newCustomerRequestId} businessId={businessId} requestId={newCustomerRequestId} phoneOptional={!customerLinkSchema.error} knownCustomers={result.data}/>
       {isSetup?<Link href={base+"/opening"} className="depot-flow-control gap-2">
         <CustomerIcon name="clipboard" className="size-4"/> Review opening balances <CustomerIcon name="chevron" className="size-4"/>
       </Link>:canSell?<Link href={base+"/sales"} className="primary inline-flex min-h-12 items-center justify-center gap-2">

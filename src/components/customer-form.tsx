@@ -13,6 +13,7 @@ import {
 import {
   validateCustomer,
   type CustomerValues,
+  type CustomerMatch,
   type CustomerErrors,
   type CustomerFormState,
 } from "@/domain/customers";
@@ -23,12 +24,14 @@ export function CustomerForm({
   editing = false,
   onCreated,
   onCancel,
+  knownCustomers,
 }: {
   id: string;
   initialValues: CustomerValues;
   editing?: boolean;
   onCreated?: (id: string) => Promise<void>;
   onCancel?: () => void;
+  knownCustomers?: readonly CustomerMatch[];
 }) {
   const [values, setValues] = useState(initialValues);
   const [activeField, setActiveField] = useState<"name" | "phone">("name");
@@ -69,8 +72,9 @@ export function CustomerForm({
   const errors = { ...state.errors, ...clientErrors };
   const lookup = useCallback((form: FormData) =>
     addCustomer(id, { values: initialValues, errors: {} }, form), [id, initialValues]);
-  const { suggestions, checking } = useCustomerMatchSuggestions(values.name, values.phone, !editing && !pending && !state.createdId, lookup);
+  const { suggestions, checking } = useCustomerMatchSuggestions(values.name, values.phone, !editing && !pending && !state.createdId, lookup, knownCustomers);
   const matches = pending ? undefined : (!changedSinceSubmit ? state.possibleMatches : undefined) ?? suggestions;
+  const hasExactMatch = matches?.some(customer => !customer.close) ?? false;
   function changeField(field: keyof CustomerValues, value: string) {
     setValues({ ...values, [field]: value });
     setAcknowledged(false);
@@ -169,7 +173,7 @@ export function CustomerForm({
         return <>
           <CustomerIdentityFields active={activeField} inputId={activeField}
             nameField={renderField(fields[0])} phoneField={renderField(fields[1])}
-            feedback={matches ? <CustomerMatchPanel matches={matches} disabled={pending || selecting}
+            feedback={matches?.length ? <CustomerMatchPanel matches={matches} disabled={pending || selecting}
               acknowledged={acknowledged} onAcknowledge={setAcknowledged}
               onPick={onCreated ? id => void pick(id) : undefined}
               hrefFor={id => `/customers/${id}`}/> :
@@ -181,14 +185,14 @@ export function CustomerForm({
         </>;
       })()}
       {selectionError && <p role="alert" className="text-sm text-red-800">{selectionError}</p>}
-      <button className={matches && !acknowledged ? "customer-save-waiting w-full" : "primary w-full"} disabled={pending || selecting || (!!matches && !acknowledged)}>
+      <button className={hasExactMatch && !acknowledged ? "customer-save-waiting w-full" : "primary w-full"} disabled={pending || selecting || (hasExactMatch && !acknowledged)}>
         {pending
           ? "Saving…"
           : state.createdId
             ? "Continue to sale"
             : editing
               ? "Save changes"
-              : matches ? "Save as a different customer" : "Save Customer"}
+              : hasExactMatch ? "Save as a different customer" : "Save Customer"}
       </button>
       {onCancel ? (
         !state.createdId && (

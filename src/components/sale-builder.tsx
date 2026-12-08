@@ -867,6 +867,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   if (scope.kind === "depot" && newCustomer && !runtime.readOnly)
     return (
       <SetupNewCustomerForm key={newCustomer.id} businessId={scope.businessId} requestId={newCustomer.id} phoneOptional
+        knownCustomers={namedCustomers}
         onCancel={() => setNewCustomer(null)}
         onCheckoutPick={async (id) => {
           const response = await refreshSaleCatalog();
@@ -888,6 +889,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
         <CustomerForm
           id={newCustomer.id}
           initialValues={emptyCustomer}
+          knownCustomers={namedCustomers}
           onCancel={() => setNewCustomer(null)}
           onCreated={async (id) => {
             const response = await refreshSaleCatalog();

@@ -103,7 +103,12 @@ async function rehearseLegacyEmptyCrateRecovery(browser, email, password, crateI
     await signIn(page);
     assert.equal((await page.goto(APP + "/customers/new"))?.status(), 200);
     const originalMatches = page.getByRole("region", { name: "Possible matches" });
+    await page.getByLabel("Name", { exact: true }).fill("fixture");
+    await originalMatches.getByRole("link", { name: /Legacy E2E fixture.*View this customer/ }).waitFor();
+    assert.equal(await originalMatches.getByRole("checkbox").count(),0);
+    await page.getByLabel("Name", { exact: true }).fill("");
     await page.getByLabel("Phone", { exact: true }).fill("+234 (800) 000-0003");
+    await originalMatches.getByRole("checkbox",{name:"This is a different customer"}).waitFor();
     assert.equal(await page.getByRole("button", { name: "Check for matches", exact: true }).count(), 0);
     const useOriginal = originalMatches.getByRole("link", { name: /Legacy E2E fixture.*View this customer/ });
     await useOriginal.waitFor();

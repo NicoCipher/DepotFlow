@@ -177,9 +177,14 @@ try{
  await picker.waitFor();
  const checkoutAdd=screen.getByRole("button",{name:/Add customer/});
  await checkoutAdd.click();
+ const matches=screen.getByRole("region",{name:"Possible matches"});
+ await p.getByLabel("Customer name",{exact:true}).fill("Android");
+ await matches.getByRole("button",{name:new RegExp(enteredName+" .*Select")}).waitFor();
+ assert.equal(await matches.getByRole("checkbox").count(),0);
+ assert.equal(await screen.getByRole("button",{name:"Save customer",exact:true}).isEnabled(),true);
  await p.getByLabel("Customer name",{exact:true}).fill(enteredName.toUpperCase());
  assert.equal(await screen.getByRole("button",{name:"Check for matches",exact:true}).count(),0);
- const matches=screen.getByRole("region",{name:"Possible matches"});
+ await matches.getByRole("checkbox",{name:"This is a different customer"}).waitFor();
  await matches.getByText(enteredName,{exact:true}).waitFor();
  const nameBeforeMatches = await p.getByLabel("Customer name",{exact:true}).boundingBox();
  const nameMatches = await matches.boundingBox();

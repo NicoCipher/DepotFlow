@@ -6,7 +6,7 @@ import { readCustomerMatches } from "@/lib/customer-matches";
 import { requireOwner } from "@/lib/auth/owner";
 import {
   isCustomerId,
-  possibleCustomerPhoneForms,
+  customerPhoneSearchPrefixes,
   validateCustomer,
   type CustomerFormState,
   type CustomerValues,
@@ -28,7 +28,7 @@ async function save(
   const checked = validateCustomer(values);
   const checking = !editing && formData.get("customer_intent") === "check";
   if (checking && (!checked.data.name || !!checked.errors.name) &&
-      !possibleCustomerPhoneForms(checked.data.phone).length) {
+      !customerPhoneSearchPrefixes(checked.data.phone).length) {
     return { values, errors: {}, matchCheckMessage: "Enter a name or a valid phone number to check." };
   }
   if (!checking && !checked.valid)
@@ -61,7 +61,7 @@ async function save(
       }
     } else {
       if (checking || formData.get("confirm_possible_duplicate") !== "yes") {
-        const matches = await readCustomerMatches(supabase, { kind: "original" }, checked.data);
+        const matches = await readCustomerMatches(supabase, { kind: "original" }, checked.data, checking);
         if (!matches) return { values, errors: {}, message: "Couldn’t check existing customers. Try again before saving." };
         if (matches.length) return { values, errors: {}, possibleMatches: matches };
         if (checking) return { values, errors: {}, matchCheckMessage: "No matching customers found." };

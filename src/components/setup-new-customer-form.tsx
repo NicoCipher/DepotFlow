@@ -11,7 +11,7 @@ import {
 } from "@/app/businesses/[businessId]/customers/actions";
 
 import { CustomerIcon } from "./customer-icon";
-import { emptyCustomer, type CustomerValues } from "@/domain/customers";
+import { emptyCustomer, type CustomerValues, type CustomerMatch } from "@/domain/customers";
 
 const initial: NewBusinessCustomerState = { message: "", saved: false };
 
@@ -19,13 +19,14 @@ const initial: NewBusinessCustomerState = { message: "", saved: false };
  * those are separate audited steps after the identity is created.
  */
 export function SetupNewCustomerForm({
-  businessId, requestId, phoneOptional = false, onCheckoutPick, onCancel,
+  businessId, requestId, phoneOptional = false, onCheckoutPick, onCancel, knownCustomers,
 }: {
   businessId: string;
   requestId: string;
   phoneOptional?: boolean;
   onCheckoutPick?: (id: string) => Promise<void>;
   onCancel?: () => void;
+  knownCustomers?: readonly CustomerMatch[];
 }) {
   const [state, action, pending] = useActionState(onCheckoutPick ? addCheckoutCustomer : addBusinessCustomer, initial);
   const [activeField, setActiveField] = useState<"name" | "phone">("name");
@@ -52,8 +53,9 @@ export function SetupNewCustomerForm({
     form.set("request_id", requestId);
     return addBusinessCustomer(initial, form);
   }, [businessId, requestId]);
-  const { suggestions, checking } = useCustomerMatchSuggestions(values.name, values.phone, !pending && !savedId, lookup);
+  const { suggestions, checking } = useCustomerMatchSuggestions(values.name, values.phone, !pending && !savedId, lookup, knownCustomers);
   const matches = pending ? undefined : (!changedSinceSubmit ? state.possibleMatches : undefined) ?? suggestions;
+  const hasExactMatch = matches?.some(customer => !customer.close) ?? false;
   const field = (name: keyof CustomerValues) => ({
     name, value: values[name], "aria-invalid": !!state.errors?.[name],
     "aria-describedby": state.errors?.[name] ? `setup-customer-${name}-error` : undefined,
@@ -97,7 +99,7 @@ export function SetupNewCustomerForm({
             onFocus={() => setActiveField("phone")} placeholder="080..."/>
           {error("phone")}
         </>}
-        feedback={matches ? <CustomerMatchPanel matches={matches} disabled={pending || selecting}
+        feedback={matches?.length ? <CustomerMatchPanel matches={matches} disabled={pending || selecting}
           acknowledged={differentCustomer} onAcknowledge={setDifferentCustomer}
           onPick={onCheckoutPick ? id => void pickCustomer(id) : undefined}
           hrefFor={id => `/businesses/${businessId}/customers/${id}/pay`}/> :
@@ -131,9 +133,9 @@ export function SetupNewCustomerForm({
           {state.message}
         </p>
       )}
-      <button className={matches && !differentCustomer ? "customer-save-waiting w-full" : "primary min-h-12 w-full gap-2"} type="submit"
-        disabled={pending || selecting || (!!matches && !differentCustomer)}>
-        {pending ? "Saving customer…" : matches ? "Save as a different customer" : "Save customer"} <CustomerIcon name="arrow" className="size-4"/>
+      <button className={hasExactMatch && !differentCustomer ? "customer-save-waiting w-full" : "primary min-h-12 w-full gap-2"} type="submit"
+        disabled={pending || selecting || (!!hasExactMatch && !differentCustomer)}>
+        {pending ? "Saving customer…" : hasExactMatch ? "Save as a different customer" : "Save customer"} <CustomerIcon name="arrow" className="size-4"/>
       </button>
       </>}
       {selectionError && <p role="alert" className="text-sm text-red-700">{selectionError}</p>}
