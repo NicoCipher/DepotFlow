@@ -609,8 +609,9 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await pausedSale.waitFor();
   assert.equal(await pausedSale.isDisabled(), true);
   assert.equal(await page.getByRole("link", { name: "Record a sale" }).count(), 0);
-  assert.equal(await page.getByRole("link", { name: /Customers/ }).getAttribute("href"), depot + "/customers");
-  assert.equal(await page.getByRole("link", { name: /Stock/ }).getAttribute("href"), depot + "/stock");
+  const homePages = page.getByRole("navigation", { name: "Shop pages", exact: true });
+  assert.equal(await homePages.getByRole("link", { name: "Customers", exact: true }).getAttribute("href"), depot + "/customers");
+  assert.equal(await homePages.getByRole("link", { name: "Stock", exact: true }).getAttribute("href"), depot + "/stock");
   assert.equal(sql(`select status from private.businesses where id='${businessId}'`), "active");
   assert.equal(sql(`select sum(total_bottles) from public.stock where business_id='${businessId}'`), "43");
   assert.equal(sql(`select amount::int from public.money_owed where business_id='${businessId}'`), "1200");
@@ -621,7 +622,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
       ["Customers", "/customers", "Customers"],
       ["Stock", "/stock", "Current stock"],
     ]) {
-      const link = page.getByRole("link", { name: new RegExp(label) });
+      const link = homePages.getByRole("link", { name: label, exact: true });
       await link.click();
       await page.waitForURL(APP + depot + suffix);
       await page.getByRole("heading", { name: heading, exact: true }).waitFor();
@@ -1408,9 +1409,14 @@ try {
   const homeA = `/businesses/${businessA}`;
   const homeB = `/businesses/${businessB}`;
   await signInNormally(owners[0].email, homeA);
-  await depotHomePage.getByRole("heading", { name: owners[0].name, exact: true }).waitFor();
-  assert.equal(await depotHomePage.getByRole("link", { name: /Customers/ }).getAttribute("href"), homeA + "/customers");
-  assert.equal(await depotHomePage.getByRole("link", { name: /Stock/ }).getAttribute("href"), homeA + "/stock");
+  await depotHomePage.getByRole("heading", { name: "Your shop today", level: 1, exact: true }).waitFor();
+  await depotHomePage.getByText(owners[0].name, { exact: true }).waitFor();
+  const mobileNav = depotHomePage.getByRole("navigation", { name: "Mobile shop", exact: true });
+  assert.equal(await mobileNav.getByRole("link", { name: "Customers", exact: true }).getAttribute("href"), homeA + "/customers");
+  assert.equal(await mobileNav.getByRole("link", { name: "Stock", exact: true }).getAttribute("href"), homeA + "/stock");
+  const unavailableSale = mobileNav.getByRole("link", { name: "Sale", exact: true });
+  assert.equal(await unavailableSale.getAttribute("aria-disabled"), "true");
+  assert.equal(await unavailableSale.getAttribute("href"), null);
   assert.equal((await depotHomePage.goto(APP + homeB))?.status(), 404);
   assert.equal(await depotHomePage.getByText(owners[1].name, { exact: true }).count(), 0);
   await signInNormally(owners[1].email, homeB);

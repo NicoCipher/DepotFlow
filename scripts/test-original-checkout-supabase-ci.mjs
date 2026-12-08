@@ -254,7 +254,15 @@ try{
  assert.equal((await p.goto(appHome)).status(),200);
  await p.getByRole("heading",{name:"Your shop today",exact:true}).waitFor();
  const homeName=sql("select coalesce((select name from public.business_profiles where business_id='"+depot+"'),'Business setup not completed')");
- await p.getByRole("heading",{name:homeName,level:1,exact:true}).waitFor();
+ await p.getByRole("heading",{name:"Your shop today",level:1,exact:true}).waitFor();
+ await p.getByText(homeName,{exact:true}).waitFor();
+ const bottomNav=p.getByRole("navigation",{name:"Mobile shop",exact:true});
+ await bottomNav.waitFor();
+ for (const [label,suffix] of [["Home",""],["Sale","/sales"],["Records","/records"],["Customers","/customers"],["Stock","/stock"]]) {
+   const tab=bottomNav.getByRole("link",{name:label,exact:true});
+   assert.equal(await tab.getAttribute("href"),"/businesses/"+depot+suffix);
+ }
+ assert.equal(await bottomNav.getByRole("link",{name:"Home",exact:true}).getAttribute("aria-current"),"page");
  assert.equal(await p.getByRole("region",{name:"Start a sale",exact:true})
    .getByRole("link",{name:"Record a sale",exact:true}).getAttribute("href"),route);
  const quick=p.getByRole("region",{name:"Quick actions",exact:true});

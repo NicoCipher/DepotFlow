@@ -444,3 +444,6 @@ html[data-theme="dark"] .depot-picker {
 .depot-focus-icon { color: var(--picker-ink); background: var(--picker-tile); }
 .depot-focus-action { background: var(--picker-action); color: var(--picker-action-text); }
 .depot-focus-card:hover .depot-focus-action { background: var(--picker-action-hover); }
+
+/* An active depot uses the original navigation’s own sign-out control. */
+.business-area:has(.active-depot-shop) > .business-signout { display: none; }

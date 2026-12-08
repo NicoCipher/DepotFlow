@@ -4,22 +4,13 @@ import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 
 const widePages = new Set([
-  "/",
-  "/activity",
-  "/records",
-  "/customers",
-  "/customers/archived",
-  "/products",
-  "/products/catalogue",
-  "/sales",
-  "/stock",
-  "/empties",
-  "/empty-crates",
+  "/", "/activity", "/records", "/customers", "/customers/archived", "/products",
+  "/products/catalogue", "/sales", "/stock", "/empties", "/empty-crates",
 ]);
 
-export function ShopPageFrame({ children }: { children: ReactNode }) {
+export function ShopPageFrame({ children, depot = false }: { children: ReactNode; depot?: boolean }) {
   const pathname = usePathname();
-  const wide = widePages.has(pathname);
+  const wide = depot || widePages.has(pathname);
   const sale = pathname === "/record-sale";
   const customerAccount = /^\/customers\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(pathname);
   return (
