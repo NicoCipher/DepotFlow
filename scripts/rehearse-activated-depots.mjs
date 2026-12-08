@@ -66,10 +66,10 @@ export async function rehearseActivatedDepots({ app, sql, admin, signIn, passwor
       await link("Set up Goldberg").click();
       await field("Exact physical crate").selectOption({index:1});
       await field("Bottles per crate").fill("20");
-      await field("Your selling price per full crate").fill(String(price));
-      await field("Selling price per loose bottle").fill("500");
-      await field("Customers return empty bottles").check();
-      await field("Returnable bottle type").fill(`Activation bottle ${tag}`);
+      await field("Your selling price per full crate (₦)").fill(String(price));
+      await field("Selling price per loose bottle (₦, optional)").fill("500");
+      await field("Customers return empty bottles for this drink").check();
+      await field("Returnable bottle type (only if checked)").fill(`Activation bottle ${tag}`);
       await button("Add drink to this depot").click();
       await page.waitForURL(`**${base}/drinks?priced=*`);
       await link("Count drinks").click();
