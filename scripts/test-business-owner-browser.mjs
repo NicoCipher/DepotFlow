@@ -604,7 +604,10 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   assert.equal(await activeDepot.getAttribute("href"), depot);
   await activeDepot.click();
   await page.waitForURL(APP + depot);
-  await page.getByRole("heading", { name: "Sales aren’t available yet" }).waitFor();
+  const pausedSale = page.getByRole("region", { name: "Start a sale", exact: true })
+    .getByRole("button", { name: /Sales aren’t available yet/ });
+  await pausedSale.waitFor();
+  assert.equal(await pausedSale.isDisabled(), true);
   assert.equal(await page.getByRole("link", { name: "Record a sale" }).count(), 0);
   assert.equal(await page.getByRole("link", { name: /Customers/ }).getAttribute("href"), depot + "/customers");
   assert.equal(await page.getByRole("link", { name: /Stock/ }).getAttribute("href"), depot + "/stock");
