@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { isUuid } from "@/domain/ids";
-import { possibleCustomerPhoneForms, validateCustomer, type CustomerErrors, type CustomerMatch } from "@/domain/customers";
+import { customerPhoneSearchPrefixes, validateCustomer, type CustomerErrors, type CustomerMatch } from "@/domain/customers";
 import { loadOwnerAssortment } from "@/lib/businesses/setup";
 import { readCustomerMatches } from "@/lib/customer-matches";
 import { createClient } from "@/lib/supabase/server";
@@ -72,7 +72,7 @@ async function registerCustomer(form: FormData, checkout: boolean): Promise<NewB
   }, { phoneOptional: schema !== null && !schema.error });
   const checking = form.get("customer_intent") === "check";
   if (checking && (!checked.data.name || !!checked.errors.name) &&
-      !possibleCustomerPhoneForms(checked.data.phone).length) {
+      !customerPhoneSearchPrefixes(checked.data.phone).length) {
     return { ...notSaved(""), matchCheckMessage: "Enter a name or a valid phone number to check." };
   }
   if (!checking && !checked.valid) {
@@ -80,7 +80,7 @@ async function registerCustomer(form: FormData, checkout: boolean): Promise<NewB
   }
 
   if (checking || form.get("confirm_possible_duplicate") !== "yes") {
-    const matches = await readCustomerMatches(supabase, { kind: "depot", businessId }, checked.data);
+    const matches = await readCustomerMatches(supabase, { kind: "depot", businessId }, checked.data, checking);
     if (!matches) return notSaved("Couldn’t check existing customers. Try again before saving.");
     if (matches.length) return { ...notSaved(""), possibleMatches: matches };
     if (checking) return { ...notSaved(""), matchCheckMessage: "No matching customers found." };

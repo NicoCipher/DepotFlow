@@ -30,11 +30,11 @@ export function CustomerMatchPanel({
         className={style} onClick={() => onPick(customer.id)}>{label}</button> :
         <Link key={customer.id} data-customer-match-choice="" className={style} href={hrefFor(customer.id)}>{label}</Link>;
     })}
-    <label className="customer-match-confirm">
+    {matches.some(customer => !customer.close) && <label className="customer-match-confirm">
       <input type="checkbox" checked={acknowledged} disabled={disabled}
         name="confirm_possible_duplicate" value="yes"
         onChange={event => onAcknowledge(event.currentTarget.checked)}/>
       This is a different customer
-    </label>
+    </label>}
   </section>;
 }

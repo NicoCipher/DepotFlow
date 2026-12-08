@@ -6,7 +6,7 @@ export type CustomerValues = {
   address: string;
 };
 export type CustomerErrors = Partial<Record<keyof CustomerValues, string>>;
-export type CustomerMatch = { id: string; name: string; phone: string | null };
+export type CustomerMatch = { id: string; name: string; phone: string | null; close?: true };
 export type CustomerFormState = {
   values: CustomerValues;
   errors: CustomerErrors;
@@ -72,6 +72,41 @@ export function possibleCustomerPhoneForms(phone: string): string[] {
 }
 export function exactCustomerNameFilter(name: string): string {
   return "name.ilike." + JSON.stringify(name.replace(/[\\%_*]/g, "\\$&"));
+}
+
+/** A shortlist while typing, not a rule that prevents creating a customer. */
+export function customerPhoneSearchPrefixes(input: string): string[] {
+  const phone = normalizePhone(input);
+  if (!/^\+?\d{5,15}$/.test(phone)) return [];
+  const digits = phone.replace(/^\+/, "");
+  if (/^234\d{4,10}$/.test(digits)) return ["+" + digits, digits, "0" + digits.slice(3)];
+  if (/^0\d{4,10}$/.test(digits)) return [digits, "+234" + digits.slice(1), "234" + digits.slice(1)];
+  return [digits, "+" + digits];
+}
+
+export function customerSuggestionFilter(name: string, phone: string): string {
+  const term = name.trim().replace(/\s+/g, " ").slice(0, 120);
+  const filters = term.length >= 2 ? [`name.ilike.${searchPattern(term)}`] : [];
+  return filters.concat(customerPhoneSearchPrefixes(phone).map(prefix => `phone.ilike.${JSON.stringify(prefix + "%")}`)).join(",");
+}
+
+export function rankCustomerSuggestions(
+  customers: readonly CustomerMatch[], { name, phone }: { name: string; phone: string },
+): CustomerMatch[] {
+  const term = name.trim().replace(/\s+/g, " ").toLowerCase();
+  const phones = possibleCustomerPhoneForms(phone);
+  const prefixes = customerPhoneSearchPrefixes(phone);
+  return customers.flatMap(customer => {
+    const label = customer.name.trim().replace(/\s+/g, " ").toLowerCase();
+    const number = customer.phone ?? "";
+    if ((term.length >= 2 && label === term) || phones.includes(number))
+      return [{ customer, rank: phones.includes(number) ? 0 : 1 }];
+    if ((term.length >= 2 && label.startsWith(term)) || (number && prefixes.some(prefix => number.startsWith(prefix))))
+      return [{ customer: { ...customer, close: true as const }, rank: 2 }];
+    if (term.length >= 2 && label.includes(term)) return [{ customer: { ...customer, close: true as const }, rank: 3 }];
+    return [];
+  }).sort((a,b) => a.rank - b.rank || a.customer.name.localeCompare(b.customer.name))
+    .slice(0, 5).map(result => result.customer);
 }
 
 /** Crate and bottle obligations are independent counts, not a single quantity to split. */
