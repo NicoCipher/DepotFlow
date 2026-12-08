@@ -44,12 +44,15 @@ export async function addBusinessCustomer(
     }
   }
 
+  const phone = String(form.get("phone") ?? "");
+  const schema = !phone.trim() ? await supabase.from("walk_in_sale_customers")
+    .select("sale_id", { head: true }).eq("business_id", businessId).limit(1) : null;
   const checked = validateCustomer({
     name: String(form.get("name") ?? ""),
-    phone: String(form.get("phone") ?? ""),
+    phone,
     business_name: String(form.get("business_name") ?? ""),
     address: String(form.get("address") ?? ""),
-  });
+  }, { phoneOptional: schema !== null && !schema.error });
   if (!checked.valid) {
     return { ...notSaved("Check the highlighted customer details."), errors: checked.errors };
   }
@@ -58,7 +61,7 @@ export async function addBusinessCustomer(
     p_business_id: businessId,
     p_request_id: requestId,
     p_name: checked.data.name,
-    p_phone: checked.data.phone,
+    p_phone: checked.data.phone || null,
     p_customer_business_name: checked.data.business_name,
     p_address: checked.data.address,
   });

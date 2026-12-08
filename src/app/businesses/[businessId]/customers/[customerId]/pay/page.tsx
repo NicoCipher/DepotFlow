@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { formatNaira } from "@/domain/products";
+import { formatBusinessDate } from "@/domain/sales";
 import { isUuid } from "@/domain/ids";
 import { createClient } from "@/lib/supabase/server";
 import { BusinessCustomerPaymentForm } from "./payment-form";
@@ -58,6 +60,14 @@ export default async function BusinessCustomerPaymentPage({
     throw new Error("Could not verify this customer's balance.");
   }
 
+  const linked = await supabase.from("walk_in_sale_customers").select("sale_id")
+    .eq("business_id", businessId).eq("customer_id", customerId)
+    .order("linked_at", { ascending: false }).order("sale_id").limit(10);
+  const saleIds = linked.data?.map(row => row.sale_id) ?? [];
+  const history = saleIds.length > 0 ? await supabase.from("sales")
+    .select("id,receipt_number,business_date,total_amount,receipt_status")
+    .eq("business_id", businessId).in("id", saleIds)
+    .order("business_date", { ascending: false }).order("id") : null;
   const owed = balanceResult?.data?.amount ?? 0;
   return (
     <section className="mx-auto w-full max-w-xl space-y-5 pb-8">
@@ -99,6 +109,18 @@ export default async function BusinessCustomerPaymentPage({
           )}
         </>
       )}
+      {!!history?.data?.length && <section aria-label="Linked sales" className="space-y-2 rounded-2xl border border-[var(--rule)] p-4">
+        <h2 className="font-extrabold">Recent linked sales</h2>
+        <ul className="divide-y divide-[var(--rule)]">
+          {history.data.map(sale => <li key={sale.id}>
+            <Link className="depot-flow-control flex min-h-12 w-full flex-wrap items-center justify-between gap-2"
+              href={`/businesses/${businessId}/sales/${sale.id}/receipt`}>
+              <span>{sale.business_date ? formatBusinessDate(sale.business_date) : "Sale"} · {sale.receipt_number}</span>
+              <strong>{sale.receipt_status === "voided" ? "Voided" : formatNaira(sale.total_amount)}</strong>
+            </Link>
+          </li>)}
+        </ul>
+      </section>}
     </section>
   );
 }

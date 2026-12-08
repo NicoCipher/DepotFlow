@@ -66,11 +66,12 @@ export default async function BusinessCustomersPage({
     .eq("business_id", businessId)
     .is("archived_at", null);
   if (search) request = request.or(customerSearchFilter(search));
-  const [result, canSell, returns] = await Promise.all([
+  const [result, canSell, returns, customerLinkSchema] = await Promise.all([
     request.order("name", { ascending: true })
       .order("id", { ascending: true }).range(offset, offset + pageSize - 1),
     !isSetup && depotSalesAvailable(supabase, businessId),
     isSetup ? null : supabase.rpc("can_view_customer_deposit_returns", { p_business_id:businessId }),
+    supabase.from("walk_in_sale_customers").select("sale_id", { head: true }).eq("business_id", businessId).limit(1),
   ]);
   if (result.error || !result.data || result.count === null ||
       result.data.some((customer) => customer.business_id !== businessId)) {
@@ -173,7 +174,7 @@ export default async function BusinessCustomersPage({
           {page<totalPages&&<Link className="secondary min-h-11" href={customerListUrl(page+1)}>Next</Link>}
         </nav>}
       </section>
-      <SetupNewCustomerForm key={newCustomerRequestId} businessId={businessId} requestId={newCustomerRequestId}/>
+      <SetupNewCustomerForm key={newCustomerRequestId} businessId={businessId} requestId={newCustomerRequestId} phoneOptional={!customerLinkSchema.error}/>
       {isSetup?<Link href={base+"/opening"} className="depot-flow-control gap-2">
         <CustomerIcon name="clipboard" className="size-4"/> Review opening balances <CustomerIcon name="chevron" className="size-4"/>
       </Link>:canSell?<Link href={base+"/sales"} className="primary inline-flex min-h-12 items-center justify-center gap-2">

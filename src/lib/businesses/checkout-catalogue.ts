@@ -61,7 +61,7 @@ export async function loadDepotCheckoutCatalogue(
       }];
     }),
     customers:[...(!walkIn.error && walkIn.data === true ? [walkInChoice] : []), ...(cr.data??[]).map(c=>({
-      id:c.id,name:c.name,phone:c.phone,empties_deposit_required:c.empties_deposit_required,
+      id:c.id,name:c.name,phone:c.phone ?? "",empties_deposit_required:c.empties_deposit_required,
     }))],
     crateTypes:(crateResult.data??[]).map(({id,name,is_legacy,pocket_count})=>({id,name,is_legacy,pocket_count})),
     swapRules:(swapResult.data??[]).filter(rule=>crateIds.has(rule.owed_crate_type_id)&&crateIds.has(rule.returned_crate_type_id))

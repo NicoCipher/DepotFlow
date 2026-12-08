@@ -156,4 +156,9 @@ console.log("PASS: default-OFF scoped checkout, single depot only, global-switch
 await go("docs/release-evidence/candidate-walk-in-sale.sql");
 await go("supabase/tests/business-browser/verify_walk_in_sale.sql");
 console.log("PASS: paid walk-in, no customer or liabilities, stock once, saved receipt, and depot isolation");
+await go("docs/release-evidence/candidate-walk-in-customer-link.sql");
+const walkInFixture=fs.readFileSync("supabase/tests/business-browser/verify_walk_in_sale.sql","utf8");
+const linkFixture=fs.readFileSync("supabase/tests/business-browser/verify_walk_in_customer_link.sql","utf8");
+await db.exec(walkInFixture.replace(/\nrollback;\s*$/,()=>`\n${linkFixture}\nrollback;`));
+console.log("PASS: name-only customer, linked walk-in, unchanged receipt and stock, replay and owner isolation.");
 } finally {await db.close();}

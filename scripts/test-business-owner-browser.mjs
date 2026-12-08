@@ -567,7 +567,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
 
   await page.goto(APP + depot + "/customers");
   await page.getByLabel("Customer name", { exact: true }).fill("E2E opening customer");
-  await page.getByLabel("Phone number", { exact: true }).fill("08000000006");
+  await page.locator("#add-customer").getByLabel(/^Phone number(?:\s*\(optional\))?$/).fill("08000000006");
   await page.getByRole("button", { name: "Save customer" }).click();
   await page.getByRole("link", { name: /Record old balances for E2E opening customer/ }).click();
   assert.equal(await page.getByLabel("Customer owes depot").inputValue(), "");

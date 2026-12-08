@@ -26,7 +26,7 @@ export function normalizePhone(value: string): string {
   if (/^234\d{10}$/.test(compact)) return `+${compact}`;
   return compact;
 }
-export function validateCustomer(values: CustomerValues) {
+export function validateCustomer(values: CustomerValues, { phoneOptional = false } = {}) {
   const data = {
     name: values.name.trim().replace(/\s+/g, " "),
     phone: normalizePhone(values.phone),
@@ -36,7 +36,7 @@ export function validateCustomer(values: CustomerValues) {
   const errors: CustomerErrors = {};
   if (!data.name || data.name.length > 120)
     errors.name = "Enter a name of up to 120 characters.";
-  if (!/^\+?\d{7,15}$/.test(data.phone) || values.phone.length > 40)
+  if ((!(phoneOptional && values.phone.trim() === "") && !/^\+?\d{7,15}$/.test(data.phone)) || values.phone.length > 40)
     errors.phone = "Enter a valid phone number.";
   if ((data.business_name?.length ?? 0) > 160)
     errors.business_name = "Use up to 160 characters.";
@@ -56,7 +56,8 @@ export function customerSearchFilter(query: string): string {
   const phone = /^0\d+$/.test(normalized)
     ? `+234${normalized.slice(1)}`
     : normalized;
-  return `name.ilike.${searchPattern(term)},phone.ilike.${searchPattern(phone)}`;
+  const name = `name.ilike.${searchPattern(term)}`;
+  return phone ? `${name},phone.ilike.${searchPattern(phone)}` : name;
 }
 
 /** Crate and bottle obligations are independent counts, not a single quantity to split. */
