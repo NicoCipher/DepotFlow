@@ -988,7 +988,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               <span aria-hidden="true">←</span> Back to {backLabel}
             </button>
           )}
-          <h1 ref={stepHeading} tabIndex={-1} className={step === "drinks" ? "col-start-1 row-start-1 text-2xl! font-bold tracking-tight text-emerald-950 outline-none" : step === "payment" ? "text-2xl font-bold tracking-tight text-emerald-950 outline-none" : "outline-none"}>
+          <h1 ref={stepHeading} tabIndex={-1} className={step === "drinks" ? "col-start-1 row-start-1 text-3xl! font-bold tracking-tight text-emerald-950 outline-none" : step === "payment" ? "text-2xl font-bold tracking-tight text-emerald-950 outline-none" : "outline-none"}>
             {step === "customer" ? "Who is buying?" : step === "drinks" ? "Pick drinks" : step === "quantity" ? "Set the quantity" : step === "empties" ? "Check the empties" : step === "payment" ? "Record payment" : "Review and save"}
           </h1>
           {step !== "drinks" && step !== "payment" && (

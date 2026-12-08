@@ -145,9 +145,16 @@ try{
  sql("update private.business_customer_registration_gate set enabled=true where singleton");
  const enteredName="Zed Android Customer";
  const customerListPath="/businesses/"+depot+"/customers";
- const mobileCustomers=p.getByRole("navigation",{name:"Mobile shop",exact:true}).getByRole("link",{name:"Customers",exact:true});
+ const mobileShop=p.getByRole("navigation",{name:"Mobile shop",exact:true});
+ const mobileSale=mobileShop.getByRole("link",{name:"Sale",exact:true});
+ assert.equal(await mobileSale.getAttribute("aria-current"),"page");
+ const mobileCustomers=mobileShop.getByRole("link",{name:"Customers",exact:true});
  assert.equal(await mobileCustomers.getAttribute("href"),customerListPath);
  await mobileCustomers.click();
+ await p.waitForURL(app+customerListPath);
+ assert.equal(await mobileCustomers.getAttribute("aria-current"),"page");
+ assert.equal(await mobileSale.getAttribute("aria-current"),null);
+ assert.doesNotMatch(await mobileSale.locator("span").first().getAttribute("class") ?? "", /bg-emerald/);
  await mobileMasthead.getByText("Disposable checkout depot",{exact:true}).waitFor();
  await p.getByLabel("Customer name",{exact:true}).fill(enteredName);
  const customerNameField=p.getByLabel("Customer name",{exact:true});
