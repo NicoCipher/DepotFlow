@@ -258,14 +258,29 @@ try{
  assert.equal(await p.getByRole("region",{name:"Start a sale",exact:true})
    .getByRole("link",{name:"Record a sale",exact:true}).getAttribute("href"),route);
  const quick=p.getByRole("region",{name:"Quick actions",exact:true});
+ const shopPages=p.getByRole("navigation",{name:"Shop pages",exact:true});
+ assert.deepEqual(await quick.locator("strong").allTextContents(),["Receive stock","Record payment","Count stock","Customer empties"]);
+ assert.equal(await quick.getByRole("button",{name:/^Count stock/}).isDisabled(),true);
+ assert.equal(await quick.getByRole("link",{name:/^Count stock/}).count(),0);
+ const homeBase="/businesses/"+depot;
+ assert.equal(await quick.getByRole("link",{name:/^Receive stock/}).getAttribute("href"),homeBase+"/stock#receive-stock");
+ assert.equal(await quick.getByRole("link",{name:/^Record payment/}).getAttribute("href"),homeBase+"/customers?task=payment");
+ await quick.getByRole("link",{name:/^Record payment/}).click();
+ await p.getByText("Choose a customer to record a debt payment.",{exact:true}).waitFor();
+ assert.equal(await p.getByRole("link",{name:/^View payment account for /})
+   .and(p.locator(`a[href="${homeBase}/customers/${customer}/pay"]`)).count(),1);
+ assert.equal((await p.goto(appHome)).status(),200);
+ await quick.getByRole("link",{name:/^Receive stock/}).click();
+ await p.getByRole("heading",{name:"Choose a drink to receive",exact:true}).waitFor();
+ assert.equal((await p.goto(appHome)).status(),200);
  for(const [label,suffix] of [["Customers","customers"],["Stock","stock"],["Records","records"]]) {
-   assert.equal(await quick.getByRole("link",{name:new RegExp("^"+label)}).getAttribute("href"),"/businesses/"+depot+"/"+suffix);
+   assert.equal(await shopPages.getByRole("link",{name:label,exact:true}).getAttribute("href"),"/businesses/"+depot+"/"+suffix);
  }
  const observedDay=sql("select business_date from public.sales where id='"+ordinarySale+"' and business_id='"+depot+"'");
  assert.match(observedDay,/^\d{4}-\d{2}-\d{2}$/);
  const expectedTotal=Number(sql("select coalesce(sum(total_amount),0) from public.sales where business_id='"+depot+"' and business_date='"+observedDay+"' and receipt_status='valid'"));
  await p.getByRole("region",{name:"Today’s sales",exact:true}).getByText("₦"+expectedTotal.toLocaleString("en-NG"),{exact:true}).first().waitFor();
- await quick.getByRole("link",{name:/^Records/}).click();
+ await shopPages.getByRole("link",{name:"Records",exact:true}).click();
  await ownerRecords.waitFor();
  const row=p.getByRole("link").filter({hasText:receiptNumber});
  await row.waitFor();
@@ -390,7 +405,7 @@ try{
  const today=p.getByRole("region",{name:"Today’s sales",exact:true});
  await today.getByText("Paid on today’s sales",{exact:true}).locator("xpath=../..").getByText(naira(exactPaid),{exact:true}).waitFor();
  await today.getByText("Sales value",{exact:true}).locator("xpath=../..").getByText(naira(exactValue),{exact:true}).waitFor();
- await p.getByRole("region",{name:"Quick actions",exact:true}).getByRole("link",{name:/^Records/}).click();
+ await p.getByRole("navigation",{name:"Shop pages",exact:true}).getByRole("link",{name:"Records",exact:true}).click();
  const combinedRow=p.getByRole("link").filter({hasText:combined.receipt_number});
  await combinedRow.getByText("Sale + debt",{exact:true}).waitFor();
  await combinedRow.getByText("Drinks + debt paid",{exact:true}).waitFor();

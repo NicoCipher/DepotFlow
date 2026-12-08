@@ -18,11 +18,11 @@ function Attention({ value }: { value: boolean }) {
   </span>;
 }
 
-export function CustomerDirectoryCard({ name, phone, subtitle, href, balances, attention }: Identity & {
-  href: string; balances?: Balances; attention?: boolean;
+export function CustomerDirectoryCard({ name, phone, subtitle, href, balances, attention, actionLabel }: Identity & {
+  href: string; balances?: Balances; attention?: boolean; actionLabel?: string;
 }) {
   return <li>
-    <Link href={href} aria-label={`View account for ${name}`}
+    <Link href={href} aria-label={`${actionLabel ?? "View account"} for ${name}`}
       className={`group flex h-full flex-col ${card} p-4 no-underline transition-colors hover:border-emerald-400 hover:bg-emerald-50/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-800 sm:p-5`}>
       <span className="flex flex-wrap items-start justify-between gap-3">
         <span className="min-w-0">
@@ -54,7 +54,7 @@ export function CustomerDirectoryCard({ name, phone, subtitle, href, balances, a
         </span>}
       </>}
       <span className="mt-auto flex items-center justify-between gap-2 pt-4 text-sm font-semibold text-emerald-900">
-        View account and activity
+        {actionLabel ?? "View account and activity"}
         <CustomerIcon name="arrow" className="h-5 w-5 shrink-0 transition-transform group-hover:translate-x-1"/>
       </span>
     </Link>

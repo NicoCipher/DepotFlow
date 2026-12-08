@@ -88,6 +88,7 @@ export default async function NewDepotStockPage({
             Stock receiving is not enabled yet. Current stock is viewable, but no receiving transaction can be saved.
           </p>
         )}
+        {canReceive && <h2 id="receive-stock" className="scroll-mt-5 text-lg font-bold">Choose a drink to receive</h2>}
         {productsResult.data?.length ? (
           <ul className="divide-y divide-stone-200 rounded-2xl border border-stone-200 bg-white">
             {productsResult.data.map((product) => {
