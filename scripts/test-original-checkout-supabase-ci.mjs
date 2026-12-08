@@ -104,6 +104,14 @@ try{
  await p.waitForURL(rehearsal);
  const bPage=await signIn("rehearsal-owner-b@example.test");
  assert.equal((await bPage.goto(rehearsal)).status(),404);
+ // A request-local lookup can serve both the layout and the page, but never
+ // the next route under another account. Exercise all changed route boundaries
+ // after the first owner's successful Home/checkout navigation.
+ for (const suffix of ["", "/customers", "/stock", "/records"]) {
+   const path=app+"/businesses/"+depot+suffix;
+   assert.equal((await p.goto(path)).status(),200,"owner route failed: "+suffix);
+   assert.equal((await bPage.goto(path)).status(),404,"another owner opened route: "+suffix);
+ }
  assert.equal(sql("select count(*) from private.full_checkout_pilot where enabled and business_id='"+second+"'"),"0");
  // A disabled payment capability must not hide an owned customer profile.
  // The rehearsal uses disposable fixtures only; return to the exact pilot state.

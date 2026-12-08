@@ -1,3 +1,4 @@
+import { getDepotPageSession, readDepotPageMemberships } from "@/lib/businesses/depot-page-session";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { CustomerIcon } from "@/components/customer-icon";
@@ -7,7 +8,6 @@ import { isUuid } from "@/domain/ids";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import { recordDate, recordDates, recordFilter, recordRanges, shiftRecordDay, type CustomerRecord } from "@/domain/records";
 import { formatBusinessDate } from "@/domain/sales";
-import { createClient } from "@/lib/supabase/server";
 
 const pageSize = 30;
 const safeReceipt = (n: unknown): n is string => typeof n === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(n);
@@ -23,10 +23,9 @@ export default async function DepotRecordsPage({ params, searchParams }: {
   if (!isUuid(businessId)) notFound();
   const base = `/businesses/${businessId}`;
   const path = `${base}/records`;
-  const supabase = await createClient();
-  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  const { supabase, user, authError } = await getDepotPageSession();
   if (authError || !user) redirect(`/sign-in?next=${encodeURIComponent(path)}`);
-  const { data: memberships, error: membershipError } = await supabase.rpc("list_my_businesses_for_setup");
+  const { data: memberships, error: membershipError } = await readDepotPageMemberships(supabase);
   const depot = memberships?.find(row => row.business_id === businessId &&
     row.member_kind === "owner" && row.business_status === "active");
   if (membershipError || !depot) notFound();

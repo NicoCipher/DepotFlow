@@ -1,7 +1,6 @@
+import { getDepotPageSession, readDepotPageMemberships, readPageOriginalPilotAccess, readPageSalesReadiness } from "@/lib/businesses/depot-page-session";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
-import { depotSalesReadiness,readDepotOriginalPilotAccess } from "@/lib/businesses/sales-availability";
 import { isUuid } from "@/domain/ids";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import { loadDepotCheckoutCatalogue } from "@/lib/businesses/checkout-catalogue";
@@ -15,10 +14,9 @@ export default async function BusinessSalesPage({params,searchParams}:{
 }) {
   const {businessId}=await params;
   if(!isUuid(businessId)) notFound();
-  const supabase=await createClient();
-  const {data:{user},error:authError}=await supabase.auth.getUser();
+  const { supabase, user, authError } = await getDepotPageSession();
   if(authError||!user) redirect("/sign-in?next=%2Fbusinesses");
-  const {data:businesses,error:listError}=await supabase.rpc("list_my_businesses_for_setup");
+  const {data:businesses,error:listError}=await readDepotPageMemberships(supabase);
   const sessionOwnerId=user.id;
   const accountDepotKey=sessionOwnerId+":"+businessId;
   const business=businesses?.find(item=>item.business_id===businessId&&item.member_kind==="owner"&&item.business_status==="active");
@@ -31,8 +29,8 @@ export default async function BusinessSalesPage({params,searchParams}:{
     process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,businessId);
   // The database is the release authority. Do not depend on a public
   // Vercel environment flag that can drift from the tenant write gate.
-  const pilot=rehearse?"not_selected":await readDepotOriginalPilotAccess(supabase,businessId);
-  const readiness=pilot==="ready"?"ready":pilot==="paused"?"sales_off":pilot==="unavailable"?"recovery_unavailable":await depotSalesReadiness(supabase,businessId);
+  const pilot=rehearse?"not_selected":await readPageOriginalPilotAccess(supabase,businessId);
+  const readiness=pilot==="ready"?"ready":pilot==="paused"?"sales_off":pilot==="unavailable"?"recovery_unavailable":await readPageSalesReadiness(supabase,businessId);
   if (readiness !== "ready") {
     if(allowSyntheticWrite||pilot==="paused") return <PausedOriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId}
       pilot={pilot==="paused"} key={accountDepotKey}/>;

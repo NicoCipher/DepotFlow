@@ -1,3 +1,4 @@
+import { getDepotPageSession, readDepotPageMemberships, depotPageSalesAvailable, readDepotPageReturnAccess } from "@/lib/businesses/depot-page-session";
 import { parseOwnerStartingStock } from "@/domain/owner-starting-stock";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -6,8 +7,6 @@ import { DepotDashboard } from "@/components/home-dashboard";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import { isUuid } from "@/domain/ids";
 import { setupNeedsPhysicalCount, setupOpeningSnapshot } from "@/domain/opening-readiness";
-import { depotSalesAvailable } from "@/lib/businesses/sales-availability";
-import { createClient } from "@/lib/supabase/server";
 
 export default async function DepotHome({ params }: {
   params: Promise<{ businessId: string }>;
@@ -15,12 +14,11 @@ export default async function DepotHome({ params }: {
   const { businessId } = await params;
   if (!isUuid(businessId)) notFound();
 
-  const supabase = await createClient();
-  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  const { supabase, user, authError } = await getDepotPageSession();
   if (authError || !user) redirect("/sign-in?next=%2Fbusinesses");
 
   const { data: memberships, error: membershipError } =
-    await supabase.rpc("list_my_businesses_for_setup");
+    await readDepotPageMemberships(supabase);
   const owned = (memberships ?? []).filter((item) => item.member_kind === "owner" &&
     (item.business_status === "setup" || item.business_status === "active"));
   const depot = owned.find((item) => item.business_id === businessId);
@@ -30,13 +28,13 @@ export default async function DepotHome({ params }: {
   const settingUp = depot.business_status === "setup";
   if (!settingUp) {
     const [canSell, result, receiving, payment, returns] = await Promise.all([
-      depotSalesAvailable(supabase, businessId),
+      depotPageSalesAvailable(supabase, businessId),
       supabase.from("sales").select("business_id,total_amount,paid_amount", { count: "exact" })
         .eq("business_id", businessId).eq("business_date", businessDateInLagos())
         .eq("receipt_status", "valid").limit(1000),
       supabase.rpc("can_receive_business_stock", { p_business_id: businessId }),
       supabase.rpc("can_record_business_customer_payment", { p_business_id: businessId }),
-      supabase.rpc("can_view_customer_deposit_returns", { p_business_id: businessId }),
+      readDepotPageReturnAccess(supabase, businessId),
     ]);
     const rows = result.data;
     // Never pass off a capped, partial or unverified result as a daily total.

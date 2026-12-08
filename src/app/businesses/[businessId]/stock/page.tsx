@@ -1,3 +1,4 @@
+import { getDepotPageSession, readDepotPageMemberships, depotPageSalesAvailable } from "@/lib/businesses/depot-page-session";
 import { DepotLaunchMeter } from "@/components/depot-launch-progress";
 import { depotLaunchProgress } from "@/domain/depot-launch-progress";
 import { OwnerEmptyReturnCard } from "@/components/owner-empty-return-card";
@@ -15,8 +16,6 @@ import { parseSharedDrinkSelection } from "@/domain/depot-drink-draft";
 import { isUuid } from "@/domain/ids";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import { loadOwnerAssortment } from "@/lib/businesses/setup";
-import { depotSalesAvailable } from "@/lib/businesses/sales-availability";
-import { createClient } from "@/lib/supabase/server";
 
 type Line = { kind: "drink" | "crate" | "bottle"; resource: string };
 
@@ -28,11 +27,10 @@ export default async function NewDepotStockPage({
   const { businessId } = await params;
   if (!isUuid(businessId)) notFound();
 
-  const supabase = await createClient();
-  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  const { supabase, user, authError } = await getDepotPageSession();
   if (authError || !user) notFound();
   const { data: businesses, error: listError } =
-    await supabase.rpc("list_my_businesses_for_setup");
+    await readDepotPageMemberships(supabase);
   const business = businesses?.find((item) =>
     item.business_id === businessId &&
     item.member_kind === "owner" &&
@@ -51,7 +49,7 @@ export default async function NewDepotStockPage({
         supabase.from("empty_crate_stock")
           .select("business_id,crate_type_id,quantity")
           .eq("business_id", businessId),
-        depotSalesAvailable(supabase, businessId),
+        depotPageSalesAvailable(supabase, businessId),
       ]);
     if (receiveGateError || productsResult.error || emptiesResult.error ||
         productsResult.data?.some((p) => p.business_id !== businessId) ||
