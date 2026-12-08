@@ -140,6 +140,18 @@ try{
  assert.equal(await screen.getByRole("navigation",{name:"Depot shortcuts",includeHidden:true}).isVisible(),false);
  await screen.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
  await screen.getByRole("searchbox",{name:"Search by name or phone"}).waitFor();
+ const priceCheck=screen.getByRole("button",{name:"Check prices",exact:true});
+ await priceCheck.click();
+ const priceSheet=p.getByRole("dialog",{name:"Selling prices",exact:true});
+ await priceSheet.getByRole("columnheader",{name:"Crate",exact:true}).waitFor();
+ await priceSheet.getByRole("columnheader",{name:"Bottle",exact:true}).waitFor();
+ const priceSearch=priceSheet.getByRole("searchbox",{name:"Search drink prices",exact:true});
+ await priceSearch.fill("not a fixture drink 12345");
+ await priceSheet.getByText("No drinks match that search.",{exact:true}).waitFor();
+ await priceSearch.press("Escape");
+ await priceSheet.waitFor({state:"hidden"});
+ assert.equal(await priceCheck.evaluate(el=>el===document.activeElement),true);
+ await screen.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
  // Rehearse the real checkout-to-customer form while the synthetic depot
  // is active, using the same registration switch already on in production.
  sql("update private.business_customer_registration_gate set enabled=true where singleton");
