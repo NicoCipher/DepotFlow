@@ -1059,6 +1059,20 @@ export type Database = {
       }
     }
     Functions: {
+      owner_depot_crate_selling_prices: {
+        Args: { p_business_id: string }
+        Returns: Json
+      }
+      save_depot_crate_selling_price: {
+        Args: {
+          p_business_id: string
+          p_product_id: string
+          p_expected_price: number | null
+          p_expected_revision: string | null
+          p_price: number
+        }
+        Returns: Json
+      }
       record_business_customer_payment: {
         Args: {
           p_business_id: string
