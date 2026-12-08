@@ -13,7 +13,7 @@ const sections = [
   { href: "/stock", label: "Stock" },
 ] as const;
 
-type MoreLink = { href: string; label: string };
+type MoreLink = { href: string | null; label: string };
 type MoreGroup = { label: string; links: MoreLink[] };
 
 const moreGroups: MoreGroup[] = [
@@ -103,13 +103,23 @@ function NavigationIcon({
   );
 }
 
-export function ShopNavigation() {
+export function ShopNavigation({ depot }: {
+  depot?: { base: string; canSell: boolean; canViewReturns: boolean };
+} = {}) {
   const pathname = usePathname();
-  const active = (href: string) =>
-    href === "/"
-      ? pathname === "/"
-      : pathname === href || pathname.startsWith(`${href}/`) || (href === "/records" && pathname.startsWith("/receipts/"));
-  const moreLinks = moreGroups.flatMap((group) => group.links);
+  const root = depot?.base ?? "/";
+  const primary = sections.map(item => ({ ...item, href: depot ? ({
+    Home: depot.base, "Record Sale": depot.canSell ? depot.base + "/sales" : null,
+    Records: depot.base + "/records", Customers: depot.base + "/customers", Stock: depot.base + "/stock",
+  })[item.label] : item.href }));
+  const groups = depot ? moreGroups.map(group => ({ ...group, links: group.links.map(item => ({
+    ...item,
+    href: item.label === "Empties" && depot.canViewReturns ? depot.base + "/customers?task=returns" : null,
+  })) })) : moreGroups;
+  const active = (href: string | null) => !!href && !href.includes("?") &&
+    (href === root ? pathname === root
+      : pathname === href || pathname.startsWith(`${href}/`) || (!depot && href === "/records" && pathname.startsWith("/receipts/")));
+  const moreLinks = groups.flatMap(group => group.links);
   const moreActive = moreLinks.some(({ href }) => active(href));
 
   return (
@@ -119,16 +129,12 @@ export function ShopNavigation() {
         className="mb-5 hidden border-b border-stone-200 pb-2 sm:block"
       >
         <div className="-mx-1 flex gap-1 overflow-x-auto pb-1">
-          {sections.map(({ href, label }) => (
-            <Link
-              key={href}
-              href={href}
-              aria-current={active(href) ? "page" : undefined}
-              className={`flex min-h-11 shrink-0 items-center rounded-lg px-3 text-sm font-semibold ${active(href) ? "bg-emerald-900 text-white" : "text-emerald-950"}`}
-            >
-              {label}
-            </Link>
-          ))}
+          {primary.map(({ href, label }) => {
+            const style = "flex min-h-11 shrink-0 items-center rounded-lg px-3 text-sm font-semibold no-underline";
+            return href ? <Link key={label} href={href} aria-current={active(href) ? "page" : undefined}
+              className={`${style} ${active(href) ? "bg-emerald-900 text-white" : "text-emerald-950"}`}>{label}</Link>
+              : <span key={label} role="link" aria-disabled="true" title="Sales aren’t available for this depot yet." className={`${style} cursor-not-allowed text-stone-500`}>{label}</span>;
+          })}
         </div>
         <details key={pathname} open={moreActive}>
           <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm font-medium text-emerald-900">
@@ -138,22 +144,16 @@ export function ShopNavigation() {
             <section aria-label="Appearance" className="border-b border-stone-200 pb-4 md:col-span-3">
               <ThemeSelect />
             </section>
-            {moreGroups.map((group) => (
+            {groups.map((group) => (
               <section key={group.label}>
                 <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-stone-500">
                   {group.label}
                 </p>
                 <div className="grid">
-                  {group.links.map(({ href, label }) => (
-                    <Link
-                      key={href}
-                      className={`quiet-link ${active(href) ? "font-semibold text-emerald-950" : ""}`}
-                      href={href}
-                      aria-current={active(href) ? "page" : undefined}
-                    >
-                      {label}
-                    </Link>
-                  ))}
+                  {group.links.map(({ href, label }) => href ? <Link key={label}
+                    className={`depot-flow-control no-underline ${active(href) ? "font-semibold text-emerald-950" : ""}`}
+                    href={href} aria-current={active(href) ? "page" : undefined}>{label}</Link> :
+                    <span key={label} role="link" aria-disabled="true" className="min-h-11 px-3 py-2 text-stone-500">{label}</span>)}
                 </div>
               </section>
             ))}
@@ -169,21 +169,19 @@ export function ShopNavigation() {
         className="fixed inset-x-0 bottom-0 z-40 border-t border-stone-200 bg-white shadow-[0_-4px_24px_rgba(0,0,0,0.08)] sm:hidden"
       >
         <div className="mx-auto flex max-w-xl items-stretch justify-around px-1 pb-[env(safe-area-inset-bottom)]">
-          {sections.map(({ href, label }) => (
-            <Link
-              key={href}
-              href={href}
-              aria-current={active(href) ? "page" : undefined}
-              className={`flex min-h-16 min-w-0 flex-1 flex-col items-center justify-center gap-1 px-0.5 text-center text-[10px] font-semibold leading-tight ${active(href) ? "text-emerald-900" : "text-stone-600"}`}
-            >
-              <span
-                className={`flex h-8 w-10 items-center justify-center rounded-full ${active(href) ? "bg-emerald-100" : ""}`}
-              >
-                <NavigationIcon kind={label} />
+          {primary.map(({ href, label }) => {
+            const style = "flex min-h-16 min-w-0 flex-1 flex-col items-center justify-center gap-1 px-0.5 text-center text-[10px] font-semibold leading-tight no-underline";
+            const content = <>
+              <span className={`flex h-8 w-10 items-center justify-center rounded-full ${active(href) ? "bg-emerald-100" : ""}`}>
+                <NavigationIcon kind={label}/>
               </span>
               <span>{label === "Record Sale" ? "Sale" : label}</span>
-            </Link>
-          ))}
+            </>;
+            return href ? <Link key={label} href={href} aria-current={active(href) ? "page" : undefined}
+              className={`${style} ${active(href) ? "text-emerald-900" : "text-stone-600"}`}>{content}</Link>
+              : <span key={label} role="link" aria-disabled="true" title="Sales aren’t available for this depot yet."
+                className={`${style} cursor-not-allowed text-stone-500`}>{content}</span>;
+          })}
           <details
             key={pathname}
             className="group relative flex min-w-0 flex-1"
@@ -209,21 +207,15 @@ export function ShopNavigation() {
               <section aria-label="Appearance" className="border-b border-stone-200 px-2 pb-3 pt-1">
                 <ThemeSelect />
               </section>
-              {moreGroups.map((group) => (
+              {groups.map((group) => (
                 <section key={group.label} className="mb-3 last:mb-0">
                   <p className="px-2 pb-1 pt-1 text-xs font-semibold uppercase tracking-wide text-stone-500">
                     {group.label}
                   </p>
-                  {group.links.map(({ href, label }) => (
-                    <Link
-                      key={href}
-                      href={href}
-                      aria-current={active(href) ? "page" : undefined}
-                      className={`block min-h-12 rounded-lg px-3 py-3 font-medium ${active(href) ? "bg-emerald-50 text-emerald-900" : "text-stone-800"}`}
-                    >
-                      {label}
-                    </Link>
-                  ))}
+                  {group.links.map(({ href, label }) => href ? <Link key={label} href={href}
+                    aria-current={active(href) ? "page" : undefined}
+                    className={`block min-h-12 rounded-lg px-3 py-3 font-medium no-underline ${active(href) ? "bg-emerald-50 text-emerald-900" : "text-stone-800"}`}>{label}</Link> :
+                    <span key={label} role="link" aria-disabled="true" className="block min-h-12 px-3 py-3 text-stone-500">{label}</span>)}
                 </section>
               ))}
               <form action={signOut} className="border-t border-stone-200 pt-2">
