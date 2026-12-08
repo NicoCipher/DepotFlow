@@ -399,6 +399,14 @@ try{
  await p.getByRole("region",{name:"Payment breakdown"}).getByText("₦14,500",{exact:true}).waitFor();
  console.log("PASS: depot sales totals exclude deposits and debt; the payment and sale lead back to the same receipt without leaking to another owner.");
 
+ const namedAccount = customerListPath+"/"+customer+"/pay";
+ assert.equal((await p.goto(app+namedAccount)).status(),200);
+ const accountActivity = p.getByRole("region",{name:"Recent activity",exact:true});
+ await accountActivity.getByRole("link").filter({hasText:combined.receipt_number}).waitFor();
+ assert.equal(await accountActivity.getByText(combined.debt_ref,{exact:false}).count(),1);
+ assert.equal((await bPage.goto(app+namedAccount)).status(),404);
+ console.log("PASS: named purchase and debt payment appear together on the correct customer account.");
+
  const signedOut=await b.newPage();
  await signedOut.goto(app+"/verify/"+info.verification_token);
  await signedOut.getByRole("region",{name:"Payment breakdown"}).getByText("₦14,500",{exact:true}).waitFor();
@@ -466,7 +474,7 @@ try{
  await walkin.getByText("Walk-in customer",{exact:true}).waitFor();
  await walkin.getByRole("link",{name:"View customer",exact:true}).click();
  await walkin.getByRole("heading",{name:"Android Name Only",exact:true}).waitFor();
- const linkedReceipt=walkin.getByRole("region",{name:"Linked sales"}).getByRole("link");
+ const linkedReceipt=walkin.getByRole("region",{name:"Recent activity"}).getByRole("link");
  assert.equal(await linkedReceipt.getAttribute("href"),walkReceipt);
  await linkedReceipt.click();
  await walkin.getByText("Linked to Android Name Only",{exact:true}).waitFor();
