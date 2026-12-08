@@ -861,3 +861,24 @@ test("bulk shortcut stays hidden when another configured drink has ambiguous emp
   // product is absent from the sale.
   assert.equal(draft.lines.length, 1);
 });
+
+test("exact return confirmation survives reconstruction but not a different quantity", () => {
+  const draft = sale("goldberg");
+  draft.emptiesV2.mode = "exact";
+  for (const fraction of [0, 2] as const) {
+    const quantity = { crates: fraction ? 0 : 1, fraction, bottles: 0 };
+    draft.lines[0] = { ...draft.lines[0], quantity };
+    const expect = matchSaleEmpties(draft, catalog);
+    // This is the pre-change checkout's persisted shape.
+    draft.emptiesV2.confirmedAllReturned = JSON.stringify({
+      customerId: draft.customerId,
+      lines: [{ productId: draft.lines[0].productId, quantity }],
+      expected: expect.lines.map(({ productId, crateTypeId, bottleType, cratesOut, bottlesOut }) =>
+        ({ productId, crateTypeId, bottleType, cratesOut, bottlesOut })),
+    });
+    draft.lines[0].quantity = { bottles: 0, fraction, crates: quantity.crates };
+    assert.equal(hasConfirmedAllReturned(draft, matchSaleEmpties(draft, catalog)), true);
+    draft.lines[0].quantity.bottles++;
+    assert.equal(hasConfirmedAllReturned(draft, matchSaleEmpties(draft, catalog)), false);
+  }
+});

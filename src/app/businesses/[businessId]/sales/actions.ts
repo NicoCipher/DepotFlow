@@ -6,11 +6,13 @@ import { isDrinkMethod, readSplitDrinkPayment, type DrinkMethod, type DrinkTende
 import { readAccountReceipt, type AccountReceipt } from "@/domain/account-receipt";
 import { isUuid } from "@/domain/ids";
 import { WALK_IN, walkInChoice, walkInPaymentMessage } from "@/domain/walk-in-sale";
-import { emptySaleDraft, reviewedLine, reviewedTotal, saleProductSetupIssue, type SaleCatalog, type SaleDraft, type DraftLine } from "@/domain/sale-builder";
+import { emptySaleDraft, priceQuantity, reviewedLine, reviewedTotal, saleProductSetupIssue, type SaleCatalog, type SaleDraft, type DraftLine, type SaleQuantity } from "@/domain/sale-builder";
 import { actualSaleEmpties, assertSaleEmptiesResolved, cratesTakenFor, hasConfirmedAllReturned, matchSaleEmpties } from "@/domain/sale-empties";
 
+import { readDepotSaleQuantity } from "@/domain/shared-depot-checkout";
+
 type ReviewedTerms = Omit<NonNullable<DraftLine["reviewExpected"]>, "stock">;
-type Line = { productId: string; crates: number; bottles: number; reviewed: ReviewedTerms };
+type Line = { productId: string; reviewed: ReviewedTerms } & Omit<SaleQuantity, "fraction"> & Partial<Pick<SaleQuantity, "fraction">>;
 type Input = {
   businessId: string; requestId: string; sessionOwnerId: string; customerId: string; businessDate: string;
   paid: number; paymentMethod: DrinkMethod | "mixed"; tenders?: DrinkTender[]; lines: Line[];
@@ -44,9 +46,7 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
       (input.deposit !== undefined && (!input.deposit || !isDrinkMethod(input.deposit.method))) ||
       !Array.isArray(input.lines) || input.lines.length < 1 || input.lines.length > 100 ||
       input.lines.some((line) => !line || !uuid.test(line.productId) ||
-        !Number.isSafeInteger(line.crates) || line.crates < 0 ||
-        !Number.isSafeInteger(line.bottles) || line.bottles < 0 ||
-        line.crates + line.bottles < 1 || !line.reviewed || typeof line.reviewed !== "object" || Array.isArray(line.reviewed)) ||
+        !readDepotSaleQuantity(line) || !line.reviewed || typeof line.reviewed !== "object" || Array.isArray(line.reviewed)) ||
       new Set(input.lines.map((line) => line.productId)).size !== input.lines.length ||
       !input.emptiesV2 || !["exact","actual"].includes(input.emptiesV2.mode)) {
     return unresolved("Check the customer, quantities, returned empties and payment details.");
@@ -149,10 +149,9 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
     if(!product) return rejectBeforeWrite("A selected drink is no longer available in this depot.");
     const setupIssue=saleProductSetupIssue(product);
     if(setupIssue) return rejectBeforeWrite(product.name+": "+setupIssue);
-    const checkedLine=reviewedLine({
-      productId:product.id,
-      quantity:{crates:line.crates,fraction:0,bottles:line.bottles},
-    },product);
+    const quantity=readDepotSaleQuantity(line);
+    if(!quantity) return rejectBeforeWrite("Check the drink quantities.");
+    const checkedLine=reviewedLine({productId:product.id,quantity},product);
     const expected=checkedLine.reviewExpected;
     if(!expected) return rejectBeforeWrite("Review current prices and stock before saving.");
     // Don't replace terms the owner reviewed with current prices. The SQL
@@ -162,11 +161,15 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
     if(terms.some(key=>line.reviewed[key]!==expected[key]))
       return rejectBeforeWrite("A drink's price or setup changed. Refresh and review the sale again.");
     const stock=product.available;
-    const quantity=line.crates*product.bottles_per_crate+line.bottles;
     if(stock===null||!Number.isSafeInteger(stock)||stock<0)
       return rejectBeforeWrite("Starting stock has not been verified for every selected drink.");
-    if(!Number.isSafeInteger(quantity)||quantity<1||quantity>stock)
-      return rejectBeforeWrite("Not enough stock for "+product.name+". Review the quantity.");
+    try {
+      const checked=priceQuantity(product,quantity);
+      if(checked.totalBottles>2147483647 || checked.lineTotal>2147483647)
+        return rejectBeforeWrite(product.name+": This sale line is too large.");
+    } catch(cause) {
+      return rejectBeforeWrite(product.name+": "+(cause instanceof Error?cause.message:"Check the quantity."));
+    }
     draftLines.push(checkedLine);
   }
 

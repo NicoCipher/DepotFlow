@@ -2,7 +2,7 @@ import { isUuid } from "./ids.ts";
 import { allocateMultiTender } from "./multi-tenders.ts";
 import { allocateSplitTender, MAX_TENDER_NAIRA } from "./sale-tenders.ts";
 import { WALK_IN, walkInPaymentMessage } from "./walk-in-sale.ts";
-import { reviewedTotal, type SaleDraft } from "./sale-builder.ts";
+import { reviewedTotal, type SaleDraft, type SaleQuantity } from "./sale-builder.ts";
 import { isDrinkMethod, readSplitDrinkPayment, type DrinkMethod, type DrinkTender } from "./tenant-split-payment.ts";
 import type { ReviewedDeposit } from "./checkout-deposit.ts";
 
@@ -20,6 +20,23 @@ function checkedMoney(value: string, label: string) {
   return n;
 }
 const validMoney=(n:unknown): n is number => typeof n==="number"&&Number.isSafeInteger(n)&&n>=0&&n<=MAX_TENDER_NAIRA;
+
+// The simpler depot checkout omits the partial fields on whole/bottle sales.
+export function readDepotSaleQuantity(line: {
+  crates: unknown; bottles: unknown; fraction?: unknown; eighths?: unknown;
+}): SaleQuantity | null {
+  const { crates, bottles } = line;
+  const fraction = line.fraction === undefined ? 0 : line.fraction;
+  const eighths = line.eighths === undefined ? 0 : line.eighths;
+  const count = (value: unknown): value is number =>
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 999_999_999;
+  if (!count(crates) || !count(bottles) ||
+      (fraction !== 0 && fraction !== 1 && fraction !== 2 && fraction !== 3) ||
+      (eighths !== 0 && eighths !== 1 && eighths !== 3 && eighths !== 5 && eighths !== 7) ||
+      (fraction !== 0 && eighths !== 0) ||
+      (crates === 0 && bottles === 0 && fraction === 0 && eighths === 0)) return null;
+  return { crates, fraction, ...(eighths ? { eighths } : {}), bottles };
+}
 
 /**
  * Translate the original checkout draft, never re-price it, reclassify
@@ -41,15 +58,13 @@ export function prepareSharedDepotSale(
   if (!Array.isArray(draft.lines)||draft.lines.length<1||draft.lines.length>100)
     throw new Error("Check the drinks in this sale.");
   const lines=draft.lines.map(line=>{
-    const {crates,bottles,fraction,eighths}=line.quantity;
-    if (!isUuid(line.productId)||!validMoney(crates)||!validMoney(bottles)||crates+bottles<1)
+    const quantity = readDepotSaleQuantity(line.quantity);
+    if (!isUuid(line.productId) || !quantity)
       throw new Error("Check the drink quantities.");
-    if (fraction!==0||(eighths!==undefined&&eighths!==0))
-      throw new Error("The depot writer cannot record a partial crate yet. Do not substitute a different quantity.");
     if (!line.reviewExpected)
       throw new Error("Review current prices and stock before saving.");
     const {full,half,quarter,bottle,size,crate,returnable,bottleType}=line.reviewExpected;
-    return {productId:line.productId,crates,bottles,reviewed:{full,half,quarter,bottle,size,crate,returnable,bottleType}};
+    return {productId:line.productId,...quantity,reviewed:{full,half,quarter,bottle,size,crate,returnable,bottleType}};
   });
   const total=reviewedTotal(draft.lines);
   const paid=checkedMoney(draft.paid,"drinks payment");

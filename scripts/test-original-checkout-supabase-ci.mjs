@@ -471,6 +471,48 @@ try{
  await linkedReceipt.click();
  await walkin.getByText("Linked to Android Name Only",{exact:true}).waitFor();
  console.log("PASS: Android links a name-only customer after sale, shows it in customer history, and preserves the issued receipt.");
+ // Reuse the real original checkout for a named, fully paid half crate.
+ // A partial quantity releases bottles, not a physical crate.
+ const half=await signIn("rehearsal-owner-a@example.test");
+ await half.goto(rehearsal);
+ const halfScreen=half.getByRole("region",{name:"Original depot checkout"});
+ const halfBottles=pack/2;
+ const halfPrice=Number(sql("select ceil(half_crate_price::numeric/50)*50 from public.products where id='"+ordinaryProduct+"'"));
+ const halfAmount="₦"+halfPrice.toLocaleString("en-NG");
+ const halfBefore=countCustomers(), halfStock=ordinaryStock(), halfDebt=countOwed();
+ const saleCount=Number(sql("select count(*) from public.sales where business_id='"+depot+"'"));
+ assert.ok(Number.isInteger(halfBottles)&&halfBottles>0&&halfStock>=halfBottles&&halfPrice>0);
+ await halfScreen.getByRole("button",{name:/No Opening Balance/}).click();
+ await halfScreen.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:ordinaryName}).click();
+ await halfScreen.getByRole("group",{name:"Part of a crate"}).getByRole("button",{name:new RegExp("^"+halfBottles+" bottles")}).click();
+ await halfScreen.getByRole("button",{name:"Add to sale",exact:true}).click();
+ await halfScreen.getByRole("button",{name:"Next: Empty returns"}).click();
+ await halfScreen.getByRole("button",{name:/Yes, all empty returns received/}).click();
+ await halfScreen.getByRole("button",{name:"Next: Enter payment"}).click();
+ await halfScreen.getByRole("group",{name:"How the customer paid"}).getByRole("button",{name:"Transfer",exact:true}).click();
+ await halfScreen.getByRole("button",{name:"Full",exact:true}).click();
+ await halfScreen.getByRole("button",{name:"Review · Collect "+halfAmount,exact:true}).click();
+ await halfScreen.getByRole("button",{name:"Continue to save",exact:true}).click();
+ await halfScreen.getByRole("button",{name:"Confirm & save sale",exact:true}).click();
+ await half.getByRole("heading",{name:"Sale recorded",exact:true}).waitFor();
+ await half.getByRole("link",{name:"View receipt",exact:true}).click();
+ await half.getByRole("heading",{name:"Sale receipt",exact:true}).waitFor();
+ const halfReceipt=new URL(half.url()).pathname;
+ const halfMatch=/\/sales\/([0-9a-f-]{36})\/receipt$/.exec(halfReceipt);
+ assert.ok(halfMatch);
+ const halfId=halfMatch[1];
+ assert.equal(sql("select customer_id from public.sales where id='"+halfId+"' and business_id='"+depot+"'"),noOpeningCustomer);
+ assert.equal(sql("select total_bottles||'|'||whole_crates||'|'||line_total from public.sale_items where sale_id='"+halfId+"'"),halfBottles+"|0|"+halfPrice);
+ assert.equal(sql("select coalesce(sum(quantity),0) from public.sale_empty_crate_returns where sale_id='"+halfId+"'"),"0");
+ assert.equal(sql("select coalesce(sum(quantity),0) from public.sale_empty_bottle_returns where sale_id='"+halfId+"'"),String(halfBottles));
+ assert.equal(sql("select quantity_change from public.stock_movements where sale_id='"+halfId+"' and product_id='"+ordinaryProduct+"'"),String(-halfBottles));
+ assert.equal(ordinaryStock(),halfStock-halfBottles);
+ assert.equal(countCustomers(),halfBefore);
+ assert.equal(countOwed(),halfDebt);
+ assert.equal(Number(sql("select count(*) from public.sales where business_id='"+depot+"'")),saleCount+1);
+ await half.getByRole("table",{name:"Drinks purchased"}).getByText(halfBottles+" bottles",{exact:true}).waitFor();
+ console.log("PASS: signed-in half-crate uses the reviewed wholesale price, exact bottle stock and returns, no crate movement or debt.");
+
 
 }finally{
  if(b) await b.close();

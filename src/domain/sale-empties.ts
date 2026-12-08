@@ -59,7 +59,12 @@ export type EmptiesMatchResult = {
 export function allReturnedConfirmationKey(draft: SaleDraft, result: EmptiesMatchResult): string {
   return JSON.stringify({
     customerId: draft.customerId,
-    lines: draft.lines.map((line) => ({ productId: line.productId, quantity: line.quantity })),
+    // Keep the original checkout's stored key shape, independent of
+    // property order when a server action reconstructs the quantity.
+    lines: draft.lines.map(({ productId, quantity: { crates, fraction, eighths, bottles } }) => ({
+      productId,
+      quantity: { crates, fraction, ...(eighths ? { eighths } : {}), bottles },
+    })),
     expected: result.lines.map((line) => ({
       productId: line.productId,
       crateTypeId: line.crateTypeId,
