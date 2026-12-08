@@ -438,8 +438,8 @@ try{
  const naira=n=>"₦"+n.toLocaleString("en-NG");
  await p.goto(appHome);
  const today=p.getByRole("region",{name:"Today’s sales",exact:true});
- await today.getByText("Paid on today’s sales",{exact:true}).locator("xpath=../..").getByText(naira(exactPaid),{exact:true}).waitFor();
- await today.getByText("Sales value",{exact:true}).locator("xpath=../..").getByText(naira(exactValue),{exact:true}).waitFor();
+ await today.getByText("Paid for drinks",{exact:true}).locator("xpath=../..").getByText(naira(exactPaid),{exact:true}).waitFor();
+ await today.getByText("Total sales",{exact:true}).locator("xpath=../..").getByText(naira(exactValue),{exact:true}).waitFor();
  await p.getByRole("navigation",{name:"Shop pages",exact:true}).getByRole("link",{name:"Records",exact:true}).click();
  const combinedRow=p.getByRole("link").filter({hasText:combined.receipt_number});
  await combinedRow.getByText("Sale + debt",{exact:true}).waitFor();
