@@ -3,11 +3,17 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { isUuid } from "@/domain/ids";
-import { validateCustomer, type CustomerErrors } from "@/domain/customers";
+import { possibleCustomerPhoneForms, validateCustomer, type CustomerErrors, type CustomerMatch } from "@/domain/customers";
 import { loadOwnerAssortment } from "@/lib/businesses/setup";
+import { readCustomerMatches } from "@/lib/customer-matches";
 import { createClient } from "@/lib/supabase/server";
 
-export type NewBusinessCustomerState = { message: string; saved: boolean; errors?: CustomerErrors };
+export type NewBusinessCustomerState = {
+  message: string; saved: boolean; errors?: CustomerErrors;
+  customerId?: string;
+  possibleMatches?: CustomerMatch[];
+  matchCheckMessage?: string;
+};
 const notSaved = (message: string): NewBusinessCustomerState => ({ message, saved: false });
 
 /** Add a customer to this tenant. Setup businesses are checked against the
@@ -18,6 +24,17 @@ export async function addBusinessCustomer(
   _previous: NewBusinessCustomerState,
   form: FormData,
 ): Promise<NewBusinessCustomerState> {
+  return registerCustomer(form, false);
+}
+
+export async function addCheckoutCustomer(
+  _previous: NewBusinessCustomerState,
+  form: FormData,
+): Promise<NewBusinessCustomerState> {
+  return registerCustomer(form, true);
+}
+
+async function registerCustomer(form: FormData, checkout: boolean): Promise<NewBusinessCustomerState> {
   const businessId = String(form.get("business_id") ?? "");
   const requestId = String(form.get("request_id") ?? "");
   if (!isUuid(businessId) || !isUuid(requestId)) {
@@ -34,7 +51,7 @@ export async function addBusinessCustomer(
     item.member_kind === "owner" &&
     ["setup", "active"].includes(item.business_status)
   );
-  if (listError || !business) {
+  if (listError || !business || (checkout && business.business_status !== "active")) {
     return notSaved("This depot is not available to your owner account.");
   }
   if (business.business_status === "setup") {
@@ -53,8 +70,20 @@ export async function addBusinessCustomer(
     business_name: String(form.get("business_name") ?? ""),
     address: String(form.get("address") ?? ""),
   }, { phoneOptional: schema !== null && !schema.error });
-  if (!checked.valid) {
+  const checking = form.get("customer_intent") === "check";
+  if (checking && (!checked.data.name || !!checked.errors.name) &&
+      !possibleCustomerPhoneForms(checked.data.phone).length) {
+    return { ...notSaved(""), matchCheckMessage: "Enter a name or a valid phone number to check." };
+  }
+  if (!checking && !checked.valid) {
     return { ...notSaved("Check the highlighted customer details."), errors: checked.errors };
+  }
+
+  if (checking || form.get("confirm_possible_duplicate") !== "yes") {
+    const matches = await readCustomerMatches(supabase, { kind: "depot", businessId }, checked.data);
+    if (!matches) return notSaved("Couldn’t check existing customers. Try again before saving.");
+    if (matches.length) return { ...notSaved(""), possibleMatches: matches };
+    if (checking) return { ...notSaved(""), matchCheckMessage: "No matching customers found." };
   }
 
   const { data, error } = await supabase.rpc("register_business_customer", {
@@ -77,5 +106,6 @@ export async function addBusinessCustomer(
   revalidatePath(`${base}/customers`);
   // Clear any prefetched checkout catalogue for this owner's selected depot.
   revalidatePath(`${base}/sales`);
+  if (checkout) return { saved: true, message: "Customer saved.", customerId: data.customerId };
   redirect(`${base}/customers?added=1&customer=${data.customerId}#customer-saved`);
 }

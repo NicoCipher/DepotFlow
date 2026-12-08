@@ -137,9 +137,9 @@ try{
  sql("update private.business_customer_registration_gate set enabled=true where singleton");
  const enteredName="Zed Android Customer";
  const customerListPath="/businesses/"+depot+"/customers";
- const manage=screen.getByRole("link",{name:"Manage customers",exact:true});
- assert.equal(await manage.getAttribute("href"),customerListPath);
- await manage.click();
+ const mobileCustomers=p.getByRole("navigation",{name:"Mobile shop",exact:true}).getByRole("link",{name:"Customers",exact:true});
+ assert.equal(await mobileCustomers.getAttribute("href"),customerListPath);
+ await mobileCustomers.click();
  await mobileMasthead.getByText("Disposable checkout depot",{exact:true}).waitFor();
  await p.getByLabel("Customer name",{exact:true}).fill(enteredName);
  const customerNameField=p.getByLabel("Customer name",{exact:true});
@@ -167,7 +167,38 @@ try{
  await p.waitForURL(rehearsal);
  const picker=screen.getByRole("button",{name:new RegExp(enteredName)});
  await picker.waitFor();
- console.log("PASS: Android-size active-depot form saves one customer, independently finds the row and refreshed checkout, and denies another owner.");
+ const checkoutAdd=screen.getByRole("button",{name:/Add customer/});
+ await checkoutAdd.click();
+ await p.getByLabel("Customer name",{exact:true}).fill(enteredName.toUpperCase());
+ assert.equal(await screen.getByRole("button",{name:"Check for matches",exact:true}).count(),0);
+ const matches=screen.getByRole("region",{name:"Possible matches"});
+ await matches.getByText(enteredName,{exact:true}).waitFor();
+ assert.equal(await screen.getByRole("button",{name:"Save as a different customer"}).isEnabled(),false);
+ assert.equal(sql("select count(*) from public.customers where business_id='"+depot+"' and lower(name)=lower('"+enteredName+"')"),"1");
+ await matches.getByRole("button",{name:new RegExp(enteredName)}).click();
+ await screen.getByRole("heading",{name:"Choose drinks",exact:true}).waitFor();
+ await screen.getByRole("region",{name:"Current customer"}).getByText(enteredName,{exact:true}).waitFor();
+ await screen.getByRole("region",{name:"Current customer"}).getByRole("button",{name:"Change",exact:true}).click();
+ await checkoutAdd.click();
+ const inlineName="Sydney Checkout Customer";
+ await p.getByLabel("Customer name",{exact:true}).fill(inlineName);
+ await p.getByLabel("Phone number (optional)",{exact:true}).fill("08031234619");
+ await p.getByRole("button",{name:"Save customer",exact:true}).click();
+ await p.getByRole("button",{name:"Use customer and continue",exact:true}).click();
+ await screen.getByRole("region",{name:"Current customer"}).getByText(inlineName,{exact:true}).waitFor();
+ assert.equal(sql("select count(*) from public.customers where business_id='"+depot+"' and name='"+inlineName+"'"),"1");
+ await screen.getByRole("region",{name:"Current customer"}).getByRole("button",{name:"Change",exact:true}).click();
+ await checkoutAdd.click();
+ await p.getByLabel("Customer name",{exact:true}).fill("A different spelling");
+ await p.getByLabel("Phone number (optional)",{exact:true}).fill("+234 (803) 123-4619");
+ await matches.getByRole("button",{name:new RegExp(inlineName)}).waitFor();
+ assert.equal(sql("select count(*) from public.customers where business_id='"+depot+"' and phone='+2348031234619'"),"1");
+ await screen.getByRole("button",{name:"Back to sale",exact:true}).click();
+ // Clear the synthetic draft to keep the later checkout fixtures independent.
+ await screen.getByRole("button",{name:"Cancel",exact:true}).click();
+ await screen.getByRole("button",{name:"Yes, cancel sale",exact:true}).click();
+ await screen.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
+ console.log("PASS: Android checkout reuses a matching customer and can add and select a new one without leaving the sale.");
 
  // Walnik's normal path: a full accepted return is the ordinary fast
  // checkout, with no custom swap form and no shortage/deposit.
@@ -504,7 +535,8 @@ try{
  const countOwed=()=>sql("select coalesce(sum(amount),0) from public.money_owed where business_id='"+depot+"'");
  const countBefore=countCustomers(), debtBefore=countOwed(), guestStock=ordinaryStock();
  assert.ok(guestStock>=pack);
- await guest.getByRole("button",{name:/Walk-in sale/}).click();
+ assert.equal(await guest.getByRole("list",{name:"Choose a customer"}).getByRole("button",{name:/walk.in/i}).count(),0);
+ await guest.getByRole("button",{name:/Continue as walk-in/}).click();
  await guest.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:ordinaryName}).click();
  await guest.getByLabel(/Whole crates/).fill("1");
  await guest.getByRole("button",{name:"Add to sale",exact:true}).click();

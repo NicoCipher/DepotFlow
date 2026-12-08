@@ -1,0 +1,36 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { possibleCustomerPhoneForms, type CustomerMatch } from "@/domain/customers";
+
+type Lookup = (form: FormData) => Promise<{ possibleMatches?: CustomerMatch[] }>;
+
+/** Read-only suggestions: wait for a typing pause and discard stale responses. */
+export function useCustomerMatchSuggestions(
+  nameInput: string, phoneInput: string, enabled: boolean, lookup: Lookup,
+) {
+  const name = nameInput.trim().replace(/\s+/g, " ");
+  const phone = possibleCustomerPhoneForms(phoneInput)[0] ?? "";
+  const key = JSON.stringify([name, phone]);
+  const [result, setResult] = useState<{ key: string; matches?: CustomerMatch[] }>();
+  useEffect(() => {
+    if (!enabled || (name.length < 3 && !phone)) return;
+    let current = true;
+    const timer = window.setTimeout(() => {
+      const form = new FormData();
+      form.set("customer_intent", "check");
+      form.set("name", name.length >= 3 ? name : "");
+      form.set("phone", phone);
+      void lookup(form).then(response => {
+        if (current) setResult({ key, matches: response.possibleMatches });
+      }).catch(() => {
+        if (current) setResult({ key });
+      });
+    }, 350);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [enabled, key, lookup, name, phone]);
+  return enabled && result?.key === key ? result.matches : undefined;
+}

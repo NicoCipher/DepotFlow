@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useState } from "react";
+import { CustomerMatchPanel } from "@/components/customer-match-panel";
+import { useCustomerMatchSuggestions } from "@/components/use-customer-match-suggestions";
+import { useActionState, useCallback, useState } from "react";
 import {
   addCustomer,
   addCustomerForSale,
@@ -28,6 +30,10 @@ export function CustomerForm({
   onCancel?: () => void;
 }) {
   const [values, setValues] = useState(initialValues);
+  const [changedSinceSubmit, setChangedSinceSubmit] = useState(false);
+  const [acknowledged, setAcknowledged] = useState(false);
+  const [selectionError, setSelectionError] = useState("");
+  const [selecting, setSelecting] = useState(false);
   const [clientErrors, setClientErrors] = useState<CustomerErrors>({});
   const [state, action, pending] = useActionState(
     async (
@@ -59,15 +65,33 @@ export function CustomerForm({
     { values: initialValues, errors: {} } as CustomerFormState,
   );
   const errors = { ...state.errors, ...clientErrors };
+  const lookup = useCallback((form: FormData) =>
+    addCustomer(id, { values: initialValues, errors: {} }, form), [id, initialValues]);
+  const suggestions = useCustomerMatchSuggestions(values.name, values.phone, !editing && !pending && !state.createdId, lookup);
+  const matches = pending ? undefined : (!changedSinceSubmit ? state.possibleMatches : undefined) ?? suggestions;
+  function changeField(field: keyof CustomerValues, value: string) {
+    setValues({ ...values, [field]: value });
+    setAcknowledged(false);
+    setChangedSinceSubmit(true);
+  }
+  async function pick(id: string) {
+    if (!onCreated || selecting) return;
+    setSelecting(true);
+    setSelectionError("");
+    try { await onCreated(id); }
+    catch { setSelectionError("Couldn’t open this customer. Try again without creating another record."); }
+    finally { setSelecting(false); }
+  }
   return (
     <form
       action={action}
       className="mt-7 space-y-5"
       onSubmit={(event) => {
-        if (pending) {
+        if (pending || selecting) {
           event.preventDefault();
           return;
         }
+        setChangedSinceSubmit(false);
         const checked = validateCustomer(values);
         setClientErrors(checked.errors);
         if (!checked.valid) event.preventDefault();
@@ -106,7 +130,7 @@ export function CustomerForm({
               aria-invalid={Boolean(errors[field])}
               aria-describedby={errors[field] ? `${field}-error` : undefined}
               onChange={(e) =>
-                setValues({ ...values, [field]: e.target.value })
+                changeField(field, e.target.value)
               }
             />
           ) : (
@@ -122,7 +146,7 @@ export function CustomerForm({
               aria-invalid={Boolean(errors[field])}
               aria-describedby={errors[field] ? `${field}-error` : undefined}
               onChange={(e) => {
-                setValues({ ...values, [field]: e.target.value });
+                changeField(field, e.target.value);
                 setClientErrors({ ...clientErrors, [field]: undefined });
               }}
             />
@@ -138,14 +162,19 @@ export function CustomerForm({
           )}
         </div>
       ))}
-      <button className="primary w-full" disabled={pending}>
+      {matches && <CustomerMatchPanel matches={matches} disabled={pending || selecting}
+        acknowledged={acknowledged} onAcknowledge={setAcknowledged}
+        onPick={onCreated ? id => void pick(id) : undefined}
+        hrefFor={id => `/customers/${id}`}/>}
+      {selectionError && <p role="alert" className="text-sm text-red-800">{selectionError}</p>}
+      <button className="primary w-full" disabled={pending || selecting || (!!matches && !acknowledged)}>
         {pending
           ? "Saving…"
           : state.createdId
             ? "Continue to sale"
             : editing
               ? "Save changes"
-              : "Save Customer"}
+              : matches ? "Save as a different customer" : "Save Customer"}
       </button>
       {onCancel ? (
         !state.createdId && (
