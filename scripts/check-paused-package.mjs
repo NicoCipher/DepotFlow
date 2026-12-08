@@ -65,6 +65,7 @@ if(postPrice.rows[0]?.still_paused!==true) throw new Error("Price setup changed 
 console.log("PASS: owner crate price release and fixture compose with the checksum-pinned paused checkout package.");
 if (process.env.DEPOTFLOW_VERIFY_EMPTY_INTAKE === "1") {
   await go("docs/release-evidence/candidate-customer-empty-intake.sql");
+  await go("docs/release-evidence/candidate-fix-empty-intake-grouping.sql");
   const intakeFixture="supabase/tests/business-browser/verify_customer_empty_intake.sql";
   if (!/\nrollback;\s*$/.test(fs.readFileSync(intakeFixture,"utf8"))) throw new Error("Return intake fixture must roll back");
   await go(intakeFixture);
