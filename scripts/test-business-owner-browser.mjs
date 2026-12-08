@@ -1408,9 +1408,14 @@ try {
   const homeA = `/businesses/${businessA}`;
   const homeB = `/businesses/${businessB}`;
   await signInNormally(owners[0].email, homeA);
-  await depotHomePage.getByRole("heading", { name: owners[0].name, exact: true }).waitFor();
-  assert.equal(await depotHomePage.getByRole("link", { name: /Customers/ }).getAttribute("href"), homeA + "/customers");
-  assert.equal(await depotHomePage.getByRole("link", { name: /Stock/ }).getAttribute("href"), homeA + "/stock");
+  await depotHomePage.getByRole("heading", { name: "Your shop today", level: 1, exact: true }).waitFor();
+  await depotHomePage.getByText(owners[0].name, { exact: true }).waitFor();
+  const mobileNav = depotHomePage.getByRole("navigation", { name: "Mobile shop", exact: true });
+  assert.equal(await mobileNav.getByRole("link", { name: "Customers", exact: true }).getAttribute("href"), homeA + "/customers");
+  assert.equal(await mobileNav.getByRole("link", { name: "Stock", exact: true }).getAttribute("href"), homeA + "/stock");
+  const unavailableSale = mobileNav.getByRole("link", { name: "Sale", exact: true });
+  assert.equal(await unavailableSale.getAttribute("aria-disabled"), "true");
+  assert.equal(await unavailableSale.getAttribute("href"), null);
   assert.equal((await depotHomePage.goto(APP + homeB))?.status(), 404);
   assert.equal(await depotHomePage.getByText(owners[1].name, { exact: true }).count(), 0);
   await signInNormally(owners[1].email, homeB);
