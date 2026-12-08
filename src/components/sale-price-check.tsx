@@ -1,35 +1,57 @@
 "use client";
 
 import { useId, useRef, useState } from "react";
-import type { SaleProduct } from "@/domain/sale-builder";
 import { formatNaira } from "@/domain/products";
+import type { HomeSellingPrices, PriceRow } from "@/lib/actions/home-selling-prices";
 import { SaleIcon } from "./sale-icon";
-
-type PriceRow = Pick<SaleProduct, "id" | "name" | "size" | "full_crate_price" | "bottle_price">;
 
 function Price({ value }: { value: number | null }) {
   return value === null ? <span className="text-xs text-stone-600">Not set</span> : formatNaira(value);
 }
 
-export function SalePriceCheck({ products }: { products: readonly PriceRow[] }) {
+type PriceCheckProps =
+  | { products: readonly PriceRow[]; source?: never; loadPrices?: never }
+  | { products?: never; source: "home"; loadPrices: () => Promise<HomeSellingPrices> };
+
+export function SalePriceCheck({ products, source, loadPrices }: PriceCheckProps) {
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState("");
   const [opened, setOpened] = useState(false);
+  const [loaded, setLoaded] = useState<HomeSellingPrices | null>(null);
+  const request = useRef(0);
+  const prices = products ?? (loaded?.ok ? loaded.prices : []);
+  const heading = source === "home" ? "Selling prices" : "Check prices";
+
+  async function readPrices() {
+    if (!loadPrices) return;
+    const ticket = ++request.current;
+    setLoaded(null);
+    let result: HomeSellingPrices;
+    try {
+      result = await loadPrices();
+    } catch {
+      result = { ok: false };
+    }
+    if (request.current === ticket) setLoaded(result);
+  }
   const searchTokens = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
-  const matches = opened ? products.filter((p) => {
+  const matches = opened ? prices.filter((p) => {
     const label = [p.name, p.size].filter(Boolean).join(" ").toLowerCase();
     return searchTokens.every((token) => label.includes(token));
   }) : [];
 
   return <>
     <button ref={opener} type="button" aria-haspopup="dialog"
-      className="depot-flow-control shrink-0" onClick={() => {
+      className={source === "home"
+        ? "flex min-h-12 items-center gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-left text-sm font-bold text-emerald-950 hover:border-emerald-500 focus-visible:outline-emerald-700"
+        : "depot-flow-control shrink-0"} onClick={() => {
         dialog.current?.showModal();
         setOpened(true);
+        if (loadPrices) void readPrices();
       }}>
-      <SaleIcon name="search" className="size-4" /> Check prices
+      <SaleIcon name="search" className="size-4 shrink-0" /> {heading}
     </button>
     <dialog ref={dialog} aria-labelledby={id + "-title"}
       onKeyDown={(event) => {
@@ -39,7 +61,9 @@ export function SalePriceCheck({ products }: { products: readonly PriceRow[] }) 
         event.currentTarget.close();
       }}
       onClose={() => {
+        ++request.current;
         setOpened(false);
+        setLoaded(null);
         setQuery("");
         opener.current?.focus({ preventScroll: true });
       }}
@@ -58,7 +82,14 @@ export function SalePriceCheck({ products }: { products: readonly PriceRow[] }) 
           className="h-10 min-h-0! rounded-xl! py-0! pl-10!" maxLength={120}
           placeholder="Search drinks" autoComplete="off" onChange={(e) => setQuery(e.target.value)} />
       </div>
-      {opened && (matches.length ? (
+      {opened && (loadPrices && loaded === null ? (
+        <p role="status" className="py-3 text-sm text-stone-600">Loading prices…</p>
+      ) : loaded?.ok === false ? (
+        <div className="py-3 text-sm text-stone-700">
+          <p role="alert">Couldn’t load selling prices.</p>
+          <button type="button" className="depot-flow-control mt-2" onClick={() => void readPrices()}>Try again</button>
+        </div>
+      ) : matches.length ? (
         <table className="w-full border-collapse text-sm">
           <thead className="text-xs text-stone-600">
             <tr>
@@ -77,7 +108,7 @@ export function SalePriceCheck({ products }: { products: readonly PriceRow[] }) 
             ))}
           </tbody>
         </table>
-      ) : <p role="status" className="py-3 text-sm text-stone-600">{products.length ? "No drinks match that search." : "No drinks are set up yet."}</p>)}
+      ) : <p role="status" className="py-3 text-sm text-stone-600">{prices.length ? "No drinks match that search." : "No drinks are set up yet."}</p>)}
     </dialog>
   </>;
 }

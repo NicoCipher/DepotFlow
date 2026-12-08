@@ -3,6 +3,8 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { PausedSalesLink } from "@/components/paused-sales-link";
 import { formatNaira } from "@/domain/products";
+import { SalePriceCheck } from "@/components/sale-price-check";
+import { loadHomeSellingPrices } from "@/lib/actions/home-selling-prices";
 
 export type HomeSnapshot = {
   sales_count: number;
@@ -181,11 +183,11 @@ function MoneyHighlights({ recordsHref, snapshot, recordsLabel = "View sales", t
 
 /** Both active-home routes render this layout; their data and actions are supplied by their own route. */
 function ShopHomeLayout({ dayLabel, shopName, headerAction, sale, money,
-  targets, navigation, attention, footer,
+  targets, navigation, attention, footer, priceBusinessId,
 }: {
   dayLabel: string; shopName?: string; headerAction?: ReactNode;
   sale: ReactNode; money: Parameters<typeof MoneyHighlights>[0]; targets: HomeTargets; navigation: HomeLinks;
-  attention?: ReactNode; footer?: ReactNode;
+  attention?: ReactNode; footer?: ReactNode; priceBusinessId?: string;
 }) {
   return (
     <div data-shop-home className="mx-auto min-w-0 max-w-6xl space-y-7 pb-8 sm:space-y-8 lg:space-y-10">
@@ -198,7 +200,10 @@ function ShopHomeLayout({ dayLabel, shopName, headerAction, sale, money,
         {headerAction}
       </header>
       <div className="grid min-w-0 gap-5 md:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] md:items-start md:gap-5">
-        <section aria-label="Start a sale" className="flex min-w-0 flex-col gap-3 md:col-start-1 md:row-start-1">{sale}</section>
+        <section aria-label="Start a sale" className="flex min-w-0 flex-col gap-3 md:col-start-1 md:row-start-1">
+          {sale}
+          <SalePriceCheck source="home" loadPrices={loadHomeSellingPrices.bind(null, priceBusinessId ?? null)} />
+        </section>
         <section aria-labelledby="quick-heading" className="min-w-0 md:col-start-1 md:row-start-2">
           <div className="mb-4">
             <h2 id="quick-heading" className="text-lg font-extrabold tracking-tight text-stone-950 sm:text-xl">Quick actions</h2>
@@ -236,7 +241,7 @@ export function DepotDashboard({ businessId, businessName, dayLabel, canSell, ca
     count: { reason: "Not ready yet" },
     empties: canReturn ? { href: `${base}/customers?task=returns`, note: "Find returns from deposit sales" } : { reason: "Not available yet" },
   };
-  return <ShopHomeLayout dayLabel={dayLabel} shopName={businessName}
+  return <ShopHomeLayout dayLabel={dayLabel} shopName={businessName} priceBusinessId={businessId}
     headerAction={canSwitch && <Link href="/businesses" className="depot-flow-control">Switch depot <HomeIcon name="arrow" size={17}/></Link>}
     sale={<SaleHero href={canSell ? `${base}/sales` : null} scoped/>}
     money={{ recordsHref: `${base}/records?range=today`, recordsLabel: "View sales",

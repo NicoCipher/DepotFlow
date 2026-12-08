@@ -98,6 +98,16 @@ try{
  const homeMasthead=p.locator("[data-shop-home] [data-depot-masthead]");
  await homeMasthead.getByText("Disposable checkout depot",{exact:true}).waitFor();
  assert.equal(await p.locator("[data-depot-page-brand]").isVisible(),false);
+ const homePriceButton=p.getByRole("button",{name:"Selling prices",exact:true});
+ await homePriceButton.click();
+ const homePrices=p.getByRole("dialog",{name:"Selling prices",exact:true});
+ const firstPricedDrink=sql("select name from public.products where business_id='"+depot+"' and is_active order by name,id limit 1");
+ assert.ok(firstPricedDrink);
+ await homePrices.getByRole("rowheader").filter({hasText:firstPricedDrink}).first().waitFor();
+ assert.equal(await homePrices.getByRole("columnheader",{name:"Cost",exact:true}).count(),0);
+ assert.equal(new URL(p.url()).pathname,"/businesses/"+depot);
+ await homePrices.getByRole("button",{name:"Close price check",exact:true}).click();
+ await homePrices.waitFor({state:"hidden"});
  const startSale=p.getByRole("link",{name:"Record a sale",exact:true});
  assert.equal(await startSale.getAttribute("href"),route);
  await startSale.click();
