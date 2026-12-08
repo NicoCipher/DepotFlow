@@ -131,7 +131,8 @@ function SaleHero({ href, priceBusinessId }: { href: string | null; priceBusines
           ? <Link href={href} className={`${callToAction} no-underline after:absolute after:inset-0 hover:bg-emerald-50 focus-visible:outline-white`}>
               Record a sale <HomeIcon name="arrow" size={19}/>
             </Link>
-          : <button type="button" disabled className={`${callToAction} cursor-not-allowed opacity-70`}>
+          : <button type="button" disabled aria-label="Sales aren’t available yet. Record a sale"
+              className={`${callToAction} cursor-not-allowed opacity-70`}>
               Record a sale <HomeIcon name="arrow" size={19}/>
             </button>}
         <span className="ml-auto hidden text-right text-xs font-medium xl:block">Customer → Drinks → Payment</span>
