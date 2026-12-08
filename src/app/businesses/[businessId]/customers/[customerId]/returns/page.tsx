@@ -44,8 +44,8 @@ export default async function CustomerReturnsPage({params,searchParams}:{
   const base=`/businesses/${businessId}/customers`;
   const receiptsPath=`${base}/${customerId}/returns`;
   return <section className="mx-auto w-full max-w-xl space-y-4 pb-8">
-    <Link href={base} className="depot-flow-control -ml-3">
-      <CustomerIcon name="chevron" className="size-4 rotate-180" /> Customers
+    <Link href={`${base}/${customerId}/pay`} className="depot-flow-control -ml-3">
+      <CustomerIcon name="chevron" className="size-4 rotate-180" /> Customer account
     </Link>
     <header className="flex min-w-0 items-center gap-3 pb-1">
       <span className="depot-identity-icon grid size-12 shrink-0 place-items-center rounded-2xl">
