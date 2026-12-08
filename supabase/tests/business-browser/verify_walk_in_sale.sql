@@ -38,6 +38,12 @@ begin
   if sqlerrm not like 'Walk-in sales must be paid%' then raise; end if;
  end;
  begin
+  perform public.save_walk_in_sale(d,request,current_date,450,'transfer',lines,'[]',emptied);
+  raise exception 'A partly paid walk-in created a balance';
+ exception when invalid_parameter_value then
+  if sqlerrm not like 'Walk-in sales must be paid%' then raise; end if;
+ end;
+ begin
   perform public.save_walk_in_sale(d,request,current_date,500,'cash',jsonb_set(lines,'{0,returnedBottles}','0'),'[]','[]');
   raise exception 'A walk-in with owed bottles was accepted';
  exception when invalid_parameter_value then

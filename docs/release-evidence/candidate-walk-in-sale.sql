@@ -99,6 +99,9 @@ begin
  if auth.uid() is null or p_request_id is null or not public.can_record_walk_in_sale(p_business_id) then
   raise exception 'Walk-in checkout is unavailable for this depot' using errcode='42501';
  end if;
+ if p_paid is null or p_paid<=0 then
+  raise exception 'Walk-in sales must be paid in full with no deposit or empties owed.' using errcode='22023';
+ end if;
  if p_payment_method is null or p_payment_method not in ('cash','transfer','pos') then
   raise exception 'Choose a walk-in payment method' using errcode='22023';
  end if;
