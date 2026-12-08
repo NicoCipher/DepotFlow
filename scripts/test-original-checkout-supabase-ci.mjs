@@ -265,6 +265,15 @@ try{
  await ownerRecords.waitFor();
  const row=p.getByRole("link").filter({hasText:receiptNumber});
  await row.waitFor();
+ const dates=p.getByRole("navigation",{name:"Record date range"});
+ await dates.getByRole("link",{name:"Yesterday",exact:true}).click();
+ await p.waitForURL(url=>url.searchParams.get("range")==="yesterday");
+ await ownerRecords.waitFor();
+ assert.equal(await dates.getByRole("link",{name:"Yesterday",exact:true}).getAttribute("aria-current"),"page");
+ assert.equal(await row.count(),0,"Yesterday must not show a sale dated today");
+ await dates.getByRole("link",{name:"Today",exact:true}).click();
+ await p.waitForURL(url=>url.searchParams.get("range")==="today");
+ await row.waitFor();
  assert.equal(await row.getAttribute("href"),ordinaryReceipt);
  await row.click();
  await p.getByRole("heading",{name:"Sale receipt",exact:true}).waitFor();

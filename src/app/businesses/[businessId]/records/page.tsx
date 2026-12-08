@@ -5,14 +5,15 @@ import { RecordHistoryRow } from "@/components/record-history-row";
 import { readCheckoutAccountReceipt } from "@/domain/account-receipt";
 import { isUuid } from "@/domain/ids";
 import { businessDateInLagos } from "@/domain/opening-business-date";
-import { recordDate, recordDates, recordFilter, recordRanges, type CustomerRecord } from "@/domain/records";
+import { recordDate, recordDates, recordFilter, recordRanges, shiftRecordDay, type CustomerRecord } from "@/domain/records";
 import { formatBusinessDate } from "@/domain/sales";
 import { createClient } from "@/lib/supabase/server";
 
 const pageSize = 30;
 const safeReceipt = (n: unknown): n is string => typeof n === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(n);
 const kinds = ["sale", "payment"] as const;
-const ranges = { today: "Today", "7d": "7 days", "30d": "30 days", all: "All time" } as const;
+const depotRanges = ["today", "yesterday", "7d", "30d", "all"] as const satisfies readonly (typeof recordRanges[number] | "yesterday")[];
+const ranges = { today: "Today", yesterday: "Yesterday", "7d": "7 days", "30d": "30 days", all: "All time" } as const;
 
 export default async function DepotRecordsPage({ params, searchParams }: {
   params: Promise<{ businessId: string }>;
@@ -31,10 +32,13 @@ export default async function DepotRecordsPage({ params, searchParams }: {
   if (membershipError || !depot) notFound();
 
   const kind = recordFilter(query.kind, kinds, "sale");
-  const range = recordFilter(query.range, recordRanges, "30d");
+  const range = recordFilter(query.range, depotRanges, "30d");
   const page = typeof query.page === "string" && /^[1-9][0-9]{0,3}$/.test(query.page) ? Number(query.page) : 1;
   const offset = (page - 1) * pageSize;
-  const { from, to } = recordDates(businessDateInLagos(), range);
+  const today = businessDateInLagos();
+  const { from, to } = range === "yesterday"
+    ? recordDates(shiftRecordDay(today, -1), "today")
+    : recordDates(today, range);
   const href = (k = kind, r = range, p = 1) => `${path}?${new URLSearchParams({ kind: k, range: r, page: String(p) })}`;
 
   const result = kind === "sale"
@@ -122,13 +126,15 @@ export default async function DepotRecordsPage({ params, searchParams }: {
       <Link href={href("payment")} aria-current={kind === "payment" ? "page" : undefined} className={chip(kind === "payment")}>Debt payments</Link>
     </nav>
     <nav aria-label="Record date range" className="flex flex-wrap gap-2">
-      {recordRanges.map(r => <Link key={r} href={href(kind, r)} className={chip(range === r)}
+      {depotRanges.map(r => <Link key={r} href={href(kind, r)} className={chip(range === r)}
         aria-current={range === r ? "page" : undefined}>{ranges[r]}</Link>)}
     </nav>
     {(walkInLinks?.error || walkInCustomers?.error) && <p role="status" className="text-sm text-[var(--review-muted)]">Couldn’t check linked customer names. The original receipt names are shown.</p>}
     {linkageUnavailable && <p role="status" className="text-sm text-[var(--review-muted)]">Records are shown separately because checkout payment links couldn’t be checked right now.</p>}
     {failed ? <p role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Couldn’t load this depot’s records. Refresh to try again.</p> :
-      !items.length ? <p className="rounded-2xl border border-stone-200 bg-white p-4 text-sm text-stone-700">No {kind === "sale" ? "sales" : "debt payments"} found for this page and date range.</p> :
+      !items.length ? <p className="rounded-2xl border border-stone-200 bg-white p-4 text-sm text-stone-700">{page === 1 && (range === "today" || range === "yesterday")
+        ? `No ${kind === "sale" ? "sales" : "debt payments"} dated ${range}. Try another date range if you’re looking for an older record.`
+        : `No ${kind === "sale" ? "sales" : "debt payments"} found for this page and date range.`}</p> :
       Array.from(groups, ([day, entries]) => <section key={day} aria-label={formatBusinessDate(day)}>
         <h2 className="mb-2 text-sm font-extrabold">{formatBusinessDate(day)}</h2>
         <ul className="overflow-hidden rounded-2xl border border-stone-200 bg-white divide-y divide-stone-100">
