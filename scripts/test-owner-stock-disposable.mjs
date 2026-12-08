@@ -161,4 +161,7 @@ const walkInFixture=fs.readFileSync("supabase/tests/business-browser/verify_walk
 const linkFixture=fs.readFileSync("supabase/tests/business-browser/verify_walk_in_customer_link.sql","utf8");
 await db.exec(walkInFixture.replace(/\nrollback;\s*$/,()=>`\n${linkFixture}\nrollback;`));
 console.log("PASS: name-only customer, linked walk-in, unchanged receipt and stock, replay and owner isolation.");
+await go("docs/release-evidence/candidate-pilot-money-brought-forward.sql");
+await go("supabase/tests/business-browser/verify_pilot_money_brought_forward.sql");
+console.log("PASS: active scoped customer opening is atomic, retry-safe and not a sale or payment.");
 } finally {await db.close();}

@@ -145,6 +145,8 @@ console.log("PASS: original route default off, selected active owner only, pause
 
 await go("docs/release-evidence/candidate-walk-in-sale.sql");
 await go("docs/release-evidence/candidate-walk-in-customer-link.sql");
+await go("docs/release-evidence/candidate-pilot-money-brought-forward.sql");
+await db.query("update private.business_customer_opening_gate set enabled=true where singleton");
 await db.query("update private.business_customer_registration_gate set enabled=true where singleton");
 console.log("Checkout candidates installed; pilot remains paused until the browser rehearsal explicitly enables the synthetic depot.");
 } finally {await db.close();}

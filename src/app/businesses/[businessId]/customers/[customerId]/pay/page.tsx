@@ -6,6 +6,7 @@ import { formatBusinessDate } from "@/domain/sales";
 import { isUuid } from "@/domain/ids";
 import { createClient } from "@/lib/supabase/server";
 import { BusinessCustomerPaymentForm } from "./payment-form";
+import { BroughtForwardForm } from "./brought-forward-form";
 
 function lagosBusinessDate() {
   return new Intl.DateTimeFormat("en-CA", {
@@ -48,6 +49,10 @@ export default async function BusinessCustomerPaymentPage({
   if (customerResult.error || !customerResult.data ||
       customerResult.data.business_id !== businessId) notFound();
 
+  const openingAccess = await supabase.rpc("can_view_pilot_brought_forward", { p_business_id: businessId });
+  const priorEntry = openingAccess.data === true && !openingAccess.error ? await supabase
+    .from("customer_opening_balances").select("amount,business_date")
+    .eq("business_id", businessId).eq("customer_id", customerId).maybeSingle() : null;
   const balanceResult = paymentAvailable
     ? await supabase.from("money_owed")
       .select("amount,business_id,customer_id")
@@ -109,6 +114,12 @@ export default async function BusinessCustomerPaymentPage({
           )}
         </>
       )}
+      {priorEntry?.data && <section aria-label="Opening balance" className="rounded-2xl border border-[var(--rule)] p-4 text-sm">
+        <h2 className="font-extrabold">Old balance recorded</h2>
+        <p>{formatNaira(priorEntry.data.amount)} · {formatBusinessDate(priorEntry.data.business_date)}</p>
+      </section>}
+      {priorEntry && !priorEntry.error && !priorEntry.data && !balanceResult?.data && !saleIds.length &&
+        <BroughtForwardForm businessId={businessId} customerId={customerId} requestId={randomUUID()} today={lagosBusinessDate()}/>}
       {!!history?.data?.length && <section aria-label="Linked sales" className="space-y-2 rounded-2xl border border-[var(--rule)] p-4">
         <h2 className="font-extrabold">Recent linked sales</h2>
         <ul className="divide-y divide-[var(--rule)]">
