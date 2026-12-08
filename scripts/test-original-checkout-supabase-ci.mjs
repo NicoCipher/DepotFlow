@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
+import { rehearseActivatedDepots } from "./rehearse-activated-depots.mjs";
 const api="http://127.0.0.1:54321",app="http://127.0.0.1:3000",db="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 assert.equal(process.env.GITHUB_ACTIONS,"true");
 assert.equal(process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,"I_VERIFY_SYNTHETIC_WRITES_ONLY");
@@ -552,6 +553,7 @@ try{
  assert.equal(sql("select count(*) from public.stock_movements where business_id='"+depot+"' and product_id='"+ordinaryProduct+"' and movement_type='receive' and business_date='"+receiveDate+"'"),"1");
  assert.equal(sql("select enabled from private.business_receiving_gate where singleton"),"f");
  console.log("PASS: signed-in pilot receives a dated exact-crate delivery without widening the receiving gate.");
+ await rehearseActivatedDepots({ app, sql, admin, signIn, password });
 
 
 

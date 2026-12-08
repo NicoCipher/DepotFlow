@@ -150,4 +150,7 @@ await go("docs/release-evidence/candidate-scoped-pilot-stock-receiving.sql");
 await db.query("update private.business_customer_opening_gate set enabled=true where singleton");
 await db.query("update private.business_customer_registration_gate set enabled=true where singleton");
 console.log("Checkout candidates installed; pilot remains paused until the browser rehearsal explicitly enables the synthetic depot.");
+await go("docs/release-evidence/candidate-checkout-after-activation.sql");
+await go("supabase/tests/business-browser/verify_checkout_after_activation.sql");
+console.log("PASS: reviewed depot checkout, exact stock and receipt, isolation, and pause recovery");
 } finally {await db.close();}
