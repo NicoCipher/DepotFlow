@@ -65,18 +65,40 @@ export default async function BusinessCustomerPaymentPage({
     throw new Error("Could not verify this customer's balance.");
   }
 
-  const linked = await supabase.from("walk_in_sale_customers").select("sale_id")
-    .eq("business_id", businessId).eq("customer_id", customerId)
-    .order("linked_at", { ascending: false }).order("sale_id").limit(10);
+  const limit = 10;
+  const saleColumns = "id,receipt_number,business_date,created_at,total_amount,receipt_status";
+  const [direct, linked, payments, returns] = await Promise.all([
+    supabase.from("sales").select(saleColumns).eq("business_id", businessId).eq("customer_id", customerId)
+      .order("business_date", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).order("id").limit(limit),
+    supabase.from("walk_in_sale_customers").select("sale_id").eq("business_id", businessId).eq("customer_id", customerId)
+      .order("linked_at", { ascending: false }).order("sale_id").limit(limit),
+    supabase.from("customer_payments").select("id,receipt_number,business_date,created_at,amount,receipt_status")
+      .eq("business_id", businessId).eq("customer_id", customerId)
+      .order("business_date", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).order("id").limit(limit),
+    supabase.rpc("can_view_customer_deposit_returns", { p_business_id: businessId }),
+  ]);
   const saleIds = linked.data?.map(row => row.sale_id) ?? [];
-  const history = saleIds.length > 0 ? await supabase.from("sales")
-    .select("id,receipt_number,business_date,total_amount,receipt_status")
-    .eq("business_id", businessId).in("id", saleIds)
-    .order("business_date", { ascending: false }).order("id") : null;
-  const owed = balanceResult?.data?.amount ?? 0;
+  const attached = saleIds.length > 0 ? await supabase.from("sales").select(saleColumns)
+    .eq("business_id", businessId).is("customer_id", null).in("id", saleIds) : null;
+  const historyIncomplete = Boolean(direct.error || linked.error || attached?.error || payments.error ||
+    (saleIds.length && attached?.data?.length !== saleIds.length));
+  const sales = new Map([...(direct.data ?? []), ...(attached?.data ?? [])].map(sale => [sale.id, sale]));
+  const activity = [
+    ...Array.from(sales.values(), sale => ({
+      id: sale.id, title: "Sale", amount: sale.total_amount, date: sale.business_date, createdAt: sale.created_at,
+      reference: sale.receipt_number, voided: sale.receipt_status === "voided",
+      href: `/businesses/${businessId}/sales/${sale.id}/receipt`,
+    })),
+    ...(payments.data ?? []).map(payment => ({
+      id: payment.id, title: "Debt payment", amount: payment.amount, date: payment.business_date, createdAt: payment.created_at,
+      reference: payment.receipt_number, voided: payment.receipt_status === "voided", href: null,
+    })),
+  ].sort((a, b) => (b.date ?? "").localeCompare(a.date ?? "") ||
+      (b.createdAt ?? "").localeCompare(a.createdAt ?? "") || a.id.localeCompare(b.id)).slice(0, limit);
+  const owed = balanceResult?.data?.amount ?? null;
   return (
     <section className="mx-auto w-full max-w-xl space-y-5 pb-8">
-      <Link href={`/businesses/${businessId}/customers`} className="quiet-link">
+      <Link href={`/businesses/${businessId}/customers`} className="depot-flow-control">
         ← Customers
       </Link>
       <header className="space-y-2">
@@ -95,10 +117,10 @@ export default async function BusinessCustomerPaymentPage({
           <section className="rounded-2xl border border-stone-200 bg-stone-50 p-4">
             <p className="text-sm font-semibold text-stone-600">Outstanding debt</p>
             <p className="mt-1 text-3xl font-bold tabular-nums">
-              ₦{owed.toLocaleString("en-NG")}
+              {owed === null ? "Not recorded" : formatNaira(owed)}
             </p>
           </section>
-          {owed > 0 ? (
+          {owed !== null && owed > 0 ? (
             <BusinessCustomerPaymentForm
               businessId={businessId}
               customerId={customerId}
@@ -109,7 +131,7 @@ export default async function BusinessCustomerPaymentPage({
             />
           ) : (
             <p className="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-900">
-              This customer has no outstanding money debt. Empty-container obligations and refundable deposits are tracked separately.
+              {owed === null ? "No money balance has been entered for this customer." : "No money is currently owed."}
             </p>
           )}
         </>
@@ -118,20 +140,34 @@ export default async function BusinessCustomerPaymentPage({
         <h2 className="font-extrabold">Old balance recorded</h2>
         <p>{formatNaira(priorEntry.data.amount)} · {formatBusinessDate(priorEntry.data.business_date)}</p>
       </section>}
-      {priorEntry && !priorEntry.error && !priorEntry.data && !balanceResult?.data && !saleIds.length &&
+      {priorEntry && !priorEntry.error && !priorEntry.data && !balanceResult?.data &&
+        !historyIncomplete && !activity.length && !saleIds.length &&
         <BroughtForwardForm businessId={businessId} customerId={customerId} requestId={randomUUID()} today={lagosBusinessDate()}/>}
-      {!!history?.data?.length && <section aria-label="Linked sales" className="space-y-2 rounded-2xl border border-[var(--rule)] p-4">
-        <h2 className="font-extrabold">Recent linked sales</h2>
-        <ul className="divide-y divide-[var(--rule)]">
-          {history.data.map(sale => <li key={sale.id}>
-            <Link className="depot-flow-control flex min-h-12 w-full flex-wrap items-center justify-between gap-2"
-              href={`/businesses/${businessId}/sales/${sale.id}/receipt`}>
-              <span>{sale.business_date ? formatBusinessDate(sale.business_date) : "Sale"} · {sale.receipt_number}</span>
-              <strong>{sale.receipt_status === "voided" ? "Voided" : formatNaira(sale.total_amount)}</strong>
-            </Link>
-          </li>)}
-        </ul>
-      </section>}
+      {returns.data === true && !returns.error &&
+        <Link className="secondary inline-flex min-h-11 items-center" href={`/businesses/${businessId}/customers/${customerId}/returns`}>Return empties</Link>}
+      <section aria-labelledby="recent-customer-activity" className="space-y-2 rounded-2xl border border-[var(--rule)] p-4">
+        <h2 id="recent-customer-activity" className="font-extrabold">Recent activity</h2>
+        {historyIncomplete && <p role="status" className="text-sm text-amber-900">Some activity couldn’t load. Refresh to check again.</p>}
+        {!historyIncomplete && activity.length === 0 && <p className="text-sm text-stone-600">No sales or debt payments recorded yet.</p>}
+        {activity.length > 0 && <ul className="divide-y divide-[var(--rule)]">
+          {activity.map(item => {
+            const details = <>
+              <span className="min-w-0">
+                <strong className="block text-sm">{item.title}</strong>
+                <span className="block break-words text-xs text-stone-600">
+                  {[item.date ? formatBusinessDate(item.date) : null, item.reference].filter(Boolean).join(" · ")}
+                </span>
+              </span>
+              <strong className="text-sm tabular-nums">{item.voided ? "Voided" : formatNaira(item.amount)}</strong>
+            </>;
+            return <li key={`${item.title}:${item.id}`}>
+              {item.href ?
+                <Link className="depot-flow-control flex min-h-12 w-full items-center justify-between gap-2" href={item.href}>{details}</Link> :
+                <div className="flex min-h-12 items-center justify-between gap-2 px-3 py-2">{details}</div>}
+            </li>;
+          })}
+        </ul>}
+      </section>
     </section>
   );
 }

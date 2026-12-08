@@ -66,11 +66,10 @@ export default async function BusinessCustomersPage({
     .eq("business_id", businessId)
     .is("archived_at", null);
   if (search) request = request.or(customerSearchFilter(search));
-  const [result, canSell, returns, customerLinkSchema] = await Promise.all([
+  const [result, canSell, customerLinkSchema] = await Promise.all([
     request.order("name", { ascending: true })
       .order("id", { ascending: true }).range(offset, offset + pageSize - 1),
     !isSetup && depotSalesAvailable(supabase, businessId),
-    isSetup ? null : supabase.rpc("can_view_customer_deposit_returns", { p_business_id:businessId }),
     supabase.from("walk_in_sale_customers").select("sale_id", { head: true }).eq("business_id", businessId).limit(1),
   ]);
   if (result.error || !result.data || result.count === null ||
@@ -158,11 +157,7 @@ export default async function BusinessCustomersPage({
                 {isSetup?<Link href={`${list}/${customer.id}/opening`} className="secondary min-h-11 justify-center gap-2 text-sm"
                   aria-label={`${saved?"Review opening for":"Old balances for"} ${customer.name}`}>
                   {saved?"Review opening":"Old balances"} <CustomerIcon name="chevron" className="size-4"/>
-                </Link>:<div className="flex flex-wrap gap-2">
-                  <Link href={`${list}/${customer.id}/pay`} className="secondary min-h-11 justify-center text-sm">Account / payment</Link>
-                  {returns?.data===true&&!returns.error&&<Link href={`${list}/${customer.id}/returns`}
-                    className="depot-flow-control text-sm" aria-label={`Empty returns for ${customer.name}`}>Empty returns</Link>}
-                </div>}
+                </Link>:<Link href={`${list}/${customer.id}/pay`} className="secondary min-h-11 justify-center text-sm" aria-label={`View account for ${customer.name}`}>View account</Link>}
               </li>;
             })}
           </ul>:<p className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-3 text-sm text-[var(--review-muted)]">
