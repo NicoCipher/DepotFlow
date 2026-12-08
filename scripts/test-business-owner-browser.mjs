@@ -1569,6 +1569,14 @@ try {
   assert.equal(sql(`select receipt_business->>'name' from public.sales where id='${saleId}'`), owners[0].name,
     "Receipt did not capture the correct depot profile");
 
+  const owedPath = APP + `/businesses/${businessA}/customers/${customerId}/pay`;
+  assert.equal((await page.goto(owedPath))?.status(), 200);
+  const owed = page.locator("summary").filter({ hasText: "Empties owed" });
+  await owed.getByText("Empties owed", { exact: true }).waitFor();
+  await owed.click();
+  await page.getByRole("region", { name: "Bottles owed", exact: true }).getByText("E2E return bottle", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("region", { name: "Bottles owed", exact: true }).getByText("10", { exact: true }).count(), 1);
+  assert.equal((await ownerBPage.goto(owedPath))?.status(), 404, "Owner B cannot see Owner A's customer empties");
   const deniedReceipt = await ownerBPage.goto(APP + `/businesses/${businessA}/sales/${saleId}/receipt`);
   assert.equal(deniedReceipt?.status(), 404, "Owner B direct access to Owner A's receipt must return 404");
 
