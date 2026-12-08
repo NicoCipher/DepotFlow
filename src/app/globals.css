@@ -449,8 +449,7 @@ html[data-theme="dark"] .depot-picker {
 .business-area:has(.active-depot-shop) > .business-signout { display: none; }
 
 /* Home already has a masthead. Elsewhere use the same depot identity on phones. */
-.app-shell:has([data-shop-home]) > [data-app-brand],
-.active-depot-shop:has([data-shop-home]) [data-depot-page-brand] { display: none; }
+.app-shell:has([data-shop-home]) > [data-app-brand] { display: none; }
 @media (width < 40rem) {
   .app-shell:has([data-depot-page-brand]) > [data-app-brand] { display: none; }
 }
