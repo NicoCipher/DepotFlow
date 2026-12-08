@@ -1,4 +1,4 @@
-import { getDepotPageSession, readDepotPageMemberships, depotPageSalesAvailable } from "@/lib/businesses/depot-page-session";
+import { getDepotPageSession, readDepotPageMemberships, depotPageSalesAvailable, readDepotPageReturnAccess } from "@/lib/businesses/depot-page-session";
 import { CustomerDirectoryCard, CustomerDirectoryCards } from "@/components/customer-account-ui";
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
@@ -72,8 +72,8 @@ export default async function BusinessCustomersPage({
       .order("id", { ascending: true }).range(offset, offset + pageSize - 1),
     !isSetup && depotPageSalesAvailable(supabase, businessId),
     supabase.from("walk_in_sale_customers").select("sale_id", { head: true }).eq("business_id", businessId).limit(1),
-    task ? supabase.rpc(task === "payment" ? "can_record_business_customer_payment" : "can_view_customer_deposit_returns",
-      { p_business_id: businessId }) : null,
+    task === "returns" ? readDepotPageReturnAccess(supabase, businessId)
+      : task === "payment" ? supabase.rpc("can_record_business_customer_payment", { p_business_id: businessId }) : null,
   ]);
   const activeTask = taskAccess?.data === true && !taskAccess.error ? task : null;
   if (result.error || !result.data || result.count === null ||

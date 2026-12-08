@@ -447,3 +447,42 @@ html[data-theme="dark"] .depot-picker {
 
 /* An active depot uses the original navigation’s own sign-out control. */
 .business-area:has(.active-depot-shop) > .business-signout { display: none; }
+
+/* Home already has a masthead. Elsewhere use the same depot identity on phones. */
+.app-shell:has([data-shop-home]) > [data-app-brand] { display: none; }
+@media (width < 40rem) {
+  .app-shell:has([data-depot-page-brand]) > [data-app-brand] { display: none; }
+}
+
+/* Keep the checkbox aligned, independent of global label styles. */
+.customer-match-confirm {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-height: 2.75rem;
+  margin: 0;
+  padding-inline: 0.25rem;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+.customer-extra-summary {
+  min-height: 2.75rem;
+  padding: 0.75rem 0.25rem;
+  color: var(--review-muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.customer-save-waiting {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 3rem;
+  border: 1px solid var(--rule);
+  border-radius: 0.625rem;
+  background: var(--surface);
+  color: var(--review-muted);
+  padding: 0.5rem 0.75rem;
+  font-weight: 600;
+}

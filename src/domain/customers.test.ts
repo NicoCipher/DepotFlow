@@ -5,6 +5,8 @@ import {
   emptyCustomer,
   isCustomerId,
   normalizePhone,
+  possibleCustomerPhoneForms,
+  exactCustomerNameFilter,
   sameCustomerDetails,
   validateCustomer,
 } from "./customers.ts";
@@ -107,4 +109,12 @@ test("depot customers can omit phone, but a supplied number must be valid", () =
   assert.equal(validateCustomer({ ...values, phone: "---" }, { phoneOptional: true }).valid, false);
   assert.equal(validateCustomer({ ...values, phone: "08031234567" }, { phoneOptional: true }).data.phone, "+2348031234567");
   assert.equal(customerSearchFilter("---"), 'name.ilike."%---%"');
+});
+
+test("possible matches normalize Nigerian phone variants and keep blank numbers out", () => {
+  assert.deepEqual(possibleCustomerPhoneForms("0803 123 4567"), ["+2348031234567", "2348031234567", "08031234567"]);
+  assert.deepEqual(possibleCustomerPhoneForms("+234 (803) 123-4567"), possibleCustomerPhoneForms("08031234567"));
+  assert.deepEqual(possibleCustomerPhoneForms(""), []);
+  assert.deepEqual(possibleCustomerPhoneForms("12"), []);
+  assert.equal(exactCustomerNameFilter("Ada, D_*%"), "name.ilike." + JSON.stringify("Ada, D\\_\\*\\%"));
 });

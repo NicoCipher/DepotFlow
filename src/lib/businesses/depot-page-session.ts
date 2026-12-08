@@ -10,8 +10,14 @@ type DepotClient = Awaited<ReturnType<typeof createClient>>;
 // Vercel/Next persistent caches, or as a replacement for route-specific authorization.
 export const getDepotPageSession = cache(async () => {
   const supabase = await createClient();
-  const { data: { user }, error } = await supabase.auth.getUser();
-  return { supabase, user, authError: error };
+  // The membership RPC independently verifies its caller in PostgreSQL.
+  // Start it beside Auth rather than making the owner wait for two
+  // round trips; routes still require a verified user AND a matching membership.
+  const [auth] = await Promise.all([
+    supabase.auth.getUser(),
+    readDepotPageMemberships(supabase),
+  ]);
+  return { supabase, user: auth.data.user, authError: auth.error };
 });
 
 export const readDepotPageMemberships = cache(async (client: DepotClient) =>

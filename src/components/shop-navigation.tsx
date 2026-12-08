@@ -170,9 +170,9 @@ export function ShopNavigation({ depot }: {
       >
         <div className="mx-auto flex max-w-xl items-stretch justify-around px-1 pb-[env(safe-area-inset-bottom)]">
           {primary.map(({ href, label }) => {
-            const style = "flex min-h-16 min-w-0 flex-1 flex-col items-center justify-center gap-1 px-0.5 text-center text-[10px] font-semibold leading-tight no-underline";
+            const style = "flex min-h-16 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl px-0.5 text-center text-[11px] font-semibold leading-tight no-underline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-emerald-700";
             const content = <>
-              <span className={`flex h-8 w-10 items-center justify-center rounded-full ${active(href) ? "bg-emerald-100" : ""}`}>
+              <span className={`flex h-8 w-10 items-center justify-center rounded-full ${active(href) ? "bg-emerald-100" : label === "Record Sale" && href ? "bg-emerald-900 text-white" : ""}`}>
                 <NavigationIcon kind={label}/>
               </span>
               <span>{label === "Record Sale" ? "Sale" : label}</span>
@@ -193,7 +193,7 @@ export function ShopNavigation({ depot }: {
             }}
           >
             <summary
-              className={`flex min-h-16 w-full cursor-pointer list-none flex-col items-center justify-center gap-1 px-1 text-center text-[10px] font-semibold leading-tight [&::-webkit-details-marker]:hidden ${moreActive ? "text-emerald-900" : "text-stone-600"}`}
+              className={`flex min-h-16 w-full cursor-pointer list-none flex-col items-center justify-center gap-1 rounded-xl px-1 text-center text-[11px] font-semibold leading-tight focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-emerald-700 [&::-webkit-details-marker]:hidden ${moreActive ? "text-emerald-900" : "text-stone-600"}`}
               aria-label="More shop pages"
             >
               <span
@@ -203,7 +203,7 @@ export function ShopNavigation({ depot }: {
               </span>
               <span>More</span>
             </summary>
-            <div className="absolute bottom-full right-0 mb-2 max-h-[72dvh] w-[min(21rem,94vw)] overflow-y-auto overscroll-contain rounded-xl border border-stone-200 bg-white p-3 shadow-xl">
+            <div className="fixed inset-x-3 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] mx-auto max-h-[72dvh] max-w-[24rem] overflow-y-auto overscroll-contain rounded-xl border border-stone-200 bg-white p-3 shadow-xl">
               <section aria-label="Appearance" className="border-b border-stone-200 px-2 pb-3 pt-1">
                 <ThemeSelect />
               </section>

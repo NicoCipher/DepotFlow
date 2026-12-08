@@ -95,12 +95,23 @@ try{
  const rehearsal=app+route;
  const home=await p.goto(app+"/businesses/"+depot);
  assert.equal(home.status(),200);
+ const homeMasthead=p.locator("[data-shop-home] [data-depot-masthead]");
+ await homeMasthead.getByText("Disposable checkout depot",{exact:true}).waitFor();
+ assert.equal(await p.locator("[data-depot-page-brand]").isVisible(),false);
  const startSale=p.getByRole("link",{name:"Record a sale",exact:true});
  assert.equal(await startSale.getAttribute("href"),route);
  await startSale.click();
  await p.waitForURL(rehearsal);
  const bPage=await signIn("rehearsal-owner-b@example.test");
  assert.equal((await bPage.goto(rehearsal)).status(),404);
+ // A request-local lookup can serve both the layout and the page, but never
+ // the next route under another account. Exercise all changed route boundaries
+ // after the first owner's successful Home/checkout navigation.
+ for (const suffix of ["", "/customers", "/stock", "/records"]) {
+   const path=app+"/businesses/"+depot+suffix;
+   assert.equal((await p.goto(path)).status(),200,"owner route failed: "+suffix);
+   assert.equal((await bPage.goto(path)).status(),404,"another owner opened route: "+suffix);
+ }
  assert.equal(sql("select count(*) from private.full_checkout_pilot where enabled and business_id='"+second+"'"),"0");
  // A disabled payment capability must not hide an owned customer profile.
  // The rehearsal uses disposable fixtures only; return to the exact pilot state.
@@ -123,16 +134,24 @@ try{
  assert.equal((await p.goto(rehearsal)).status(),200);
 
  const screen=p.getByRole("region",{name:"Original depot checkout"});
- await screen.getByText("Disposable checkout depot · Sales",{exact:true}).waitFor();
+ const mobileMasthead=p.locator("[data-depot-page-brand]");
+ await mobileMasthead.getByText("Disposable checkout depot",{exact:true}).waitFor();
+ assert.equal(await p.locator("[data-app-brand]").isVisible(),false);
+ assert.equal(await screen.getByRole("navigation",{name:"Depot shortcuts",includeHidden:true}).isVisible(),false);
+ await screen.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
+ await screen.getByRole("searchbox",{name:"Search by name or phone"}).waitFor();
  // Rehearse the real checkout-to-customer form while the synthetic depot
  // is active, using the same registration switch already on in production.
  sql("update private.business_customer_registration_gate set enabled=true where singleton");
  const enteredName="Zed Android Customer";
  const customerListPath="/businesses/"+depot+"/customers";
- await screen.getByRole("navigation",{name:"Depot shortcuts"}).getByRole("link",{name:"Customers",exact:true}).click();
+ const mobileCustomers=p.getByRole("navigation",{name:"Mobile shop",exact:true}).getByRole("link",{name:"Customers",exact:true});
+ assert.equal(await mobileCustomers.getAttribute("href"),customerListPath);
+ await mobileCustomers.click();
+ await mobileMasthead.getByText("Disposable checkout depot",{exact:true}).waitFor();
  await p.getByLabel("Customer name",{exact:true}).fill(enteredName);
  const customerNameField=p.getByLabel("Customer name",{exact:true});
- const phoneField=p.getByLabel("Phone number (optional)",{exact:true});
+ const phoneField=p.getByLabel("Phone number",{exact:true});
  assert.equal(await phoneField.getAttribute("required"),null);
  await phoneField.fill("12");
  await p.getByRole("button",{name:"Save customer",exact:true}).click();
@@ -156,7 +175,45 @@ try{
  await p.waitForURL(rehearsal);
  const picker=screen.getByRole("button",{name:new RegExp(enteredName)});
  await picker.waitFor();
- console.log("PASS: Android-size active-depot form saves one customer, independently finds the row and refreshed checkout, and denies another owner.");
+ const checkoutAdd=screen.getByRole("button",{name:/Add customer/});
+ await checkoutAdd.click();
+ await p.getByLabel("Customer name",{exact:true}).fill(enteredName.toUpperCase());
+ assert.equal(await screen.getByRole("button",{name:"Check for matches",exact:true}).count(),0);
+ const matches=screen.getByRole("region",{name:"Possible matches"});
+ await matches.getByText(enteredName,{exact:true}).waitFor();
+ const nameBeforeMatches = await p.getByLabel("Customer name",{exact:true}).boundingBox();
+ const nameMatches = await matches.boundingBox();
+ const phoneAfterMatches = await p.getByLabel("Phone number",{exact:true}).boundingBox();
+ assert.ok(nameBeforeMatches.y + nameBeforeMatches.height <= nameMatches.y && nameMatches.y + nameMatches.height <= phoneAfterMatches.y);
+ assert.equal(await p.getByLabel("Phone number",{exact:true}).getAttribute("required"),null);
+ assert.equal(await screen.getByRole("button",{name:"Save as a different customer"}).isEnabled(),false);
+ assert.equal(sql("select count(*) from public.customers where business_id='"+depot+"' and lower(name)=lower('"+enteredName+"')"),"1");
+ await matches.getByRole("button",{name:new RegExp(enteredName + ".*Select this customer")}).click();
+ await screen.getByRole("heading",{name:"Choose drinks",exact:true}).waitFor();
+ await screen.getByRole("region",{name:"Current customer"}).getByText(enteredName,{exact:true}).waitFor();
+ await screen.getByRole("region",{name:"Current customer"}).getByRole("button",{name:"Change",exact:true}).click();
+ await checkoutAdd.click();
+ const inlineName="Sydney Checkout Customer";
+ await p.getByLabel("Customer name",{exact:true}).fill(inlineName);
+ await p.getByLabel("Phone number",{exact:true}).fill("08031234619");
+ await p.getByRole("button",{name:"Save customer",exact:true}).click();
+ await p.getByRole("button",{name:"Use customer and continue",exact:true}).click();
+ await screen.getByRole("region",{name:"Current customer"}).getByText(inlineName,{exact:true}).waitFor();
+ assert.equal(sql("select count(*) from public.customers where business_id='"+depot+"' and name='"+inlineName+"'"),"1");
+ await screen.getByRole("region",{name:"Current customer"}).getByRole("button",{name:"Change",exact:true}).click();
+ await checkoutAdd.click();
+ await p.getByLabel("Customer name",{exact:true}).fill("A different spelling");
+ await p.getByLabel("Phone number",{exact:true}).fill("+234 (803) 123-4619");
+ await matches.getByRole("button",{name:new RegExp(inlineName)}).waitFor();
+ const phoneBeforeMatches = await p.getByLabel("Phone number",{exact:true}).boundingBox();
+ assert.ok(phoneBeforeMatches.y + phoneBeforeMatches.height <= (await matches.boundingBox()).y);
+ assert.equal(sql("select count(*) from public.customers where business_id='"+depot+"' and phone='+2348031234619'"),"1");
+ await screen.getByRole("button",{name:"Back to sale",exact:true}).click();
+ // Clear the synthetic draft to keep the later checkout fixtures independent.
+ await screen.getByRole("button",{name:"Cancel",exact:true}).click();
+ await screen.getByRole("button",{name:"Yes, cancel sale",exact:true}).click();
+ await screen.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
+ console.log("PASS: Android checkout reuses a matching customer and can add and select a new one without leaving the sale.");
 
  // Walnik's normal path: a full accepted return is the ordinary fast
  // checkout, with no custom swap form and no shortage/deposit.
@@ -255,9 +312,17 @@ try{
  await p.getByRole("heading",{name:"Your shop today",exact:true}).waitFor();
  const homeName=sql("select coalesce((select name from public.business_profiles where business_id='"+depot+"'),'Business setup not completed')");
  await p.getByRole("heading",{name:"Your shop today",level:1,exact:true}).waitFor();
- await p.getByText(homeName,{exact:true}).waitFor();
+ const identity=p.locator("[data-shop-home]").getByText(homeName,{exact:true});
+ await identity.waitFor();
+ assert.equal(await p.locator("[data-app-brand]").isVisible(),false);
  const bottomNav=p.getByRole("navigation",{name:"Mobile shop",exact:true});
  await bottomNav.waitFor();
+ assert.deepEqual(await bottomNav.getByRole("link").allTextContents(),["Home","Sale","Records","Customers","Stock"]);
+ const more=bottomNav.getByLabel("More shop pages");
+ await more.click();
+ await bottomNav.getByRole("region",{name:"Appearance",exact:true}).waitFor();
+ await more.press("Escape");
+ assert.equal(await bottomNav.getByRole("region",{name:"Appearance",exact:true}).isVisible(),false);
  for (const [label,suffix] of [["Home",""],["Sale","/sales"],["Records","/records"],["Customers","/customers"],["Stock","/stock"]]) {
    const tab=bottomNav.getByRole("link",{name:label,exact:true});
    assert.equal(await tab.getAttribute("href"),"/businesses/"+depot+suffix);
@@ -266,6 +331,13 @@ try{
  assert.equal(await p.getByRole("region",{name:"Start a sale",exact:true})
    .getByRole("link",{name:"Record a sale",exact:true}).getAttribute("href"),route);
  const quick=p.getByRole("region",{name:"Quick actions",exact:true});
+ const firstAction=quick.getByRole("link",{name:/^Receive stock/});
+ const depotMoney=p.getByRole("region",{name:"Today’s sales",exact:true});
+ const firstActionBox=await firstAction.boundingBox(), depotMoneyBox=await depotMoney.boundingBox();
+ assert.ok(firstActionBox && depotMoneyBox && firstActionBox.y < depotMoneyBox.y,
+   "The ordinary stock and payment actions must come before the money summary on the phone");
+ assert.ok(firstActionBox.y + firstActionBox.height < 787,
+   "The first action should be fully visible on the 393×852 phone above the bottom tabs");
  const shopPages=p.getByRole("navigation",{name:"Shop pages",exact:true});
  assert.deepEqual(await quick.locator("strong").allTextContents(),["Receive stock","Record payment","Count stock","Customer empties"]);
  assert.equal(await quick.getByRole("button",{name:/^Count stock/}).isDisabled(),true);
@@ -284,6 +356,18 @@ try{
  for(const [label,suffix] of [["Customers","customers"],["Stock","stock"],["Records","records"]]) {
    assert.equal(await shopPages.getByRole("link",{name:label,exact:true}).getAttribute("href"),"/businesses/"+depot+"/"+suffix);
  }
+ const todayMetrics=p.getByRole("region",{name:"Today’s sales",exact:true});
+ for (const label of ["Total sales","Paid for drinks"]) {
+   await todayMetrics.getByText(label,{exact:true}).waitFor();
+ }
+ await todayMetrics.getByText(/^\d[\d,]* sales?$/).waitFor();
+ const amountTiles=await todayMetrics.locator("dl > div").evaluateAll(tiles=>tiles.map(tile=>{
+   const box=tile.getBoundingClientRect();
+   return {left:box.left,right:box.right,top:box.top};
+ }));
+ assert.equal(amountTiles.length,2);
+ assert.ok(amountTiles[0].right<amountTiles[1].left && Math.abs(amountTiles[0].top-amountTiles[1].top)<2);
+ assert.equal(await todayMetrics.getByRole("link",{name:/^View sales, /}).getAttribute("href"),"/businesses/"+depot+"/records?range=today");
  const observedDay=sql("select business_date from public.sales where id='"+ordinarySale+"' and business_id='"+depot+"'");
  assert.match(observedDay,/^\d{4}-\d{2}-\d{2}$/);
  const expectedTotal=Number(sql("select coalesce(sum(total_amount),0) from public.sales where business_id='"+depot+"' and business_date='"+observedDay+"' and receipt_status='valid'"));
@@ -324,7 +408,7 @@ try{
  before+=1;
  console.log("PASS: original checkout accepts a normal full return in one choice and records exactly one sale without a deposit.");
  await p.goto(rehearsal);
- await screen.getByText("Disposable checkout depot · Sales",{exact:true}).waitFor();
+ await mobileMasthead.getByText("Disposable checkout depot",{exact:true}).waitFor();
  await screen.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
  await screen.getByRole("button",{name:/Demo Customer/}).click();
  await screen.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Star Radler/}).click();
@@ -411,8 +495,8 @@ try{
  const naira=n=>"₦"+n.toLocaleString("en-NG");
  await p.goto(appHome);
  const today=p.getByRole("region",{name:"Today’s sales",exact:true});
- await today.getByText("Paid on today’s sales",{exact:true}).locator("xpath=../..").getByText(naira(exactPaid),{exact:true}).waitFor();
- await today.getByText("Sales value",{exact:true}).locator("xpath=../..").getByText(naira(exactValue),{exact:true}).waitFor();
+ await today.getByText("Paid for drinks",{exact:true}).locator("xpath=../..").getByText(naira(exactPaid),{exact:true}).waitFor();
+ await today.getByText("Total sales",{exact:true}).locator("xpath=../..").getByText(naira(exactValue),{exact:true}).waitFor();
  await p.getByRole("navigation",{name:"Shop pages",exact:true}).getByRole("link",{name:"Records",exact:true}).click();
  const combinedRow=p.getByRole("link").filter({hasText:combined.receipt_number});
  await combinedRow.getByText("Sale + debt",{exact:true}).waitFor();
@@ -466,7 +550,8 @@ try{
  const countOwed=()=>sql("select coalesce(sum(amount),0) from public.money_owed where business_id='"+depot+"'");
  const countBefore=countCustomers(), debtBefore=countOwed(), guestStock=ordinaryStock();
  assert.ok(guestStock>=pack);
- await guest.getByRole("button",{name:/Walk-in sale/}).click();
+ assert.equal(await guest.getByRole("list",{name:"Choose a customer"}).getByRole("button",{name:/walk.in/i}).count(),0);
+ await guest.getByRole("button",{name:/Continue as walk-in/}).click();
  await guest.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:ordinaryName}).click();
  await guest.getByLabel(/Whole crates/).fill("1");
  await guest.getByRole("button",{name:"Add to sale",exact:true}).click();

@@ -2,9 +2,11 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
+import { readCustomerMatches } from "@/lib/customer-matches";
 import { requireOwner } from "@/lib/auth/owner";
 import {
   isCustomerId,
+  possibleCustomerPhoneForms,
   validateCustomer,
   type CustomerFormState,
   type CustomerValues,
@@ -24,7 +26,12 @@ async function save(
     address: String(formData.get("address") ?? ""),
   };
   const checked = validateCustomer(values);
-  if (!checked.valid)
+  const checking = !editing && formData.get("customer_intent") === "check";
+  if (checking && (!checked.data.name || !!checked.errors.name) &&
+      !possibleCustomerPhoneForms(checked.data.phone).length) {
+    return { values, errors: {}, matchCheckMessage: "Enter a name or a valid phone number to check." };
+  }
+  if (!checking && !checked.valid)
     return {
       values,
       errors: checked.errors,
@@ -53,6 +60,12 @@ async function save(
         };
       }
     } else {
+      if (checking || formData.get("confirm_possible_duplicate") !== "yes") {
+        const matches = await readCustomerMatches(supabase, { kind: "original" }, checked.data);
+        if (!matches) return { values, errors: {}, message: "Couldn’t check existing customers. Try again before saving." };
+        if (matches.length) return { values, errors: {}, possibleMatches: matches };
+        if (checking) return { values, errors: {}, matchCheckMessage: "No matching customers found." };
+      }
       // The form ID is an immutable REQUEST token, not the customer PK.
       // This removes the original shop's ability to probe a foreign PK.
       // The verified legacy-only RPC generates the actual customer ID in
