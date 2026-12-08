@@ -1,3 +1,4 @@
+import { CustomerDirectorySearch } from "@/components/customer-directory-search";
 import { CustomerDirectoryCard, CustomerDirectoryCards } from "@/components/customer-account-ui";
 import { PageIntro } from "@/components/page-intro";
 import { CustomerIcon } from "@/components/customer-icon";
@@ -53,24 +54,7 @@ export default async function CustomersPage({
         }
       />
 
-      <form action="/customers" role="search" className="mb-6 rounded-2xl border border-stone-200 bg-white p-4 sm:p-5">
-        <label htmlFor="customer-search" className="font-semibold text-stone-900">Find a customer</label>
-        <p className="mb-3 text-sm text-stone-600">Search by name or phone number.</p>
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <input
-            id="customer-search" key={query} name="q" type="search" maxLength={120}
-            placeholder="Enter a name or phone number"
-            defaultValue={query}
-            className="min-w-0 flex-1"
-          />
-          <button className="secondary min-h-11 sm:w-auto">Search</button>
-        </div>
-        {query && (
-          <Link href="/customers" className="quiet-link mt-3 inline-flex">
-            Clear search
-          </Link>
-        )}
-      </form>
+      <div className="mb-6"><CustomerDirectorySearch path="/customers" query={query}/></div>
 
       <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
         <div>

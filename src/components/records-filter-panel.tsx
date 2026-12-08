@@ -11,18 +11,22 @@ const types: { value: RecordKind; label: string }[] = [
   { value: "empties", label: "Empties returned" },
   { value: "opening", label: "Opening balances" },
 ];
-type Period = RecordRange | "custom";
+type Period = RecordRange | "yesterday" | "custom";
 
 export function RecordsFilterPanel({
-  kind, method, range, from, to, query, customDates,
+  kind, method, range, from, to, query, customDates, path="/records", allowedKinds, showPaymentMethod=true, showYesterday=false,
 }: {
   kind: RecordKind;
   method: RecordMethod;
-  range: RecordRange;
+  range: RecordRange | "yesterday";
   from: string;
   to: string;
   query: string;
   customDates: boolean;
+  path?: string;
+  allowedKinds?: readonly RecordKind[];
+  showPaymentMethod?: boolean;
+  showYesterday?: boolean;
 }) {
   const root = useRef<HTMLDetailsElement>(null);
   const [period, setPeriod] = useState<Period>(customDates ? "custom" : range);
@@ -68,17 +72,17 @@ export function RecordsFilterPanel({
             <h2 className="text-lg font-bold">Filter records</h2>
             <p className="mt-0.5 text-xs text-stone-600">Narrow down your history</p>
           </div>
-          <Link href="/records" className="inline-flex min-h-10 items-center rounded-lg px-2 text-sm font-semibold text-emerald-900 underline underline-offset-4">Reset</Link>
+          <Link href={path} className="inline-flex min-h-10 items-center rounded-lg px-2 text-sm font-semibold text-emerald-900 no-underline">Reset</Link>
         </div>
-        <form action="/records" method="get" className="grid gap-4">
+        <form action={path} method="get" className="grid gap-4">
           {query && <input type="hidden" name="q" value={query} />}
           <div>
             <label htmlFor="records-kind" className="mb-1.5 block text-sm font-semibold">Record type</label>
             <select id="records-kind" name="kind" defaultValue={kind} className="min-h-12 w-full">
-              {types.map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
+              {types.filter(entry=>!allowedKinds||allowedKinds.includes(entry.value)).map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
             </select>
           </div>
-          <div>
+          {showPaymentMethod&&<div>
             <label htmlFor="records-method" className="mb-1.5 block text-sm font-semibold">Payment method</label>
             <select id="records-method" name="method" defaultValue={method} className="min-h-12 w-full">
               <option value="all">Any method</option>
@@ -87,12 +91,13 @@ export function RecordsFilterPanel({
               <option value="pos">POS</option>
               <option value="not_recorded">Not recorded</option>
             </select>
-          </div>
+          </div>}
           <div>
             <label htmlFor="records-period" className="mb-1.5 block text-sm font-semibold">When</label>
             <select id="records-period" value={period} onChange={(e) => setPeriod(e.target.value as Period)}
               className="min-h-12 w-full">
               <option value="today">Today</option>
+              {showYesterday&&<option value="yesterday">Yesterday</option>}
               <option value="7d">Last 7 days</option>
               <option value="30d">Last 30 days</option>
               <option value="all">All time</option>

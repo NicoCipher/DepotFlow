@@ -1,3 +1,5 @@
+import { PageIntro } from "@/components/page-intro";
+import { CustomerDirectorySearch } from "@/components/customer-directory-search";
 import { getDepotPageSession, readDepotPageMemberships, depotPageSalesAvailable, readDepotPageReturnAccess } from "@/lib/businesses/depot-page-session";
 import { CustomerDirectoryCard, CustomerDirectoryCards } from "@/components/customer-account-ui";
 import { randomUUID } from "node:crypto";
@@ -105,11 +107,11 @@ export default async function BusinessCustomersPage({
     .select("customer_id").eq("business_id",businessId).in("customer_id",result.data.map(c=>c.id)) : null;
   const recorded=balances&&!balances.error ? new Set(balances.data?.map(b=>b.customer_id)??[]) : null;
   return (
-    <section className="mx-auto w-full max-w-3xl space-y-5 pb-8">
+    <section className={isSetup?"mx-auto w-full max-w-3xl space-y-5 pb-8":"w-full space-y-5 pb-8"}>
       <Link href={isSetup?base+"/drinks":base} className="depot-flow-control -ml-3">
         <CustomerIcon name="chevron" className="size-4 rotate-180"/>{isSetup?"Setup checklist":"Depot Home"}
       </Link>
-      <header className="depot-identity-card flex items-start gap-3 rounded-2xl border p-4 sm:p-5">
+      {isSetup ? <header className="depot-identity-card flex items-start gap-3 rounded-2xl border p-4 sm:p-5">
         <span aria-hidden="true" className="depot-identity-icon grid size-11 shrink-0 place-items-center rounded-xl"><CustomerIcon name="person" className="size-5"/></span>
         <div className="min-w-0 flex-1">
           <p className="depot-identity-eyebrow text-xs font-extrabold uppercase tracking-wide">{business.business_name} · {isSetup?"Setup":"Accounts"}</p>
@@ -118,7 +120,9 @@ export default async function BusinessCustomersPage({
             "Add customers, then record what was outstanding before DepotFlow. You can do one customer at a time."
             :activeTask === "payment" ? "Choose a customer to record a debt payment." : activeTask === "returns" ? "Choose a customer to see returns from deposit sales." : "Manage customer accounts for this depot."}</p>
         </div>
-      </header>
+      </header> : <PageIntro eyebrow="Customer accounts" title="Customers"
+        description={activeTask==="payment"?"Choose a customer to record a debt payment.":activeTask==="returns"?"Choose a customer to see returns from deposit sales.":"Find someone, see what they owe and choose what to do next."}
+        action={<a href="#add-customer" className="primary inline-flex w-full items-center justify-center gap-2 sm:w-auto"><CustomerIcon name="person" className="size-5"/> Add customer</a>}/>}
       {task && !activeTask && <p role="status" className="rounded-xl bg-stone-100 p-3 text-sm text-stone-700">This action isn’t available right now. You can still view customer accounts.</p>}
       {openingConfirmation?.data?.customer_id===openedId && !!openedId && <p role="status" className="flex items-center gap-2 rounded-xl border border-[var(--rule)] bg-[var(--surface-soft)] p-3 text-sm font-semibold"><CustomerIcon name="check" className="size-5"/> Opening balances saved.</p>}
       {addedId && !created?.data && <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Couldn’t find that saved customer in this depot. Check the list before trying again.</p>}
@@ -137,16 +141,9 @@ export default async function BusinessCustomersPage({
       <section aria-label="Customer list" className="space-y-3 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4 sm:p-5">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-extrabold">{search?"Search results":"Customer list"} <span className="ml-1 text-xs tabular-nums text-[var(--review-muted)]">{total}</span></h2>
-          {total>0&&<a href="#add-customer" className="depot-flow-control text-sm">+ Add customer</a>}
+          {isSetup&&total>0&&<a href="#add-customer" className="depot-flow-control text-sm">+ Add customer</a>}
         </div>
-        <form className="flex flex-wrap items-center gap-2" action={list} method="get">
-          {task && <input type="hidden" name="task" value={task}/>}
-          <label className="sr-only" htmlFor="business-customer-search">Find a customer</label>
-          <input className="min-h-11 min-w-0 flex-1" id="business-customer-search" name="q" type="search"
-            maxLength={120} defaultValue={search} placeholder="Search name or phone" />
-          <button className="secondary min-h-11 shrink-0" type="submit">Search</button>
-          {search&&<Link className="depot-flow-control self-center" href={clearSearch}>Clear</Link>}
-        </form>
+        <CustomerDirectorySearch path={list} query={search} clearPath={clearSearch} task={task}/>
         {result.data.length>0 ? !isSetup ? <CustomerDirectoryCards>
           {result.data.map(customer => <CustomerDirectoryCard key={customer.id} name={customer.name}
             phone={customer.phone} href={`${list}/${customer.id}/${activeTask === "returns" ? "returns" : "pay"}`}

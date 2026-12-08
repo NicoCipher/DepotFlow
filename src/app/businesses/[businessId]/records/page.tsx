@@ -1,4 +1,6 @@
-import { getDepotPageSession, readDepotPageMemberships } from "@/lib/businesses/depot-page-session";
+import { RecordsFilterPanel } from "@/components/records-filter-panel";
+import { RecordDayGroups, RecordsHeader, RecordsSearch } from "@/components/records-page-ui";
+import { getDepotPageSession, readDepotPageMemberships, depotPageSalesAvailable } from "@/lib/businesses/depot-page-session";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { CustomerIcon } from "@/components/customer-icon";
@@ -7,7 +9,6 @@ import { readCheckoutAccountReceipt } from "@/domain/account-receipt";
 import { isUuid } from "@/domain/ids";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import { recordDate, recordDates, recordFilter, recordRanges, shiftRecordDay, type CustomerRecord } from "@/domain/records";
-import { formatBusinessDate } from "@/domain/sales";
 
 const pageSize = 30;
 const safeReceipt = (n: unknown): n is string => typeof n === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(n);
@@ -17,7 +18,7 @@ const ranges = { today: "Today", yesterday: "Yesterday", "7d": "7 days", "30d": 
 
 export default async function DepotRecordsPage({ params, searchParams }: {
   params: Promise<{ businessId: string }>;
-  searchParams: Promise<{ kind?: string; range?: string; page?: string }>;
+  searchParams: Promise<{ kind?: string; range?: string; page?: string; q?: string; from?: string; to?: string }>;
 }) {
   const [{ businessId }, query] = await Promise.all([params, searchParams]);
   if (!isUuid(businessId)) notFound();
@@ -34,23 +35,31 @@ export default async function DepotRecordsPage({ params, searchParams }: {
   const range = recordFilter(query.range, depotRanges, "30d");
   const page = typeof query.page === "string" && /^[1-9][0-9]{0,3}$/.test(query.page) ? Number(query.page) : 1;
   const offset = (page - 1) * pageSize;
+  const search=typeof query.q==="string"?query.q.trim().replace(/\s+/g," ").slice(0,120):"";
+  const pattern=search ? JSON.stringify("%"+search.replace(/[\\%_*]/g,"\\$&")+"%") : null;
   const today = businessDateInLagos();
-  const { from, to } = range === "yesterday"
-    ? recordDates(shiftRecordDay(today, -1), "today")
-    : recordDates(today, range);
-  const href = (k = kind, r = range, p = 1) => `${path}?${new URLSearchParams({ kind: k, range: r, page: String(p) })}`;
+  const customDates=Boolean(query.from||query.to);
+  const dates=range==="yesterday"&&!customDates?recordDates(shiftRecordDay(today,-1),"today")
+    :recordDates(today,range==="yesterday"?"today":range,query.from,query.to);
+  const {from,to}=dates;
+  const href = (k = kind, r = range, p = 1, keepDates = true) => `${path}?${new URLSearchParams({ kind: k, range: r, page: String(p), ...(search?{q:search}:{}), ...(customDates&&keepDates?{from,to}:{}) })}`;
 
-  const result = kind === "sale"
-    ? await supabase.from("sales").select("id,business_id,customer_id,business_date,created_at,receipt_customer_name,receipt_number,receipt_status,total_amount,paid_amount,payment_method,account_receipt")
+  const sales = dates.valid && kind === "sale"
+    ? supabase.from("sales").select("id,business_id,customer_id,business_date,created_at,receipt_customer_name,receipt_number,receipt_status,total_amount,paid_amount,payment_method,account_receipt")
       .eq("business_id", businessId).gte("business_date", from).lte("business_date", to)
       .order("business_date", { ascending: false }).order("created_at", { ascending: false }).order("id", { ascending: false })
-      .range(offset, offset + pageSize)
-    : await supabase.from("customer_payments").select("id,business_id,customer_id,business_date,created_at,receipt_customer_name,receipt_number,receipt_status,amount,owed_after,method")
+      .range(offset, offset + pageSize) : null;
+  const payments = dates.valid && kind === "payment" ? supabase.from("customer_payments").select("id,business_id,customer_id,business_date,created_at,receipt_customer_name,receipt_number,receipt_status,amount,owed_after,method")
       .eq("business_id", businessId).gte("business_date", from).lte("business_date", to)
       .order("business_date", { ascending: false }).order("created_at", { ascending: false }).order("id", { ascending: false })
-      .range(offset, offset + pageSize);
-  const rows = result.data;
-  const failed = Boolean(result.error || !rows || rows.some(row => row.business_id !== businessId || !isUuid(row.id) || !recordDate(row.business_date)));
+      .range(offset, offset + pageSize) : null;
+  const filter=pattern?`receipt_customer_name.ilike.${pattern},receipt_number.ilike.${pattern}`:null;
+  const [result,canSell]=await Promise.all([
+    sales ? (filter?sales.or(filter):sales) : payments ? (filter?payments.or(filter):payments) : null,
+    depotPageSalesAvailable(supabase,businessId),
+  ]);
+  const rows = result?.data;
+  const failed = Boolean(result?.error || !rows || rows.some(row => row.business_id !== businessId || !isUuid(row.id) || !recordDate(row.business_date)));
   const visible = failed ? [] : (rows ?? []).slice(0, pageSize);
   // Records shows the later association separately from the name printed
   // on the original receipt. Query only this page's walk-in sale IDs.
@@ -109,37 +118,34 @@ export default async function DepotRecordsPage({ params, searchParams }: {
       detail: sale && row.receipt_number ? `${base}/sales/${row.id}/receipt` : linkedSaleId ? `${base}/sales/${linkedSaleId}/receipt` : "",
     };
   });
-  const groups = new Map<string, CustomerRecord[]>();
-  for (const item of items) groups.set(item.day, [...(groups.get(item.day) ?? []), item]);
   const chip = (selected: boolean) => `inline-flex min-h-11 items-center rounded-xl px-3.5 text-sm font-bold no-underline ${selected ? "bg-emerald-900 text-white" : "border border-stone-200 bg-white text-emerald-900 hover:bg-emerald-50"}`;
 
   return <main className="mx-auto w-full max-w-3xl min-w-0 space-y-5 pb-10">
-    <header>
-      <Link href={base} className="depot-flow-control -ml-3 mb-2 w-fit"><CustomerIcon name="chevron" className="size-4 rotate-180"/> Depot Home</Link>
-      <p className="text-xs font-bold text-emerald-800">{depot.business_name}</p>
-      <h1 className="mt-1 text-3xl font-extrabold tracking-tight">Records</h1>
-      <p className="mt-1 text-sm text-[var(--review-muted)]">Saved sales, receipts and customer debt payments for this depot.</p>
-    </header>
+    <Link href={base} className="depot-flow-control -ml-3 mb-2 w-fit"><CustomerIcon name="chevron" className="size-4 rotate-180"/> Depot Home</Link>
+    <RecordsHeader eyebrow={depot.business_name} description="Find saved sales, receipts and debt payments for this depot." saleHref={canSell?base+"/sales":null}/>
+    <RecordsSearch path={path} query={search} fields={{kind,range,...(customDates?{from,to}:{})}}>
+      <RecordsFilterPanel key={JSON.stringify({kind,range,from,to,search,customDates})} kind={kind} method="all"
+        range={range} from={from} to={to} query={search} customDates={customDates} path={path}
+        allowedKinds={kinds} showPaymentMethod={false} showYesterday/>
+    </RecordsSearch>
+    {search&&<Link href={path+"?"+new URLSearchParams({kind,range,...(customDates?{from,to}:{})}).toString()} className="depot-flow-control">Clear search</Link>}
     <nav aria-label="Record type" className="flex flex-wrap gap-2">
       <Link href={href("sale")} aria-current={kind === "sale" ? "page" : undefined} className={chip(kind === "sale")}>Sales</Link>
       <Link href={href("payment")} aria-current={kind === "payment" ? "page" : undefined} className={chip(kind === "payment")}>Debt payments</Link>
     </nav>
     <nav aria-label="Record date range" className="flex flex-wrap gap-2">
-      {depotRanges.map(r => <Link key={r} href={href(kind, r)} className={chip(range === r)}
-        aria-current={range === r ? "page" : undefined}>{ranges[r]}</Link>)}
+      {depotRanges.map(r => <Link key={r} href={href(kind, r, 1, false)} className={chip(!customDates && range === r)}
+        aria-current={!customDates && range === r ? "page" : undefined}>{ranges[r]}</Link>)}
     </nav>
     {(walkInLinks?.error || walkInCustomers?.error) && <p role="status" className="text-sm text-[var(--review-muted)]">Couldn’t check linked customer names. The original receipt names are shown.</p>}
     {linkageUnavailable && <p role="status" className="text-sm text-[var(--review-muted)]">Records are shown separately because checkout payment links couldn’t be checked right now.</p>}
-    {failed ? <p role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Couldn’t load this depot’s records. Refresh to try again.</p> :
-      !items.length ? <p className="rounded-2xl border border-stone-200 bg-white p-4 text-sm text-stone-700">{page === 1 && (range === "today" || range === "yesterday")
+    {!dates.valid ? <p role="alert" className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-4">{dates.error}</p> : failed ? <p role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Couldn’t load this depot’s records. Refresh to try again.</p> :
+      !items.length ? <p className="rounded-2xl border border-stone-200 bg-white p-4 text-sm text-stone-700">{search ? "No records match that customer or receipt." : !customDates && page === 1 && (range === "today" || range === "yesterday")
         ? `No ${kind === "sale" ? "sales" : "debt payments"} dated ${range}. Try another date range if you’re looking for an older record.`
         : `No ${kind === "sale" ? "sales" : "debt payments"} found for this page and date range.`}</p> :
-      Array.from(groups, ([day, entries]) => <section key={day} aria-label={formatBusinessDate(day)}>
-        <h2 className="mb-2 text-sm font-extrabold">{formatBusinessDate(day)}</h2>
-        <ul className="overflow-hidden rounded-2xl border border-stone-200 bg-white divide-y divide-stone-100">
-          {entries.map(item => <RecordHistoryRow key={item.id} item={item} navigable={Boolean(item.detail)} combinedAmountLabel="Drinks + debt paid" linkedCustomerName={linkedNames.get(item.id)}/>)}
-        </ul>
-      </section>)}
+      <RecordDayGroups items={items} today={today}
+        row={item=><RecordHistoryRow key={item.kind+"-"+item.id} item={item} navigable={Boolean(item.detail)}
+          combinedAmountLabel="Drinks + debt paid" linkedCustomerName={linkedNames.get(item.id)}/>}/>}
     {!failed && (page > 1 || (rows?.length ?? 0) > pageSize) && <nav aria-label="Record pages" className="flex flex-wrap gap-2">
       {page > 1 && <Link href={href(kind, range, page - 1)} className={chip(false)}>Newer records</Link>}
       {(rows?.length ?? 0) > pageSize && page < 9999 && <Link href={href(kind, range, page + 1)} className={chip(false)}>Older records</Link>}
