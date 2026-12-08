@@ -988,8 +988,8 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               <span aria-hidden="true">←</span> Back to {backLabel}
             </button>
           )}
-          <h1 ref={stepHeading} tabIndex={-1} className={step === "drinks" ? "col-start-1 row-start-1 text-xl! font-bold tracking-tight text-emerald-950 outline-none sm:text-2xl!" : step === "payment" ? "text-2xl font-bold tracking-tight text-emerald-950 outline-none" : "outline-none"}>
-            {step === "customer" ? "Who is buying?" : step === "drinks" ? "Choose drinks" : step === "quantity" ? "Set the quantity" : step === "empties" ? "Check the empties" : step === "payment" ? "Record payment" : "Review and save"}
+          <h1 ref={stepHeading} tabIndex={-1} className={step === "drinks" ? "col-start-1 row-start-1 text-2xl! font-bold tracking-tight text-emerald-950 outline-none" : step === "payment" ? "text-2xl font-bold tracking-tight text-emerald-950 outline-none" : "outline-none"}>
+            {step === "customer" ? "Who is buying?" : step === "drinks" ? "Pick drinks" : step === "quantity" ? "Set the quantity" : step === "empties" ? "Check the empties" : step === "payment" ? "Record payment" : "Review and save"}
           </h1>
           {step !== "drinks" && step !== "payment" && (
             <p className={step === "customer" && scope.kind === "depot" ? "hidden text-sm leading-5 text-stone-600 sm:block" : "text-sm leading-5 text-stone-600"}>
@@ -1322,7 +1322,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 </ul>
                 </details>
               )}
-              <ul className="grid min-w-0 divide-y divide-stone-200 overflow-hidden rounded-xl border border-stone-200 bg-white sm:grid-cols-2 sm:gap-2 sm:divide-none sm:overflow-visible sm:rounded-none sm:border-0 sm:bg-transparent" aria-label="Available drinks to choose">
+              <ul className="grid min-w-0 gap-2 sm:grid-cols-2" aria-label="Available drinks to choose">
                 {visibleProducts.map((p) => {
                   const line = draft.lines.find((item) => item.productId === p.id);
                   const setupIssue = saleProductSetupIssue(p);
@@ -1335,11 +1335,11 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   return (
                     <li key={p.id} className="min-w-0">
                       <div className={line
-                        ? "h-full bg-emerald-50 sm:rounded-xl sm:border sm:border-emerald-700"
-                        : "h-full bg-white sm:rounded-xl sm:border sm:border-stone-200"}>
+                        ? "h-full rounded-xl border border-emerald-700 bg-emerald-50"
+                        : "h-full rounded-xl border border-stone-200 bg-white"}>
                         <button
                           type="button"
-                          className="flex min-h-[3.25rem] w-full items-center gap-2 px-2.5 py-1.5 text-left focus-visible:outline-offset-[-2px] disabled:opacity-70 sm:min-h-[3.75rem] sm:gap-3 sm:rounded-xl sm:px-3 sm:py-2"
+                          className="flex min-h-[3.75rem] w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left disabled:opacity-70 sm:gap-3 sm:px-3"
                           disabled={!selectable}
                           onClick={() => edit(p)}
                         >

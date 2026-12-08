@@ -194,7 +194,7 @@ try{
  assert.equal(await screen.getByRole("button",{name:"Save as a different customer"}).isEnabled(),false);
  assert.equal(sql("select count(*) from public.customers where business_id='"+depot+"' and lower(name)=lower('"+enteredName+"')"),"1");
  await matches.getByRole("button",{name:new RegExp(enteredName + ".*Select this customer")}).click();
- await screen.getByRole("heading",{name:"Choose drinks",exact:true}).waitFor();
+ await screen.getByRole("heading",{name:"Pick drinks",exact:true}).waitFor();
  const drinksList=screen.getByRole("list",{name:"Available drinks to choose"});
  await drinksList.getByRole("listitem").first().waitFor();
  const firstDrink=await drinksList.getByRole("listitem").first().boundingBox();
