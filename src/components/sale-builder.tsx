@@ -151,6 +151,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   const [reviewBusy, setReviewBusy] = useState(false);
   const reviewBusyRef = useRef(false);
   const stepHeading = useRef<HTMLHeadingElement>(null);
+  const drinkSearch = useRef<HTMLInputElement>(null);
   const previousStep = useRef<{ step: string; activeId: string | null } | null>(null);
   const activeId = sales.state.active
     ? `${sales.state.active.id}:${sales.state.active.resumedAt ?? ""}`
@@ -1230,14 +1231,34 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 <label id="sale-choose-drink" className="sr-only" htmlFor="sale-drink-search">
                   Find a drink
                 </label>
-                <input
-                  id="sale-drink-search"
-                  type="search"
-                  placeholder="Search drinks"
-                  maxLength={120}
-                  value={draft.productQuery}
-                  onChange={(e) => update({ productQuery: e.target.value })}
-                />
+                <div className="relative">
+                  <SaleIcon name="search" className="pointer-events-none absolute left-3 top-1/2 size-5 -translate-y-1/2 text-stone-600" />
+                  <input
+                    ref={drinkSearch}
+                    id="sale-drink-search"
+                    type="search"
+                    placeholder="Search drinks"
+                    autoComplete="off"
+                    maxLength={120}
+                    className="rounded-xl pr-12 pl-10 [appearance:none] [&::-webkit-search-cancel-button]:appearance-none"
+                    value={draft.productQuery}
+                    onChange={(e) => update({ productQuery: e.target.value })}
+                  />
+                  {draft.productQuery && (
+                    <button
+                      type="button"
+                      aria-label="Clear drink search"
+                      className="absolute right-0.5 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-lg text-stone-600 hover:bg-[var(--surface-soft)]"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        drinkSearch.current?.focus({ preventScroll: true });
+                        update({ productQuery: "" });
+                      }}
+                    >
+                      <SaleIcon name="close" className="size-4" />
+                    </button>
+                  )}
+                </div>
                 <p className="sr-only" role="status">
                   {visibleProducts.length} {visibleProducts.length === 1 ? "drink" : "drinks"} found
                 </p>
@@ -1353,8 +1374,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               {visibleProducts.length === 0 && (
                 <div className="rounded-xl border border-stone-200 bg-white p-5">
                   <p className="font-semibold">No drinks found</p>
-                  <p className="mt-1 text-sm text-stone-600">Try another name or clear your search.</p>
-                  {draft.productQuery && <button type="button" className="secondary mt-3" onClick={() => update({ productQuery: "" })}>Clear search</button>}
+                  <p className="mt-1 text-sm text-stone-600">Try a different name or size.</p>
                 </div>
               )}
             </section>

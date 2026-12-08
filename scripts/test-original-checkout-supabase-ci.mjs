@@ -204,7 +204,17 @@ try{
  assert.equal(await screen.getByRole("button",{name:"Add a drink",exact:true}).count(),0);
  assert.equal(await screen.getByText("Price for the next drink",{exact:true}).count(),0);
  assert.equal(await drinksList.getByText(/Extra loose bottles:/).count(),0);
- await screen.getByRole("searchbox",{name:"Find a drink",exact:true}).waitFor();
+ const drinkSearch=screen.getByRole("searchbox",{name:"Find a drink",exact:true});
+ const clearDrinkSearch=screen.getByRole("button",{name:"Clear drink search",exact:true});
+ await drinkSearch.waitFor();
+ assert.equal(await clearDrinkSearch.count(),0);
+ await drinkSearch.fill("no such drink 00000");
+ await screen.getByText("No drinks found",{exact:true}).waitFor();
+ await clearDrinkSearch.click();
+ await clearDrinkSearch.waitFor({state:"hidden"});
+ assert.equal(await drinkSearch.inputValue(),"");
+ assert.equal(await drinkSearch.evaluate(input=>input===document.activeElement),true);
+ await drinksList.getByRole("listitem").first().waitFor();
  await screen.getByRole("region",{name:"Current customer"}).getByText(enteredName,{exact:true}).waitFor();
  await screen.getByRole("region",{name:"Current customer"}).getByRole("button",{name:"Change",exact:true}).click();
  await checkoutAdd.click();
