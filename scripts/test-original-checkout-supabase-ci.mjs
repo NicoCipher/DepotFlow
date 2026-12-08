@@ -255,7 +255,9 @@ try{
  await p.getByRole("heading",{name:"Your shop today",exact:true}).waitFor();
  const homeName=sql("select coalesce((select name from public.business_profiles where business_id='"+depot+"'),'Business setup not completed')");
  await p.getByRole("heading",{name:"Your shop today",level:1,exact:true}).waitFor();
- await p.getByText(homeName,{exact:true}).waitFor();
+ const identity=p.locator("[data-shop-home]").getByText(homeName,{exact:true});
+ await identity.waitFor();
+ assert.equal(await p.locator("[data-app-brand]").isVisible(),false);
  const bottomNav=p.getByRole("navigation",{name:"Mobile shop",exact:true});
  await bottomNav.waitFor();
  for (const [label,suffix] of [["Home",""],["Sale","/sales"],["Records","/records"],["Customers","/customers"],["Stock","/stock"]]) {

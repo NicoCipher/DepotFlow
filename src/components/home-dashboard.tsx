@@ -1,3 +1,4 @@
+import { DepotFlowMark } from "@/components/depotflow-mark";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { PausedSalesLink } from "@/components/paused-sales-link";
@@ -192,12 +193,18 @@ function ShopHomeLayout({ dayLabel, shopName, headerAction, sale, money,
   attention?: ReactNode; footer?: ReactNode;
 }) {
   return (
-    <div className="mx-auto min-w-0 max-w-6xl space-y-7 pb-8 sm:space-y-8 lg:space-y-10">
+    <div data-shop-home className="mx-auto min-w-0 max-w-6xl space-y-7 pb-8 sm:space-y-8 lg:space-y-10">
       <header className="flex flex-wrap items-end justify-between gap-3 pb-1">
         <div className="min-w-0">
-          <p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-800">{dayLabel}{shopName && <> · <span className="normal-case">{shopName}</span></>}</p>
-          <h1 className="mt-2 break-words text-[clamp(1.9rem,4vw,2.75rem)] font-extrabold tracking-[-0.035em] text-stone-950">Your shop today</h1>
-          <p className="mt-1 max-w-xl text-sm leading-6 text-stone-600 sm:text-base">Start your next job, see your money, and follow up on what matters.</p>
+          <div className="flex min-w-0 items-center gap-3">
+            <DepotFlowMark/>
+            <div className="min-w-0">
+              <p className="text-xs font-semibold uppercase tracking-[0.13em] text-emerald-800">DepotFlow</p>
+              <p className="mt-0.5 break-words text-sm font-bold text-stone-900">{shopName ?? "Your shop"}</p>
+            </div>
+          </div>
+          <h1 className="mt-4 break-words text-[clamp(1.9rem,4vw,2.75rem)] font-extrabold tracking-[-0.035em] text-stone-950">Your shop today</h1>
+          <p className="mt-1 text-sm leading-6 text-stone-600">{dayLabel}</p>
         </div>
         {headerAction}
       </header>
