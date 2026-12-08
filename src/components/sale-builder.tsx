@@ -1317,9 +1317,6 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                           disabled={!selectable}
                           onClick={() => edit(p)}
                         >
-                          {p.image_url && <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-lg bg-stone-50 sm:size-12">
-                            <ProductImage src={p.image_url} name={p.name} />
-                          </span>}
                           <span className="min-w-0 flex-1">
                             <span className="block break-words text-sm font-bold leading-tight text-stone-950 sm:text-base">{p.name} {p.size}</span>
                             <span className={p.available === 0 ? "mt-0.5 block text-xs font-semibold text-red-800" : "mt-0.5 block text-xs text-stone-600"}>
@@ -1327,6 +1324,9 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                             </span>
                             {qtyInSale && <span className="mt-0.5 block text-xs font-semibold text-emerald-900">{qtyInSale} in sale</span>}
                           </span>
+                          {p.image_url && <span data-drink-picker-photo="" aria-hidden="true" className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-lg bg-stone-50 sm:size-11">
+                            <ProductImage src={p.image_url} name={p.name} />
+                          </span>}
                           {amount && <span className="max-w-[42%] shrink-0 text-right" aria-label={line ? "Line total: " + amount : cardMode + " price: " + shownPrice.primary}>
                             <span className="block break-words text-sm font-bold leading-tight tabular-nums text-emerald-950">{amount}</span>
                             <span className="block text-xs text-stone-600">{line ? "Line total" : `per ${unit}`}</span>
