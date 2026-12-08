@@ -260,6 +260,12 @@ try{
  assert.equal(await p.locator("[data-app-brand]").isVisible(),false);
  const bottomNav=p.getByRole("navigation",{name:"Mobile shop",exact:true});
  await bottomNav.waitFor();
+ assert.deepEqual(await bottomNav.getByRole("link").allTextContents(),["Home","Sale","Records","Customers","Stock"]);
+ const more=bottomNav.getByLabel("More shop pages");
+ await more.click();
+ await bottomNav.getByRole("region",{name:"Appearance",exact:true}).waitFor();
+ await more.press("Escape");
+ assert.equal(await bottomNav.getByRole("region",{name:"Appearance",exact:true}).isVisible(),false);
  for (const [label,suffix] of [["Home",""],["Sale","/sales"],["Records","/records"],["Customers","/customers"],["Stock","/stock"]]) {
    const tab=bottomNav.getByRole("link",{name:label,exact:true});
    assert.equal(await tab.getAttribute("href"),"/businesses/"+depot+suffix);
