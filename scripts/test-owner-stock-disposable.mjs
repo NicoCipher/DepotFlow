@@ -167,4 +167,8 @@ console.log("PASS: active scoped customer opening is atomic, retry-safe and not 
 await go("docs/release-evidence/candidate-scoped-pilot-stock-receiving.sql");
 await go("supabase/tests/business-browser/verify_scoped_pilot_stock_receiving.sql");
 console.log("PASS: scoped historical receiving adds 72 bottles, uses three exact empties, and replays once.");
+await go("docs/release-evidence/candidate-original-checkout-access.sql");
+await go("docs/release-evidence/candidate-checkout-after-activation.sql");
+await go("supabase/tests/business-browser/verify_checkout_after_activation.sql");
+console.log("PASS: reviewed depot checkout, exact stock and receipt, isolation, and pause recovery");
 } finally {await db.close();}
