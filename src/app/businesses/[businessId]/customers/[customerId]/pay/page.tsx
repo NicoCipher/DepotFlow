@@ -1,3 +1,5 @@
+import { Suspense } from "react";
+import { DepotCustomerEmptiesOwed } from "@/components/depot-customer-empties-owed";
 import { CustomerAccountActivity, CustomerAccountBalances, CustomerAccountHeader, CustomerActivityRow } from "@/components/customer-account-ui";
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
@@ -104,6 +106,7 @@ export default async function BusinessCustomerPaymentPage({
       </Link>
       <CustomerAccountHeader name={customerResult.data.name} phone={customerResult.data.phone}
         subtitle={business.business_name}/>
+      <Suspense><DepotCustomerEmptiesOwed businessId={businessId} customerId={customerId}/></Suspense>
       {!paymentAvailable ? (
         <p className="rounded-xl bg-stone-50 p-4 text-sm text-stone-700">
           {paymentGateError ? "Payment information couldn’t load. Try again in a moment." : "Payments aren’t available for this depot yet."}
