@@ -95,6 +95,9 @@ try{
  const rehearsal=app+route;
  const home=await p.goto(app+"/businesses/"+depot);
  assert.equal(home.status(),200);
+ const homeMasthead=p.locator("[data-shop-home] [data-depot-masthead]");
+ await homeMasthead.getByText("Disposable checkout depot",{exact:true}).waitFor();
+ assert.equal(await p.locator("[data-depot-page-brand]").isVisible(),false);
  const startSale=p.getByRole("link",{name:"Record a sale",exact:true});
  assert.equal(await startSale.getAttribute("href"),route);
  await startSale.click();
@@ -123,13 +126,21 @@ try{
  assert.equal((await p.goto(rehearsal)).status(),200);
 
  const screen=p.getByRole("region",{name:"Original depot checkout"});
- await screen.getByText("Disposable checkout depot · Sales",{exact:true}).waitFor();
+ const mobileMasthead=p.locator("[data-depot-page-brand]");
+ await mobileMasthead.getByText("Disposable checkout depot",{exact:true}).waitFor();
+ assert.equal(await p.locator("[data-app-brand]").isVisible(),false);
+ assert.equal(await screen.getByRole("navigation",{name:"Depot shortcuts",includeHidden:true}).isVisible(),false);
+ await screen.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
+ await screen.getByRole("searchbox",{name:"Search by name or phone"}).waitFor();
  // Rehearse the real checkout-to-customer form while the synthetic depot
  // is active, using the same registration switch already on in production.
  sql("update private.business_customer_registration_gate set enabled=true where singleton");
  const enteredName="Zed Android Customer";
  const customerListPath="/businesses/"+depot+"/customers";
- await screen.getByRole("navigation",{name:"Depot shortcuts"}).getByRole("link",{name:"Customers",exact:true}).click();
+ const manage=screen.getByRole("link",{name:"Manage customers",exact:true});
+ assert.equal(await manage.getAttribute("href"),customerListPath);
+ await manage.click();
+ await mobileMasthead.getByText("Disposable checkout depot",{exact:true}).waitFor();
  await p.getByLabel("Customer name",{exact:true}).fill(enteredName);
  const customerNameField=p.getByLabel("Customer name",{exact:true});
  const phoneField=p.getByLabel("Phone number (optional)",{exact:true});
@@ -351,7 +362,7 @@ try{
  before+=1;
  console.log("PASS: original checkout accepts a normal full return in one choice and records exactly one sale without a deposit.");
  await p.goto(rehearsal);
- await screen.getByText("Disposable checkout depot · Sales",{exact:true}).waitFor();
+ await mobileMasthead.getByText("Disposable checkout depot",{exact:true}).waitFor();
  await screen.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
  await screen.getByRole("button",{name:/Demo Customer/}).click();
  await screen.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Star Radler/}).click();

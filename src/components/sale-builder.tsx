@@ -957,7 +957,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
             {step === "customer" ? "Who is buying?" : step === "drinks" ? "Choose drinks" : step === "quantity" ? "Set the quantity" : step === "empties" ? "Check the empties" : step === "payment" ? "Record payment" : "Review and save"}
           </h1>
           {step !== "drinks" && step !== "payment" && (
-            <p className="text-sm leading-5 text-stone-600">
+            <p className={step === "customer" && scope.kind === "depot" ? "hidden text-sm leading-5 text-stone-600 sm:block" : "text-sm leading-5 text-stone-600"}>
               {step === "customer" ? "Find the customer to begin." : step === "quantity" ? "Enter the quantity, then add it to the sale." : step === "empties" ? "Check the empty crates and empty bottles returned." : "Check the sale details before saving."}
             </p>
           )}
@@ -965,7 +965,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
             <ol className="grid grid-cols-5 gap-1.5 sm:gap-2">
               {progressLabels.map((label, index) => (
                 <li key={label} aria-current={index === progressStep ? "step" : undefined} className="min-w-0">
-                  <span aria-hidden="true" className={"block h-1.5 rounded-full " + (index < progressStep ? "bg-emerald-800" : index === progressStep ? "bg-emerald-600 ring-2 ring-emerald-100" : "bg-stone-200")} />
+                  <span aria-hidden="true" className={"block h-1.5 rounded-full " + (index < progressStep ? "bg-emerald-800" : index === progressStep ? "bg-emerald-600" : "bg-stone-200")} />
                   <span className="sr-only">{label}{index === progressStep ? ", current step" : index < progressStep ? ", completed" : ""}</span>
                 </li>
               ))}
@@ -1065,13 +1065,17 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
           </p>
         )}
         {step === "customer" && (
-          <section aria-labelledby="sale-customer-heading" className="space-y-4">
-            <div>
+          <section aria-labelledby="sale-customer-heading" className="space-y-3 sm:space-y-4">
+            <div className={scope.kind === "depot" ? "sr-only sm:not-sr-only" : ""}>
               <h2 id="sale-customer-heading" className="text-xl font-bold text-stone-950">Find a customer</h2>
               <p className="mt-1 text-sm leading-6 text-stone-600">Select a customer to continue with their sale.</p>
             </div>
             <div>
-              <label htmlFor="sale-customer-search">Search by name or phone</label>
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-x-3">
+                <label htmlFor="sale-customer-search" className="text-sm font-semibold">Search by name or phone</label>
+                {scope.kind === "depot" && links.customers && <Link href={links.customers}
+                  className="depot-flow-control min-h-11 px-2 text-sm no-underline">Manage customers</Link>}
+              </div>
               <input
                 id="sale-customer-search"
                 type="search"
@@ -1091,7 +1095,6 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
             >
               <SaleIcon name="plus" className="h-5 w-5" /> Add new customer
             </button>}
-            {scope.kind==="depot" && links.customers && <Link href={links.customers} className="secondary w-full">Go to depot customers</Link>}
             {scope.kind==="shop" && confirmNewCustomer && (
               <div role="group" aria-label="Confirm creating a new customer for this sale" className="rounded-xl border border-amber-200 bg-amber-50 p-4">
                 <p className="font-bold text-amber-950">Create a different customer for this sale?</p>

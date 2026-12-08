@@ -15,15 +15,17 @@ export default async function DepotShopLayout({ children, params }: {
   if (authError || !user) return children;
 
   const { data: memberships, error } = await supabase.rpc("list_my_businesses_for_setup");
-  if (error || !memberships?.some(membership => membership.business_id === businessId &&
-    membership.member_kind === "owner" && membership.business_status === "active")) return children;
+  const business = memberships?.find(membership => membership.business_id === businessId &&
+    membership.member_kind === "owner" && membership.business_status === "active");
+  if (error || !business) return children;
   // This shell only describes available navigation. Every destination still authorizes its own reads/writes.
   const [canSell, returns] = await Promise.all([
     depotSalesAvailable(supabase, businessId),
     supabase.rpc("can_view_customer_deposit_returns", { p_business_id: businessId }),
   ]);
+  const base = `/businesses/${businessId}`;
   return <div className="active-depot-shop flex min-w-0 flex-1 flex-col">
-    <ShopNavigation depot={{ base: `/businesses/${businessId}`, canSell, canViewReturns: !returns.error && returns.data === true }}/>
-    <ShopPageFrame depot>{children}</ShopPageFrame>
+    <ShopNavigation depot={{ base, canSell, canViewReturns: !returns.error && returns.data === true }}/>
+    <ShopPageFrame depot depotBrand={{ homePath: base, name: business.business_name }}>{children}</ShopPageFrame>
   </div>;
 }
