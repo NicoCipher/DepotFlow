@@ -177,4 +177,66 @@ begin
  end if;
 end;
 $assert$;
+
+-- Add disposable history sources and verify the combined index never writes
+-- or counts the linked settlement as a second physical return.
+insert into private.customer_deposit_return_visits(business_id,request_id,actor_id,customer_id,sale_id,product_id,reviewed_parts,result)
+values ('aac00000-0000-4000-8000-000000000011','aac00000-0000-4000-8000-000000000070',
+ 'aac00000-0000-4000-8000-000000000001','aac00000-0000-4000-8000-000000000021',
+ 'aac00000-0000-4000-8000-000000000061','aac00000-0000-4000-8000-000000000041','[]','{}');
+alter table public.customer_opening_balances disable trigger legacy_scope_business_write;
+insert into public.customer_opening_balances(business_id,customer_id,request_id,amount,business_date,crates,bottles,request_payload)
+values ('aac00000-0000-4000-8000-000000000011','aac00000-0000-4000-8000-000000000021','aac00000-0000-4000-8000-000000000071',0,current_date,'[{"quantity":2}]','[{"quantity":12}]','{}');
+alter table public.customer_opening_balances enable trigger legacy_scope_business_write;
+alter table public.customer_payments disable trigger legacy_scope_business_write;
+insert into public.customer_payments(business_id,customer_id,request_id,amount,owed_after,business_date,method)
+values ('aac00000-0000-4000-8000-000000000011','aac00000-0000-4000-8000-000000000021','aac00000-0000-4000-8000-000000000072',25,170,current_date,'cash');
+alter table public.customer_payments enable trigger legacy_scope_business_write;
+
+-- Seed an issued walk-in receipt, then attach a customer in the same depot.
+insert into public.customers(id,business_id,name,phone)
+values ('aac00000-0000-4000-8000-000000000081','aac00000-0000-4000-8000-000000000011','Synthetic Linked Buyer','08000000081');
+alter table public.sales disable trigger legacy_scope_business_write;
+alter table public.sales disable trigger capture_sale_business;
+insert into public.sales(id,business_id,customer_id,total_amount,paid_amount,business_date,receipt_status,
+ receipt_number,receipt_customer_name,receipt_customer_name_source,receipt_business)
+values ('aac00000-0000-4000-8000-000000000082','aac00000-0000-4000-8000-000000000011',null,100,100,current_date,
+ 'valid','DF-FIXTURE-WALKIN','Walk-in customer','captured','{"name":"Synthetic Depot"}');
+set constraints all immediate;
+alter table public.sales enable trigger capture_sale_business;
+alter table public.sales enable trigger legacy_scope_business_write;
+insert into public.walk_in_sale_customers(business_id,sale_id,customer_id,linked_by)
+values('aac00000-0000-4000-8000-000000000011','aac00000-0000-4000-8000-000000000082',
+ 'aac00000-0000-4000-8000-000000000081','aac00000-0000-4000-8000-000000000001');
+set local role authenticated;
+do $index_test$
+declare b constant uuid:='aac00000-0000-4000-8000-000000000011';
+  owner_a constant text:='aac00000-0000-4000-8000-000000000001';
+  owner_b constant text:='aac00000-0000-4000-8000-000000000002';
+  all_rows jsonb; chosen jsonb;
+  dt constant date:=(now() at time zone 'Africa/Lagos')::date;
+begin
+ perform set_config('request.jwt.claim.sub',owner_b,true);
+ begin
+   perform public.owner_depot_records_index(b,dt-1,dt+1,'all','',0);
+   raise exception 'Cross-depot record index readable';
+ exception when insufficient_privilege then null; end;
+ perform set_config('request.jwt.claim.sub',owner_a,true);
+ all_rows:=public.owner_depot_records_index(b,dt-1,dt+1,'all','',0);
+ if jsonb_array_length(all_rows)<>6 or not exists(select from jsonb_array_elements(all_rows) e where e->>'source'='payment') then raise exception 'Expected two sales, one payment, two returns and one opening balance: %',all_rows; end if;
+ chosen:=public.owner_depot_records_index(b,dt-1,dt+1,'empties','synthetic customer',0);
+ if jsonb_array_length(chosen)<>2 or not exists(select from jsonb_array_elements(chosen) e where e->>'source'='pickup' and e->>'sets'='69')
+   or not exists(select from jsonb_array_elements(chosen) e where e->>'source'='deposit') then raise exception 'Wrong physical return history: %',chosen; end if;
+ chosen:=public.owner_depot_records_index(b,dt-1,dt+1,'opening','synthetic customer',0);
+ if jsonb_array_length(chosen)<>1 or chosen#>>'{0,amount}' is distinct from '0' or chosen#>>'{0,crates}' is distinct from '2'
+   or chosen#>>'{0,bottles}' is distinct from '12' then raise exception 'Opening balance missing: %',chosen; end if;
+ if public.owner_depot_records_index(b,dt-1,dt+1,'sale','synthetic linked buyer',0)#>>'{0,id}'
+      is distinct from 'aac00000-0000-4000-8000-000000000082' then raise exception 'Sales search missed the linked customer'; end if;
+ if public.owner_depot_records_index(b,dt-1,dt+1,'all','synthetic linked buyer',0) is distinct from
+      public.owner_depot_records_index(b,dt-1,dt+1,'all','DF-FIXTURE-WALKIN',0) then raise exception 'Linked and receipt search differ'; end if;
+ if jsonb_array_length(public.owner_depot_records_index(b,dt-1,dt+1,'all','%',0))<>0 then raise exception 'Search treated a literal wildcard as a query'; end if;
+ if public.owner_depot_records_index(b,dt-1,dt+1,'all','',1)->0 is distinct from all_rows->1 then raise exception 'Pagination changed row ordering'; end if;
+end;
+$index_test$;
+reset role;
 rollback;
