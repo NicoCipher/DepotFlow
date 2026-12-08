@@ -470,7 +470,14 @@ try{
  const countOwed=()=>sql("select coalesce(sum(amount),0) from public.money_owed where business_id='"+depot+"'");
  const countBefore=countCustomers(), debtBefore=countOwed(), guestStock=ordinaryStock();
  assert.ok(guestStock>=pack);
+ await guest.getByRole("searchbox",{name:"Search by name or phone",exact:true}).fill("no-matching-synthetic-customer");
+ await guest.getByText("No matching customers",{exact:true}).waitFor();
  await guest.getByRole("button",{name:/Walk-in sale/}).click();
+ const customerSummary=guest.getByRole("region",{name:"Current customer",exact:true});
+ await customerSummary.getByText("Walk-in sale",{exact:true}).waitFor();
+ await customerSummary.getByRole("button",{name:"Change",exact:true}).click();
+ await guest.getByRole("button",{name:/Walk-in sale/}).click();
+ await customerSummary.getByText("Walk-in sale",{exact:true}).waitFor();
  await guest.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:ordinaryName}).click();
  await guest.getByLabel(/Whole crates/).fill("1");
  await guest.getByRole("button",{name:"Add to sale",exact:true}).click();
