@@ -1,6 +1,7 @@
 import { isUuid } from "./ids.ts";
 import { allocateMultiTender } from "./multi-tenders.ts";
 import { allocateSplitTender, MAX_TENDER_NAIRA } from "./sale-tenders.ts";
+import { WALK_IN, walkInPaymentMessage } from "./walk-in-sale.ts";
 import { reviewedTotal, type SaleDraft } from "./sale-builder.ts";
 import { isDrinkMethod, readSplitDrinkPayment, type DrinkMethod, type DrinkTender } from "./tenant-split-payment.ts";
 import type { ReviewedDeposit } from "./checkout-deposit.ts";
@@ -33,7 +34,7 @@ export function prepareSharedDepotSale(
   confirmed: ConfirmedDepotPayment,
 ) {
   const {businessId,sessionOwnerId}=scope;
-  if (![businessId,sessionOwnerId,requestId,draft.customerId].every(isUuid))
+  if (![businessId,sessionOwnerId,requestId].every(isUuid) || (draft.customerId !== WALK_IN && !isUuid(draft.customerId)))
     throw new Error("Choose the depot and customer again.");
   if (draft.step!=="review"||!/^\d{4}-\d{2}-\d{2}$/.test(draft.businessDate))
     throw new Error("Review the sale before recording it.");
@@ -94,6 +95,8 @@ export function prepareSharedDepotSale(
   if(deposit!==undefined&&(!deposit||!validMoney(deposit.amount)||deposit.amount===0||
     !Number.isSafeInteger(deposit.revision)||deposit.revision<=0||!isDrinkMethod(deposit.method)))
     throw new Error("Confirm the deposit and how it was paid.");
+  if (draft.customerId === WALK_IN && (paid <= 0 || paid !== total || paidOld > 0 || deposit || draft.paymentMode !== "single"))
+    throw new Error(walkInPaymentMessage);
   if(!validMoney(paid+paidOld+(deposit?.amount??0)))
     throw new Error("Total payment is too large.");
   return {

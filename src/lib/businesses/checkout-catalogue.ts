@@ -1,5 +1,6 @@
 import "server-only";
 import type { createClient } from "@/lib/supabase/server";
+import { walkInChoice } from "@/domain/walk-in-sale";
 import type { SaleCatalog } from "@/domain/sale-builder";
 import { readCheckoutDepositRates, type CheckoutDepositRates } from "@/domain/checkout-deposit";
 
@@ -27,12 +28,13 @@ export async function loadDepotCheckoutCatalogue(
     cr.data?.some(c=>c.business_id!==businessId))
     return {kind:"unavailable",message:"Could not verify this depot's sales catalogue. New checkout is unavailable."};
 
-  const [crateResult,swapResult,depositRateResult]=await Promise.all([
+  const [crateResult,swapResult,depositRateResult,walkIn]=await Promise.all([
     supabase.from("crate_types").select("id,business_id,name,is_legacy,pocket_count")
       .eq("business_id",businessId).eq("is_legacy",false).order("name").order("id"),
     supabase.from("crate_swap_rules").select("business_id,owed_crate_type_id,returned_crate_type_id")
       .eq("business_id",businessId).order("owed_crate_type_id").order("returned_crate_type_id"),
     supabase.rpc("owner_checkout_deposit_rates",{p_business_id:businessId}),
+    supabase.rpc("can_record_walk_in_sale",{p_business_id:businessId}),
   ]);
   if(crateResult.error||swapResult.error||
     crateResult.data?.some(row=>row.business_id!==businessId)||
@@ -58,9 +60,9 @@ export async function loadDepotCheckoutCatalogue(
         bottles_returnable:p.bottles_returnable,bottle_type:p.bottle_type,
       }];
     }),
-    customers:(cr.data??[]).map(c=>({
+    customers:[...(!walkIn.error && walkIn.data === true ? [walkInChoice] : []), ...(cr.data??[]).map(c=>({
       id:c.id,name:c.name,phone:c.phone,empties_deposit_required:c.empties_deposit_required,
-    })),
+    }))],
     crateTypes:(crateResult.data??[]).map(({id,name,is_legacy,pocket_count})=>({id,name,is_legacy,pocket_count})),
     swapRules:(swapResult.data??[]).filter(rule=>crateIds.has(rule.owed_crate_type_id)&&crateIds.has(rule.returned_crate_type_id))
       .map(({owed_crate_type_id,returned_crate_type_id})=>({owed_crate_type_id,returned_crate_type_id})),

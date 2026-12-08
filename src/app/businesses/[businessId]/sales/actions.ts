@@ -5,7 +5,8 @@ import { checkoutDeposit, depositCheckoutIssueText, readCheckoutDepositRates, re
 import { isDrinkMethod, readSplitDrinkPayment, type DrinkMethod, type DrinkTender } from "@/domain/tenant-split-payment";
 import { readAccountReceipt, type AccountReceipt } from "@/domain/account-receipt";
 import { isUuid } from "@/domain/ids";
-import { emptySaleDraft, reviewedLine, saleProductSetupIssue, type SaleCatalog, type SaleDraft, type DraftLine } from "@/domain/sale-builder";
+import { WALK_IN, walkInChoice, walkInPaymentMessage } from "@/domain/walk-in-sale";
+import { emptySaleDraft, reviewedLine, reviewedTotal, saleProductSetupIssue, type SaleCatalog, type SaleDraft, type DraftLine } from "@/domain/sale-builder";
 import { actualSaleEmpties, assertSaleEmptiesResolved, cratesTakenFor, hasConfirmedAllReturned, matchSaleEmpties } from "@/domain/sale-empties";
 
 type ReviewedTerms = Omit<NonNullable<DraftLine["reviewExpected"]>, "stock">;
@@ -35,8 +36,9 @@ export async function getCheckoutPreviousBalance(businessId: string, customerId:
 }
 
 export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> {
+  const walkIn = input?.customerId === WALK_IN;
   if (!input || !isUuid(input.businessId) || !uuid.test(input.requestId) ||
-      !isUuid(input.sessionOwnerId) || !uuid.test(input.customerId) || !/^\d{4}-\d{2}-\d{2}$/.test(input.businessDate) ||
+      !isUuid(input.sessionOwnerId) || (!walkIn && !uuid.test(input.customerId)) || !/^\d{4}-\d{2}-\d{2}$/.test(input.businessDate) ||
       !Number.isSafeInteger(input.paid) || input.paid < 0 ||
       (!isDrinkMethod(input.paymentMethod) && input.paymentMethod !== "mixed") ||
       (input.deposit !== undefined && (!input.deposit || !isDrinkMethod(input.deposit.method))) ||
@@ -91,7 +93,7 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
   }
 
   const [customerResult, productResult] = await Promise.all([
-    supabase.from("customers").select("id,business_id,name,phone,archived_at,empties_deposit_required")
+    walkIn ? null : supabase.from("customers").select("id,business_id,name,phone,archived_at,empties_deposit_required")
       .eq("business_id", input.businessId).eq("id", input.customerId)
       .is("archived_at", null).maybeSingle(),
     supabase.from("products")
@@ -99,8 +101,9 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
       .eq("business_id", input.businessId).eq("is_active", true)
       .in("id", input.lines.map((line) => line.productId)),
   ]);
-  if (customerResult.error || !customerResult.data || customerResult.data.business_id !== input.businessId)
-    return rejectBeforeWrite("Choose an active customer from this depot.");
+  const customer = walkIn ? walkInChoice :
+    !customerResult?.error && customerResult?.data?.business_id === input.businessId ? customerResult.data : null;
+  if (!customer) return rejectBeforeWrite("Choose an active customer from this depot.");
   if (productResult.error || !productResult.data || productResult.data.length !== input.lines.length ||
       productResult.data.some((p) => p.business_id !== input.businessId ||
         !p.crate_type || p.crate_type.business_id !== input.businessId))
@@ -131,8 +134,8 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
       bottles_returnable:p.bottles_returnable,bottle_type:p.bottle_type,
     })),
     customers:[{
-      id:customerResult.data.id,name:customerResult.data.name,phone:customerResult.data.phone,
-      empties_deposit_required:customerResult.data.empties_deposit_required,
+      id:customer.id,name:customer.name,phone:customer.phone,
+      empties_deposit_required:customer.empties_deposit_required,
     }],
     crateTypes:(crateResult.data??[]).map(({id,name,is_legacy,pocket_count})=>({id,name,is_legacy,pocket_count})),
     swapRules:(swapResult.data??[]).filter(rule=>crateIds.has(rule.owed_crate_type_id)&&crateIds.has(rule.returned_crate_type_id))
@@ -189,7 +192,10 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
     return rejectBeforeWrite(cause instanceof Error?cause.message:"Check the returned empty containers.");
   }
 
-  const required=customerResult.data.empties_deposit_required;
+  if (walkIn && (input.paid <= 0 || input.paid !== reviewedTotal(draftLines) ||
+      input.previous || input.deposit || split || empties.hasShortage || empties.decisions.length > 0))
+    return rejectBeforeWrite(walkInPaymentMessage);
+  const required=customer.empties_deposit_required;
   const latest=required&&empties.hasShortage
     ? await supabase.rpc("owner_checkout_deposit_rates",{p_business_id:input.businessId}) : null;
   const quote=checkoutDeposit(required,empties,latest&&!latest.error?readCheckoutDepositRates(latest.data):null);
@@ -239,7 +245,13 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
     p_returned_bottles: actual.bottles,
   };
   const {p_payment_method: paymentMethodForRpc, ...commonSaleArgs} = saleArgs;
-  const {data,error}=input.previous
+  const {data,error}=walkIn
+    ? await supabase.rpc("save_walk_in_sale",{
+      p_business_id:input.businessId,p_request_id:input.requestId,p_business_date:input.businessDate,
+      p_paid:input.paid,p_payment_method:paymentMethodForRpc,p_lines:rpcLines,
+      p_returned_crates:actual.crates,p_returned_bottles:actual.bottles,
+    })
+    : input.previous
     ? await supabase.rpc("save_business_sale_with_previous_balance",{...commonSaleArgs,p_payment_method:paymentMethodForRpc,
       p_opening:input.previous.opening,p_old_amount:input.previous.amount,p_old_method:input.previous.method,
       p_tenders:split,p_deposit_revision:quote.state==="ready"?quote.revision:null,

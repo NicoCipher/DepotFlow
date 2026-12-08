@@ -1366,6 +1366,15 @@ export type Database = {
         Args: { p_business_id: string; p_request_id: string; p_close?: boolean }
         Returns: Json
       }
+      can_record_walk_in_sale: {
+        Args: { p_business_id: string }
+        Returns: boolean
+      }
+      save_walk_in_sale: {
+        Args: { p_business_id: string; p_request_id: string; p_business_date: string; p_paid: number;
+          p_payment_method: string; p_lines: Json; p_returned_crates: Json; p_returned_bottles: Json }
+        Returns: Json
+      }
       save_business_sale_v2: {
         Args: {
           p_business_id: string

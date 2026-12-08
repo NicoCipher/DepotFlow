@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useMemo,useState,useTransition } from "react";
 import { useSaleDrafts } from "@/components/sale-draft-session";
+import { WALK_IN } from "@/domain/walk-in-sale";
 import { isUuid } from "@/domain/ids";
 import { CheckoutScreen } from "@/components/sale-builder";
 import type { CheckoutRuntime } from "@/components/checkout-runtime";
@@ -26,6 +27,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
       initialDepositRates:depositRates,
       refreshSaleCatalog:async()=>({catalog:(await requestSharedDepotReview(scope,null)).catalog}),
       readBalance:async(customerId,signal)=>{
+        if (customerId === WALK_IN) return Response.json({amount:0});
         const snapshot=await requestSharedDepotReview(scope,customerId,signal);
         if(!snapshot.previousBalance)
           return Response.json({error:"Could not check the recorded previous balance."},{status:503});
@@ -33,6 +35,12 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
         return Response.json({amount:snapshot.previousBalance.state==="recorded"?snapshot.previousBalance.amount:0});
       },
       requestSaleReview:async(customerId,signal)=>{
+        if (customerId === WALK_IN) {
+          const snapshot = await requestSharedDepotReview(scope,null,signal);
+          return snapshot.catalog.customers.some(c=>c.id===WALK_IN)
+            ? {catalog:snapshot.catalog,amount:0,depositRates:snapshot.depositRates}
+            : {error:"Walk-in checkout isn’t available for this depot."};
+        }
         const snapshot=await requestSharedDepotReview(scope,customerId,signal);
         if(!snapshot.previousBalance)
           return {error:"Could not check the recorded previous balance.",code:"debt_unavailable"};

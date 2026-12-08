@@ -1,4 +1,5 @@
 "use client";
+import { WALK_IN, walkInPaymentMessage } from "@/domain/walk-in-sale";
 import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { originalCheckout, type CheckoutRuntime } from "./checkout-runtime";
@@ -196,6 +197,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   }, [activeId, checkAttempt, refreshSaleCatalog]);
 
   const customer = catalog.customers.find((c) => c.id === draft.customerId);
+  const walkIn = scope.kind === "depot" && customer?.id === WALK_IN;
   const visibleMessage = currentSaleFeedback(message, customer?.id ?? null);
   const product = catalog.products.find((p) => p.id === draft.editingId);
   function update(patch: Partial<SaleDraft>) {
@@ -698,7 +700,10 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
       (paymentBreakdown.collectNow === 0 || draft.paymentMode !== "single" ||
         ["cash", "transfer", "pos"].includes(draft.paymentMethod))),
   });
-  const reviewSaveBlocked = runtime.readOnly || reviewSaveBlocker !== null ||
+  const walkInBlocked = walkIn && !saveUncertain && (reviewTotal === undefined || reviewTotal <= 0 ||
+    Number(draft.paid) !== reviewTotal || Number(draft.oldDebtPaid) !== 0 || draft.paymentMode !== "single" ||
+    Boolean(emptiesReview?.hasShortage || emptiesReview?.decisions.length));
+  const reviewSaveBlocked = runtime.readOnly || reviewSaveBlocker !== null || walkInBlocked ||
     (!saveUncertain && scope.kind==="depot" && (collectTotal===null || depotDeposit.state==="blocked" ||
       (depotDeposit.state==="ready"&&!confirmedDeposit)));
   const reviewSaveGuidance = {
@@ -813,9 +818,9 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
             </a>
           </details>
         )}
-        <a className="secondary flex w-full gap-2" href={links.customer(saved.customer)}>
+        {saved.customer && saved.customer !== WALK_IN && <a className="secondary flex w-full gap-2" href={links.customer(saved.customer)}>
           <SaleIcon name="user" /> View customer
-        </a>
+        </a>}
         <details className="text-sm text-stone-600">
           <summary className="cursor-pointer py-2">Sale reference</summary>
           <p className="break-all">{saved.id}</p>
@@ -1145,8 +1150,8 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                       <SaleIcon name="user" />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block break-words font-bold text-stone-950">{c.name}</span>
-                      <span className="block text-sm text-stone-600">{c.phone || "No phone number"}</span>
+                      <span className="block break-words font-bold text-stone-950">{c.id === WALK_IN ? "Walk-in sale" : c.name}</span>
+                      <span className="block text-sm text-stone-600">{c.id === WALK_IN ? "No name or phone needed · Pay in full" : c.phone || "No phone number"}</span>
                     </span>
                     <span className="flex shrink-0 items-center gap-1 text-sm font-bold text-emerald-800">
                       {draft.customerId === c.id
@@ -2284,6 +2289,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
             )}
             {debtErrorMessage && <p role="alert" className="text-sm text-amber-900">{debtErrorMessage}</p>}
             <div className="sale-sticky-actions sticky z-10 -mx-4 border-t border-stone-200 bg-background/95 px-4 pb-3 pt-3 shadow-[0_-6px_18px_rgba(0,0,0,0.04)] backdrop-blur-sm sm:mx-0 sm:px-0 sm:shadow-none">
+              {walkInBlocked && <p role="status" className="text-sm text-amber-900">{walkInPaymentMessage}</p>}
               {reviewSaveBlocker && reviewSaveBlocker !== "pending" && (
                 <p role="status" id="sale-save-blocker" className="mb-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
                   {reviewSaveGuidance[reviewSaveBlocker]}
