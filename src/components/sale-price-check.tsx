@@ -6,7 +6,7 @@ import type { HomeSellingPrices, PriceRow } from "@/lib/actions/home-selling-pri
 import { SaleIcon } from "./sale-icon";
 
 function Price({ value }: { value: number | null }) {
-  return value === null ? <span className="text-xs text-stone-600">Not set</span> : formatNaira(value);
+  return value === null ? <span className="text-xs text-[var(--review-muted)]">Not set</span> : formatNaira(value);
 }
 
 type PriceCheckProps =
@@ -76,38 +76,40 @@ export function SalePriceCheck({ products, source, loadPrices, saleAvailable }: 
         setQuery("");
         opener.current?.focus({ preventScroll: true });
       }}
-      className="fixed inset-x-0 bottom-0 top-auto m-0 max-h-[85dvh] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-2xl border border-stone-200 bg-white px-4 pb-5 pt-3 text-stone-950 shadow-xl backdrop:bg-black/50 sm:inset-0 sm:m-auto sm:max-w-lg sm:rounded-2xl">
+      className="fixed inset-x-0 bottom-0 top-auto m-0 max-h-[85dvh] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-2xl border border-[var(--rule)] bg-[var(--surface)] px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-[var(--foreground)] shadow-xl backdrop:bg-black/50 sm:inset-0 sm:m-auto sm:max-w-lg sm:rounded-2xl">
+      <div className="sticky top-0 z-10 -mx-4 bg-[var(--surface)] px-4 pb-2 pt-3">
       <div className="flex min-w-0 items-center justify-between gap-3">
         <h2 id={id + "-title"} className="text-xl font-extrabold">Selling prices</h2>
-        <button type="button" aria-label="Close price check"
+        <button type="button" autoFocus aria-label="Close price check"
           className="depot-flow-control shrink-0" onClick={() => dialog.current?.close()}>
           <SaleIcon name="close" className="size-4" />
         </button>
       </div>
       <label htmlFor={id + "-search"} className="sr-only">Search drink prices</label>
-      <div className="relative mb-3">
-        <SaleIcon name="search" className="pointer-events-none absolute left-3 top-1/2 size-5 -translate-y-1/2 text-stone-600" />
+      <div className="relative mt-1">
+        <SaleIcon name="search" className="pointer-events-none absolute left-3 top-1/2 size-5 -translate-y-1/2 text-[var(--review-muted)]" />
         <input id={id + "-search"} type="search" value={query}
           className="h-10 min-h-0! rounded-xl! py-0! pl-10!" maxLength={120}
           placeholder="Search drinks" autoComplete="off" onChange={(e) => setQuery(e.target.value)} />
       </div>
+      </div>
       {opened && (loadPrices && loaded === null ? (
-        <p role="status" className="py-3 text-sm text-stone-600">Loading prices…</p>
+        <p role="status" className="py-3 text-sm text-[var(--review-muted)]">Loading prices…</p>
       ) : loaded?.ok === false ? (
-        <div className="py-3 text-sm text-stone-700">
+        <div className="py-3 text-sm text-[var(--foreground)]">
           <p role="alert">Couldn’t load selling prices.</p>
           <button type="button" className="depot-flow-control mt-2" onClick={() => void readPrices()}>Try again</button>
         </div>
       ) : matches.length ? (
         <table className="w-full border-collapse text-sm">
-          <thead className="text-xs text-stone-600">
+          <thead className="text-xs text-[var(--review-muted)]">
             <tr>
               <th scope="col" className="py-2 text-left">Drink</th>
               <th scope="col" className="py-2 pl-2 text-right">Crate</th>
               <th scope="col" className="py-2 pl-2 text-right">Bottle</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-stone-200 border-t border-stone-200">
+          <tbody className="divide-y divide-[var(--rule)] border-t border-[var(--rule)]">
             {matches.map((drink) => (
               <tr key={drink.id}>
                 <th scope="row" className="py-2.5 text-left font-semibold">{drink.name}{drink.size ? " " + drink.size : ""}</th>
@@ -117,7 +119,7 @@ export function SalePriceCheck({ products, source, loadPrices, saleAvailable }: 
             ))}
           </tbody>
         </table>
-      ) : <p role="status" className="py-3 text-sm text-stone-600">{prices.length ? "No drinks match that search." : "No drinks are set up yet."}</p>)}
+      ) : <p role="status" className="py-3 text-sm text-[var(--review-muted)]">{prices.length ? "No drinks match that search." : "No drinks are set up yet."}</p>)}
     </dialog>
   </>;
 }

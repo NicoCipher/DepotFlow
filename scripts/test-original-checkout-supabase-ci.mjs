@@ -112,6 +112,23 @@ try{
  const firstPricedDrink=sql("select name from public.products where business_id='"+depot+"' and is_active order by name,id limit 1");
  assert.ok(firstPricedDrink);
  await homePrices.getByRole("rowheader").filter({hasText:firstPricedDrink}).first().waitFor();
+ const homePriorTheme=await p.locator("html").getAttribute("data-theme");
+ for (const theme of ["dark","light"]) {
+   const ratio=await homePrices.evaluate((dialog,theme)=>{
+     document.documentElement.dataset.theme=theme;
+     const luminance=(color)=>color.match(/\d+(?:\.\d+)?/g).slice(0,3).map(Number)
+       .map(n=>n/255).map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4)
+       .reduce((sum,n,i)=>sum+n*[.2126,.7152,.0722][i],0);
+     const background=luminance(getComputedStyle(dialog).backgroundColor);
+     const targets=[dialog.querySelector("tbody th"),dialog.querySelector("tbody td"),dialog.querySelector("thead")];
+     return targets.map(node=>{
+       const text=luminance(getComputedStyle(node).color);
+       return (Math.max(text,background)+.05)/(Math.min(text,background)+.05);
+     });
+   },theme);
+   assert.ok(ratio.every(value=>value>=4.5),`Home price list unreadable in ${theme}: ${ratio}`);
+ }
+ await p.locator("html").evaluate((node,theme)=>{if(theme)node.dataset.theme=theme;else delete node.dataset.theme;},homePriorTheme);
  assert.equal(await homePrices.getByRole("columnheader",{name:"Cost",exact:true}).count(),0);
  assert.equal(new URL(p.url()).pathname,"/businesses/"+depot);
  await homePrices.getByRole("button",{name:"Close price check",exact:true}).click();
