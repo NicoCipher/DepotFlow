@@ -3,7 +3,6 @@ import { RecordDayGroups, RecordsHeader, RecordsSearch } from "@/components/reco
 import { getDepotPageSession, readDepotPageMemberships, depotPageSalesAvailable } from "@/lib/businesses/depot-page-session";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { CustomerIcon } from "@/components/customer-icon";
 import { RecordHistoryRow } from "@/components/record-history-row";
 import { readCheckoutAccountReceipt } from "@/domain/account-receipt";
 import { isUuid } from "@/domain/ids";
@@ -33,7 +32,7 @@ function readRecordIndex(value:unknown):IndexedRow[]|null {
 }
 
 const depotRanges = ["today", "yesterday", "7d", "30d", "all"] as const satisfies readonly (typeof recordRanges[number] | "yesterday")[];
-const ranges = { today: "Today", yesterday: "Yesterday", "7d": "7 days", "30d": "30 days", all: "All time" } as const;
+const ranges = { today: "Today", yesterday: "Yesterday", "7d": "Last 7 days", "30d": "Last 30 days", all: "All time" } as const;
 
 export default async function DepotRecordsPage({ params, searchParams }: {
   params: Promise<{ businessId: string }>;
@@ -61,7 +60,7 @@ export default async function DepotRecordsPage({ params, searchParams }: {
   const dates=range==="yesterday"&&!customDates?recordDates(shiftRecordDay(today,-1),"today")
     :recordDates(today,range==="yesterday"?"today":range,query.from,query.to);
   const {from,to}=dates;
-  const href = (k = kind, r = range, p = 1, keepDates = true) => `${path}?${new URLSearchParams({ kind: k, range: r, page: String(p), ...(search?{q:search}:{}), ...(customDates&&keepDates?{from,to}:{}) })}`;
+  const href = (k = kind, r = range, p = 1) => `${path}?${new URLSearchParams({ kind: k, range: r, page: String(p), ...(search?{q:search}:{}), ...(customDates?{from,to}:{}) })}`;
 
   const indexRequired=kind!=="payment";
   const indexResult=dates.valid&&indexRequired ? await (supabase.rpc.bind(supabase) as unknown as
@@ -175,28 +174,22 @@ export default async function DepotRecordsPage({ params, searchParams }: {
     }];
   }) : commercial;
   const hasMore=(index?.length??rows.length)>pageSize;
-  const chip = (selected: boolean) => `inline-flex min-h-11 items-center rounded-xl px-3.5 text-sm font-bold no-underline ${selected ? "bg-emerald-900 text-white" : "border border-stone-200 bg-white text-emerald-900 hover:bg-emerald-50"}`;
+  const shownKind=fallback?"sale":kind;
+  const kindLabel={all:"All records",sale:"Sales",payment:"Debt payments",empties:"Empties returned",opening:"Opening balances"}[shownKind];
+  const period=customDates?(dates.valid?`${from} to ${to}`:"Custom dates"):ranges[range];
 
-  return <main className="mx-auto w-full max-w-3xl min-w-0 space-y-5 pb-10">
-    <Link href={base} className="depot-flow-control -ml-3 mb-2 w-fit"><CustomerIcon name="chevron" className="size-4 rotate-180"/> Depot Home</Link>
-    <RecordsHeader eyebrow={depot.business_name} description={indexUnavailable?"Find saved sales and debt payments for this depot.":"Find sales, debt payments, empties returns and opening balances."} saleHref={canSell?base+"/sales":null}/>
+  return <div className="mx-auto w-full max-w-3xl min-w-0 space-y-4 pb-10">
+    <RecordsHeader eyebrow={null} description={indexUnavailable?"Find saved sales and debt payments for this depot.":"Find sales, debt payments, empties returns and opening balances."} saleHref={canSell?base+"/sales":null}/>
     <RecordsSearch path={path} query={search} fields={{kind,range,...(customDates?{from,to}:{})}}>
-      <RecordsFilterPanel key={JSON.stringify({kind,range,from,to,search,customDates})} kind={kind} method="all"
+      <RecordsFilterPanel key={JSON.stringify({kind,range,from,to,search,customDates})} kind={shownKind} method="all"
         range={range} from={from} to={to} query={search} customDates={customDates} path={path}
         allowedKinds={indexUnavailable?["sale","payment"]:kinds} showPaymentMethod={false} showYesterday/>
     </RecordsSearch>
-    {search&&<Link href={path+"?"+new URLSearchParams({kind,range,...(customDates?{from,to}:{})}).toString()} className="depot-flow-control">Clear search</Link>}
-    <nav aria-label="Record type" className="flex flex-wrap gap-2">
-      {!indexUnavailable&&<Link href={href("all")} aria-current={kind==="all"?"page":undefined} className={chip(kind==="all")}>All records</Link>}
-      <Link href={href("sale")} aria-current={kind === "sale" ? "page" : undefined} className={chip(kind === "sale")}>Sales</Link>
-      <Link href={href("payment")} aria-current={kind === "payment" ? "page" : undefined} className={chip(kind === "payment")}>Debt payments</Link>
-      {!indexUnavailable&&<><Link href={href("empties")} aria-current={kind==="empties"?"page":undefined} className={chip(kind==="empties")}>Empties returned</Link>
-      <Link href={href("opening")} aria-current={kind==="opening"?"page":undefined} className={chip(kind==="opening")}>Opening balances</Link></>}
-    </nav>
-    <nav aria-label="Record date range" className="flex flex-wrap gap-2">
-      {depotRanges.map(r => <Link key={r} href={href(kind, r, 1, false)} className={chip(!customDates && range === r)}
-        aria-current={!customDates && range === r ? "page" : undefined}>{ranges[r]}</Link>)}
-    </nav>
+    <div role="group" aria-label="Active record filters" className="flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-xs text-[var(--review-muted)]">
+      <p className="font-semibold">{kindLabel} <span aria-hidden="true">·</span> {period}</p>
+      {search ? <Link href={path+"?"+new URLSearchParams({kind,range,...(customDates?{from,to}:{})}).toString()} className="depot-flow-control">Clear search</Link>
+        : (shownKind!=="all"||range!=="30d"||customDates)&&!fallback ? <Link href={path} className="depot-flow-control">Reset filters</Link> : null}
+    </div>
     {(walkInLinks?.error || walkInCustomers?.error) && <p role="status" className="text-sm text-[var(--review-muted)]">Couldn’t check linked customer names. The original receipt names are shown.</p>}
     {linkageUnavailable && <p role="status" className="text-sm text-[var(--review-muted)]">Records are shown separately because checkout payment links couldn’t be checked right now.</p>}
     {!dates.valid ? <p role="alert" className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-4">{dates.error}</p> : failed ? <p role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Couldn’t load this depot’s records. Refresh to try again.</p> :
@@ -207,8 +200,8 @@ export default async function DepotRecordsPage({ params, searchParams }: {
         row={item=><RecordHistoryRow key={item.kind+"-"+item.id} item={item} navigable={Boolean(item.detail)} detailHref={item.detail} recordNote={notes.get(item.id)}
           combinedAmountLabel="Drinks + debt paid" linkedCustomerName={linkedNames.get(item.id)}/>}/>}
     {!failed && (page > 1 || hasMore) && <nav aria-label="Record pages" className="flex flex-wrap gap-2">
-      {page > 1 && <Link href={href(kind, range, page - 1)} className={chip(false)}>Newer records</Link>}
-      {(rows?.length ?? 0) > pageSize && page < 9999 && <Link href={href(kind, range, page + 1)} className={chip(false)}>Older records</Link>}
+      {page > 1 && <Link href={href(kind, range, page - 1)} className="secondary">Newer records</Link>}
+      {hasMore && page < 9999 && <Link href={href(kind, range, page + 1)} className="secondary">Older records</Link>}
     </nav>}
-  </main>;
+  </div>;
 }
