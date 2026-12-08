@@ -39,7 +39,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
           const snapshot = await requestSharedDepotReview(scope,null,signal);
           return snapshot.catalog.customers.some(c=>c.id===WALK_IN)
             ? {catalog:snapshot.catalog,amount:0,depositRates:snapshot.depositRates}
-            : {error:"Walk-in checkout isn’t available for this depot."};
+            : {error:"Walk-in checkout isn’t available for this depot.",code:"access_denied"};
         }
         const snapshot=await requestSharedDepotReview(scope,customerId,signal);
         if(!snapshot.previousBalance)
