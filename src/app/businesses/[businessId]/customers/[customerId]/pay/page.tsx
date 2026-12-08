@@ -3,6 +3,8 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { formatNaira } from "@/domain/products";
 import { formatBusinessDate } from "@/domain/sales";
+import { parseCustomerRefundsDue } from "@/domain/customer-refunds-due";
+import { parseDepositReturnReceipts } from "@/domain/deposit-return-receipts";
 import { isUuid } from "@/domain/ids";
 import { createClient } from "@/lib/supabase/server";
 import { BusinessCustomerPaymentForm } from "./payment-form";
@@ -95,6 +97,17 @@ export default async function BusinessCustomerPaymentPage({
     })),
   ].sort((a, b) => (b.date ?? "").localeCompare(a.date ?? "") ||
       (b.createdAt ?? "").localeCompare(a.createdAt ?? "") || a.id.localeCompare(b.id)).slice(0, limit);
+  const canViewReturns = returns.data === true && !returns.error;
+  const returnHref = `/businesses/${businessId}/customers/${customerId}/returns`;
+  const [openReturns, refundable] = canViewReturns ? await Promise.all([
+    supabase.rpc("owner_customer_deposit_returns", { p_business_id: businessId,
+      p_customer_id: customerId, p_offset: 0, p_open_only: true }),
+    supabase.rpc("owner_customer_refunds_due", { p_business_id: businessId, p_customer_id: customerId }),
+  ]) : [null, null];
+  const open = openReturns && !openReturns.error ? parseDepositReturnReceipts(openReturns.data, businessId, customerId) : null;
+  const refunds = refundable && !refundable.error ? parseCustomerRefundsDue(refundable.data) : null;
+  const hasOpen = open?.items.some(item => item.cratesStillOwed > 0 || item.bottlesStillOwed > 0) === true;
+  const refundTotal = refunds && refunds.length <= 20 ? refunds.reduce((n, item) => n + item.amount, 0) : null;
   const owed = balanceResult?.data?.amount ?? null;
   return (
     <section className="mx-auto w-full max-w-xl space-y-5 pb-8">
@@ -143,8 +156,20 @@ export default async function BusinessCustomerPaymentPage({
       {priorEntry && !priorEntry.error && !priorEntry.data && !balanceResult?.data &&
         !historyIncomplete && !activity.length && !saleIds.length &&
         <BroughtForwardForm businessId={businessId} customerId={customerId} requestId={randomUUID()} today={lagosBusinessDate()}/>}
-      {returns.data === true && !returns.error &&
-        <Link className="secondary inline-flex min-h-11 items-center" href={`/businesses/${businessId}/customers/${customerId}/returns`}>Return empties</Link>}
+      {canViewReturns && <section aria-label="Empties and refunds" className="space-y-3 rounded-2xl border border-[var(--rule)] p-4">
+        <h2 className="font-extrabold">Empties and refunds</h2>
+        {hasOpen && <p className="text-sm text-stone-700">This customer still has empties to return from deposit sales.</p>}
+        {!!refunds?.length && <p className="text-sm font-semibold text-stone-900">
+          {refundTotal !== null && Number.isSafeInteger(refundTotal)
+            ? `Refund to pay: ${formatNaira(refundTotal)}`
+            : "Refunds are ready to pay."}
+        </p>}
+        {(!open || !refunds) && <p className="text-sm text-stone-600">Some return or refund information couldn’t load.</p>}
+        <div className="flex flex-wrap gap-2">
+          <Link className="secondary inline-flex min-h-11 items-center" href={returnHref}>Return empties</Link>
+          {!!refunds?.length && <Link className="depot-flow-control" href={`${returnHref}#refunds`}>View refunds</Link>}
+        </div>
+      </section>}
       <section aria-labelledby="recent-customer-activity" className="space-y-2 rounded-2xl border border-[var(--rule)] p-4">
         <h2 id="recent-customer-activity" className="font-extrabold">Recent activity</h2>
         {historyIncomplete && <p role="status" className="text-sm text-amber-900">Some activity couldn’t load. Refresh to check again.</p>}
