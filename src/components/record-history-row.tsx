@@ -96,7 +96,7 @@ function RecordSummary({ item }: { item: CustomerRecord }) {
   );
 }
 
-export function RecordHistoryRow({ item, navigable = true, combinedAmountLabel }: { item: CustomerRecord; navigable?: boolean; combinedAmountLabel?: string }) {
+export function RecordHistoryRow({ item, navigable = true, combinedAmountLabel, linkedCustomerName }: { item: CustomerRecord; navigable?: boolean; combinedAmountLabel?: string; linkedCustomerName?: string }) {
   const view = recordListView(item);
   const badge = view.tone === "danger" ? "bg-red-50 text-red-800"
     : view.tone === "warning" ? "bg-amber-50 text-amber-900"
@@ -126,8 +126,9 @@ export function RecordHistoryRow({ item, navigable = true, combinedAmountLabel }
             <div className="mt-1.5 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
               <div className="min-w-0">
                 <p className="break-words text-[15px] font-extrabold leading-5 text-stone-950 sm:text-base">
-                  {item.customer_name}
+                  {linkedCustomerName || item.customer_name}
                 </p>
+                {linkedCustomerName && <p className="mt-0.5 text-xs text-stone-600">Linked after sale</p>}
                 {item.business_name && item.business_name !== item.customer_name &&
                   <p className="mt-0.5 truncate text-xs leading-4 text-stone-500">{item.business_name}</p>}
               </div>
