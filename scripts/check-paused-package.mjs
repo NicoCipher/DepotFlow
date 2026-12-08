@@ -63,6 +63,15 @@ await go("supabase/tests/business-browser/verify_owner_crate_selling_prices.sql"
 const postPrice=await db.query("select (select not enabled and business_id is null from private.full_checkout_pilot where singleton) and (select not enabled from private.business_sales_gate where singleton) and (select not enabled from private.business_customer_payment_gate where singleton) as still_paused");
 if(postPrice.rows[0]?.still_paused!==true) throw new Error("Price setup changed paused checkout gates");
 console.log("PASS: owner crate price release and fixture compose with the checksum-pinned paused checkout package.");
+if (process.env.DEPOTFLOW_VERIFY_EMPTY_INTAKE === "1") {
+  await go("docs/release-evidence/candidate-customer-empty-intake.sql");
+  const intakeFixture="supabase/tests/business-browser/verify_customer_empty_intake.sql";
+  if (!/\nrollback;\s*$/.test(fs.readFileSync(intakeFixture,"utf8"))) throw new Error("Return intake fixture must roll back");
+  await go(intakeFixture);
+  // Prove the already released owner price guard still works after intake is installed.
+  await go("supabase/tests/business-browser/verify_owner_crate_selling_prices.sql");
+  console.log("PASS: scoped atomic bottle repayment, audited full sets, and retry protection.");
+}
 if(process.env.GITHUB_ACTIONS==="true" && process.env.RUNNER_TEMP) {
  const output=path.join(process.env.RUNNER_TEMP,"depotflow-original-paused-evidence");
  fs.mkdirSync(output,{recursive:true});
