@@ -62,7 +62,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
   return <section aria-label={pilot?"Original depot checkout":"Original checkout rehearsal"}>
     {pilot ? <>
       <nav aria-label="Depot shortcuts" className="mb-2 flex flex-wrap gap-x-2 gap-y-1">
-        {[["", "Depot Home"], ["/customers", "Customers"], ["/records", "Records"], ["/stock", "Stock"]].map(([suffix, label]) =>
+        {[["", "Depot Home"], ["/customers", "Customers"], ["/records?range=today", "Records"], ["/stock", "Stock"]].map(([suffix, label]) =>
           <Link key={label} href={`/businesses/${businessId}${suffix}`} className="depot-flow-control">{label}</Link>)}
       </nav>
       <p className="mb-3 text-sm font-semibold">{businessName} · Sales</p>
