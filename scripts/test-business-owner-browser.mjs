@@ -1590,7 +1590,9 @@ try {
   const stillToCount = guidePage.getByRole("region", { name: "Still to count" });
   const savedCounts = guidePage.getByRole("region", { name: "Saved counts" });
   await stillToCount.getByRole("group", { name: "33", exact: true }).waitFor();
-  await savedCounts.getByRole("group", { name: "Goldberg", exact: true }).waitFor();
+  await savedCounts.getByRole("group", { name: "Goldberg", exact: true })
+    .getByText("Regular NB crate · 12 bottles per crate", { exact: true }).waitFor();
+  await thirtyThree.getByText("Regular NB crate · 12 bottles per crate", { exact: true }).waitFor();
   assert.deepEqual(await guidePage.locator('section[aria-label="Still to count"],section[aria-label="Saved counts"]').evaluateAll(
     nodes => nodes.map(node => node.getAttribute("aria-label"))), ["Still to count", "Saved counts"]);
   assert.equal(await noMapping.getByLabel("Full crates", { exact: true }).count(), 0);
@@ -1599,6 +1601,7 @@ try {
   const carton = guidePage.getByRole("group", { name: "Amstel Can", exact: true });
   await gulder.getByLabel("Full crates", { exact: true }).fill("2");
   await gulder.getByLabel("Loose bottles", { exact: true }).fill("3");
+  await carton.getByText(/^[0-9]+ cans per carton$/).waitFor();
   await carton.getByLabel("Full cartons", { exact: true }).fill("1");
   await carton.getByLabel("Loose cans", { exact: true }).fill("6");
   await thirtyThree.getByLabel("Full crates", { exact: true }).fill("2");
