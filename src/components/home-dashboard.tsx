@@ -159,6 +159,45 @@ function MoneyHighlights({ recordsHref, snapshot, recordsLabel = "View sales", t
   );
 }
 
+/** Both active-home routes render this layout; their data and actions are supplied by their own route. */
+function ShopHomeLayout({ dayLabel, title, subtitle, headerAction, sale, money,
+  actions, quickTitle = "Quick actions", quickHint, attention, footer,
+}: {
+  dayLabel: string; title: string; subtitle: ReactNode; headerAction?: ReactNode;
+  sale: ReactNode; money: Parameters<typeof MoneyHighlights>[0]; actions: typeof quickActions;
+  quickTitle?: string; quickHint?: string; attention?: ReactNode; footer?: ReactNode;
+}) {
+  return (
+    <div className="mx-auto min-w-0 max-w-6xl space-y-7 pb-8 sm:space-y-8 lg:space-y-10">
+      <header className="flex flex-wrap items-end justify-between gap-3 pb-1">
+        <div className="min-w-0">
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-800">{dayLabel}</p>
+          <h1 className="mt-2 break-words text-[clamp(1.9rem,4vw,2.75rem)] font-extrabold tracking-[-0.035em] text-stone-950">{title}</h1>
+          <div className="mt-1 max-w-xl text-sm leading-6 text-stone-600 sm:text-base">{subtitle}</div>
+        </div>
+        {headerAction}
+      </header>
+      <div className="grid min-w-0 gap-4 md:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] md:items-stretch md:gap-5">
+        <section aria-label="Start a sale" className="flex min-w-0 flex-col gap-3">{sale}</section>
+        <MoneyHighlights {...money}/>
+      </div>
+      <div className={`grid min-w-0 gap-7 ${attention ? "md:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] md:items-start md:gap-5" : ""}`}>
+        <section aria-labelledby="quick-heading" className="min-w-0">
+          <div className="mb-4">
+            <h2 id="quick-heading" className="text-lg font-extrabold tracking-tight text-stone-950 sm:text-xl">{quickTitle}</h2>
+            {quickHint && <p className="mt-1 text-sm text-stone-600">{quickHint}</p>}
+          </div>
+          <div className={`grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-4 ${attention ? "md:grid-cols-2 xl:grid-cols-4" : ""}`}>
+            {actions.map(action => <QuickAction key={action.href} action={action}/>)}
+          </div>
+        </section>
+        {attention}
+      </div>
+      {footer}
+    </div>
+  );
+}
+
 export function DepotDashboard({ businessId, businessName, dayLabel, canSell, canSwitch, today }: {
   businessId: string; businessName: string; dayLabel: string; canSell: boolean; canSwitch: boolean; today: TodaySales | null;
 }) {
@@ -169,36 +208,17 @@ export function DepotDashboard({ businessId, businessName, dayLabel, canSell, ca
     { href: `${base}/records`, icon: "sales", title: "Records", description: "See saved sales and debt payments", colour: "bg-emerald-50 text-emerald-800" },
     { href: `${base}/deposit-prices`, icon: "settings", title: "Deposit prices", description: "Set prices for missing empties", colour: "bg-violet-50 text-violet-800" },
   ];
-  return (
-    <div className="mx-auto min-w-0 max-w-6xl space-y-7 pb-8 sm:space-y-8">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-800">{dayLabel}</p>
-          <h1 className="mt-2 break-words text-[clamp(1.9rem,4vw,2.75rem)] font-extrabold tracking-[-0.035em]">{businessName}</h1>
-          <h2 className="mt-1 text-sm font-semibold text-[var(--review-muted)]">Your shop today</h2>
-        </div>
-        {canSwitch && <Link href="/businesses" className="depot-flow-control">Switch depot <HomeIcon name="arrow" size={17}/></Link>}
-      </header>
-      <div className="grid min-w-0 gap-4 md:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] md:gap-5">
-        <section aria-label="Start a sale" className="flex min-w-0 flex-col">
-          {canSell ? <SaleHero href={`${base}/sales`} scoped /> :
-            <div className="rounded-3xl border border-amber-200 bg-amber-50 p-5 text-amber-950">
-              <h2 className="text-lg font-extrabold">Sales aren’t available yet</h2>
-              <p className="mt-2 text-sm leading-6">You can still view this depot’s records, customers and stock.</p>
-            </div>}
-        </section>
-        <MoneyHighlights recordsHref={`${base}/records?range=today`} recordsLabel="View today’s sales"
-          title="Today’s sales" paidLabel="Paid on today’s sales" paidDescription="Drink payments only. Excludes deposits and old debt."
-          snapshot={today} />
-      </div>
-      <section aria-labelledby="depot-quick-actions">
-        <h2 id="depot-quick-actions" className="mb-3 text-lg font-extrabold sm:text-xl">Quick actions</h2>
-        <div className="grid min-w-0 grid-cols-2 gap-3 md:grid-cols-4">
-          {actions.map(action => <QuickAction key={action.href} action={action} />)}
-        </div>
-      </section>
-    </div>
-  );
+  return <ShopHomeLayout dayLabel={dayLabel} title={businessName} subtitle={<h2>Your shop today</h2>}
+    headerAction={canSwitch && <Link href="/businesses" className="depot-flow-control">Switch depot <HomeIcon name="arrow" size={17}/></Link>}
+    sale={canSell ? <SaleHero href={`${base}/sales`} scoped/> :
+      <div className="rounded-3xl border border-amber-200 bg-amber-50 p-5 text-amber-950">
+        <h2 className="text-lg font-extrabold">Sales aren’t available yet</h2>
+        <p className="mt-2 text-sm leading-6">You can still view this depot’s records, customers and stock.</p>
+      </div>}
+    money={{ recordsHref: `${base}/records?range=today`, recordsLabel: "View today’s sales",
+      title: "Today’s sales", paidLabel: "Paid on today’s sales",
+      paidDescription: "Drink payments only. Excludes deposits and old debt.", snapshot: today }}
+    actions={actions}/>;
 }
 
 export function HomeDashboard({
@@ -222,43 +242,15 @@ export function HomeDashboard({
     Number(snapshot.missing_counts > 0) +
     Number(drinksNeedingSetup > 0);
 
-  return (
-    <div className="min-w-0 space-y-7 pb-5 sm:space-y-8 lg:space-y-10">
-      <header className="flex flex-wrap items-end justify-between gap-3 pb-1">
-        <div className="min-w-0">
-          <p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-800">{dayLabel}</p>
-          <h1 className="mt-2 text-[clamp(1.9rem,4vw,2.75rem)] font-extrabold tracking-[-0.035em] text-stone-950">
-            Your shop today
-          </h1>
-          <p className="mt-1 max-w-xl text-sm leading-6 text-stone-600 sm:text-base">
-            Start your next job, see your money, and follow up on what matters.
-          </p>
-        </div>
-        <Link href="/activity" className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-stone-200 bg-white px-4 py-2 text-sm font-bold text-emerald-900 hover:border-emerald-300 hover:bg-emerald-50">
-          <HomeIcon name="activity" size={18}/> View activity
-        </Link>
-      </header>
-
-      <div className="grid min-w-0 gap-4 md:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] md:items-stretch md:gap-5">
-        <section aria-label="Start a sale" className="flex min-w-0 flex-col gap-3">
-          <SaleHero href="/record-sale" />
-          <PausedSalesLink ownerId={ownerId} prominent />
-        </section>
-
-        <MoneyHighlights recordsHref="/sales" snapshot={{paid:snapshot.received,value:snapshot.sales_value,count:snapshot.sales_count}} />
-      </div>
-
-      <div className="grid min-w-0 gap-7 md:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] md:items-start md:gap-5">
-        <section aria-labelledby="quick-heading" className="min-w-0">
-          <div className="mb-4">
-            <h2 id="quick-heading" className="text-lg font-extrabold tracking-tight text-stone-950 sm:text-xl">What would you like to do?</h2>
-            <p className="mt-1 text-sm text-stone-600">The most common jobs, one tap away.</p>
-          </div>
-          <div className="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-4 md:grid-cols-2 xl:grid-cols-4">
-            {quickActions.map((action) => <QuickAction key={action.href} action={action}/>)}
-          </div>
-        </section>
-
+  return <ShopHomeLayout dayLabel={dayLabel} title="Your shop today"
+    subtitle={<p>Start your next job, see your money, and follow up on what matters.</p>}
+    headerAction={<Link href="/activity" className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-stone-200 bg-white px-4 py-2 text-sm font-bold text-emerald-900 hover:border-emerald-300 hover:bg-emerald-50">
+      <HomeIcon name="activity" size={18}/> View activity
+    </Link>}
+    sale={<><SaleHero href="/record-sale"/><PausedSalesLink ownerId={ownerId} prominent/></>}
+    money={{ recordsHref: "/sales", snapshot: { paid: snapshot.received, value: snapshot.sales_value, count: snapshot.sales_count } }}
+    actions={quickActions} quickTitle="What would you like to do?" quickHint="The most common jobs, one tap away."
+    attention={
         <section aria-labelledby="attention-heading" className="min-w-0">
           <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
             <div>
@@ -311,14 +303,13 @@ export function HomeDashboard({
             </div>
           )}
         </section>
-      </div>
-
+    }
+    footer={
       <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-200 pt-5 text-sm text-stone-600">
         <p>Every sale, payment and stock change stays in your records.</p>
         <Link href="/activity" className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 font-bold text-emerald-900 hover:bg-emerald-50">
           View store activity <HomeIcon name="arrow" size={17}/>
         </Link>
       </footer>
-    </div>
-  );
+    }/>;
 }
