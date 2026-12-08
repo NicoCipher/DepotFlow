@@ -447,3 +447,6 @@ html[data-theme="dark"] .depot-picker {
 
 /* An active depot uses the original navigation’s own sign-out control. */
 .business-area:has(.active-depot-shop) > .business-signout { display: none; }
+
+/* Home already has the shop identity. Keep the brand-only header everywhere else. */
+.app-shell:has([data-shop-home]) > [data-app-brand] { display: none; }

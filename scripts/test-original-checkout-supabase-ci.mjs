@@ -255,9 +255,17 @@ try{
  await p.getByRole("heading",{name:"Your shop today",exact:true}).waitFor();
  const homeName=sql("select coalesce((select name from public.business_profiles where business_id='"+depot+"'),'Business setup not completed')");
  await p.getByRole("heading",{name:"Your shop today",level:1,exact:true}).waitFor();
- await p.getByText(homeName,{exact:true}).waitFor();
+ const identity=p.locator("[data-shop-home]").getByText(homeName,{exact:true});
+ await identity.waitFor();
+ assert.equal(await p.locator("[data-app-brand]").isVisible(),false);
  const bottomNav=p.getByRole("navigation",{name:"Mobile shop",exact:true});
  await bottomNav.waitFor();
+ assert.deepEqual(await bottomNav.getByRole("link").allTextContents(),["Home","Sale","Records","Customers","Stock"]);
+ const more=bottomNav.getByLabel("More shop pages");
+ await more.click();
+ await bottomNav.getByRole("region",{name:"Appearance",exact:true}).waitFor();
+ await more.press("Escape");
+ assert.equal(await bottomNav.getByRole("region",{name:"Appearance",exact:true}).isVisible(),false);
  for (const [label,suffix] of [["Home",""],["Sale","/sales"],["Records","/records"],["Customers","/customers"],["Stock","/stock"]]) {
    const tab=bottomNav.getByRole("link",{name:label,exact:true});
    assert.equal(await tab.getAttribute("href"),"/businesses/"+depot+suffix);
@@ -266,6 +274,13 @@ try{
  assert.equal(await p.getByRole("region",{name:"Start a sale",exact:true})
    .getByRole("link",{name:"Record a sale",exact:true}).getAttribute("href"),route);
  const quick=p.getByRole("region",{name:"Quick actions",exact:true});
+ const firstAction=quick.getByRole("link",{name:/^Receive stock/});
+ const depotMoney=p.getByRole("region",{name:"Today’s sales",exact:true});
+ const firstActionBox=await firstAction.boundingBox(), depotMoneyBox=await depotMoney.boundingBox();
+ assert.ok(firstActionBox && depotMoneyBox && firstActionBox.y < depotMoneyBox.y,
+   "The ordinary stock and payment actions must come before the money summary on the phone");
+ assert.ok(firstActionBox.y + firstActionBox.height < 787,
+   "The first action should be fully visible on the 393×852 phone above the bottom tabs");
  const shopPages=p.getByRole("navigation",{name:"Shop pages",exact:true});
  assert.deepEqual(await quick.locator("strong").allTextContents(),["Receive stock","Record payment","Count stock","Customer empties"]);
  assert.equal(await quick.getByRole("button",{name:/^Count stock/}).isDisabled(),true);
@@ -284,6 +299,18 @@ try{
  for(const [label,suffix] of [["Customers","customers"],["Stock","stock"],["Records","records"]]) {
    assert.equal(await shopPages.getByRole("link",{name:label,exact:true}).getAttribute("href"),"/businesses/"+depot+"/"+suffix);
  }
+ const todayMetrics=p.getByRole("region",{name:"Today’s sales",exact:true});
+ for (const label of ["Total sales","Paid for drinks"]) {
+   await todayMetrics.getByText(label,{exact:true}).waitFor();
+ }
+ await todayMetrics.getByText(/^\d[\d,]* sales?$/).waitFor();
+ const amountTiles=await todayMetrics.locator("dl > div").evaluateAll(tiles=>tiles.map(tile=>{
+   const box=tile.getBoundingClientRect();
+   return {left:box.left,right:box.right,top:box.top};
+ }));
+ assert.equal(amountTiles.length,2);
+ assert.ok(amountTiles[0].right<amountTiles[1].left && Math.abs(amountTiles[0].top-amountTiles[1].top)<2);
+ assert.equal(await todayMetrics.getByRole("link",{name:/^View sales, /}).getAttribute("href"),"/businesses/"+depot+"/records?range=today");
  const observedDay=sql("select business_date from public.sales where id='"+ordinarySale+"' and business_id='"+depot+"'");
  assert.match(observedDay,/^\d{4}-\d{2}-\d{2}$/);
  const expectedTotal=Number(sql("select coalesce(sum(total_amount),0) from public.sales where business_id='"+depot+"' and business_date='"+observedDay+"' and receipt_status='valid'"));
@@ -411,8 +438,8 @@ try{
  const naira=n=>"₦"+n.toLocaleString("en-NG");
  await p.goto(appHome);
  const today=p.getByRole("region",{name:"Today’s sales",exact:true});
- await today.getByText("Paid on today’s sales",{exact:true}).locator("xpath=../..").getByText(naira(exactPaid),{exact:true}).waitFor();
- await today.getByText("Sales value",{exact:true}).locator("xpath=../..").getByText(naira(exactValue),{exact:true}).waitFor();
+ await today.getByText("Paid for drinks",{exact:true}).locator("xpath=../..").getByText(naira(exactPaid),{exact:true}).waitFor();
+ await today.getByText("Total sales",{exact:true}).locator("xpath=../..").getByText(naira(exactValue),{exact:true}).waitFor();
  await p.getByRole("navigation",{name:"Shop pages",exact:true}).getByRole("link",{name:"Records",exact:true}).click();
  const combinedRow=p.getByRole("link").filter({hasText:combined.receipt_number});
  await combinedRow.getByText("Sale + debt",{exact:true}).waitFor();
