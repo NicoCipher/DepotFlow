@@ -107,7 +107,9 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   const [confirmedSaveKey, setConfirmedSaveKey] = useState<string | null>(null);
   const pricingMode = draft.sellingMode === "retail" ? "retail" : "wholesale";
   const browsingMode = draft.preferredSellingMode === "retail" ? "retail" : "wholesale";
-  const {splitEnabled,multiEnabled}=runtime;
+  const walkIn = scope.kind === "depot" && draft.customerId === WALK_IN;
+  const splitEnabled = runtime.splitEnabled && !walkIn;
+  const multiEnabled = runtime.multiEnabled && !walkIn;
   const [catalog, setCatalog] = useState(initialCatalog);
   const [depositRates,setDepositRates]=useState<CheckoutDepositRates|null>(runtime.initialDepositRates??null);
   const [message, setMessage] = useState("");
@@ -197,7 +199,6 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   }, [activeId, checkAttempt, refreshSaleCatalog]);
 
   const customer = catalog.customers.find((c) => c.id === draft.customerId);
-  const walkIn = scope.kind === "depot" && customer?.id === WALK_IN;
   const visibleMessage = currentSaleFeedback(message, customer?.id ?? null);
   const product = catalog.products.find((p) => p.id === draft.editingId);
   function update(patch: Partial<SaleDraft>) {
@@ -1758,7 +1759,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                       </button>
                     </div>
                     {paymentInputError && <p id="sale-paid-error" role="alert" className="mt-1 text-sm text-red-800">{paymentInputError}</p>}
-                    {Number(draft.paid) === 0 && <p className="mt-1 text-xs text-stone-500">₦0 means the customer will pay later.</p>}
+                    {Number(draft.paid) === 0 && <p className="mt-1 text-xs text-stone-500">{walkIn ? "A walk-in sale must be paid in full." : "₦0 means the customer will pay later."}</p>}
                   </div>
                 )}
 

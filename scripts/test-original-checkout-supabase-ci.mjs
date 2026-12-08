@@ -402,6 +402,43 @@ try{
  await signedOut.goto(app+"/verify/"+info.verification_token);
  await signedOut.getByRole("region",{name:"Payment breakdown"}).getByText("₦14,500",{exact:true}).waitFor();
  console.log("PASS: original Android-size checkout, full collection, one write after response loss, original receipt recovery and read after pause.");
+
+ // A fresh, signed-in walk-in sale uses the same checkout without a customer row.
+ sql("update private.full_checkout_pilot set enabled=true where singleton and business_id='"+depot+"'");
+ const walkin=await signIn("rehearsal-owner-a@example.test");
+ await walkin.goto(rehearsal);
+ const guest=walkin.getByRole("region",{name:"Original depot checkout"});
+ const countCustomers=()=>sql("select count(*) from public.customers where business_id='"+depot+"'");
+ const countOwed=()=>sql("select coalesce(sum(amount),0) from public.money_owed where business_id='"+depot+"'");
+ const countBefore=countCustomers(), debtBefore=countOwed(), guestStock=ordinaryStock();
+ assert.ok(guestStock>=pack);
+ await guest.getByRole("button",{name:/Walk-in sale/}).click();
+ await guest.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:ordinaryName}).click();
+ await guest.getByLabel(/Whole crates/).fill("1");
+ await guest.getByRole("button",{name:"Add to sale",exact:true}).click();
+ await guest.getByRole("button",{name:"Next: Empty returns"}).click();
+ await guest.getByRole("button",{name:/Yes, all empty returns received/}).click();
+ await guest.getByRole("button",{name:"Next: Enter payment"}).click();
+ await guest.getByRole("group",{name:"How the customer paid"}).getByRole("button",{name:"Transfer",exact:true}).click();
+ await guest.getByRole("button",{name:"Full",exact:true}).click();
+ await guest.getByRole("button",{name:"Review · Collect "+ordinaryTotal,exact:true}).click();
+ await guest.getByRole("button",{name:"Continue to save",exact:true}).click();
+ await guest.getByRole("button",{name:"Confirm & save sale",exact:true}).click();
+ await walkin.getByRole("heading",{name:"Sale recorded",exact:true}).waitFor();
+ await walkin.getByRole("link",{name:"View receipt",exact:true}).click();
+ await walkin.getByText("Walk-in customer",{exact:true}).waitFor();
+ const walkReceipt=new URL(walkin.url()).pathname;
+ const walkMatch=/\/sales\/([0-9a-f-]{36})\/receipt$/.exec(walkReceipt);
+ assert.ok(walkMatch);
+ const walkId=walkMatch[1];
+ assert.equal(sql("select count(*) from public.sales where id='"+walkId+"' and business_id='"+depot+"' and customer_id is null and total_amount=paid_amount"),"1");
+ assert.equal(sql("select count(*) from private.sale_deposit_liabilities where sale_id='"+walkId+"'"),"0");
+ assert.equal(ordinaryStock(),guestStock-pack);
+ assert.equal(countCustomers(),countBefore);
+ assert.equal(countOwed(),debtBefore);
+ assert.equal((await bPage.goto(app+walkReceipt)).status(),404);
+ console.log("PASS: Android walk-in uses no customer, records paid stock once, opens its receipt, and denies another owner.");
+
 }finally{
  if(b) await b.close();
  child.kill();
