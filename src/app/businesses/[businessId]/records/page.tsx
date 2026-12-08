@@ -63,13 +63,13 @@ export default async function DepotRecordsPage({ params, searchParams }: {
   const {from,to}=dates;
   const href = (k = kind, r = range, p = 1, keepDates = true) => `${path}?${new URLSearchParams({ kind: k, range: r, page: String(p), ...(search?{q:search}:{}), ...(customDates&&keepDates?{from,to}:{}) })}`;
 
-  const indexRequired=kind==="all"||kind==="empties"||kind==="opening";
+  const indexRequired=kind!=="payment";
   const indexResult=dates.valid&&indexRequired ? await (supabase.rpc.bind(supabase) as unknown as
     (name:string,args:Record<string,unknown>)=>Promise<{data:unknown;error:{code?:string}|null}>)
     ("owner_depot_records_index",{p_business_id:businessId,p_from:from,p_to:to,p_kind:kind,p_search:search,p_offset:offset}):null;
   const index=indexResult&&!indexResult.error ? readRecordIndex(indexResult.data) : null;
   const indexUnavailable=indexRequired&&indexResult?.error?.code==="PGRST202";
-  const fallback=indexUnavailable&&kind==="all";
+  const fallback=indexUnavailable&&(kind==="all"||kind==="sale");
   const pageRefs=index?.slice(0,pageSize)??[];
   const saleRefs=pageRefs.filter(x=>x.kind==="sale").map(x=>x.id);
   const paymentRefs=pageRefs.filter(x=>x.kind==="payment").map(x=>x.id);
@@ -79,7 +79,7 @@ export default async function DepotRecordsPage({ params, searchParams }: {
   const payments=supabase.from("customer_payments").select("id,business_id,customer_id,business_date,created_at,receipt_customer_name,receipt_number,receipt_status,amount,owed_after,method")
       .eq("business_id",businessId);
   const [saleResult,paymentResult,canSell]=await Promise.all([
-    !dates.valid ? null : saleRefs.length ? sales.in("id",saleRefs) : kind==="sale"||fallback ?
+    !dates.valid ? null : saleRefs.length ? sales.in("id",saleRefs) : fallback ?
      (filter?sales.or(filter):sales).gte("business_date",from).lte("business_date",to)
        .order("business_date",{ascending:false}).order("created_at",{ascending:false}).order("id",{ascending:false}).range(offset,offset+pageSize):null,
     !dates.valid ? null : paymentRefs.length ? payments.in("id",paymentRefs) : kind==="payment" ?

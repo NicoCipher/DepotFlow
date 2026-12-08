@@ -11,15 +11,18 @@ begin
     raise exception 'Depot records unavailable' using errcode='42501';
   end if;
   if p_from is null or p_to is null or p_from>p_to or p_offset is null or p_offset not between 0 and 299940
-    or p_kind is null or p_kind not in ('all','empties','opening') or length(query)>120 then
+    or p_kind is null or p_kind not in ('all','sale','empties','opening') or length(query)>120 then
     raise exception 'Invalid records filters' using errcode='22023';
   end if;
   return (
     with source_rows as (
       (select s.id,'sale'::text kind,'sale'::text source,s.business_date as "day",s.created_at,
         null::uuid customer_id,null::text customer_name,null::text reference,0 amount,0 sets,0 crates,0 bottles,false archived
-      from public.sales s where p_kind='all' and s.business_id=p_business_id and s.business_date between p_from and p_to
-        and (query='' or strpos(lower(coalesce(s.receipt_customer_name,'')),query)>0 or strpos(lower(coalesce(s.receipt_number,'')),query)>0)
+      from public.sales s where p_kind in ('all','sale') and s.business_id=p_business_id and s.business_date between p_from and p_to
+        and (query='' or strpos(lower(coalesce(s.receipt_customer_name,'')),query)>0 or strpos(lower(coalesce(s.receipt_number,'')),query)>0
+          or (s.customer_id is null and s.receipt_customer_name='Walk-in customer' and exists(
+            select from public.walk_in_sale_customers l join public.customers c on c.business_id=l.business_id and c.id=l.customer_id
+            where l.business_id=s.business_id and l.sale_id=s.id and strpos(lower(c.name),query)>0)))
       order by s.business_date desc,s.created_at desc,s.id desc limit p_offset+31)
       union all
       (select p.id,'payment','payment',p.business_date,p.created_at,null,null,null,0,0,0,0,false
@@ -45,7 +48,9 @@ begin
         and (query='' or strpos(lower(c.name),query)>0 or strpos(lower(coalesce(s.receipt_number,'')),query)>0)
       order by v.recorded_at desc,v.request_id desc limit p_offset+31)
       union all
-      (select o.id,'opening','opening',o.business_date,o.created_at,c.id,c.name,null,o.amount,0,0,0,c.archived_at is not null
+      (select o.id,'opening','opening',o.business_date,o.created_at,c.id,c.name,null,o.amount,0,
+        coalesce((select sum((e->>'quantity')::bigint) from jsonb_array_elements(o.crates) e),0),
+        coalesce((select sum((e->>'quantity')::bigint) from jsonb_array_elements(o.bottles) e),0),c.archived_at is not null
       from public.customer_opening_balances o join public.customers c on c.business_id=o.business_id and c.id=o.customer_id
       where p_kind in ('all','opening') and o.business_id=p_business_id and o.business_date between p_from and p_to
         and (query='' or strpos(lower(c.name),query)>0)
