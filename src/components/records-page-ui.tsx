@@ -4,9 +4,9 @@ import { RecordHistoryRow } from "@/components/record-history-row";
 import type { CustomerRecord } from "@/domain/records";
 import { formatBusinessDate } from "@/domain/sales";
 
-export function RecordsHeader({description,saleHref,eyebrow="Business history"}:{description:string;saleHref?:string|null;eyebrow?:string}) {
+export function RecordsHeader({description,saleHref,eyebrow="Business history"}:{description:string;saleHref?:string|null;eyebrow?:string|null}) {
   return <header className="flex flex-wrap items-end justify-between gap-3">
-    <div><p className="text-[11px] font-bold uppercase tracking-[.15em] text-emerald-800">{eyebrow}</p>
+    <div>{eyebrow&&<p className="text-[11px] font-bold uppercase tracking-[.15em] text-emerald-800">{eyebrow}</p>}
     <h1 className="mt-1 text-3xl font-extrabold tracking-tight sm:text-4xl">Records</h1>
     <p className="mt-1.5 text-sm leading-6 text-[var(--review-muted)]">{description}</p></div>
     {saleHref&&<Link href={saleHref} className="primary gap-2 text-sm"><span aria-hidden="true" className="text-lg">+</span> Record sale</Link>}
