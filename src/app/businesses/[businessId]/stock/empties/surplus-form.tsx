@@ -13,7 +13,7 @@ export function BrewerySurplusForm({ businessId, actorId, returns }: { businessI
   const [pending, startTransition] = useTransition();
   const available = returns.filter((entry) => !posted.includes(entry.requestId));
   const selected = available.find((entry) => entry.requestId === receiptId);
-  return <div className="rounded-2xl border border-[var(--rule)] p-4">
+  return <div className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] p-4">
     {feedback && <p role={feedback.ok ? "status" : "alert"} className="mb-3 text-sm font-semibold">{feedback.text}</p>}
     {available.length ? <form key={receiptId} className="grid gap-4" onSubmit={(event) => {
       event.preventDefault();
@@ -49,9 +49,9 @@ export function BrewerySurplusForm({ businessId, actorId, returns }: { businessI
         router.refresh();
       });
     }}>
-      <label className="grid gap-1 text-sm font-semibold">
-        Saved return
-        <select required value={receiptId} disabled={pending} onChange={(event) => { setFeedback(null); setReceiptId(event.target.value); }}
+      <div className="grid gap-1">
+        <label htmlFor="surplus-return" className="text-sm font-semibold">Saved return</label>
+        <select id="surplus-return" required value={receiptId} disabled={pending} onChange={(event) => { setFeedback(null); setReceiptId(event.target.value); }}
           className="min-h-11 w-full rounded-xl border border-[var(--rule)] bg-[var(--surface-soft)] px-3 text-base">
           <option value="">Choose a return</option>
           {available.map((entry, index) => <option key={entry.requestId} value={entry.requestId}>
@@ -60,23 +60,23 @@ export function BrewerySurplusForm({ businessId, actorId, returns }: { businessI
                   other.customer === entry.customer && other.date === entry.date) ? ` · Return ${index + 1}` : ""}
           </option>)}
         </select>
-      </label>
+      </div>
       {selected && <>
         <fieldset disabled={pending} className="grid gap-3">
           <legend className="mb-2 text-sm font-bold">Complete sets left over</legend>
-          {breweries.map((brewery) => selected.complete[brewery] ? <label key={brewery}
+          {breweries.map((brewery) => selected.complete[brewery] ? <div key={brewery}
             className="grid grid-cols-[minmax(0,1fr)_4.5rem] items-center gap-2 rounded-xl border border-[var(--rule)] px-3 py-2">
-            <span className="text-sm font-semibold">{breweryLabels[brewery]}
+            <label htmlFor={`surplus-${brewery}`} className="text-sm font-semibold">{breweryLabels[brewery]}
               <span className="block text-xs font-normal text-[var(--review-muted)]">{selected.complete[brewery]} received</span>
-            </span>
-            <input name={brewery} inputMode="numeric" pattern="[0-9]{1,4}" maxLength={4} placeholder="0"
+            </label>
+            <input id={`surplus-${brewery}`} name={brewery} inputMode="numeric" pattern="[0-9]{1,4}" maxLength={4} placeholder="0"
               aria-label={`${breweryLabels[brewery]} surplus sets`}
               className="min-h-11 w-full rounded-lg border border-[var(--rule)] bg-[var(--surface-soft)] px-2 text-right text-base tabular-nums" />
-          </label> : null)}
-          <label className="flex min-h-11 items-center gap-3 text-sm">
-            <input type="checkbox" name="notCounted" required className="size-5 shrink-0" />
-            These sets aren’t already counted in stock.
-          </label>
+          </div> : null)}
+          <div className="flex min-h-11 items-center gap-3">
+            <input id="surplus-not-counted" type="checkbox" name="notCounted" required className="size-5 shrink-0" />
+            <label htmlFor="surplus-not-counted" className="text-sm">These sets aren’t already counted in stock.</label>
+          </div>
         </fieldset>
         <button type="submit" disabled={pending} className="primary min-h-11 w-full">
           {pending ? "Adding…" : "Add to empty stock"}
