@@ -129,7 +129,11 @@ try{
  sql("update private.business_customer_registration_gate set enabled=true where singleton");
  const enteredName="Zed Android Customer";
  const customerListPath="/businesses/"+depot+"/customers";
- await screen.getByRole("navigation",{name:"Depot shortcuts"}).getByRole("link",{name:"Customers",exact:true}).click();
+ assert.equal(await screen.getByRole("navigation",{name:"Depot shortcuts",exact:true}).count(),0);
+ await screen.getByRole("searchbox",{name:"Search by name or phone",exact:true}).waitFor();
+ const manageCustomers=screen.getByRole("link",{name:"Manage customers",exact:true});
+ assert.equal(await manageCustomers.getAttribute("href"),customerListPath);
+ await manageCustomers.click();
  await p.getByLabel("Customer name",{exact:true}).fill(enteredName);
  const customerNameField=p.getByLabel("Customer name",{exact:true});
  const phoneField=p.getByLabel("Phone number (optional)",{exact:true});
