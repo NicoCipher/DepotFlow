@@ -743,7 +743,16 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
     step === "review" ? "payment" : null;
   const backLabel = backStep === "customer" ? "Customer" :
     backStep === "drinks" ? "Drinks" : backStep === "empties" ? "Empty returns" : "Payment";
-  const matchedCustomers = catalog.customers.filter((c) => matchesSaleCustomer(c, customerQuery));
+  const walkInCustomer = catalog.customers.find(c => c.id === WALK_IN);
+  const namedCustomers = catalog.customers.filter(c => c.id !== WALK_IN);
+  const matchedCustomers = namedCustomers.filter(c => matchesSaleCustomer(c, customerQuery));
+  function chooseCustomer(id: string) {
+    if (draft.customerId && draft.customerId !== id && hasCustomerBoundSaleWork(draft)) {
+      setRequestedCustomerId(id);
+      return;
+    }
+    update(changeSaleCustomer(draft, id));
+  }
   useEffect(() => {
     const previous = previousStep.current;
     // Rehydrating a locally saved draft switches the initial empty "customer"
@@ -946,7 +955,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               </div>
             )}
           </div>
-          {backStep && !saveUncertain && step !== "payment" && (
+          {backStep && !saveUncertain && step !== "payment" && !(step === "drinks" && customer) && (
             <button type="button" className="inline-flex min-h-11 w-fit items-center gap-2 rounded-lg border border-stone-200 bg-white px-3 py-2 text-sm font-semibold text-emerald-900"
               disabled={navigationBusy}
               onClick={() => update({ step: backStep })}>
@@ -965,7 +974,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
             <ol className="grid grid-cols-5 gap-1.5 sm:gap-2">
               {progressLabels.map((label, index) => (
                 <li key={label} aria-current={index === progressStep ? "step" : undefined} className="min-w-0">
-                  <span aria-hidden="true" className={"block h-1.5 rounded-full " + (index < progressStep ? "bg-emerald-800" : index === progressStep ? "bg-emerald-600 ring-2 ring-emerald-100" : "bg-stone-200")} />
+                  <span aria-hidden="true" className={"block h-1.5 rounded-full " + (index < progressStep ? "bg-emerald-800" : index === progressStep ? "bg-emerald-600" : "bg-stone-200")} />
                   <span className="sr-only">{label}{index === progressStep ? ", current step" : index < progressStep ? ", completed" : ""}</span>
                 </li>
               ))}
@@ -973,16 +982,14 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
           </nav>
         </header>
         {customer && step !== "customer" && (
-          <section aria-label="Current customer" className={step === "payment" ? "flex min-w-0 items-center gap-2 rounded-xl border border-emerald-100 bg-emerald-50/60 px-3 py-2" : "flex min-w-0 items-center gap-2 rounded-lg border border-stone-200 bg-white px-3 py-2"}>
-            <span className={step === "payment" ? "flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-900" : "flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-900"}>
-              <SaleIcon name="user" className="h-4 w-4" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <span className="block text-xs text-stone-500">Customer</span>
-              <strong className="block truncate text-sm text-stone-950 sm:text-base" title={customer.name}>{customer.name}</strong>
-            </div>
-            <button type="button" className={step === "payment" ? "min-h-11 shrink-0 rounded-lg px-2 text-sm font-semibold text-emerald-900 underline underline-offset-2" : "secondary min-h-11 shrink-0 gap-1 px-3 py-2 text-sm"} onClick={() => update({ step: "customer" })}>
-              <SaleIcon name="edit" className="h-4 w-4" /> Change
+          <section aria-label="Current customer" className="flex min-w-0 items-center gap-2 rounded-xl border border-stone-200 bg-white px-3">
+            <SaleIcon name="user" className="h-4 w-4 shrink-0 text-emerald-800"/>
+            <strong className="min-w-0 flex-1 truncate text-sm text-stone-950" title={customer.name}>
+              {customer.id === WALK_IN ? "Walk-in sale" : customer.name}
+            </strong>
+            <button type="button" className="depot-flow-control min-h-11 shrink-0 px-2 text-sm font-semibold no-underline"
+              disabled={saveUncertain || navigationBusy} onClick={() => update({ step: "customer" })}>
+              Change
             </button>
           </section>
         )}
@@ -1066,12 +1073,25 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
         )}
         {step === "customer" && (
           <section aria-labelledby="sale-customer-heading" className="space-y-4">
+            {walkInCustomer && <button type="button"
+              className="flex min-h-14 w-full items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-left"
+              onClick={() => chooseCustomer(WALK_IN)}>
+              <SaleIcon name="user" className="h-5 w-5 shrink-0 text-emerald-800"/>
+              <span className="min-w-0 flex-1">
+                <strong className="block text-sm text-stone-950">Walk-in sale</strong>
+                <span className="block text-xs text-stone-600">No name needed · Pay in full</span>
+              </span>
+              <SaleIcon name="arrow" className="h-4 w-4 shrink-0 text-emerald-800"/>
+            </button>}
             <div>
               <h2 id="sale-customer-heading" className="text-xl font-bold text-stone-950">Find a customer</h2>
-              <p className="mt-1 text-sm leading-6 text-stone-600">Select a customer to continue with their sale.</p>
             </div>
             <div>
-              <label htmlFor="sale-customer-search">Search by name or phone</label>
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-x-3">
+                <label htmlFor="sale-customer-search" className="text-sm font-semibold">Search by name or phone</label>
+                {scope.kind === "depot" && links.customers && <Link href={links.customers}
+                  className="depot-flow-control min-h-11 px-2 text-sm no-underline">Manage customers</Link>}
+              </div>
               <input
                 id="sale-customer-search"
                 type="search"
@@ -1091,7 +1111,6 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
             >
               <SaleIcon name="plus" className="h-5 w-5" /> Add new customer
             </button>}
-            {scope.kind==="depot" && links.customers && <Link href={links.customers} className="secondary w-full">Go to depot customers</Link>}
             {scope.kind==="shop" && confirmNewCustomer && (
               <div role="group" aria-label="Confirm creating a new customer for this sale" className="rounded-xl border border-amber-200 bg-amber-50 p-4">
                 <p className="font-bold text-amber-950">Create a different customer for this sale?</p>
@@ -1105,15 +1124,15 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 </div>
               </div>
             )}
-            {catalog.customers.length > 0 && (
+            {namedCustomers.length > 0 && (
               <p className="text-sm font-medium text-stone-600">
                 {matchedCustomers.length} {matchedCustomers.length === 1 ? "customer" : "customers"} found
               </p>
             )}
-            {!catalog.customers.length && (
-              <div className="rounded-xl border border-dashed border-stone-300 bg-white p-5">
-                <p className="font-bold">No customers yet</p>
-                <p className="mt-1 text-sm text-stone-600">Add your first customer to start recording sales.</p>
+            {!namedCustomers.length && (
+              <div className="rounded-xl border border-dashed border-stone-300 bg-white p-4">
+                <p className="font-bold">No named customers yet</p>
+                <p className="mt-1 text-sm text-stone-600">{walkInCustomer ? "You can still record a walk-in sale." : "Add a customer to start recording sales."}</p>
               </div>
             )}
             {requestedCustomerId && requestedCustomerId !== draft.customerId && (
@@ -1139,20 +1158,14 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                       ? "flex min-h-20 w-full items-center gap-3 rounded-xl border-2 border-emerald-700 bg-emerald-50 px-4 py-3 text-left"
                       : "flex min-h-20 w-full items-center gap-3 rounded-xl border border-stone-200 bg-white px-4 py-3 text-left hover:border-emerald-500 hover:bg-emerald-50"}
                     aria-pressed={draft.customerId === c.id}
-                    onClick={() => {
-                      if (draft.customerId && draft.customerId !== c.id && hasCustomerBoundSaleWork(draft)) {
-                        setRequestedCustomerId(c.id);
-                        return;
-                      }
-                      update(changeSaleCustomer(draft, c.id));
-                    }}
+                    onClick={() => chooseCustomer(c.id)}
                   >
                     <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-stone-100 text-stone-700">
                       <SaleIcon name="user" />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block break-words font-bold text-stone-950">{c.id === WALK_IN ? "Walk-in sale" : c.name}</span>
-                      <span className="block text-sm text-stone-600">{c.id === WALK_IN ? "No name or phone needed · Pay in full" : c.phone || "No phone number"}</span>
+                      <span className="block break-words font-bold text-stone-950">{c.name}</span>
+                      <span className="block text-sm text-stone-600">{c.phone || "No phone number"}</span>
                     </span>
                     <span className="flex shrink-0 items-center gap-1 text-sm font-bold text-emerald-800">
                       {draft.customerId === c.id
@@ -1163,7 +1176,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 </li>
               ))}
             </ul>
-            {catalog.customers.length > 0 && !matchedCustomers.length && (
+            {namedCustomers.length > 0 && !matchedCustomers.length && (
               <div className="rounded-xl border border-stone-200 bg-white p-4">
                 <p className="font-semibold">No matching customers</p>
                 <p className="mt-1 text-sm text-stone-600">Try a different name or phone number.</p>

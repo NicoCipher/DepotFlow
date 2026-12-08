@@ -129,7 +129,11 @@ try{
  sql("update private.business_customer_registration_gate set enabled=true where singleton");
  const enteredName="Zed Android Customer";
  const customerListPath="/businesses/"+depot+"/customers";
- await screen.getByRole("navigation",{name:"Depot shortcuts"}).getByRole("link",{name:"Customers",exact:true}).click();
+ assert.equal(await screen.getByRole("navigation",{name:"Depot shortcuts",exact:true}).count(),0);
+ await screen.getByRole("searchbox",{name:"Search by name or phone",exact:true}).waitFor();
+ const manageCustomers=screen.getByRole("link",{name:"Manage customers",exact:true});
+ assert.equal(await manageCustomers.getAttribute("href"),customerListPath);
+ await manageCustomers.click();
  await p.getByLabel("Customer name",{exact:true}).fill(enteredName);
  const customerNameField=p.getByLabel("Customer name",{exact:true});
  const phoneField=p.getByLabel("Phone number (optional)",{exact:true});
@@ -466,7 +470,14 @@ try{
  const countOwed=()=>sql("select coalesce(sum(amount),0) from public.money_owed where business_id='"+depot+"'");
  const countBefore=countCustomers(), debtBefore=countOwed(), guestStock=ordinaryStock();
  assert.ok(guestStock>=pack);
+ await guest.getByRole("searchbox",{name:"Search by name or phone",exact:true}).fill("no-matching-synthetic-customer");
+ await guest.getByText("No matching customers",{exact:true}).waitFor();
  await guest.getByRole("button",{name:/Walk-in sale/}).click();
+ const customerSummary=guest.getByRole("region",{name:"Current customer",exact:true});
+ await customerSummary.getByText("Walk-in sale",{exact:true}).waitFor();
+ await customerSummary.getByRole("button",{name:"Change",exact:true}).click();
+ await guest.getByRole("button",{name:/Walk-in sale/}).click();
+ await customerSummary.getByText("Walk-in sale",{exact:true}).waitFor();
  await guest.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:ordinaryName}).click();
  await guest.getByLabel(/Whole crates/).fill("1");
  await guest.getByRole("button",{name:"Add to sale",exact:true}).click();
