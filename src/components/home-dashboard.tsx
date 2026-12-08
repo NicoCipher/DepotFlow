@@ -142,36 +142,32 @@ function MoneyHighlights({ recordsHref, snapshot, recordsLabel = "View sales", t
   recordsHref: string; snapshot: TodaySales | null; recordsLabel?: string; title?: string;
   paidLabel?: string; paidDescription?: string;
 }) {
-  return (
-    <section aria-labelledby="money-heading" className="min-w-0">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 lg:mb-4">
-            <h2 id="money-heading" className="text-lg font-extrabold tracking-tight text-stone-950">{title}</h2>
-            <Link href={recordsHref} className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm font-bold text-emerald-800 hover:bg-emerald-50">
-              {recordsLabel} <HomeIcon name="arrow" size={17}/>
-            </Link>
-          </div>
-          {snapshot === null ? <p role="status" className="rounded-2xl border border-stone-200 bg-white p-5 text-sm text-stone-700">Couldn’t load today’s totals. You can still open Records.</p> : <div className="grid min-w-0 gap-3 sm:grid-cols-2 md:grid-cols-1">
-            <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-emerald-200 bg-[#E7F3E9] p-5 sm:p-6">
-              <span className="flex items-center justify-between gap-3">
-                <span className="text-sm font-semibold text-emerald-950">{paidLabel}</span>
-                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/65 text-emerald-800"><HomeIcon name="wallet" size={21}/></span>
-              </span>
-              <span className="mt-3 block min-w-0 break-words text-[clamp(1.65rem,3.15vw,2.45rem)] font-extrabold leading-tight tracking-[-0.045em] text-[#0C4B37] [overflow-wrap:anywhere]">{formatNaira(snapshot.paid)}</span>
-              <span className="mt-2 text-xs leading-5 text-emerald-900/90 sm:text-sm">{paidDescription}</span>
-            </div>
-            <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-stone-200 bg-white p-5 shadow-[0_2px_8px_rgba(22,40,30,0.025)] sm:p-6">
-              <span className="flex items-center justify-between gap-3">
-                <span className="text-sm font-semibold text-stone-800">Sales value</span>
-                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#F6F2E9] text-stone-700"><HomeIcon name="sales" size={21}/></span>
-              </span>
-              <span className="mt-3 block min-w-0 break-words text-[clamp(1.65rem,3.15vw,2.45rem)] font-extrabold leading-tight tracking-[-0.045em] text-stone-950 [overflow-wrap:anywhere]">{formatNaira(snapshot.value)}</span>
-              <span className="mt-2 text-xs leading-5 text-stone-600 sm:text-sm">
-                {snapshot.count} {snapshot.count === 1 ? "sale" : "sales"} recorded today · Includes unpaid sales
-              </span>
-            </div>
-          </div>}
-        </section>
-  );
+  const metrics = snapshot && [
+    { label: "Sales recorded", amount: snapshot.count.toLocaleString("en-NG") },
+    { label: "Sales value", amount: formatNaira(snapshot.value) },
+    { label: paidLabel, amount: formatNaira(snapshot.paid), emphasise: true },
+  ];
+  return <section aria-labelledby="money-heading" className="min-w-0">
+    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+      <h2 id="money-heading" className="text-lg font-extrabold tracking-tight text-stone-950">{title}</h2>
+      <Link href={recordsHref} className="depot-flow-control min-h-11 gap-2 text-sm no-underline">
+        {recordsLabel}<HomeIcon name="arrow" size={17}/>
+      </Link>
+    </div>
+    {metrics === null ? <p role="status" className="rounded-2xl border border-stone-200 bg-white p-4 text-sm text-stone-700">
+      Couldn’t load today’s totals. You can still open Records.
+    </p> : <div className="rounded-2xl border border-stone-200 bg-white p-3 sm:p-4">
+      <dl className="grid grid-cols-[minmax(0,.8fr)_minmax(0,1fr)_minmax(0,1.15fr)] divide-x divide-stone-200">
+        {metrics.map(metric => <div key={metric.label} className="flex min-w-0 flex-col justify-between gap-1 px-2 first:pl-0 last:pr-0 sm:px-3">
+          <dt className="min-w-0 text-xs font-semibold leading-4 text-stone-700"><span>{metric.label}</span></dt>
+          <dd className={`min-w-0 text-sm font-extrabold leading-tight tabular-nums [overflow-wrap:anywhere] sm:text-lg ${metric.emphasise ? "text-emerald-950" : "text-stone-950"}`}>
+            {metric.amount}
+          </dd>
+        </div>)}
+      </dl>
+      <p className="mt-2 border-t border-stone-100 pt-2 text-xs leading-4 text-stone-600">Sales value includes unpaid sales. {paidDescription}</p>
+    </div>}
+  </section>;
 }
 
 /** Both active-home routes render this layout; their data and actions are supplied by their own route. */
