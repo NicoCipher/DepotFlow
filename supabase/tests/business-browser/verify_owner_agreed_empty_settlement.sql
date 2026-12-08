@@ -115,4 +115,66 @@ begin
   end if;
 end;
 $ledger$;
+-- Synthetically seed one sale recorded after the pickup and its actual bottle debt.
+insert into public.business_profiles(business_id,name) values ('aac00000-0000-4000-8000-000000000011','Synthetic Depot');
+alter table public.sales disable trigger legacy_scope_business_write;
+alter table public.sale_items disable trigger legacy_scope_business_write;
+alter table public.bottle_obligations disable trigger legacy_scope_business_write;
+insert into public.sales(id,business_id,customer_id,total_amount,paid_amount,created_at,business_date,receipt_status)
+values ('aac00000-0000-4000-8000-000000000061','aac00000-0000-4000-8000-000000000011',
+ 'aac00000-0000-4000-8000-000000000021',100,100,now()+interval '1 minute',current_date,'valid');
+insert into public.sale_items(id,business_id,sale_id,product_id,product_name,total_bottles,bottles_per_crate,
+ line_total,bottles_returnable,crate_type,bottle_type,crate_type_id,crates_out,crates_returned,bottles_returned,whole_crates)
+values ('aac00000-0000-4000-8000-000000000062','aac00000-0000-4000-8000-000000000011',
+ 'aac00000-0000-4000-8000-000000000061','aac00000-0000-4000-8000-000000000041','Synthetic Trophy',6,12,
+ 100,true,'Synthetic IB','Synthetic Trophy','aac00000-0000-4000-8000-000000000031',0,0,0,0);
+update public.bottle_obligations set quantity=6 where business_id='aac00000-0000-4000-8000-000000000011'
+ and customer_id='aac00000-0000-4000-8000-000000000021' and bottle_type='Synthetic Trophy';
+alter table public.bottle_obligations enable trigger legacy_scope_business_write;
+set constraints all immediate;
+alter table public.sale_items enable trigger legacy_scope_business_write;
+alter table public.sales enable trigger legacy_scope_business_write;
+set local role authenticated;
+do $linked$
+declare b constant uuid:='aac00000-0000-4000-8000-000000000011';
+ c constant uuid:='aac00000-0000-4000-8000-000000000021';
+ s constant uuid:='aac00000-0000-4000-8000-000000000061';
+ p constant uuid:='aac00000-0000-4000-8000-000000000051';
+ reason constant text:='Owner accepted the saved pickup for the later recorded sale';
+ actual jsonb;
+begin
+ perform set_config('request.jwt.claim.sub','aac00000-0000-4000-8000-000000000002',true);
+ if public.preview_linked_bottle_settlement(b,c) is not null then raise exception 'Other owner saw linked settlement'; end if;
+ begin
+  perform public.record_linked_bottle_settlement(b,c,s,p,'[]',reason);
+  raise exception 'Other owner posted linked settlement';
+ exception when insufficient_privilege then null; end;
+ perform set_config('request.jwt.claim.sub','aac00000-0000-4000-8000-000000000001',true);
+ actual:=public.preview_linked_bottle_settlement(b,c);
+ if actual->>'saved' is distinct from 'false' or actual->>'saleId'<>s::text or actual->>'pickupId'<>p::text
+   or actual->'bottles' is distinct from '[{"name":"Synthetic Trophy","quantity":6}]'::jsonb then
+   raise exception 'Could not preview an eligible linked sale: %',actual;
+ end if;
+ begin
+  perform public.record_linked_bottle_settlement(b,c,s,p,'[{"name":"Synthetic Trophy","quantity":5}]',reason);
+  raise exception 'Changed bottle count accepted';
+ exception when serialization_failure then null; end;
+ if public.record_linked_bottle_settlement(b,c,s,p,actual->'bottles',reason)->>'saved' is distinct from 'true'
+    or public.record_linked_bottle_settlement(b,c,s,p,actual->'bottles',reason)->>'saved' is distinct from 'true' then
+   raise exception 'Linked settlement or retry not confirmed';
+ end if;
+ if public.preview_linked_bottle_settlement(b,c)->>'saved' is distinct from 'true' then raise exception 'No linked settlement status'; end if;
+end;
+$linked$;
+reset role;
+do $assert$
+begin
+ if (select count(*) from private.linked_bottle_settlements)<>1 or (select count(*) from private.customer_empty_intake_receipts)<>1
+   or (select sum((e->>'quantity')::integer) from private.customer_empty_intake_receipts r,jsonb_array_elements(r.receipt->'complete') e)<>69
+   or exists(select from private.brewery_surplus_empty_stock) or exists(select from public.bottle_obligations where quantity>0)
+   or exists(select from public.crate_obligations where quantity>0) then
+   raise exception 'Linked settlement changed stock, the pickup, or the wrong balance';
+ end if;
+end;
+$assert$;
 rollback;
