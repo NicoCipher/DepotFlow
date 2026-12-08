@@ -266,6 +266,13 @@ try{
  assert.equal(await p.getByRole("region",{name:"Start a sale",exact:true})
    .getByRole("link",{name:"Record a sale",exact:true}).getAttribute("href"),route);
  const quick=p.getByRole("region",{name:"Quick actions",exact:true});
+ const firstAction=quick.getByRole("link",{name:/^Receive stock/});
+ const depotMoney=p.getByRole("region",{name:"Today’s sales",exact:true});
+ const firstActionBox=await firstAction.boundingBox(), depotMoneyBox=await depotMoney.boundingBox();
+ assert.ok(firstActionBox && depotMoneyBox && firstActionBox.y < depotMoneyBox.y,
+   "The ordinary stock and payment actions must come before the money summary on the phone");
+ assert.ok(firstActionBox.y + firstActionBox.height < 787,
+   "The first action should be fully visible on the 393×852 phone above the bottom tabs");
  const shopPages=p.getByRole("navigation",{name:"Shop pages",exact:true});
  assert.deepEqual(await quick.locator("strong").allTextContents(),["Receive stock","Record payment","Count stock","Customer empties"]);
  assert.equal(await quick.getByRole("button",{name:/^Count stock/}).isDisabled(),true);

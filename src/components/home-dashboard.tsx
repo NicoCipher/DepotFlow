@@ -63,12 +63,12 @@ type HomeLinks = Record<(typeof homeLinks)[number], string>;
 
 function QuickAction({ action, target }: { action: HomeAction; target: ActionTarget }) {
   const available = "href" in target;
-  const className = "group flex min-h-36 min-w-0 flex-col justify-between rounded-2xl border p-4 text-left no-underline sm:min-h-40 sm:p-5";
+  const className = "group flex min-h-28 min-w-0 flex-col justify-between rounded-2xl border p-4 text-left no-underline sm:min-h-40 sm:p-5";
   const content = <>
     <span className={`inline-grid size-11 place-items-center rounded-xl ${available ? action.colour : "bg-stone-200 text-stone-600"}`}>
       <HomeIcon name={action.icon} size={23}/>
     </span>
-    <span className="mt-4 flex min-w-0 items-end justify-between gap-1">
+    <span className="mt-3 flex min-w-0 items-end justify-between gap-1 sm:mt-4">
       <span className="min-w-0">
         <strong className={`block text-[15px] font-bold leading-5 sm:text-base ${available ? "text-stone-950" : "text-stone-700"}`}>{action.title}</strong>
         <span className="mt-1 block text-xs leading-4 text-stone-600 sm:text-sm">{available ? target.note ?? action.description : target.reason}</span>
@@ -104,22 +104,22 @@ function AttentionRow({
 }
 
 function SaleHero({ href, scoped = false }: { href: string | null; scoped?: boolean }) {
-  const frame = "group relative isolate flex min-h-[280px] flex-1 flex-col justify-between overflow-hidden rounded-[1.5rem] p-5 text-left sm:min-h-[310px] sm:p-7 md:min-h-[340px] xl:p-8";
+  const frame = "group relative isolate flex min-h-[164px] flex-1 flex-col justify-between overflow-hidden rounded-[1.5rem] p-5 text-left sm:min-h-[310px] sm:p-7 md:min-h-[340px] xl:p-8";
   const content = <>
             <span aria-hidden="true" className="pointer-events-none absolute -right-24 -top-24 -z-10 size-72 rounded-full border-[46px] border-white/[0.045] sm:size-96" />
             <span aria-hidden="true" className="pointer-events-none absolute -bottom-44 right-2 -z-10 size-80 rounded-full bg-emerald-300/[0.075] blur-2xl" />
             <span className="relative">
-              <span className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.13em]">
+              <span className="hidden items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.13em] sm:inline-flex">
                 <HomeIcon name="cart" size={16}/> Daily work
               </span>
-              <span className="mt-5 block max-w-[20ch] text-[clamp(1.95rem,4.2vw,3.1rem)] font-extrabold leading-[1.07] tracking-[-0.04em] ">
+              <span className="block max-w-[24ch] text-2xl font-extrabold leading-[1.1] tracking-[-0.035em] sm:mt-5 sm:text-[clamp(1.95rem,4.2vw,3.1rem)]">
                 {href ? "Ready for your next sale?" : "Sales aren’t available yet"}
               </span>
-              <span className={`mt-3 block max-w-md text-sm leading-6 sm:text-base ${href ? "text-emerald-100/90" : "text-stone-600"}`}>
-                {href ? "Choose a customer, add their drinks and take payment." : "You can still view this depot’s records, customers and stock."}
+              <span className={`mt-2 block max-w-md text-sm leading-5 sm:mt-3 sm:text-base sm:leading-6 ${href ? "text-emerald-100/90" : "text-stone-600"}`}>
+                {href ? "Add drinks and take payment. Walk-ins welcome." : "You can still view this depot’s records, customers and stock."}
               </span>
             </span>
-            <span className="relative mt-7 flex flex-wrap items-center justify-between gap-4">
+            <span className="relative mt-4 flex flex-wrap items-center justify-between gap-4 sm:mt-7">
               <span className="inline-flex min-h-12 items-center gap-3 rounded-xl bg-white px-5 py-3 text-sm font-extrabold text-emerald-950 transition-colors group-hover:bg-emerald-50 sm:text-base">
                 Record a sale <HomeIcon name="arrow" size={19}/>
               </span>
@@ -201,12 +201,9 @@ function ShopHomeLayout({ dayLabel, shopName, headerAction, sale, money,
         </div>
         {headerAction}
       </header>
-      <div className="grid min-w-0 gap-4 md:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] md:items-stretch md:gap-5">
-        <section aria-label="Start a sale" className="flex min-w-0 flex-col gap-3">{sale}</section>
-        <MoneyHighlights {...money}/>
-      </div>
-      <div className="grid min-w-0 gap-7 md:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] md:items-start md:gap-5">
-        <section aria-labelledby="quick-heading" className="min-w-0">
+      <div className="grid min-w-0 gap-5 md:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] md:items-start md:gap-5">
+        <section aria-label="Start a sale" className="flex min-w-0 flex-col gap-3 md:col-start-1 md:row-start-1">{sale}</section>
+        <section aria-labelledby="quick-heading" className="min-w-0 md:col-start-1 md:row-start-2">
           <div className="mb-4">
             <h2 id="quick-heading" className="text-lg font-extrabold tracking-tight text-stone-950 sm:text-xl">Quick actions</h2>
           </div>
@@ -214,12 +211,15 @@ function ShopHomeLayout({ dayLabel, shopName, headerAction, sale, money,
             {homeActions.map(action => <QuickAction key={action.id} action={action} target={targets[action.id]}/>)}
           </div>
         </section>
-        {attention ?? <section aria-labelledby="attention-heading">
+        <div className="min-w-0 md:col-start-2 md:row-start-1"><MoneyHighlights {...money}/></div>
+        <div className="min-w-0 md:col-start-2 md:row-start-2">
+          {attention ?? <section aria-labelledby="attention-heading">
           <h2 id="attention-heading" className="mb-4 text-lg font-extrabold tracking-tight sm:text-xl">Things to check</h2>
           <p className="rounded-2xl border border-stone-200 bg-stone-100 p-5 text-sm text-stone-600">
             This depot’s summary isn’t available yet. Open Stock or Customers to check the details.
           </p>
         </section>}
+        </div>
       </div>
       <nav aria-label="Shop pages" className="flex flex-wrap gap-2">
         {homeLinks.map(label => <Link key={label} href={navigation[label]} className="depot-flow-control no-underline">{label}</Link>)}
