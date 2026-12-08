@@ -164,4 +164,7 @@ console.log("PASS: name-only customer, linked walk-in, unchanged receipt and sto
 await go("docs/release-evidence/candidate-pilot-money-brought-forward.sql");
 await go("supabase/tests/business-browser/verify_pilot_money_brought_forward.sql");
 console.log("PASS: active scoped customer opening is atomic, retry-safe and not a sale or payment.");
+await go("docs/release-evidence/candidate-scoped-pilot-stock-receiving.sql");
+await go("supabase/tests/business-browser/verify_scoped_pilot_stock_receiving.sql");
+console.log("PASS: scoped historical receiving adds 72 bottles, uses three exact empties, and replays once.");
 } finally {await db.close();}

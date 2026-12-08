@@ -531,6 +531,28 @@ try{
  assert.equal(sql("select amount from public.money_owed where business_id='"+depot+"' and customer_id='"+savedCustomerId+"'"),"189400");
  assert.equal(counters(),beforeOpening);
  console.log("PASS: first old balance records from the active customer account, once, without any sale, payment or stock movement.");
+ const stockBeforeReceive=ordinaryStock();
+ const ordinaryCrate=sql("select crate_type_id from public.products where id='"+ordinaryProduct+"'");
+ const emptyCount=()=>Number(sql("select quantity from public.empty_crate_stock where business_id='"+depot+"' and crate_type_id='"+ordinaryCrate+"'"));
+ const emptyBefore=emptyCount();
+ const receiveDate=new Date(Date.parse(combined.business_date+"T12:00:00Z")-86400000).toISOString().slice(0,10);
+ const receivePath="/businesses/"+depot+"/stock/receive/"+ordinaryProduct;
+ assert.ok(emptyBefore>0);
+ assert.equal((await half.goto(app+receivePath)).status(),200);
+ assert.equal((await bPage.goto(app+receivePath)).status(),404);
+ await half.getByLabel("Whole crates received",{exact:true}).fill("1");
+ await half.getByLabel("Business date",{exact:true}).fill(receiveDate);
+ await half.getByRole("button",{name:"Review received stock",exact:true}).click();
+ await half.getByRole("heading",{name:"Check what came in",exact:true}).waitFor();
+ await half.getByText(receiveDate,{exact:true}).waitFor();
+ await half.getByRole("button",{name:"Save stock received",exact:true}).click();
+ await half.getByText("Stock received successfully.",{exact:true}).waitFor();
+ assert.equal(ordinaryStock(),stockBeforeReceive+pack);
+ assert.equal(emptyCount(),emptyBefore-1);
+ assert.equal(sql("select count(*) from public.stock_movements where business_id='"+depot+"' and product_id='"+ordinaryProduct+"' and movement_type='receive' and business_date='"+receiveDate+"'"),"1");
+ assert.equal(sql("select enabled from private.business_receiving_gate where singleton"),"f");
+ console.log("PASS: signed-in pilot receives a dated exact-crate delivery without widening the receiving gate.");
+
 
 
 
