@@ -64,22 +64,22 @@ type HomeLinks = Record<(typeof homeLinks)[number], string>;
 
 function QuickAction({ action, target }: { action: HomeAction; target: ActionTarget }) {
   const available = "href" in target;
-  const className = "group flex min-h-28 min-w-0 flex-col justify-between rounded-2xl border p-4 text-left no-underline sm:min-h-40 sm:p-5";
+  const style = "group flex min-h-[4.25rem] min-w-0 items-center gap-2.5 rounded-xl border p-3 text-left no-underline sm:min-h-32 sm:flex-col sm:items-start sm:justify-between sm:gap-3 sm:rounded-2xl sm:p-4";
   const content = <>
-    <span className={`inline-grid size-11 place-items-center rounded-xl ${available ? action.colour : "bg-stone-200 text-stone-600"}`}>
-      <HomeIcon name={action.icon} size={23}/>
+    <span className={`inline-grid size-9 shrink-0 place-items-center rounded-lg sm:size-11 sm:rounded-xl ${available ? action.colour : "bg-stone-200 text-stone-600"}`}>
+      <HomeIcon name={action.icon} size={20}/>
     </span>
-    <span className="mt-3 flex min-w-0 items-end justify-between gap-1 sm:mt-4">
-      <span className="min-w-0">
-        <strong className={`block text-[15px] font-bold leading-5 sm:text-base ${available ? "text-stone-950" : "text-stone-700"}`}>{action.title}</strong>
-        <span className="mt-1 block text-xs leading-4 text-stone-600 sm:text-sm">{available ? target.note ?? action.description : target.reason}</span>
+    <span className="min-w-0 flex-1 sm:w-full sm:flex-initial">
+      <strong className={`block text-[13px] font-bold leading-4 sm:text-base sm:leading-5 ${available ? "text-stone-950" : "text-stone-700"}`}>{action.title}</strong>
+      <span className={`mt-1 block text-xs leading-4 text-stone-600 ${available ? "sr-only sm:not-sr-only" : ""}`}>
+        {available ? target.note ?? action.description : target.reason}
       </span>
-      {available && <span className="shrink-0 text-emerald-800 motion-safe:transition-transform motion-safe:group-hover:translate-x-1"><HomeIcon name="arrow" size={18}/></span>}
     </span>
+    {available && <span className="hidden shrink-0 self-end text-emerald-800 sm:block"><HomeIcon name="arrow" size={17}/></span>}
   </>;
   return available
-    ? <Link href={target.href} className={`${className} border-stone-200/90 bg-white shadow-[0_2px_8px_rgba(22,40,30,0.025)] hover:border-emerald-300 hover:shadow-md focus-visible:outline-emerald-700`}>{content}</Link>
-    : <button type="button" disabled className={`${className} cursor-not-allowed border-stone-200 bg-stone-100`}>{content}</button>;
+    ? <Link href={target.href} className={`${style} border-stone-200 bg-white hover:border-emerald-300 focus-visible:outline-emerald-700`}>{content}</Link>
+    : <button type="button" disabled className={`${style} cursor-not-allowed border-stone-200 bg-stone-100`}>{content}</button>;
 }
 
 function AttentionRow({
@@ -174,16 +174,6 @@ function MoneyHighlights({ recordsHref, snapshot, recordsLabel = "View sales", t
   );
 }
 
-const activityLinkStyle = "inline-flex min-h-11 items-center gap-2 rounded-xl border px-4 py-2 text-sm font-bold no-underline";
-
-function HomeActivityShortcut({ href }: { href?: string }) {
-  const content = <><HomeIcon name="activity" size={18}/> View activity</>;
-  return href
-    ? <Link href={href} className={`${activityLinkStyle} border-stone-200 bg-white text-emerald-900 hover:border-emerald-300 hover:bg-emerald-50`}>{content}</Link>
-    : <button type="button" disabled title="Activity summary isn’t available for this depot yet."
-        className={`${activityLinkStyle} cursor-not-allowed border-stone-200 bg-stone-100 text-stone-500`}>{content}</button>;
-}
-
 /** Both active-home routes render this layout; their data and actions are supplied by their own route. */
 function ShopHomeLayout({ dayLabel, shopName, headerAction, sale, money,
   targets, navigation, attention, footer,
@@ -242,15 +232,13 @@ export function DepotDashboard({ businessId, businessName, dayLabel, canSell, ca
 }) {
   const base = `/businesses/${businessId}`;
   const targets: HomeTargets = {
-    receive: canReceive ? { href: `${base}/stock#receive-stock`, note: "Choose a drink to receive" } : { reason: "Receiving isn’t available for this depot yet." },
-    payment: canPay ? { href: `${base}/customers?task=payment` } : { reason: "Payments aren’t available for this depot yet." },
-    count: { reason: "Active stock counts aren’t available for this depot yet." },
-    empties: canReturn ? { href: `${base}/customers?task=returns`, note: "Find returns from deposit sales" } : { reason: "Customer returns aren’t available for this depot yet." },
+    receive: canReceive ? { href: `${base}/stock#receive-stock`, note: "Choose a drink to receive" } : { reason: "Not available yet" },
+    payment: canPay ? { href: `${base}/customers?task=payment` } : { reason: "Not available yet" },
+    count: { reason: "Not ready yet" },
+    empties: canReturn ? { href: `${base}/customers?task=returns`, note: "Find returns from deposit sales" } : { reason: "Not available yet" },
   };
   return <ShopHomeLayout dayLabel={dayLabel} shopName={businessName}
-    headerAction={<div className="flex flex-wrap gap-2"><HomeActivityShortcut/>
-      {canSwitch && <Link href="/businesses" className="depot-flow-control">Switch depot <HomeIcon name="arrow" size={17}/></Link>}
-    </div>}
+    headerAction={canSwitch && <Link href="/businesses" className="depot-flow-control">Switch depot <HomeIcon name="arrow" size={17}/></Link>}
     sale={<SaleHero href={canSell ? `${base}/sales` : null} scoped/>}
     money={{ recordsHref: `${base}/records?range=today`, recordsLabel: "View today’s sales",
       title: "Today’s sales", paidLabel: "Paid on today’s sales",
@@ -281,7 +269,6 @@ export function HomeDashboard({
     Number(drinksNeedingSetup > 0);
 
   return <ShopHomeLayout dayLabel={dayLabel}
-    headerAction={<HomeActivityShortcut href="/activity"/>}
     sale={<><SaleHero href="/record-sale"/><PausedSalesLink ownerId={ownerId} prominent/></>}
     money={{ recordsHref: "/sales", snapshot: { paid: snapshot.received, value: snapshot.sales_value, count: snapshot.sales_count } }}
     targets={originalTargets} navigation={{ Customers: "/customers", Stock: "/stock", Records: "/sales", "Deposit prices": "/empties-rules" }}
