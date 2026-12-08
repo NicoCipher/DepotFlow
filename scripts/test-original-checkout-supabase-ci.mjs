@@ -581,6 +581,13 @@ try{
  const combinedRow=p.getByRole("link").filter({hasText:combined.receipt_number});
  await combinedRow.getByText("Sale + debt",{exact:true}).waitFor();
  await combinedRow.getByText("Drinks + debt paid",{exact:true}).waitFor();
+ const receiptSearch=p.getByRole("searchbox",{name:"Search customer or receipt",exact:true});
+ await receiptSearch.fill(combined.receipt_number);
+ await p.getByRole("button",{name:"Search records",exact:true}).click();
+ await p.waitForURL(u=>u.searchParams.get("q")===combined.receipt_number);
+ await p.getByRole("listitem").filter({hasText:combined.receipt_number}).first().waitFor();
+ await p.getByRole("link",{name:"Clear search",exact:true}).click();
+ await p.waitForURL(u=>!u.searchParams.has("q"));
  await p.getByRole("link",{name:"Debt payments",exact:true}).click();
  const paymentRow=p.getByRole("listitem").filter({hasText:combined.debt_ref});
  await paymentRow.getByText("₦1,000",{exact:true}).waitFor();
