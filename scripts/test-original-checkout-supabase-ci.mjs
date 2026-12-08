@@ -300,19 +300,19 @@ try{
    assert.equal(await shopPages.getByRole("link",{name:label,exact:true}).getAttribute("href"),"/businesses/"+depot+"/"+suffix);
  }
  const todayMetrics=p.getByRole("region",{name:"Today’s sales",exact:true});
- for (const label of ["Sales recorded","Sales value","Paid on today’s sales"]) {
+ for (const label of ["Sales value","Paid on today’s sales"]) {
    await todayMetrics.getByText(label,{exact:true}).waitFor();
  }
- const metricBoxes=await todayMetrics.locator("dl dd").evaluateAll(amounts=>amounts.map(amount=>({
-   top:amount.getBoundingClientRect().top,
-   left:amount.getBoundingClientRect().left,
-   fontSize:getComputedStyle(amount).fontSize,
- })));
- assert.equal(metricBoxes.length,3);
- assert.equal(metricBoxes[0].fontSize,metricBoxes[1].fontSize,"Sales and payments should have equal visual weight");
- assert.ok(Math.abs(metricBoxes[0].top-metricBoxes[1].top)<2 && metricBoxes[0].left<metricBoxes[1].left,
-   "The phone should show sales and payments side by side");
- assert.ok(metricBoxes[2].top>metricBoxes[0].top,"The sale count belongs below the two money amounts");
+ await todayMetrics.getByText(/^\d[\d,]* sales?$/).waitFor();
+ const amountRows=await todayMetrics.locator("dl > div").evaluateAll(rows=>rows.map(row=>{
+   const label=row.querySelector("dt").getBoundingClientRect();
+   const amount=row.querySelector("dd").getBoundingClientRect();
+   return {labelRight:label.right,amountLeft:amount.left,amountRight:amount.right,top:amount.top};
+ }));
+ assert.equal(amountRows.length,2);
+ assert.ok(amountRows.every(row=>row.labelRight<row.amountLeft));
+ assert.ok(Math.abs(amountRows[0].amountRight-amountRows[1].amountRight)<2 && amountRows[0].top<amountRows[1].top);
+ assert.equal(await todayMetrics.getByRole("link",{name:"View today’s sales"}).getAttribute("href"),"/businesses/"+depot+"/records?range=today");
  const observedDay=sql("select business_date from public.sales where id='"+ordinarySale+"' and business_id='"+depot+"'");
  assert.match(observedDay,/^\d{4}-\d{2}-\d{2}$/);
  const expectedTotal=Number(sql("select coalesce(sum(total_amount),0) from public.sales where business_id='"+depot+"' and business_date='"+observedDay+"' and receipt_status='valid'"));

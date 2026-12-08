@@ -143,30 +143,34 @@ function MoneyHighlights({ recordsHref, snapshot, recordsLabel = "View sales", t
   paidLabel?: string; paidDescription?: string;
 }) {
   const metrics = snapshot && [
-    { key: "value", label: "Sales value", amount: formatNaira(snapshot.value) },
-    { key: "paid", label: paidLabel, amount: formatNaira(snapshot.paid) },
-    { key: "count", label: "Sales recorded", amount: snapshot.count.toLocaleString("en-NG") },
-  ];
-  return <section aria-labelledby="money-heading" className="min-w-0 rounded-2xl border border-stone-200 bg-white p-3.5 sm:rounded-none sm:border-0 sm:bg-transparent sm:p-0">
-    <div className="mb-2 flex flex-wrap items-center justify-between gap-x-2 sm:gap-y-2">
-      <h2 id="money-heading" className="text-lg font-extrabold tracking-tight text-stone-950">{title}</h2>
-      <Link href={recordsHref} className="depot-flow-control min-h-11 gap-1.5 px-0 text-xs no-underline sm:gap-2 sm:text-sm">
-        {recordsLabel}<HomeIcon name="arrow" size={17}/>
-      </Link>
+    { label: "Sales value", detail: "Includes unpaid sales", value: snapshot.value, icon: "sales" },
+    { label: paidLabel, detail: paidDescription, value: snapshot.paid, icon: "wallet" },
+  ] as const;
+  return <section aria-labelledby="money-heading" className="min-w-0 overflow-hidden rounded-2xl border border-stone-200 bg-white">
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-stone-200 bg-emerald-50 px-4 py-3.5">
+      <h2 id="money-heading" className="text-base font-extrabold tracking-tight text-emerald-950">{title}</h2>
+      {snapshot && <p className="rounded-full bg-white px-2.5 py-1 text-xs font-semibold tabular-nums text-emerald-900">
+        {snapshot.count.toLocaleString("en-NG")} {snapshot.count === 1 ? "sale" : "sales"}
+      </p>}
     </div>
-    {metrics === null ? <p role="status" className="rounded-2xl border border-stone-200 bg-white p-4 text-sm text-stone-700">
+    {metrics === null ? <p role="status" className="px-4 py-3 text-sm text-stone-700">
       Couldn’t load today’s totals. You can still open Records.
-    </p> : <div className="sm:rounded-2xl sm:border sm:border-stone-200 sm:bg-white sm:p-4">
-      <dl className="grid grid-cols-2 gap-y-3 sm:grid-cols-3 sm:gap-y-0">
-        {metrics.map(metric => <div key={metric.key} className={`flex min-w-0 justify-between gap-1 ${metric.key === "count" ? "col-span-2 flex-row items-center border-t border-stone-200 pt-2.5 sm:col-span-1 sm:flex-col sm:items-start sm:border-l sm:border-t-0 sm:pl-3 sm:pt-0" : metric.key === "paid" ? "flex-col border-l border-stone-200 pl-3 sm:pr-3" : "flex-col pr-3"}`}>
-          <dt className="min-w-0 text-xs font-semibold leading-4 text-stone-700"><span>{metric.label}</span></dt>
-          <dd className={`min-w-0 font-extrabold leading-tight tabular-nums [overflow-wrap:anywhere] ${metric.key === "value" ? "text-xl tracking-tight text-stone-950 sm:text-lg" : metric.key === "paid" ? "text-xl tracking-tight text-emerald-950 sm:text-lg" : "text-sm text-stone-950 sm:text-lg"}`}>
-            {metric.amount}
-          </dd>
-        </div>)}
-      </dl>
-      <p className="mt-2 text-xs leading-4 text-stone-600 sm:mt-3 sm:border-t sm:border-stone-100 sm:pt-2">Sales value includes unpaid sales. {paidDescription}</p>
-    </div>}
+    </p> : <dl className="mx-4 divide-y divide-stone-200">
+      {metrics.map(({ label, detail, value, icon }) => <div key={icon}
+        className="grid min-w-0 grid-cols-[auto_minmax(0,1.25fr)_minmax(0,1fr)] items-start gap-x-2.5 py-3">
+        <span aria-hidden="true" className="row-span-2 grid size-8 place-items-center rounded-lg bg-emerald-50 text-emerald-900">
+          <HomeIcon name={icon} size={16}/>
+        </span>
+        <dt className="self-center text-sm font-semibold leading-tight text-stone-900">{label}</dt>
+        <dd className="self-center text-right text-base font-extrabold leading-tight tabular-nums tracking-tight text-emerald-950 [overflow-wrap:anywhere] sm:text-lg">
+          {formatNaira(value)}
+        </dd>
+        <dd className="col-span-2 col-start-2 mt-0.5 text-xs leading-4 text-stone-600">{detail}</dd>
+      </div>)}
+    </dl>}
+    <Link href={recordsHref} className="flex min-h-11 items-center justify-between gap-2 border-t border-stone-200 px-4 text-sm font-bold text-emerald-900 no-underline hover:bg-emerald-50 focus-visible:-outline-offset-2">
+      {recordsLabel}<HomeIcon name="arrow" size={17}/>
+    </Link>
   </section>;
 }
 
