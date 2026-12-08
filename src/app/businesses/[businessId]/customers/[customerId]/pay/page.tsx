@@ -101,32 +101,41 @@ export default async function BusinessCustomerPaymentPage({
   ].sort((a, b) => (b.date ?? "").localeCompare(a.date ?? "") ||
       (b.createdAt ?? "").localeCompare(a.createdAt ?? "") || a.id.localeCompare(b.id)).slice(0, limit);
   const owed = balanceResult?.data?.amount ?? null;
+  const canReturnEmpties = actualReturnAccess.data === true && !actualReturnAccess.error;
+  const canReturnDeposits = returns.data === true && !returns.error;
+  const showPayment = paymentAvailable && owed !== null && owed > 0;
+  const returnLinks = <>
+    {canReturnEmpties &&
+      <Link className="secondary inline-flex min-h-11 items-center" href={`/businesses/${businessId}/customers/${customerId}/returns/receive`}>Return empties</Link>}
+    {canReturnDeposits &&
+      <Link className="secondary inline-flex min-h-11 items-center" href={`/businesses/${businessId}/customers/${customerId}/returns`}>{canReturnEmpties ? "Deposit returns" : "Return empties"}</Link>}
+  </>;
   return (
-    <section className="mx-auto w-full max-w-xl space-y-5 pb-8">
+    <section className="mx-auto w-full max-w-xl space-y-4 pb-8">
       <Link href={`/businesses/${businessId}/customers`} className="depot-flow-control">
         ← Customers
       </Link>
-      <CustomerAccountHeader name={customerResult.data.name} phone={customerResult.data.phone}
-        subtitle={business.business_name}/>
+      <CustomerAccountHeader name={customerResult.data.name} phone={customerResult.data.phone} compact/>
+      {paymentAvailable && <CustomerAccountBalances money={owed} compact/>}
       <Suspense><DepotCustomerEmptiesOwed businessId={businessId} customerId={customerId}/></Suspense>
+      {!showPayment && (canReturnEmpties || canReturnDeposits) && <div className="flex flex-wrap gap-2" role="group" aria-label="Customer actions">{returnLinks}</div>}
       {!paymentAvailable ? (
-        <p className="rounded-xl bg-stone-50 p-4 text-sm text-stone-700">
+        <p className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-4 text-sm text-[var(--review-muted)]">
           {paymentGateError ? "Payment information couldn’t load. Try again in a moment." : "Payments aren’t available for this depot yet."}
         </p>
       ) : (
         <>
-          <CustomerAccountBalances money={owed}/>
-          {owed !== null && owed > 0 ? (
+          {showPayment ? (
             <BusinessCustomerPaymentForm
               businessId={businessId}
               customerId={customerId}
-              customerName={customerResult.data.name}
               requestId={randomUUID()}
               businessDate={lagosBusinessDate()}
               outstanding={owed}
+              returnLinks={returnLinks}
             />
           ) : (
-            <p className="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-900">
+            <p className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-4 text-sm text-[var(--review-muted)]">
               {owed === null ? "No money balance has been entered for this customer." : "No money is currently owed."}
             </p>
           )}
@@ -139,12 +148,6 @@ export default async function BusinessCustomerPaymentPage({
       {priorEntry && !priorEntry.error && !priorEntry.data && !balanceResult?.data &&
         !historyIncomplete && !activity.length && !saleIds.length &&
         <BroughtForwardForm businessId={businessId} customerId={customerId} requestId={randomUUID()} today={lagosBusinessDate()}/>}
-      <div className="flex flex-wrap gap-2">
-        {actualReturnAccess.data === true && !actualReturnAccess.error &&
-          <Link className="primary inline-flex min-h-11 items-center" href={`/businesses/${businessId}/customers/${customerId}/returns/receive`}>Return empties</Link>}
-        {returns.data === true && !returns.error &&
-          <Link className="secondary inline-flex min-h-11 items-center" href={`/businesses/${businessId}/customers/${customerId}/returns`}>{actualReturnAccess.data === true ? "Deposit returns" : "Return empties"}</Link>}
-      </div>
       <CustomerAccountActivity description="Sales and debt payments for this customer."
         emptyTitle="No sales or debt payments recorded yet."
         notice={historyIncomplete ? <p role="status" className="mb-2 text-sm text-amber-900">Some activity couldn’t load. Refresh to check again.</p> : undefined}>

@@ -61,48 +61,57 @@ export function CustomerDirectoryCard({ name, phone, subtitle, href, balances, a
   </li>;
 }
 
-export function CustomerAccountHeader({ name, phone, subtitle, archived, manageHref }: Identity & {
-  archived?: boolean; manageHref?: string;
+export function CustomerAccountHeader({ name, phone, subtitle, archived, manageHref, compact }: Identity & {
+  archived?: boolean; manageHref?: string; compact?: boolean;
 }) {
   const contact = phone?.replace(/[^+0-9]/g, "");
-  return <header className="mt-2 flex flex-wrap items-start justify-between gap-4">
-    <div className="min-w-0 flex-1">
-      <p className="mb-2 text-xs font-bold uppercase tracking-[0.12em] text-emerald-800">Customer account</p>
-      <h1 className="break-words text-3xl font-bold tracking-tight sm:text-4xl">{name}</h1>
-      {subtitle && <p className="mt-1 break-words text-stone-600">{subtitle}</p>}
-      {(phone || archived) && <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-stone-700">
-        {phone && <><CustomerIcon name="phone" className="h-4 w-4 text-stone-500"/>{phone}</>}
-        {archived && <span className="rounded-full bg-stone-200 px-2 py-1 text-xs font-semibold text-stone-800">Archived</span>}
-      </p>}
+  if (compact) return <header className="flex items-start justify-between gap-3">
+    <div className="min-w-0">
+      <h1 className="m-0 wrap-break-word text-2xl font-bold tracking-tight sm:text-3xl">{name}</h1>
+      {phone && <p className="mt-1 wrap-break-word text-sm tabular-nums text-[var(--review-muted)]">{phone}</p>}
     </div>
-    {(contact || manageHref) && <div className="flex w-full flex-wrap gap-2 sm:w-auto">
-      {!!contact && <a href={`tel:${contact}`} className="secondary inline-flex min-h-11 flex-1 items-center justify-center gap-2 no-underline sm:flex-none">
-        <CustomerIcon name="phone" className="h-4 w-4"/> Call
-      </a>}
-      {manageHref && <Link href={manageHref} className="secondary inline-flex min-h-11 flex-1 items-center justify-center no-underline sm:flex-none">Manage</Link>}
+    {contact && phone && <a href={`tel:${contact}`} aria-label={`Call ${name} at ${phone}`}
+      className="depot-flow-control size-11 shrink-0 justify-center rounded-xl border border-[var(--rule)] no-underline">
+      <CustomerIcon name="phone" className="size-5" />
+    </a>}
+  </header>;
+  return <header className="space-y-2">
+    <div>
+      <h1 className="m-0 wrap-break-word text-3xl font-bold tracking-tight sm:text-4xl">{name}</h1>
+      {subtitle && <p className="mt-1 wrap-break-word text-sm text-[var(--review-muted)]">{subtitle}</p>}
+    </div>
+    {(phone || archived || manageHref) && <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      {contact && phone ? <a href={`tel:${contact}`} aria-label={`Call ${name} at ${phone}`}
+        className="depot-flow-control min-h-11 max-w-full gap-2 rounded-xl border border-[var(--rule)] px-3 text-sm no-underline">
+        <CustomerIcon name="phone" className="size-4 shrink-0"/><span className="min-w-0 wrap-break-word">{phone}</span>
+      </a> : phone && <span className="min-w-0 wrap-break-word text-sm text-[var(--review-muted)]">{phone}</span>}
+      {manageHref && <Link href={manageHref} className="depot-flow-control min-h-11 rounded-xl border border-[var(--rule)] px-3 text-sm no-underline">Manage</Link>}
+      {archived && <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1 text-xs font-semibold">Archived</span>}
     </div>}
   </header>;
 }
 
-export function CustomerAccountBalances({ money, crates, bottles, attention, deposit }: Balances & {
-  attention?: boolean; deposit?: number;
+export function CustomerAccountBalances({ money, crates, bottles, attention, deposit, compact }: Balances & {
+  attention?: boolean; deposit?: number; compact?: boolean;
 }) {
   const tiles = [
     { label: "Money owed", icon: "money" as const, value: money === null ? "Not recorded" : formatNaira(money), highlight: (money ?? 0) > 0 },
     ...(crates === undefined ? [] : [{ label: "Empty crates owed", icon: "crate" as const, value: crates }]),
     ...(bottles === undefined ? [] : [{ label: "Empty bottles owed", icon: "bottle" as const, value: bottles }]),
   ];
-  return <section aria-labelledby="customer-balances" className="mt-6">
-    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+  const oneLine = compact && tiles.length === 1 && attention === undefined && deposit === undefined;
+  return <section aria-labelledby="customer-balances" className="min-w-0">
+    <div className={oneLine ? "sr-only" : "mb-2 flex flex-wrap items-center justify-between gap-2"}>
       <h2 id="customer-balances" className="text-xl font-semibold">Current balances</h2>
       {attention !== undefined && <Attention value={attention}/>}
     </div>
-    <div className="grid gap-3 sm:grid-cols-3">
-      {tiles.map(tile => <div key={tile.label} className={`${card} p-5 ${"highlight" in tile && tile.highlight ? "!border-amber-200 !bg-amber-50" : ""}`}>
-        <div className="flex items-center gap-2 text-sm font-semibold text-stone-700">
-          <CustomerIcon name={tile.icon} className="h-5 w-5 text-emerald-800"/>{tile.label}
+    <div className={`grid gap-2 ${tiles.length > 1 ? "grid-cols-2 sm:grid-cols-3" : ""}`}>
+      {tiles.map((tile, i) => <div key={tile.label} data-balance-tone={"highlight" in tile && tile.highlight ? "due" : "neutral"}
+        className={`customer-account-balance min-w-0 rounded-2xl border px-4 py-3 ${oneLine ? "flex flex-wrap items-center justify-between gap-x-3 gap-y-1" : ""} ${i === 0 && tiles.length > 1 ? "col-span-2 sm:col-span-1" : ""}`}>
+        <div data-balance-label className="flex items-center gap-2 text-sm font-semibold">
+          <CustomerIcon name={tile.icon} className="size-4 shrink-0"/>{tile.label}
         </div>
-        <p className="mt-2 break-words text-3xl font-bold tracking-tight tabular-nums text-stone-950">{tile.value}</p>
+        <p className={`max-w-full wrap-break-word font-bold tracking-tight tabular-nums ${oneLine ? "text-xl" : "mt-1 text-2xl sm:text-3xl"}`}>{tile.value}</p>
       </div>)}
     </div>
     {deposit !== undefined && <p className="mt-2 px-1 text-sm text-stone-600">

@@ -486,3 +486,23 @@ html[data-theme="dark"] .depot-picker {
   padding: 0.5rem 0.75rem;
   font-weight: 600;
 }
+
+/* Balance tiles keep their text and background paired in both themes. */
+.customer-account-balance {
+  background: var(--surface);
+  color: var(--foreground);
+  border-color: var(--rule);
+}
+.customer-account-balance [data-balance-label] { color: var(--review-muted); }
+.customer-account-balance[data-balance-tone="due"] {
+  background: #fffbeb;
+  color: #451a03;
+  border-color: #f5d58d;
+}
+.customer-account-balance[data-balance-tone="due"] [data-balance-label] { color: #78350f; }
+html[data-theme="dark"] .customer-account-balance[data-balance-tone="due"] {
+  background: #30271a;
+  color: #fff1ce;
+  border-color: #775a34;
+}
+html[data-theme="dark"] .customer-account-balance[data-balance-tone="due"] [data-balance-label] { color: #f0cc82; }
