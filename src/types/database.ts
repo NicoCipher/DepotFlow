@@ -1133,6 +1133,11 @@ export type Database = {
         }
         Returns: Json
       }
+      can_view_pilot_brought_forward: { Args: { p_business_id: string }; Returns: boolean }
+      record_pilot_brought_forward: {
+        Args: { p_business_id: string; p_customer_id: string; p_request_id: string; p_amount: number; p_business_date: string; p_note: string }
+        Returns: string
+      }
       record_business_customer_opening: {
         Args: {
           p_business_id: string

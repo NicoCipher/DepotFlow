@@ -512,6 +512,26 @@ try{
  assert.equal(Number(sql("select count(*) from public.sales where business_id='"+depot+"'")),saleCount+1);
  await half.getByRole("table",{name:"Drinks purchased"}).getByText(halfBottles+" bottles",{exact:true}).waitFor();
  console.log("PASS: signed-in half-crate uses the reviewed wholesale price, exact bottle stock and returns, no crate movement or debt.");
+ // The customer created at the start of this rehearsal still has no activity.
+ const broughtPath=customerListPath+"/"+savedCustomerId+"/pay";
+ const counters=()=>sql("select (select count(*) from public.sales where business_id='"+depot+"')||'|'||(select count(*) from public.customer_payments where business_id='"+depot+"')||'|'||(select count(*) from public.stock_movements where business_id='"+depot+"')");
+ const beforeOpening=counters();
+ assert.equal((await half.goto(app+broughtPath)).status(),200);
+ assert.equal((await bPage.goto(app+broughtPath)).status(),404);
+ await half.getByText("Record old balance",{exact:true}).click();
+ await half.getByLabel("Old balance (₦)",{exact:true}).fill("189400");
+ await half.getByLabel("Balance date",{exact:true}).fill(combined.business_date);
+ await half.getByLabel("Where is it recorded?",{exact:true}).fill("Disposable ledger balance");
+ await half.getByRole("checkbox",{name:"I checked it isn’t already recorded in DepotFlow."}).check();
+ await half.getByRole("button",{name:"Save old balance",exact:true}).click();
+ await half.getByRole("region",{name:"Opening balance"}).getByText(/₦189,400/).waitFor();
+ await half.reload();
+ await half.getByRole("region",{name:"Opening balance"}).getByText(/₦189,400/).waitFor();
+ assert.equal(await half.getByText("Record old balance",{exact:true}).count(),0);
+ assert.equal(sql("select amount from public.money_owed where business_id='"+depot+"' and customer_id='"+savedCustomerId+"'"),"189400");
+ assert.equal(counters(),beforeOpening);
+ console.log("PASS: first old balance records from the active customer account, once, without any sale, payment or stock movement.");
+
 
 
 }finally{
