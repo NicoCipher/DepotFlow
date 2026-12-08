@@ -944,7 +944,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
         <header className={step === "payment" || step === "drinks" ? "space-y-2 border-b border-stone-200 pb-2" : "space-y-3 border-b border-stone-200 pb-3"}>
           <div className="flex min-w-0 items-center justify-between gap-2">
             <p className="shrink-0 text-xs font-bold uppercase tracking-wide text-emerald-800">
-              Step {progressStep + 1} of 5
+              <span className="sr-only">Step </span>{progressStep + 1} of {progressLabels.length}
             </p>
             {saleHasWork && (
               <div role="group" aria-label="Unfinished sale actions" className="flex shrink-0 gap-2">
@@ -1240,7 +1240,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                     placeholder="Search drinks"
                     autoComplete="off"
                     maxLength={120}
-                    className="rounded-xl! pr-12! pl-10! [appearance:none] [&::-webkit-search-cancel-button]:appearance-none"
+                    className="h-10 min-h-0! rounded-xl! py-0! pr-12! pl-10! [appearance:none] [&::-webkit-search-cancel-button]:appearance-none"
                     value={draft.productQuery}
                     onChange={(e) => update({ productQuery: e.target.value })}
                   />
