@@ -72,6 +72,14 @@ if (process.env.DEPOTFLOW_VERIFY_EMPTY_INTAKE === "1") {
   await go("supabase/tests/business-browser/verify_owner_crate_selling_prices.sql");
   console.log("PASS: scoped atomic bottle repayment, audited full sets, and retry protection.");
 }
+if (process.env.DEPOTFLOW_VERIFY_BREWERY_SURPLUS === "1") {
+  if (process.env.DEPOTFLOW_VERIFY_EMPTY_INTAKE !== "1") throw new Error("Surplus stock requires receipt intake");
+  await go("docs/release-evidence/candidate-brewery-surplus-empty-stock.sql");
+  const fixture="supabase/tests/business-browser/verify_brewery_surplus_empty_stock.sql";
+  if (!/\nrollback;\s*$/.test(fs.readFileSync(fixture,"utf8"))) throw new Error("Surplus fixture must roll back");
+  await go(fixture);
+  console.log("PASS: idempotent, owner-scoped brewery stock postings leave physical SKU counts unchanged.");
+}
 if(process.env.GITHUB_ACTIONS==="true" && process.env.RUNNER_TEMP) {
  const output=path.join(process.env.RUNNER_TEMP,"depotflow-original-paused-evidence");
  fs.mkdirSync(output,{recursive:true});
@@ -81,3 +89,4 @@ if(process.env.GITHUB_ACTIONS==="true" && process.env.RUNNER_TEMP) {
 }
 console.log("PASS: release bundle installs atomically, rejects a broad enabled gate and rolls back final-step failures; no depot selected and both tenant gates off.");
 } finally { await db.close(); }
+

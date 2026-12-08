@@ -1,4 +1,7 @@
 import { getDepotPageSession, readDepotPageMemberships, depotPageSalesAvailable } from "@/lib/businesses/depot-page-session";
+import { BrewerySurplusEmptyStock } from "@/components/brewery-surplus-empty-stock";
+import { parseBrewerySurplusRead } from "@/domain/brewery-surplus-empty-stock";
+import { brewerySurplusRpc } from "@/lib/depot/brewery-surplus-empty-stock";
 import { DepotLaunchMeter } from "@/components/depot-launch-progress";
 import { depotLaunchProgress } from "@/domain/depot-launch-progress";
 import { OwnerEmptyReturnCard } from "@/components/owner-empty-return-card";
@@ -39,7 +42,7 @@ export default async function NewDepotStockPage({
   if (listError || !business) notFound();
 
   if (business.business_status === "active") {
-    const [{ data: canReceive, error: receiveGateError }, productsResult, emptiesResult, canSell] =
+    const [{ data: canReceive, error: receiveGateError }, productsResult, emptiesResult, canSell, familyResult] =
       await Promise.all([
         supabase.rpc("can_receive_business_stock", { p_business_id: businessId }),
         supabase.from("products")
@@ -50,12 +53,14 @@ export default async function NewDepotStockPage({
           .select("business_id,crate_type_id,quantity")
           .eq("business_id", businessId),
         depotPageSalesAvailable(supabase, businessId),
+        brewerySurplusRpc(supabase)("owner_brewery_surplus_empty_stock", { p_business_id: businessId, p_include_returns: false }),
       ]);
     if (receiveGateError || productsResult.error || emptiesResult.error ||
         productsResult.data?.some((p) => p.business_id !== businessId) ||
         emptiesResult.data?.some((e) => e.business_id !== businessId)) {
       throw new Error("Could not verify this depot's current stock.");
     }
+    const family = familyResult.error ? null : parseBrewerySurplusRead(familyResult.data);
     const emptyByCrate = new Map(
       (emptiesResult.data ?? []).map((row) => [row.crate_type_id, row.quantity]),
     );
@@ -84,6 +89,7 @@ export default async function NewDepotStockPage({
             Customers
           </Link>
         </div>
+        {family && <BrewerySurplusEmptyStock totals={family.totals} nextHref={`/businesses/${businessId}/stock/empties`} />}
         {!canReceive && (
           <p className="rounded-xl border border-stone-200 bg-stone-50 p-3 text-sm text-stone-700">
             Stock receiving is not enabled yet. Current stock is viewable, but no receiving transaction can be saved.
@@ -305,3 +311,4 @@ export default async function NewDepotStockPage({
     </section>
   );
 }
+
