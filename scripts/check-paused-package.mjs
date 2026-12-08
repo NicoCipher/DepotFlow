@@ -80,6 +80,15 @@ if (process.env.DEPOTFLOW_VERIFY_BREWERY_SURPLUS === "1") {
   await go(fixture);
   console.log("PASS: idempotent, owner-scoped brewery stock postings leave physical SKU counts unchanged.");
 }
+if (process.env.DEPOTFLOW_VERIFY_EMPTY_AGREEMENT === "1") {
+  if (process.env.DEPOTFLOW_VERIFY_EMPTY_INTAKE !== "1" || process.env.DEPOTFLOW_VERIFY_BREWERY_SURPLUS !== "1") throw new Error("Agreement release replay needs the intake and surplus release fixtures");
+  await go("docs/release-evidence/candidate-owner-agreed-empty-settlement.sql");
+  const fixture="supabase/tests/business-browser/verify_owner_agreed_empty_settlement.sql";
+  if (!/\nrollback;\s*$/.test(fs.readFileSync(fixture,"utf8"))) throw new Error("Agreement fixture must roll back");
+  await go(fixture);
+  await go("supabase/tests/business-browser/verify_brewery_surplus_empty_stock.sql");
+  console.log("PASS: agreed settlement and surplus stock compose without cross-depot or duplicate writes.");
+}
 if(process.env.GITHUB_ACTIONS==="true" && process.env.RUNNER_TEMP) {
  const output=path.join(process.env.RUNNER_TEMP,"depotflow-original-paused-evidence");
  fs.mkdirSync(output,{recursive:true});
@@ -89,4 +98,3 @@ if(process.env.GITHUB_ACTIONS==="true" && process.env.RUNNER_TEMP) {
 }
 console.log("PASS: release bundle installs atomically, rejects a broad enabled gate and rolls back final-step failures; no depot selected and both tenant gates off.");
 } finally { await db.close(); }
-

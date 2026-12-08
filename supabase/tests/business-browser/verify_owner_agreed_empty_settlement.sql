@@ -1,0 +1,117 @@
+begin;
+
+insert into auth.users(id) values
+ ('aac00000-0000-4000-8000-000000000001'),
+ ('aac00000-0000-4000-8000-000000000002'),
+ ('aac00000-0000-4000-8000-000000000003');
+insert into private.shop_owner(user_id) values ('aac00000-0000-4000-8000-000000000003');
+select private.link_legacy_shop_business();
+select private.backfill_legacy_shop_rows(private.legacy_scope_snapshot());
+select private.enable_legacy_write_scope(private.legacy_scope_snapshot());
+insert into private.businesses(id,status) values
+ ('aac00000-0000-4000-8000-000000000011','active'),
+ ('aac00000-0000-4000-8000-000000000012','active');
+insert into private.business_memberships(business_id,user_id,member_kind,status) values
+ ('aac00000-0000-4000-8000-000000000011','aac00000-0000-4000-8000-000000000001','owner','active'),
+ ('aac00000-0000-4000-8000-000000000012','aac00000-0000-4000-8000-000000000002','owner','active');
+select set_config('request.jwt.claim.sub','aac00000-0000-4000-8000-000000000001',true);
+insert into public.customers(id,business_id,name,phone) values
+ ('aac00000-0000-4000-8000-000000000021','aac00000-0000-4000-8000-000000000011','Synthetic customer','08000000001');
+update private.business_assortment_setup_gate set enabled=true;
+insert into public.crate_types(id,business_id,name,empty_family,pocket_count,is_legacy)
+values('aac00000-0000-4000-8000-000000000031','aac00000-0000-4000-8000-000000000011','Synthetic IB','International Breweries',12,false);
+insert into public.products(id,business_id,name,bottles_per_crate,full_crate_price,bottle_price,bottles_returnable,bottle_type,crate_type_id,empty_family)
+values('aac00000-0000-4000-8000-000000000041','aac00000-0000-4000-8000-000000000011','Synthetic Trophy',12,9300,1000,true,'Synthetic Trophy','aac00000-0000-4000-8000-000000000031','International Breweries');
+-- Seed an old balance only in the disposable transaction. Restore its live
+-- protection before executing any intake or cross-tenant checks.
+alter table public.bottle_obligations disable trigger legacy_scope_business_write;
+insert into public.bottle_obligations(customer_id,business_id,bottle_type,quantity) values
+ ('aac00000-0000-4000-8000-000000000021','aac00000-0000-4000-8000-000000000011','Synthetic Trophy',18);
+alter table public.bottle_obligations enable trigger legacy_scope_business_write;
+
+alter table public.crate_obligations disable trigger legacy_scope_business_write;
+insert into public.crate_obligations(customer_id,business_id,crate_type_id,crate_type,quantity) values
+ ('aac00000-0000-4000-8000-000000000021','aac00000-0000-4000-8000-000000000011',
+  'aac00000-0000-4000-8000-000000000031','Synthetic IB',1);
+alter table public.crate_obligations enable trigger legacy_scope_business_write;
+
+-- A paid deposit stays on its own path, even when an agreement is offered.
+alter table public.deposits disable trigger legacy_scope_business_write;
+insert into public.deposits(business_id,customer_id,amount)
+values ('aac00000-0000-4000-8000-000000000011','aac00000-0000-4000-8000-000000000021',100);
+alter table public.deposits enable trigger legacy_scope_business_write;
+set local role authenticated;
+do $deposit$
+begin
+  if public.preview_customer_empty_agreement('aac00000-0000-4000-8000-000000000011','aac00000-0000-4000-8000-000000000021') is not null then
+    raise exception 'A deposit-backed customer was offered the agreement workflow';
+  end if;
+end;
+$deposit$;
+reset role;
+alter table public.deposits disable trigger legacy_scope_business_write;
+delete from public.deposits where business_id='aac00000-0000-4000-8000-000000000011' and customer_id='aac00000-0000-4000-8000-000000000021';
+alter table public.deposits enable trigger legacy_scope_business_write;
+
+set local role authenticated;
+do $test$
+declare
+  depot constant uuid := 'aac00000-0000-4000-8000-000000000011';
+  cust constant uuid := 'aac00000-0000-4000-8000-000000000021';
+  req constant uuid := 'aac00000-0000-4000-8000-000000000051';
+  dt constant date := (now() at time zone 'Africa/Lagos')::date;
+  complete constant jsonb := '[{"brewery":"IB","quantity":2}]';
+  accepted constant text := 'Owner accepted the pickup as settling this balance';
+  snapshot jsonb;
+  saved jsonb;
+begin
+  perform set_config('request.jwt.claim.sub','aac00000-0000-4000-8000-000000000002',true);
+  if public.preview_customer_empty_agreement(depot,cust) is not null then raise exception 'Cross-depot preview'; end if;
+  begin
+    perform public.record_customer_empty_intake_by_agreement(depot,cust,req,dt,complete,'[]','[]','{}',accepted);
+    raise exception 'Cross-depot agreement accepted';
+  exception when insufficient_privilege then null; end;
+
+  perform set_config('request.jwt.claim.sub','aac00000-0000-4000-8000-000000000001',true);
+  snapshot:=public.preview_customer_empty_agreement(depot,cust);
+  if snapshot #>>'{bottles,0,quantity}' is distinct from '18' or snapshot #>>'{crates,0,quantity}' is distinct from '1' then
+    raise exception 'Wrong agreement snapshot: %',snapshot;
+  end if;
+  begin
+    perform public.record_customer_empty_intake_by_agreement(depot,cust,req,dt,complete,'[]','[]',jsonb_set(snapshot,'{bottles,0,quantity}','17'),accepted);
+    raise exception 'Stale agreement snapshot accepted';
+  exception when serialization_failure then null; end;
+  saved:=public.record_customer_empty_intake_by_agreement(depot,cust,req,dt,complete,'[]','[]',snapshot,accepted);
+  if saved ->>'settlementKind' is distinct from 'agreement'
+     or saved ->'settledBalance' is distinct from snapshot
+     or saved ->'bottleCredits' <> '[]'::jsonb or saved ->>'stockPosted' is distinct from 'false' then
+    raise exception 'Wrong agreement receipt: %',saved;
+  end if;
+  if public.owner_customer_empty_intakes(depot,cust)->0 is distinct from saved then
+    raise exception 'Owner history omitted the agreement receipt';
+  end if;
+  if public.record_customer_empty_intake_by_agreement(depot,cust,req,dt,complete,'[]','[]',snapshot,accepted) is distinct from saved then
+    raise exception 'Agreement retry did not return original receipt';
+  end if;
+  begin
+    perform public.record_customer_empty_intake_by_agreement(depot,cust,req,dt,'[{"brewery":"IB","quantity":3}]','[]','[]',snapshot,accepted);
+    raise exception 'Changed physical counts replayed';
+  exception when invalid_parameter_value then null; end;
+end;
+$test$;
+reset role;
+do $ledger$
+begin
+  if (select quantity from public.bottle_obligations where customer_id='aac00000-0000-4000-8000-000000000021')<>0 or
+     (select quantity from public.crate_obligations where customer_id='aac00000-0000-4000-8000-000000000021')<>0 or
+     (select count(*) from private.customer_agreed_empty_settlements where business_id='aac00000-0000-4000-8000-000000000011')<>1 or
+     (select count(*) from private.customer_empty_intake_receipts where business_id='aac00000-0000-4000-8000-000000000011')<>1 or
+     exists(select from private.customer_agreed_empty_settlement_context) or
+     exists(select from public.money_owed where business_id='aac00000-0000-4000-8000-000000000011') or
+     exists(select from public.empty_crate_stock where business_id='aac00000-0000-4000-8000-000000000011') or
+     exists(select from public.empty_bottle_stock where business_id='aac00000-0000-4000-8000-000000000011') then
+    raise exception 'Agreement did not clear only approved obligations once';
+  end if;
+end;
+$ledger$;
+rollback;
