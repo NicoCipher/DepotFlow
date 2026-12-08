@@ -56,6 +56,13 @@ const verification=await db.query(`select
  not has_function_privilege('anon','public.depot_original_checkout_access(uuid)','execute') as anonymous_denied,
  has_function_privilege('authenticated','public.depot_original_checkout_access(uuid)','execute') as owner_endpoint`);
 if(!Object.values(verification.rows[0]).every(v=>v===true)) throw new Error("Release did not preserve pause and access boundaries");
+if (process.env.DEPOTFLOW_VERIFY_EMPTY_INTAKE === "1") {
+  await go("docs/release-evidence/candidate-customer-empty-intake.sql");
+  const intakeFixture="supabase/tests/business-browser/verify_customer_empty_intake.sql";
+  if (!/\nrollback;\s*$/.test(fs.readFileSync(intakeFixture,"utf8"))) throw new Error("Return intake fixture must roll back");
+  await go(intakeFixture);
+  console.log("PASS: scoped atomic bottle repayment, audited full sets, and retry protection.");
+}
 if(process.env.GITHUB_ACTIONS==="true" && process.env.RUNNER_TEMP) {
  const output=path.join(process.env.RUNNER_TEMP,"depotflow-original-paused-evidence");
  fs.mkdirSync(output,{recursive:true});

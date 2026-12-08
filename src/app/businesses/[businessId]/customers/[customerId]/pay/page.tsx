@@ -1,3 +1,4 @@
+import { customerEmptiesRpc } from "@/lib/depot/customer-empties-access";
 import { Suspense } from "react";
 import { DepotCustomerEmptiesOwed } from "@/components/depot-customer-empties-owed";
 import { CustomerAccountActivity, CustomerAccountBalances, CustomerAccountHeader, CustomerActivityRow } from "@/components/customer-account-ui";
@@ -70,7 +71,7 @@ export default async function BusinessCustomerPaymentPage({
 
   const limit = 10;
   const saleColumns = "id,receipt_number,business_date,created_at,total_amount,receipt_status";
-  const [direct, linked, payments, returns] = await Promise.all([
+  const [direct, linked, payments, returns, actualReturnAccess] = await Promise.all([
     supabase.from("sales").select(saleColumns).eq("business_id", businessId).eq("customer_id", customerId)
       .order("business_date", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).order("id").limit(limit),
     supabase.from("walk_in_sale_customers").select("sale_id").eq("business_id", businessId).eq("customer_id", customerId)
@@ -79,6 +80,7 @@ export default async function BusinessCustomerPaymentPage({
       .eq("business_id", businessId).eq("customer_id", customerId)
       .order("business_date", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).order("id").limit(limit),
     supabase.rpc("can_view_customer_deposit_returns", { p_business_id: businessId }),
+    customerEmptiesRpc(supabase)("can_record_customer_empty_intake",{p_business_id:businessId}),
   ]);
   const saleIds = linked.data?.map(row => row.sale_id) ?? [];
   const attached = saleIds.length > 0 ? await supabase.from("sales").select(saleColumns)
@@ -137,8 +139,12 @@ export default async function BusinessCustomerPaymentPage({
       {priorEntry && !priorEntry.error && !priorEntry.data && !balanceResult?.data &&
         !historyIncomplete && !activity.length && !saleIds.length &&
         <BroughtForwardForm businessId={businessId} customerId={customerId} requestId={randomUUID()} today={lagosBusinessDate()}/>}
-      {returns.data === true && !returns.error &&
-        <Link className="secondary inline-flex min-h-11 items-center" href={`/businesses/${businessId}/customers/${customerId}/returns`}>Return empties</Link>}
+      <div className="flex flex-wrap gap-2">
+        {actualReturnAccess.data === true && !actualReturnAccess.error &&
+          <Link className="primary inline-flex min-h-11 items-center" href={`/businesses/${businessId}/customers/${customerId}/returns/receive`}>Return empties</Link>}
+        {returns.data === true && !returns.error &&
+          <Link className="secondary inline-flex min-h-11 items-center" href={`/businesses/${businessId}/customers/${customerId}/returns`}>{actualReturnAccess.data === true ? "Deposit returns" : "Return empties"}</Link>}
+      </div>
       <CustomerAccountActivity description="Sales and debt payments for this customer."
         emptyTitle="No sales or debt payments recorded yet."
         notice={historyIncomplete ? <p role="status" className="mb-2 text-sm text-amber-900">Some activity couldn’t load. Refresh to check again.</p> : undefined}>
