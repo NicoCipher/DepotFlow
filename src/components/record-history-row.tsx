@@ -34,7 +34,7 @@ function Amount({ amount, label, voided }: { amount: number; label: string; void
   );
 }
 
-function RecordSummary({ item }: { item: CustomerRecord }) {
+function RecordSummary({ item, note }: { item: CustomerRecord; note?: string }) {
   const view = recordListView(item);
   if (view.combined) {
     return (
@@ -76,6 +76,7 @@ function RecordSummary({ item }: { item: CustomerRecord }) {
   }
 
   if (view.empties) {
+    if(note)return <p className="text-sm text-[var(--review-muted)]">{note}</p>;
     const returned = item.crates > 0 || item.bottles > 0;
     const collected = item.held_crates > 0 || item.held_bottles > 0;
     return (
@@ -96,7 +97,7 @@ function RecordSummary({ item }: { item: CustomerRecord }) {
   );
 }
 
-export function RecordHistoryRow({ item, navigable = true, combinedAmountLabel, linkedCustomerName }: { item: CustomerRecord; navigable?: boolean; combinedAmountLabel?: string; linkedCustomerName?: string }) {
+export function RecordHistoryRow({ item, navigable = true, combinedAmountLabel, linkedCustomerName, detailHref, recordNote }: { item: CustomerRecord; navigable?: boolean; combinedAmountLabel?: string; linkedCustomerName?: string; detailHref?: string; recordNote?: string }) {
   const view = recordListView(item);
   const badge = view.tone === "danger" ? "bg-red-50 text-red-800"
     : view.tone === "warning" ? "bg-amber-50 text-amber-900"
@@ -107,7 +108,7 @@ export function RecordHistoryRow({ item, navigable = true, combinedAmountLabel, 
     : item.kind === "sale" ? "bg-sky-50 text-sky-800"
     : item.kind === "empties" ? "bg-amber-50 text-amber-900"
     : "bg-violet-50 text-violet-800";
-  const href = item.kind === "opening" ? `/records/opening/${item.id}` : item.detail;
+  const href = detailHref ?? (item.kind === "opening" ? `/records/opening/${item.id}` : item.detail);
 
   const content = (<>
         <div className="grid grid-cols-[2.25rem_minmax(0,1fr)] items-start gap-x-3 sm:grid-cols-[2.5rem_minmax(0,1fr)]">
@@ -136,7 +137,7 @@ export function RecordHistoryRow({ item, navigable = true, combinedAmountLabel, 
                 <Amount amount={view.money} label={view.combined && combinedAmountLabel ? combinedAmountLabel : view.moneyLabel} voided={view.voided}/>}
             </div>
             <div className="mt-2">
-              <RecordSummary item={item}/>
+              <RecordSummary item={item} note={recordNote}/>
             </div>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
               <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-bold leading-4 ${badge}`}>

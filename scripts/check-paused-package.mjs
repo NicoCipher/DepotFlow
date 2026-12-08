@@ -85,6 +85,7 @@ if (process.env.DEPOTFLOW_VERIFY_EMPTY_AGREEMENT === "1") {
   if (process.env.DEPOTFLOW_VERIFY_EMPTY_INTAKE !== "1" || process.env.DEPOTFLOW_VERIFY_BREWERY_SURPLUS !== "1") throw new Error("Agreement release replay needs the intake and surplus release fixtures");
   await go("docs/release-evidence/candidate-owner-agreed-empty-settlement.sql");
   await go("docs/release-evidence/candidate-linked-empty-pickup-settlement.sql");
+  await go("docs/release-evidence/candidate-owner-depot-records-index.sql");
   const fixture="supabase/tests/business-browser/verify_owner_agreed_empty_settlement.sql";
   if (!/\nrollback;\s*$/.test(fs.readFileSync(fixture,"utf8"))) throw new Error("Agreement fixture must roll back");
   await go(fixture);
