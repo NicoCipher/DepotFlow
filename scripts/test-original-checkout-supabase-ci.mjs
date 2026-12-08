@@ -195,6 +195,14 @@ try{
  assert.equal(sql("select count(*) from public.customers where business_id='"+depot+"' and lower(name)=lower('"+enteredName+"')"),"1");
  await matches.getByRole("button",{name:new RegExp(enteredName + ".*Select this customer")}).click();
  await screen.getByRole("heading",{name:"Choose drinks",exact:true}).waitFor();
+ const drinksList=screen.getByRole("list",{name:"Available drinks to choose"});
+ await drinksList.getByRole("listitem").first().waitFor();
+ const firstDrink=await drinksList.getByRole("listitem").first().boundingBox();
+ const phoneNav=await p.getByRole("navigation",{name:"Mobile shop",exact:true}).boundingBox();
+ assert.ok(firstDrink && phoneNav && firstDrink.y + firstDrink.height <= phoneNav.y, "first drink should fit above the phone tabs");
+ assert.equal(await screen.getByRole("button",{name:"Back to Customer",exact:true}).count(),0);
+ assert.equal(await screen.getByRole("button",{name:"Add a drink",exact:true}).count(),0);
+ await screen.getByRole("searchbox",{name:"Find a drink",exact:true}).waitFor();
  await screen.getByRole("region",{name:"Current customer"}).getByText(enteredName,{exact:true}).waitFor();
  await screen.getByRole("region",{name:"Current customer"}).getByRole("button",{name:"Change",exact:true}).click();
  await checkoutAdd.click();
