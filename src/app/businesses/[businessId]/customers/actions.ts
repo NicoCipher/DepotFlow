@@ -3,14 +3,16 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { isUuid } from "@/domain/ids";
-import { exactCustomerNameFilter, possibleCustomerPhoneForms, validateCustomer, type CustomerErrors } from "@/domain/customers";
+import { possibleCustomerPhoneForms, validateCustomer, type CustomerErrors, type CustomerMatch } from "@/domain/customers";
 import { loadOwnerAssortment } from "@/lib/businesses/setup";
+import { readCustomerMatches } from "@/lib/customer-matches";
 import { createClient } from "@/lib/supabase/server";
 
 export type NewBusinessCustomerState = {
   message: string; saved: boolean; errors?: CustomerErrors;
   customerId?: string;
-  possibleMatches?: { id: string; name: string; phone: string | null }[];
+  possibleMatches?: CustomerMatch[];
+  matchCheckMessage?: string;
 };
 const notSaved = (message: string): NewBusinessCustomerState => ({ message, saved: false });
 
@@ -68,24 +70,20 @@ async function registerCustomer(form: FormData, checkout: boolean): Promise<NewB
     business_name: String(form.get("business_name") ?? ""),
     address: String(form.get("address") ?? ""),
   }, { phoneOptional: schema !== null && !schema.error });
-  if (!checked.valid) {
+  const checking = form.get("customer_intent") === "check";
+  if (checking && (!checked.data.name || !!checked.errors.name) &&
+      !possibleCustomerPhoneForms(checked.data.phone).length) {
+    return { ...notSaved(""), matchCheckMessage: "Enter a name or a valid phone number to check." };
+  }
+  if (!checking && !checked.valid) {
     return { ...notSaved("Check the highlighted customer details."), errors: checked.errors };
   }
 
-  if (form.get("confirm_possible_duplicate") !== "yes") {
-    const phones = possibleCustomerPhoneForms(checked.data.phone);
-    const candidateRows = () => supabase.from("customers").select("id,name,phone")
-      .eq("business_id", businessId).is("archived_at", null).order("id").limit(5);
-    const [byName, byPhone] = await Promise.all([
-      candidateRows().or(exactCustomerNameFilter(checked.data.name)),
-      phones.length ? candidateRows().in("phone", phones) : null,
-    ]);
-    if (byName.error || byPhone?.error) {
-      return notSaved("Couldn’t check existing customers. Try again before saving.");
-    }
-    const matches = [...new Map([...(byPhone?.data ?? []), ...(byName.data ?? [])]
-      .map(customer => [customer.id, customer])).values()];
-    if (matches.length) return { ...notSaved("This customer might already be saved."), possibleMatches: matches };
+  if (checking || form.get("confirm_possible_duplicate") !== "yes") {
+    const matches = await readCustomerMatches(supabase, { kind: "depot", businessId }, checked.data);
+    if (!matches) return notSaved("Couldn’t check existing customers. Try again before saving.");
+    if (matches.length) return { ...notSaved(""), possibleMatches: matches };
+    if (checking) return { ...notSaved(""), matchCheckMessage: "No matching customers found." };
   }
 
   const { data, error } = await supabase.rpc("register_business_customer", {

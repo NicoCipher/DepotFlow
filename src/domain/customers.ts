@@ -6,11 +6,14 @@ export type CustomerValues = {
   address: string;
 };
 export type CustomerErrors = Partial<Record<keyof CustomerValues, string>>;
+export type CustomerMatch = { id: string; name: string; phone: string | null };
 export type CustomerFormState = {
   values: CustomerValues;
   errors: CustomerErrors;
   message?: string;
   createdId?: string;
+  possibleMatches?: CustomerMatch[];
+  matchCheckMessage?: string;
 };
 export const emptyCustomer: CustomerValues = {
   name: "",

@@ -101,6 +101,20 @@ async function rehearseLegacyEmptyCrateRecovery(browser, email, password, crateI
     };
     await page.goto(APP + "/sign-in");
     await signIn(page);
+    assert.equal((await page.goto(APP + "/customers/new"))?.status(), 200);
+    const originalMatches = page.getByRole("region", { name: "Possible matches" });
+    await page.getByLabel("Phone", { exact: true }).fill("+234 (800) 000-0003");
+    await page.getByRole("button", { name: "Check for matches", exact: true }).click();
+    const useOriginal = originalMatches.getByRole("link", { name: /Legacy E2E fixture/ });
+    await useOriginal.waitFor();
+    assert.equal(await page.getByRole("button", { name: "Save as a different customer" }).isEnabled(), false);
+    assert.equal(sql("select count(*) from public.customers where name='Legacy E2E fixture'"), "1");
+    await page.getByLabel("Phone", { exact: true }).fill("");
+    await page.getByLabel("Name", { exact: true }).fill("E2E Customer");
+    await page.getByRole("button", { name: "Check for matches", exact: true }).click();
+    await page.getByText("No matching customers found.", { exact: true }).waitFor();
+    assert.equal(await originalMatches.count(), 0);
+    console.log("PASS: original shop checks phone before saving and does not suggest another depot's customer.");
     const countUrl = APP + "/empty-crates/count?type=" + crateId;
     const date = "2026-09-10";
     const review = async (tab, quantity) => {

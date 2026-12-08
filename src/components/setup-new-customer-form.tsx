@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { CustomerMatchPanel } from "@/components/customer-match-panel";
 import { useActionState, useState, type ChangeEvent } from "react";
 import {
   addBusinessCustomer,
@@ -122,30 +122,17 @@ export function SetupNewCustomerForm({
           {state.message}
         </p>
       )}
-      {matches && <section aria-label="Possible matches" className="space-y-2 rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-3">
-        <p role="status" className="font-semibold">Already on the list?</p>
-        <p className="text-sm">Choose an existing customer, or save if this is someone different.</p>
-        {matches.map(customer => {
-          const label = <><span className="min-w-0 flex-1 break-words">{customer.name}
-            {customer.phone && <span className="block text-xs font-normal">{customer.phone}</span>}</span>
-            <span className="shrink-0 text-sm">Use <span className="sr-only">this customer</span></span></>;
-          return onCheckoutPick ? <button key={customer.id} type="button" disabled={pending || selecting}
-            className="secondary flex min-h-11 w-full justify-between gap-2 text-left"
-            onClick={() => void pickCustomer(customer.id)}>{label}</button> :
-            <Link key={customer.id} className="secondary flex min-h-11 justify-between gap-2 text-left"
-              href={`/businesses/${businessId}/customers/${customer.id}/pay`}>{label}</Link>;
-        })}
-        <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
-          <input type="checkbox" checked={differentCustomer} disabled={pending || selecting}
-            name="confirm_possible_duplicate" value="yes"
-            onChange={event => setDifferentCustomer(event.currentTarget.checked)}/>
-          This is a different customer
-        </label>
-      </section>}
+      {state.matchCheckMessage && !changedSinceSubmit && <p role="status" className="text-sm">{state.matchCheckMessage}</p>}
+      {matches && <CustomerMatchPanel matches={matches} disabled={pending || selecting}
+        acknowledged={differentCustomer} onAcknowledge={setDifferentCustomer}
+        onPick={onCheckoutPick ? id => void pickCustomer(id) : undefined}
+        hrefFor={id => `/businesses/${businessId}/customers/${id}/pay`}/>}
       <button className="primary min-h-12 w-full gap-2" type="submit"
         disabled={pending || selecting || (!!matches && !differentCustomer)}>
         {pending ? "Saving customer…" : matches ? "Save as a different customer" : "Save customer"} <CustomerIcon name="arrow" className="size-4"/>
       </button>
+      <button type="submit" name="customer_intent" value="check" disabled={pending || selecting}
+        className="depot-flow-control min-h-11">Check for matches</button>
       </>}
       {selectionError && <p role="alert" className="text-sm text-red-700">{selectionError}</p>}
       {onCancel && <button type="button" disabled={pending || selecting}

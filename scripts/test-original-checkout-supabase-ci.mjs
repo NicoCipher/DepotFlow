@@ -170,7 +170,7 @@ try{
  const checkoutAdd=screen.getByRole("button",{name:/Add customer/});
  await checkoutAdd.click();
  await p.getByLabel("Customer name",{exact:true}).fill(enteredName.toUpperCase());
- await p.getByRole("button",{name:"Save customer",exact:true}).click();
+ await p.getByRole("button",{name:"Check for matches",exact:true}).click();
  const matches=screen.getByRole("region",{name:"Possible matches"});
  await matches.getByText(enteredName,{exact:true}).waitFor();
  assert.equal(await screen.getByRole("button",{name:"Save as a different customer"}).isEnabled(),false);
