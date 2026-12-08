@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/verify-business-browser.yml"
+      - "scripts/install-ci-chromium.sh"
       - "supabase/migrations/**"
       - "docs/release-evidence/candidate-confirm-saved-opening-crates.sql"
       - "docs/release-evidence/candidate-auto-link-exact-opening-crates.sql"
@@ -107,9 +108,7 @@ jobs:
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f supabase/tests/business-browser/verify_confirm_saved_opening_crates.sql
           echo "All repository migrations applied to disposable Supabase PostgreSQL 17."
       - name: Install browser runner
-        run: |
-          npm install --no-save --package-lock=false playwright@1.58.2
-          npx playwright install --with-deps chromium
+        run: bash scripts/install-ci-chromium.sh
       - name: Run two-owner browser acceptance
         shell: bash
         run: |
