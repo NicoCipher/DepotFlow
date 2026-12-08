@@ -1,3 +1,4 @@
+import { getDepotPageSession, readDepotPageMemberships, depotPageSalesAvailable } from "@/lib/businesses/depot-page-session";
 import { CustomerDirectoryCard, CustomerDirectoryCards } from "@/components/customer-account-ui";
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
@@ -7,8 +8,6 @@ import { SetupNewCustomerForm } from "@/components/setup-new-customer-form";
 import { isUuid } from "@/domain/ids";
 import { customerSearchFilter } from "@/domain/customers";
 import { loadOwnerAssortment } from "@/lib/businesses/setup";
-import { depotSalesAvailable } from "@/lib/businesses/sales-availability";
-import { createClient } from "@/lib/supabase/server";
 
 export default async function BusinessCustomersPage({
   params, searchParams,
@@ -19,11 +18,10 @@ export default async function BusinessCustomersPage({
   const { businessId } = await params;
   if (!isUuid(businessId)) notFound();
 
-  const supabase = await createClient();
-  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  const { supabase, user, authError } = await getDepotPageSession();
   if (authError || !user) redirect("/sign-in?next=%2Fbusinesses");
   const { data: businesses, error: listError } =
-    await supabase.rpc("list_my_businesses_for_setup");
+    await readDepotPageMemberships(supabase);
   const business = businesses?.find((item) =>
     item.business_id === businessId &&
     item.member_kind === "owner" &&
@@ -72,7 +70,7 @@ export default async function BusinessCustomersPage({
   const [result, canSell, customerLinkSchema, taskAccess] = await Promise.all([
     request.order("name", { ascending: true })
       .order("id", { ascending: true }).range(offset, offset + pageSize - 1),
-    !isSetup && depotSalesAvailable(supabase, businessId),
+    !isSetup && depotPageSalesAvailable(supabase, businessId),
     supabase.from("walk_in_sale_customers").select("sale_id", { head: true }).eq("business_id", businessId).limit(1),
     task ? supabase.rpc(task === "payment" ? "can_record_business_customer_payment" : "can_view_customer_deposit_returns",
       { p_business_id: businessId }) : null,
