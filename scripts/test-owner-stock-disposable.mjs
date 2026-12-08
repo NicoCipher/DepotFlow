@@ -154,6 +154,8 @@ begin
 end $after_pause$;`);
 console.log("PASS: default-OFF scoped checkout, single depot only, global-switch safety, exact paid receipt recovery after pause");
 await go("docs/release-evidence/candidate-walk-in-sale.sql");
+await go("docs/release-evidence/candidate-walk-in-date-correction.sql");
 await go("supabase/tests/business-browser/verify_walk_in_sale.sql");
+console.log("PASS: audited walk-in date correction preserves receipt identity, payment and stock and replays safely");
 console.log("PASS: paid walk-in, no customer or liabilities, stock once, saved receipt, and depot isolation");
 } finally {await db.close();}
