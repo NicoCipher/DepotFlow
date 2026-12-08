@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/rehearse-original-checkout-write.yml"
+      - "scripts/install-ci-chromium.sh"
       - "scripts/test-original-checkout-supabase-ci.mjs"
       - "scripts/seed-full-checkout-ci.mjs"
 permissions:
@@ -88,9 +89,7 @@ jobs:
             fi
           done
       - name: Install browser runner
-        run: |
-          npm install --no-save --package-lock=false playwright@1.58.2
-          npx playwright install --with-deps chromium
+        run: bash scripts/install-ci-chromium.sh
       - name: Load checkout candidates and run app-to-Supabase check
         run: |
           set -euo pipefail
