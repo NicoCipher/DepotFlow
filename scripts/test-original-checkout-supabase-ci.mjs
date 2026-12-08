@@ -558,7 +558,7 @@ try{
  const expectedAccount=accountLinks.and(p.locator(`a[href="${namedAccount}"]`));
  await expectedAccount.click();
  await p.waitForURL(url=>url.pathname===namedAccount);
- await p.getByText("Customer account",{exact:true}).waitFor();
+ await p.getByRole("heading",{name:profileName,exact:true}).waitFor();
  assert.equal(await p.getByRole("region",{name:"Current balances",exact:true}).count(),0);
  const accountActivity = p.getByRole("region",{name:"Recent activity",exact:true});
  await accountActivity.getByRole("link").filter({hasText:combined.receipt_number}).waitFor();
@@ -577,6 +577,23 @@ try{
  assert.equal((await walkin.goto(app+namedAccount)).status(),200);
  await walkin.getByRole("region",{name:"Current balances",exact:true})
    .getByText(naira(storedOpening-500),{exact:true}).waitFor();
+ const due=walkin.locator('[data-balance-tone="due"]');
+ await due.waitFor();
+ for (const theme of ["light","dark"]) {
+   const ratios=await due.evaluate((tile,theme)=>{
+     document.documentElement.dataset.theme=theme;
+     const luminance=(color)=>color.match(/\d+(?:\.\d+)?/g).slice(0,3).map(Number)
+       .map(n=>n/255).map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4)
+       .reduce((sum,n,i)=>sum+n*[.2126,.7152,.0722][i],0);
+     const background=luminance(getComputedStyle(tile).backgroundColor);
+     return [tile,tile.querySelector("[data-balance-label]")].map(node=>{
+       const text=luminance(getComputedStyle(node).color);
+       return (Math.max(text,background)+.05)/(Math.min(text,background)+.05);
+     });
+   },theme);
+   assert.ok(ratios.every(ratio=>ratio>=4.5),`Unreadable customer balance in ${theme}: ${ratios}`);
+ }
+ await walkin.getByRole("heading",{name:"Record a debt payment",exact:true}).waitFor();
  await walkin.goto(rehearsal);
  const guest=walkin.getByRole("region",{name:"Original depot checkout"});
  const countCustomers=()=>sql("select count(*) from public.customers where business_id='"+depot+"'");
