@@ -1,0 +1,29 @@
+name: Verify owner empty settlement by agreement (disposable)
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/verify-owner-agreed-empty-settlement.yml"
+      - "scripts/check-paused-package.mjs"
+      - "docs/release-evidence/candidate-*empty*.sql"
+      - "supabase/tests/business-browser/verify_owner_agreed_empty_settlement.sql"
+      - "supabase/migrations/**"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  owner-agreement:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Rehearse agreement after intake and surplus
+        run: |
+          npm install --no-save --package-lock=false @electric-sql/pglite@0.6.1
+          DEPOTFLOW_VERIFY_EMPTY_INTAKE=1 DEPOTFLOW_VERIFY_BREWERY_SURPLUS=1 DEPOTFLOW_VERIFY_EMPTY_AGREEMENT=1 node scripts/check-paused-package.mjs

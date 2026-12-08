@@ -656,6 +656,31 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     }
   };
   await assertSalesShortcuts(false);
+  // Real owner-only price editor works even while this active depot's sale gate is off.
+  const deniedPriceEditor = await otherOwnerPage.goto(APP + depot + "/prices/manage");
+  assert.equal(deniedPriceEditor?.status(),404,"Another owner opened this depot's selling-price editor");
+  await homePages.getByRole("link",{name:"Stock",exact:true}).click();
+  await page.getByRole("link",{name:"Edit selling prices",exact:true}).click();
+  await page.getByRole("heading",{name:"Edit selling prices",exact:true}).waitFor();
+  await page.getByRole("searchbox",{name:"Find a drink",exact:true}).fill("Goldberg");
+  await page.getByRole("button",{name:"Search",exact:true}).click();
+  await page.waitForURL(url=>url.pathname===depot+"/prices/manage" && url.searchParams.get("q")==="Goldberg");
+  const priceRow=page.locator("details").filter({hasText:"Goldberg"});
+  await priceRow.getByText("₦8,000",{exact:true}).waitFor();
+  async function saveGoldbergPrice(newPrice, displayed) {
+    const input=priceRow.getByLabel("New crate price (₦)",{exact:true});
+    if (!(await input.isVisible())) await priceRow.locator("summary").click();
+    await input.fill(newPrice);
+    await priceRow.getByRole("button",{name:"Save price",exact:true}).click();
+    await priceRow.getByText(displayed,{exact:true}).waitFor();
+    await page.getByRole("status").filter({hasText:"Selling price saved."}).waitFor();
+  }
+  await saveGoldbergPrice("8100","₦8,100");
+  assert.equal(sql(`select sum(total_bottles) from public.stock where business_id='${businessId}'`),"43");
+  assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`),"0");
+  await saveGoldbergPrice("8000","₦8,000");
+  await page.goto(APP+depot);
+  console.log("PASS: an active owner can change a confirmed crate selling price without changing stock or opening checkout; a different owner sees 404.");
   const reviewOwnerId=sql(`select user_id from private.business_memberships where business_id='${businessId}' and status='active' and member_kind='owner'`);
   assert.match(reviewOwnerId,/^[0-9a-f-]{36}$/);
   const reviewUrl=APP+"/api"+depot+"/checkout/review";
@@ -1544,6 +1569,14 @@ try {
   assert.equal(sql(`select receipt_business->>'name' from public.sales where id='${saleId}'`), owners[0].name,
     "Receipt did not capture the correct depot profile");
 
+  const owedPath = APP + `/businesses/${businessA}/customers/${customerId}/pay`;
+  assert.equal((await page.goto(owedPath))?.status(), 200);
+  const owed = page.locator("summary").filter({ hasText: "Empties owed" });
+  await owed.getByText("Empties owed", { exact: true }).waitFor();
+  await owed.click();
+  await page.getByRole("region", { name: "Bottles owed", exact: true }).getByText("E2E return bottle", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("region", { name: "Bottles owed", exact: true }).getByText("10", { exact: true }).count(), 1);
+  assert.equal((await ownerBPage.goto(owedPath))?.status(), 404, "Owner B cannot see Owner A's customer empties");
   const deniedReceipt = await ownerBPage.goto(APP + `/businesses/${businessA}/sales/${saleId}/receipt`);
   assert.equal(deniedReceipt?.status(), 404, "Owner B direct access to Owner A's receipt must return 404");
 

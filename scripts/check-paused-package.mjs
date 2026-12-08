@@ -56,6 +56,40 @@ const verification=await db.query(`select
  not has_function_privilege('anon','public.depot_original_checkout_access(uuid)','execute') as anonymous_denied,
  has_function_privilege('authenticated','public.depot_original_checkout_access(uuid)','execute') as owner_endpoint`);
 if(!Object.values(verification.rows[0]).every(v=>v===true)) throw new Error("Release did not preserve pause and access boundaries");
+// Exercise the separately approved follow-on on top of the exact historic
+// bundle. Do not add these files to the emitted, checksum-pinned bundle.
+await go("docs/release-evidence/candidate-owner-depot-crate-selling-prices.sql");
+await go("supabase/tests/business-browser/verify_owner_crate_selling_prices.sql");
+const postPrice=await db.query("select (select not enabled and business_id is null from private.full_checkout_pilot where singleton) and (select not enabled from private.business_sales_gate where singleton) and (select not enabled from private.business_customer_payment_gate where singleton) as still_paused");
+if(postPrice.rows[0]?.still_paused!==true) throw new Error("Price setup changed paused checkout gates");
+console.log("PASS: owner crate price release and fixture compose with the checksum-pinned paused checkout package.");
+if (process.env.DEPOTFLOW_VERIFY_EMPTY_INTAKE === "1") {
+  await go("docs/release-evidence/candidate-customer-empty-intake.sql");
+  await go("docs/release-evidence/candidate-fix-empty-intake-grouping.sql");
+  const intakeFixture="supabase/tests/business-browser/verify_customer_empty_intake.sql";
+  if (!/\nrollback;\s*$/.test(fs.readFileSync(intakeFixture,"utf8"))) throw new Error("Return intake fixture must roll back");
+  await go(intakeFixture);
+  // Prove the already released owner price guard still works after intake is installed.
+  await go("supabase/tests/business-browser/verify_owner_crate_selling_prices.sql");
+  console.log("PASS: scoped atomic bottle repayment, audited full sets, and retry protection.");
+}
+if (process.env.DEPOTFLOW_VERIFY_BREWERY_SURPLUS === "1") {
+  if (process.env.DEPOTFLOW_VERIFY_EMPTY_INTAKE !== "1") throw new Error("Surplus stock requires receipt intake");
+  await go("docs/release-evidence/candidate-brewery-surplus-empty-stock.sql");
+  const fixture="supabase/tests/business-browser/verify_brewery_surplus_empty_stock.sql";
+  if (!/\nrollback;\s*$/.test(fs.readFileSync(fixture,"utf8"))) throw new Error("Surplus fixture must roll back");
+  await go(fixture);
+  console.log("PASS: idempotent, owner-scoped brewery stock postings leave physical SKU counts unchanged.");
+}
+if (process.env.DEPOTFLOW_VERIFY_EMPTY_AGREEMENT === "1") {
+  if (process.env.DEPOTFLOW_VERIFY_EMPTY_INTAKE !== "1" || process.env.DEPOTFLOW_VERIFY_BREWERY_SURPLUS !== "1") throw new Error("Agreement release replay needs the intake and surplus release fixtures");
+  await go("docs/release-evidence/candidate-owner-agreed-empty-settlement.sql");
+  const fixture="supabase/tests/business-browser/verify_owner_agreed_empty_settlement.sql";
+  if (!/\nrollback;\s*$/.test(fs.readFileSync(fixture,"utf8"))) throw new Error("Agreement fixture must roll back");
+  await go(fixture);
+  await go("supabase/tests/business-browser/verify_brewery_surplus_empty_stock.sql");
+  console.log("PASS: agreed settlement and surplus stock compose without cross-depot or duplicate writes.");
+}
 if(process.env.GITHUB_ACTIONS==="true" && process.env.RUNNER_TEMP) {
  const output=path.join(process.env.RUNNER_TEMP,"depotflow-original-paused-evidence");
  fs.mkdirSync(output,{recursive:true});

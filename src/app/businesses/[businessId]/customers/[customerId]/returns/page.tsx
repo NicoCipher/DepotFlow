@@ -1,3 +1,5 @@
+import { Suspense } from "react";
+import { DepotCustomerEmptiesOwed } from "@/components/depot-customer-empties-owed";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { GuidedDepositReturn } from "@/components/guided-deposit-return";
@@ -56,6 +58,7 @@ export default async function CustomerReturnsPage({params,searchParams}:{
         <p className="break-words text-sm text-[var(--review-muted)]">{receipts.customerName}</p>
       </div>
     </header>
+    <Suspense><DepotCustomerEmptiesOwed businessId={businessId} customerId={customerId} initiallyOpen /></Suspense>
     <GuidedDepositReturn rows={openReceipts.items} moreReceipts={openReceipts.hasMore||openPage>1}
       recording={capability.data===true?{businessId,customerId,actorId:user.id}:null} refundsAvailable={refundsDue!==null} />
     {(openPage>1||openReceipts.hasMore) && <nav aria-label="Open receipt pages" className="flex gap-3">
