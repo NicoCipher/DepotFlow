@@ -409,7 +409,13 @@ try{
  console.log("PASS: depot sales totals exclude deposits and debt; the payment and sale lead back to the same receipt without leaking to another owner.");
 
  const namedAccount = customerListPath+"/"+customer+"/pay";
- assert.equal((await p.goto(app+namedAccount)).status(),200);
+ assert.equal((await p.goto(app+customerListPath)).status(),200);
+ const accountLinks=p.getByRole("region",{name:"Customer list"}).getByRole("link",{name:/^View account for /});
+ const expectedAccount=accountLinks.and(p.locator(`a[href="${namedAccount}"]`));
+ await expectedAccount.click();
+ await p.waitForURL(url=>url.pathname===namedAccount);
+ await p.getByText("Customer account",{exact:true}).waitFor();
+ assert.equal(await p.getByRole("region",{name:"Current balances",exact:true}).count(),0);
  const accountActivity = p.getByRole("region",{name:"Recent activity",exact:true});
  await accountActivity.getByRole("link").filter({hasText:combined.receipt_number}).waitFor();
  assert.equal(await accountActivity.getByText(combined.debt_ref,{exact:false}).count(),1);
@@ -424,6 +430,9 @@ try{
  // A fresh, signed-in walk-in sale uses the same checkout without a customer row.
  sql("update private.full_checkout_pilot set enabled=true where singleton and business_id='"+depot+"'");
  const walkin=await signIn("rehearsal-owner-a@example.test");
+ assert.equal((await walkin.goto(app+namedAccount)).status(),200);
+ await walkin.getByRole("region",{name:"Current balances",exact:true})
+   .getByText(naira(storedOpening-500),{exact:true}).waitFor();
  await walkin.goto(rehearsal);
  const guest=walkin.getByRole("region",{name:"Original depot checkout"});
  const countCustomers=()=>sql("select count(*) from public.customers where business_id='"+depot+"'");
