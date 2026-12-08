@@ -98,6 +98,24 @@ try{
  const homeMasthead=p.locator("[data-shop-home] [data-depot-masthead]");
  await homeMasthead.getByText("Disposable checkout depot",{exact:true}).waitFor();
  assert.equal(await p.locator("[data-depot-page-brand]").isVisible(),false);
+ const saleHero=p.getByRole("region",{name:"Start a sale",exact:true});
+ const homePriceButton=saleHero.getByRole("button",{name:"Selling prices",exact:true});
+ const saleLink=saleHero.getByRole("link",{name:"Record a sale",exact:true});
+ const priceBounds=await homePriceButton.boundingBox();
+ const saleBounds=await saleLink.boundingBox();
+ assert.ok(priceBounds && saleBounds && priceBounds.width>=44 && priceBounds.height>=44);
+ assert.ok(priceBounds.x>=saleBounds.x+saleBounds.width, "Price icon must be to the right of Record a sale");
+ assert.ok(Math.abs(priceBounds.y-saleBounds.y)<8, "Price icon and sale button should share a row");
+ assert.equal(await homePriceButton.evaluate(el=>el.closest("a")===null),true);
+ await homePriceButton.click();
+ const homePrices=p.getByRole("dialog",{name:"Selling prices",exact:true});
+ const firstPricedDrink=sql("select name from public.products where business_id='"+depot+"' and is_active order by name,id limit 1");
+ assert.ok(firstPricedDrink);
+ await homePrices.getByRole("rowheader").filter({hasText:firstPricedDrink}).first().waitFor();
+ assert.equal(await homePrices.getByRole("columnheader",{name:"Cost",exact:true}).count(),0);
+ assert.equal(new URL(p.url()).pathname,"/businesses/"+depot);
+ await homePrices.getByRole("button",{name:"Close price check",exact:true}).click();
+ await homePrices.waitFor({state:"hidden"});
  const startSale=p.getByRole("link",{name:"Record a sale",exact:true});
  assert.equal(await startSale.getAttribute("href"),route);
  await startSale.click();
@@ -140,6 +158,18 @@ try{
  assert.equal(await screen.getByRole("navigation",{name:"Depot shortcuts",includeHidden:true}).isVisible(),false);
  await screen.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
  await screen.getByRole("searchbox",{name:"Search by name or phone"}).waitFor();
+ const priceCheck=screen.getByRole("button",{name:"Check prices",exact:true});
+ await priceCheck.click();
+ const priceSheet=p.getByRole("dialog",{name:"Selling prices",exact:true});
+ await priceSheet.getByRole("columnheader",{name:"Crate",exact:true}).waitFor();
+ await priceSheet.getByRole("columnheader",{name:"Bottle",exact:true}).waitFor();
+ const priceSearch=priceSheet.getByRole("searchbox",{name:"Search drink prices",exact:true});
+ await priceSearch.fill("not a fixture drink 12345");
+ await priceSheet.getByText("No drinks match that search.",{exact:true}).waitFor();
+ await priceSearch.press("Escape");
+ await priceSheet.waitFor({state:"hidden"});
+ assert.equal(await priceCheck.evaluate(el=>el===document.activeElement),true);
+ await screen.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
  // Rehearse the real checkout-to-customer form while the synthetic depot
  // is active, using the same registration switch already on in production.
  sql("update private.business_customer_registration_gate set enabled=true where singleton");

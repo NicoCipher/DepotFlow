@@ -12,6 +12,7 @@ import { CustomerForm } from "./customer-form";
 import { emptyCustomer } from "@/domain/customers";
 import { ProductImage } from "@/components/product-image";
 import { SaleIcon } from "@/components/sale-icon";
+import { SalePriceCheck } from "@/components/sale-price-check";
 import { salePaymentTotals, debtPaymentInputError, paymentReviewIssue, needsClearHiddenOldDebtPayment, splitPaymentFromReceived, oneMethodAmountsFromReceived } from "@/domain/sale-payment";
 import { allocateSplitTender } from "@/domain/sale-tenders";
 import { allocateMultiTender, emptyMultiAmounts, multiPaymentFromReceived } from "@/domain/multi-tenders";
@@ -988,9 +989,14 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               <span aria-hidden="true">←</span> Back to {backLabel}
             </button>
           )}
-          <h1 ref={stepHeading} tabIndex={-1} className={step === "drinks" ? "col-start-1 row-start-1 text-3xl! font-bold tracking-tight text-emerald-950 outline-none" : step === "payment" ? "text-2xl font-bold tracking-tight text-emerald-950 outline-none" : "outline-none"}>
-            {step === "customer" ? "Who is buying?" : step === "drinks" ? "Pick drinks" : step === "quantity" ? "Set the quantity" : step === "empties" ? "Check the empties" : step === "payment" ? "Record payment" : "Review and save"}
-          </h1>
+          {step === "customer" ? (
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2">
+              <h1 ref={stepHeading} tabIndex={-1} className="outline-none">Who is buying?</h1>
+              <SalePriceCheck products={catalog.products} />
+            </div>
+          ) : <h1 ref={stepHeading} tabIndex={-1} className={step === "drinks" ? "col-start-1 row-start-1 text-3xl! font-bold tracking-tight text-emerald-950 outline-none" : step === "payment" ? "text-2xl font-bold tracking-tight text-emerald-950 outline-none" : "outline-none"}>
+            {step === "drinks" ? "Pick drinks" : step === "quantity" ? "Set the quantity" : step === "empties" ? "Check the empties" : step === "payment" ? "Record payment" : "Review and save"}
+          </h1>}
           {step !== "drinks" && step !== "payment" && (
             <p className={step === "customer" && scope.kind === "depot" ? "hidden text-sm leading-5 text-stone-600 sm:block" : "text-sm leading-5 text-stone-600"}>
               {step === "customer" ? "Find the customer to begin." : step === "quantity" ? "Enter the quantity, then add it to the sale." : step === "empties" ? "Check the empty crates and empty bottles returned." : "Check the sale details before saving."}
