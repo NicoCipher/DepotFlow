@@ -153,8 +153,8 @@ function MoneyHighlights({ recordsHref, snapshot, recordsLabel = "View sales", t
     <div className="mb-2 flex flex-wrap items-center justify-between gap-x-2">
       <h2 id="money-heading" className="text-lg font-extrabold tracking-tight text-stone-950">{title}</h2>
       <Link href={recordsHref} aria-label={snapshot ? `${recordsLabel}, ${linkLabel}` : recordsLabel}
-        className="inline-flex min-h-11 items-center rounded-xl px-1 text-xs font-bold text-emerald-900 no-underline">
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 bg-white px-2.5 py-1.5">
+        className="group inline-flex min-h-11 items-center rounded-xl px-1 text-xs font-bold text-emerald-900 no-underline focus-visible:outline-2 focus-visible:outline-emerald-700">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-white px-3 py-1.5 group-hover:bg-emerald-50">
           {linkLabel}<HomeIcon name="arrow" size={15}/>
         </span>
       </Link>
@@ -163,14 +163,14 @@ function MoneyHighlights({ recordsHref, snapshot, recordsLabel = "View sales", t
       Couldn’t load today’s totals. You can still open Records.
     </p> : <dl className="grid grid-cols-2 gap-2.5">
       {metrics.map(({ label, detail, value, icon }) => <div key={icon}
-        className={`flex min-w-0 flex-col rounded-2xl border p-3 sm:p-3.5 ${icon === "wallet" ? "border-emerald-200 bg-emerald-50" : "border-stone-200 bg-white"}`}>
-        <dt className="flex flex-col items-start gap-2.5 text-xs font-semibold leading-4 text-stone-700 sm:text-sm">
-          <span aria-hidden="true" className={`grid size-8 place-items-center rounded-lg text-emerald-900 ${icon === "wallet" ? "bg-white" : "bg-emerald-50"}`}>
+        className={`flex min-w-0 flex-col rounded-2xl border px-3 pb-3.5 pt-3 sm:p-3.5 ${icon === "wallet" ? "border-emerald-200 bg-emerald-50" : "border-stone-200 bg-white"}`}>
+        <dt className="flex min-h-8 items-center justify-between gap-1.5 text-xs font-semibold leading-4 text-stone-700 sm:text-sm">
+          <span>{label}</span>
+          <span aria-hidden="true" className={`grid size-7 shrink-0 place-items-center rounded-lg text-emerald-900 ${icon === "wallet" ? "bg-white" : "bg-emerald-50"}`}>
             <HomeIcon name={icon} size={17}/>
           </span>
-          <span>{label}</span>
         </dt>
-        <dd className="mt-auto pt-1 text-[clamp(1.125rem,5.5vw,1.5rem)] font-extrabold leading-tight tabular-nums tracking-tight text-emerald-950 [overflow-wrap:anywhere] sm:text-xl">
+        <dd className="mt-auto pt-2.5 text-[clamp(1.25rem,6.25vw,1.625rem)] font-extrabold leading-tight tabular-nums tracking-tight text-emerald-950 [overflow-wrap:anywhere] sm:text-xl">
           {formatNaira(value)}
         </dd>
         <dd className={compact ? "sr-only" : "mt-1 text-xs leading-4 text-stone-600"}>{detail}</dd>
