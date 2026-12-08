@@ -22,7 +22,7 @@ export function CustomerMatchPanel({
       const label = <><span className="min-w-0 flex-1 break-words text-sm font-bold">{customer.name}
         {customer.phone && <span className="mt-0.5 block text-xs font-normal tabular-nums text-[var(--review-muted)]">{customer.phone}</span>}</span>
         <span className="flex shrink-0 items-center gap-1.5 text-sm font-bold text-emerald-800">
-          Use <span className="sr-only">this customer</span>
+          {onPick ? "Select" : "View"} <span className="sr-only">this customer</span>
           <span aria-hidden="true">→</span>
         </span></>;
       const style = "flex min-h-12 w-full items-center justify-between gap-3 rounded-xl border border-[var(--rule)] bg-[var(--surface-soft)] px-3 py-2 text-left text-[var(--foreground)] hover:bg-[var(--secondary-hover)] disabled:opacity-60";

@@ -180,7 +180,7 @@ try{
  assert.equal(await p.getByLabel("Phone number",{exact:true}).getAttribute("required"),null);
  assert.equal(await screen.getByRole("button",{name:"Save as a different customer"}).isEnabled(),false);
  assert.equal(sql("select count(*) from public.customers where business_id='"+depot+"' and lower(name)=lower('"+enteredName+"')"),"1");
- await matches.getByRole("button",{name:new RegExp(enteredName)}).click();
+ await matches.getByRole("button",{name:new RegExp(enteredName + ".*Select this customer")}).click();
  await screen.getByRole("heading",{name:"Choose drinks",exact:true}).waitFor();
  await screen.getByRole("region",{name:"Current customer"}).getByText(enteredName,{exact:true}).waitFor();
  await screen.getByRole("region",{name:"Current customer"}).getByRole("button",{name:"Change",exact:true}).click();
