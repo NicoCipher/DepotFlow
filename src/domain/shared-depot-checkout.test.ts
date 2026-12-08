@@ -82,3 +82,11 @@ test("receipt path is always scoped to the depot and a verified sale id",()=>{
   assert.throws(()=>sharedDepotReceiptPath("../receipts",id(7)),/could not be verified/);
   assert.throws(()=>sharedDepotReceiptPath(id(1),"bad"),/could not be verified/);
 });
+
+test("walk-in selection requires full payment and no account or deposit payment",()=>{
+  const guest=draft({customerId:"walk-in",paymentMethod:"transfer"});
+  assert.equal(prepareSharedDepotSale(scope,request,guest,{}).paymentMethod,"transfer");
+  assert.throws(()=>prepareSharedDepotSale(scope,request,{...guest,paid:"7000"},{}),/full payment/);
+  assert.throws(()=>prepareSharedDepotSale(scope,request,guest,{deposit:{amount:1000,revision:1,method:"cash"}}),/full payment/);
+  assert.throws(()=>prepareSharedDepotSale(scope,request,{...guest,oldDebtPaid:"500"},{previousBalance:2000}),/full payment/);
+});
