@@ -61,6 +61,22 @@ try {
  await db.exec(pilotActivation);
  await db.exec(pilotAcceptance);
  await db.exec("rollback to savepoint pilot_handoff;");
+ // The ordinary scoped writer is verified in the independent full lane.
+ // In this opening fixture load its real lock and selector, plus the scoped
+ // read predicate, without adding unrelated payment/deposit dependencies.
+ const txSource=file=>fs.readFileSync(file,"utf8").replace(/^begin;$/m,"").replace(/\ncommit;\s*$/,"");
+ await db.exec(pilotGate.slice(pilotGate.indexOf("create table private.full_checkout_pilot"),pilotGate.indexOf("-- Hold all three rows until commit.")));
+ const pgdef=(await db.query("select pg_get_functiondef('private.business_sale_write_allowed(uuid,uuid)'::regprocedure) as source")).rows[0].source;
+ const old="exists(select 1 from private.business_sales_gate g where g.singleton is true and g.enabled is true)";
+ if(pgdef.split(old).length!==2) throw new Error("read baseline drift");
+ await db.exec(pgdef.replace(old,"private.full_checkout_pilot_allowed(p_business_id)"));
+ await db.exec(txSource("docs/release-evidence/candidate-original-checkout-access.sql"));
+ await db.exec(txSource("docs/release-evidence/candidate-checkout-after-activation.sql"));
+ await db.exec(pilotActivation);
+ await db.exec(txSource("docs/release-evidence/candidate-owner-activate-invited-depot.sql"));
+ await db.exec(fs.readFileSync("supabase/tests/business-browser/verify_invited_activation.sql","utf8"));
+ console.log("PASS: posted opening eligible only after fresh owner activation; independent pilot and stock preserved");
+ await db.exec("rollback to savepoint pilot_handoff;");
 } catch(e) {console.error("Pilot handoff",e.message,e.code,e.detail,e.where);throw new Error("Pilot opening acceptance failed");}
 console.log("PASS: exact owner attestation, missing returns, stale review, audited activation, and sales still paused");
 await db.exec(`${reconcile}\n${depositTerms}\n${depositSettings}\nrollback;`);
