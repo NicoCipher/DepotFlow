@@ -941,16 +941,16 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
         aria-label="Sale draft"
         className="space-y-3 pb-4"
       >
-        <header className={step === "payment" || step === "drinks" ? "space-y-2 border-b border-stone-200 pb-2" : "space-y-3 border-b border-stone-200 pb-3"}>
-          <div className="flex min-w-0 items-center justify-between gap-2">
-            <p className="shrink-0 text-xs font-bold uppercase tracking-wide text-emerald-800">
+        <header className={step === "drinks" ? "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 border-b border-stone-200 pb-2 sm:block sm:space-y-2" : step === "payment" ? "space-y-2 border-b border-stone-200 pb-2" : "space-y-3 border-b border-stone-200 pb-3"}>
+          <div className={"flex min-w-0 items-center justify-between gap-2 " + (step === "drinks" ? "col-start-2 row-start-1" : "")}>
+            <p className={"shrink-0 text-xs font-bold tracking-wide text-emerald-800 " + (step === "drinks" ? "hidden sm:block" : "uppercase")}>
               <span className="sr-only">Step </span>{progressStep + 1} of {progressLabels.length}
             </p>
             {saleHasWork && (
-              <div role="group" aria-label="Unfinished sale actions" className="flex shrink-0 gap-2">
+              <div role="group" aria-label="Unfinished sale actions" className={"flex shrink-0 " + (step === "drinks" ? "gap-1 sm:gap-2" : "gap-2")}>
                 <button
                   type="button"
-                  className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-sm font-semibold text-emerald-950 hover:border-emerald-700 hover:bg-emerald-100"
+                  className={(step === "drinks" ? "px-2 sm:px-3 " : "px-3 ") + "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-sm font-semibold text-emerald-950 hover:border-emerald-700 hover:bg-emerald-100"}
                   disabled={saveUncertain || navigationBusy}
                   title="Park this unfinished sale on this device"
                   onClick={() => {
@@ -964,19 +964,19 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                     });
                   }}
                 >
-                  <SaleIcon name="pause" className="h-4 w-4 shrink-0" /> Park
+                  <SaleIcon name="pause" className={"h-4 w-4 shrink-0 " + (step === "drinks" ? "hidden min-[360px]:block" : "")} /> Park
                 </button>
                 <button
                   ref={cancelSaleButton}
                   type="button"
-                  className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 text-sm font-semibold text-stone-800 hover:border-red-300 hover:bg-red-50"
+                  className={(step === "drinks" ? "px-2 sm:px-3 " : "px-3 ") + "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-stone-300 bg-white text-sm font-semibold text-stone-800 hover:border-red-300 hover:bg-red-50"}
                   disabled={saveUncertain || navigationBusy}
                   title="Cancel and discard this unfinished sale"
                   aria-expanded={confirmCancel}
                   aria-controls="cancel-sale-panel"
                   onClick={() => setCancelDraftId(sales.state.active?.id ?? null)}
                 >
-                  <SaleIcon name="trash" className="h-4 w-4 shrink-0 text-red-700" /> Cancel
+                  <SaleIcon name="trash" className={"h-4 w-4 shrink-0 text-red-700 " + (step === "drinks" ? "hidden min-[360px]:block" : "")} /> Cancel
                 </button>
               </div>
             )}
@@ -988,7 +988,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               <span aria-hidden="true">←</span> Back to {backLabel}
             </button>
           )}
-          <h1 ref={stepHeading} tabIndex={-1} className={step === "payment" || step === "drinks" ? "text-2xl font-bold tracking-tight text-emerald-950 outline-none" : "outline-none"}>
+          <h1 ref={stepHeading} tabIndex={-1} className={step === "drinks" ? "col-start-1 row-start-1 text-xl! font-bold tracking-tight text-emerald-950 outline-none sm:text-2xl!" : step === "payment" ? "text-2xl font-bold tracking-tight text-emerald-950 outline-none" : "outline-none"}>
             {step === "customer" ? "Who is buying?" : step === "drinks" ? "Choose drinks" : step === "quantity" ? "Set the quantity" : step === "empties" ? "Check the empties" : step === "payment" ? "Record payment" : "Review and save"}
           </h1>
           {step !== "drinks" && step !== "payment" && (
@@ -996,8 +996,8 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               {step === "customer" ? "Find the customer to begin." : step === "quantity" ? "Enter the quantity, then add it to the sale." : step === "empties" ? "Check the empty crates and empty bottles returned." : "Check the sale details before saving."}
             </p>
           )}
-          <nav aria-label="Sale progress">
-            <ol className="grid grid-cols-5 gap-1.5 sm:gap-2">
+          <nav aria-label="Sale progress" className={step === "drinks" ? "col-span-2 row-start-2 flex items-center gap-3 sm:block" : undefined}>
+            <ol className="grid flex-1 grid-cols-5 gap-1.5 sm:gap-2">
               {progressLabels.map((label, index) => (
                 <li key={label} aria-current={index === progressStep ? "step" : undefined} className="min-w-0">
                   <span aria-hidden="true" className={"block h-1.5 rounded-full " + (index < progressStep ? "bg-emerald-800" : index === progressStep ? "bg-emerald-600" : "bg-stone-200")} />
@@ -1005,6 +1005,11 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 </li>
               ))}
             </ol>
+            {step === "drinks" && (
+              <span className="shrink-0 text-xs font-semibold tabular-nums text-emerald-800 sm:hidden">
+                <span className="sr-only">Step </span>{progressStep + 1} of {progressLabels.length}
+              </span>
+            )}
           </nav>
         </header>
         {customer && step !== "customer" && (
@@ -1317,7 +1322,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 </ul>
                 </details>
               )}
-              <ul className="grid min-w-0 gap-2 sm:grid-cols-2" aria-label="Available drinks to choose">
+              <ul className="grid min-w-0 divide-y divide-stone-200 overflow-hidden rounded-xl border border-stone-200 bg-white sm:grid-cols-2 sm:gap-2 sm:divide-none sm:overflow-visible sm:rounded-none sm:border-0 sm:bg-transparent" aria-label="Available drinks to choose">
                 {visibleProducts.map((p) => {
                   const line = draft.lines.find((item) => item.productId === p.id);
                   const setupIssue = saleProductSetupIssue(p);
@@ -1330,11 +1335,11 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   return (
                     <li key={p.id} className="min-w-0">
                       <div className={line
-                        ? "h-full rounded-xl border border-emerald-700 bg-emerald-50"
-                        : "h-full rounded-xl border border-stone-200 bg-white"}>
+                        ? "h-full bg-emerald-50 sm:rounded-xl sm:border sm:border-emerald-700"
+                        : "h-full bg-white sm:rounded-xl sm:border sm:border-stone-200"}>
                         <button
                           type="button"
-                          className="flex min-h-[3.75rem] w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left disabled:opacity-70 sm:gap-3 sm:px-3"
+                          className="flex min-h-[3.25rem] w-full items-center gap-2 px-2.5 py-1.5 text-left focus-visible:outline-offset-[-2px] disabled:opacity-70 sm:min-h-[3.75rem] sm:gap-3 sm:rounded-xl sm:px-3 sm:py-2"
                           disabled={!selectable}
                           onClick={() => edit(p)}
                         >
