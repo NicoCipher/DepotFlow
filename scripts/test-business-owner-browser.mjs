@@ -609,8 +609,9 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await pausedSale.waitFor();
   assert.equal(await pausedSale.isDisabled(), true);
   assert.equal(await page.getByRole("link", { name: "Record a sale" }).count(), 0);
-  assert.equal(await page.getByRole("link", { name: /Customers/ }).getAttribute("href"), depot + "/customers");
-  assert.equal(await page.getByRole("link", { name: /Stock/ }).getAttribute("href"), depot + "/stock");
+  const homePages = page.getByRole("navigation", { name: "Shop pages", exact: true });
+  assert.equal(await homePages.getByRole("link", { name: "Customers", exact: true }).getAttribute("href"), depot + "/customers");
+  assert.equal(await homePages.getByRole("link", { name: "Stock", exact: true }).getAttribute("href"), depot + "/stock");
   assert.equal(sql(`select status from private.businesses where id='${businessId}'`), "active");
   assert.equal(sql(`select sum(total_bottles) from public.stock where business_id='${businessId}'`), "43");
   assert.equal(sql(`select amount::int from public.money_owed where business_id='${businessId}'`), "1200");
@@ -621,7 +622,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
       ["Customers", "/customers", "Customers"],
       ["Stock", "/stock", "Current stock"],
     ]) {
-      const link = page.getByRole("link", { name: new RegExp(label) });
+      const link = homePages.getByRole("link", { name: label, exact: true });
       await link.click();
       await page.waitForURL(APP + depot + suffix);
       await page.getByRole("heading", { name: heading, exact: true }).waitFor();
