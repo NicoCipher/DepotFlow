@@ -56,6 +56,13 @@ const verification=await db.query(`select
  not has_function_privilege('anon','public.depot_original_checkout_access(uuid)','execute') as anonymous_denied,
  has_function_privilege('authenticated','public.depot_original_checkout_access(uuid)','execute') as owner_endpoint`);
 if(!Object.values(verification.rows[0]).every(v=>v===true)) throw new Error("Release did not preserve pause and access boundaries");
+// Exercise the separately approved follow-on on top of the exact historic
+// bundle. Do not add these files to the emitted, checksum-pinned bundle.
+await go("docs/release-evidence/candidate-owner-depot-crate-selling-prices.sql");
+await go("supabase/tests/business-browser/verify_owner_crate_selling_prices.sql");
+const postPrice=await db.query("select (select not enabled and business_id is null from private.full_checkout_pilot where singleton) and (select not enabled from private.business_sales_gate where singleton) and (select not enabled from private.business_customer_payment_gate where singleton) as still_paused");
+if(postPrice.rows[0]?.still_paused!==true) throw new Error("Price setup changed paused checkout gates");
+console.log("PASS: owner crate price release and fixture compose with the checksum-pinned paused checkout package.");
 if(process.env.GITHUB_ACTIONS==="true" && process.env.RUNNER_TEMP) {
  const output=path.join(process.env.RUNNER_TEMP,"depotflow-original-paused-evidence");
  fs.mkdirSync(output,{recursive:true});

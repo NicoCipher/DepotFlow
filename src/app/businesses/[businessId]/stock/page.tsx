@@ -77,6 +77,9 @@ export default async function NewDepotStockPage({
               Record a sale
             </Link>
           )}
+          <Link href={`/businesses/${businessId}/prices/manage`} className="secondary min-h-11 inline-flex items-center px-4">
+            Edit selling prices
+          </Link>
           <Link href={`/businesses/${businessId}/customers`} className="secondary min-h-11 inline-flex items-center px-4">
             Customers
           </Link>
