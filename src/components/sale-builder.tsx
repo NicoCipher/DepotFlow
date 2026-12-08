@@ -1206,9 +1206,8 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
           </section>
         )}
         {step === "drinks" && (
-          <div className="space-y-3">
-            <section aria-labelledby="sale-price-preference">
-              <h2 id="sale-price-preference" className="mb-1.5 text-xs font-semibold text-stone-600">Price for the next drink</h2>
+          <div className="space-y-2">
+            <section aria-label="Pricing for the next drink">
               <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--surface-soft)] p-1" role="group" aria-label="Pricing for the next drink">
                 {(["wholesale", "retail"] as const).map((mode) => (
                   <button key={mode} type="button"
@@ -1234,7 +1233,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 <input
                   id="sale-drink-search"
                   type="search"
-                  placeholder="Search drinks by name or size"
+                  placeholder="Search drinks"
                   maxLength={120}
                   value={draft.productQuery}
                   onChange={(e) => update({ productQuery: e.target.value })}
@@ -1251,7 +1250,6 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                       In this sale · {draft.lines.length} {draft.lines.length === 1 ? "drink" : "drinks"}
                     </span>
                     <span className="flex shrink-0 items-center gap-2 text-sm text-emerald-900">
-                      <strong className="tabular-nums">{total === undefined ? "Check prices" : formatNaira(total)}</strong>
                       <span className="font-semibold">View / edit</span>
                     </span>
                   </summary>
@@ -1302,36 +1300,37 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 {visibleProducts.map((p) => {
                   const line = draft.lines.find((item) => item.productId === p.id);
                   const setupIssue = saleProductSetupIssue(p);
-                  const shownPrice = saleCardPrice(p, browsingMode);
+                  const cardMode = line ? modeForSaleDrink(draft, line.quantity) : browsingMode;
+                  const shownPrice = saleCardPrice(p, cardMode);
                   const selectable = Boolean(p.available) && !setupIssue && shownPrice.available;
+                  const [unitPrice, unit] = shownPrice.available ? shownPrice.primary.split(" / ") : [];
+                  const amount = line ? linePriceLabel(p, line.quantity) : unitPrice;
+                  const qtyInSale = line ? saleQuantityLabel(line.quantity) : null;
                   return (
                     <li key={p.id} className="min-w-0">
                       <div className={line
-                        ? "h-full rounded-xl border-2 border-emerald-700 bg-emerald-50"
+                        ? "h-full rounded-xl border border-emerald-700 bg-emerald-50"
                         : "h-full rounded-xl border border-stone-200 bg-white"}>
                         <button
                           type="button"
-                          className="flex min-h-24 w-full items-center gap-2.5 rounded-xl p-2.5 text-left disabled:opacity-70 sm:gap-3 sm:p-3"
+                          className="flex min-h-[3.75rem] w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left disabled:opacity-70 sm:gap-3 sm:px-3"
                           disabled={!selectable}
                           onClick={() => edit(p)}
                         >
-                          <span className="grid size-14 shrink-0 place-items-center overflow-hidden rounded-lg bg-stone-50 text-stone-500 sm:size-16">
-                            {p.image_url ? <ProductImage src={p.image_url} name={p.name} /> :
-                              <span aria-hidden="true"><SaleIcon name="bag" className="size-5"/></span>}
-                          </span>
+                          {p.image_url && <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-lg bg-stone-50 sm:size-12">
+                            <ProductImage src={p.image_url} name={p.name} />
+                          </span>}
                           <span className="min-w-0 flex-1">
-                            <span className="block break-words text-base font-bold text-stone-950">{p.name} {p.size}</span>
-                            <span className={p.available === 0 ? "mt-1 block text-sm font-semibold text-red-800" : "mt-1 block text-sm text-stone-600"}>
-                              {available(p)}
+                            <span className="block break-words text-sm font-bold leading-tight text-stone-950 sm:text-base">{p.name} {p.size}</span>
+                            <span className={p.available === 0 ? "mt-0.5 block text-xs font-semibold text-red-800" : "mt-0.5 block text-xs text-stone-600"}>
+                              {p.available && p.available > 0 ? formatQuantity(p.available, p.bottles_per_crate) + " in stock" : available(p)}
                             </span>
-                            <span className="mt-1 block text-sm font-bold text-emerald-950" aria-label={browsingMode + " price: " + shownPrice.primary}>
-                              {shownPrice.primary}
-                            </span>
-                            {shownPrice.secondary && <span className="block text-xs text-stone-600">{shownPrice.secondary}</span>}
-                            {!selectable && <span className="mt-1 block text-xs font-semibold text-stone-600">
-                              {setupIssue ? "Setup needed" : !p.available ? "Cannot add" : "Price needed"}
-                            </span>}
+                            {qtyInSale && <span className="mt-0.5 block text-xs font-semibold text-emerald-900">{qtyInSale} in sale</span>}
                           </span>
+                          {amount && <span className="max-w-[42%] shrink-0 text-right" aria-label={line ? "Line total: " + amount : cardMode + " price: " + shownPrice.primary}>
+                            <span className="block break-words text-sm font-bold leading-tight tabular-nums text-emerald-950">{amount}</span>
+                            <span className="block text-xs text-stone-600">{line ? "Line total" : `per ${unit}`}</span>
+                          </span>}
                           {selectable && <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-900">
                             <SaleIcon name={line ? "edit" : "plus"} className="size-4"/>
                             <span className="sr-only">{line ? "Change quantity" : "Add this drink"}</span>
@@ -1339,7 +1338,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                         </button>
                         {(setupIssue || !shownPrice.available) && (
                           <Link className="quiet-link mx-3 mb-2 inline-block text-sm" href={links.product(p.id)}>
-                            {setupIssue ? "Finish drink setup" : browsingMode === "retail" ? "Set retail bottle price" : "Set wholesale crate price"}
+                            {setupIssue ? "Finish drink setup" : cardMode === "retail" ? "Set retail bottle price" : "Set wholesale crate price"}
                           </Link>
                         )}
                       </div>

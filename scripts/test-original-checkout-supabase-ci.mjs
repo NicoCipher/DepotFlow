@@ -202,6 +202,8 @@ try{
  assert.ok(firstDrink && phoneNav && firstDrink.y + firstDrink.height <= phoneNav.y, "first drink should fit above the phone tabs");
  assert.equal(await screen.getByRole("button",{name:"Back to Customer",exact:true}).count(),0);
  assert.equal(await screen.getByRole("button",{name:"Add a drink",exact:true}).count(),0);
+ assert.equal(await screen.getByText("Price for the next drink",{exact:true}).count(),0);
+ assert.equal(await drinksList.getByText(/Extra loose bottles:/).count(),0);
  await screen.getByRole("searchbox",{name:"Find a drink",exact:true}).waitFor();
  await screen.getByRole("region",{name:"Current customer"}).getByText(enteredName,{exact:true}).waitFor();
  await screen.getByRole("region",{name:"Current customer"}).getByRole("button",{name:"Change",exact:true}).click();
@@ -254,6 +256,7 @@ try{
  await screen.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:ordinaryName}).click();
  await screen.getByLabel(/Whole crates/).fill("1");
  await screen.getByRole("button",{name:"Add to sale",exact:true}).click();
+ await screen.getByRole("list",{name:"Available drinks to choose"}).getByText("1 crate in sale",{exact:true}).waitFor();
  await screen.getByRole("button",{name:"Next: Empty returns"}).click();
  await screen.getByRole("button",{name:/Yes, all empty returns received/}).click();
  assert.equal(await screen.getByRole("region",{name:"Enter what actually came back"}).count(),0);
