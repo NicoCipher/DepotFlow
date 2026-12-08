@@ -137,13 +137,13 @@ function SaleHero({ href, scoped = false }: { href: string | null; scoped?: bool
 type TodaySales = { paid: number; value: number; count: number };
 
 function MoneyHighlights({ recordsHref, snapshot, recordsLabel = "View sales", title = "Today’s money",
-  paidLabel = "Money received", paidDescription = "Payments collected today, including old debts",
+  paidLabel = "Money received", paidDescription = "Payments collected today, including old debts", compact = false,
 }: {
   recordsHref: string; snapshot: TodaySales | null; recordsLabel?: string; title?: string;
-  paidLabel?: string; paidDescription?: string;
+  paidLabel?: string; paidDescription?: string; compact?: boolean;
 }) {
   const metrics = snapshot && [
-    { label: "Sales value", detail: "Includes unpaid sales", value: snapshot.value, icon: "sales" },
+    { label: compact ? "Total sales" : "Sales value", detail: "Includes unpaid sales", value: snapshot.value, icon: "sales" },
     { label: paidLabel, detail: paidDescription, value: snapshot.paid, icon: "wallet" },
   ] as const;
   return <section aria-labelledby="money-heading" className="min-w-0 overflow-hidden rounded-2xl border border-stone-200 bg-white">
@@ -158,14 +158,14 @@ function MoneyHighlights({ recordsHref, snapshot, recordsLabel = "View sales", t
     </p> : <dl className="mx-4 divide-y divide-stone-200">
       {metrics.map(({ label, detail, value, icon }) => <div key={icon}
         className="grid min-w-0 grid-cols-[auto_minmax(0,1.25fr)_minmax(0,1fr)] items-start gap-x-2.5 py-3">
-        <span aria-hidden="true" className="row-span-2 grid size-8 place-items-center rounded-lg bg-emerald-50 text-emerald-900">
+        <span aria-hidden="true" className="grid size-8 place-items-center rounded-lg bg-emerald-50 text-emerald-900 row-span-2">
           <HomeIcon name={icon} size={16}/>
         </span>
         <dt className="self-center text-sm font-semibold leading-tight text-stone-900">{label}</dt>
         <dd className="self-center text-right text-base font-extrabold leading-tight tabular-nums tracking-tight text-emerald-950 [overflow-wrap:anywhere] sm:text-lg">
           {formatNaira(value)}
         </dd>
-        <dd className="col-span-2 col-start-2 mt-0.5 text-xs leading-4 text-stone-600">{detail}</dd>
+        <dd className={compact ? "sr-only" : "col-span-2 col-start-2 mt-0.5 text-xs leading-4 text-stone-600"}>{detail}</dd>
       </div>)}
     </dl>}
     <Link href={recordsHref} className="flex min-h-11 items-center justify-between gap-2 border-t border-stone-200 px-4 text-sm font-bold text-emerald-900 no-underline hover:bg-emerald-50 focus-visible:-outline-offset-2">
@@ -240,8 +240,8 @@ export function DepotDashboard({ businessId, businessName, dayLabel, canSell, ca
   return <ShopHomeLayout dayLabel={dayLabel} shopName={businessName}
     headerAction={canSwitch && <Link href="/businesses" className="depot-flow-control">Switch depot <HomeIcon name="arrow" size={17}/></Link>}
     sale={<SaleHero href={canSell ? `${base}/sales` : null} scoped/>}
-    money={{ recordsHref: `${base}/records?range=today`, recordsLabel: "View today’s sales",
-      title: "Today’s sales", paidLabel: "Paid on today’s sales",
+    money={{ recordsHref: `${base}/records?range=today`, recordsLabel: "View sales",
+      title: "Today’s sales", paidLabel: "Paid for drinks", compact: true,
       paidDescription: "Drink payments only. Excludes deposits and old debt.", snapshot: today }}
     targets={targets} navigation={{ Customers: `${base}/customers`, Stock: `${base}/stock`,
       Records: `${base}/records`, "Deposit prices": `${base}/deposit-prices` }}/>;

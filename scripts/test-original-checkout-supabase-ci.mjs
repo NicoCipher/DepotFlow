@@ -300,7 +300,7 @@ try{
    assert.equal(await shopPages.getByRole("link",{name:label,exact:true}).getAttribute("href"),"/businesses/"+depot+"/"+suffix);
  }
  const todayMetrics=p.getByRole("region",{name:"Today’s sales",exact:true});
- for (const label of ["Sales value","Paid on today’s sales"]) {
+ for (const label of ["Total sales","Paid for drinks"]) {
    await todayMetrics.getByText(label,{exact:true}).waitFor();
  }
  await todayMetrics.getByText(/^\d[\d,]* sales?$/).waitFor();
@@ -312,7 +312,7 @@ try{
  assert.equal(amountRows.length,2);
  assert.ok(amountRows.every(row=>row.labelRight<row.amountLeft));
  assert.ok(Math.abs(amountRows[0].amountRight-amountRows[1].amountRight)<2 && amountRows[0].top<amountRows[1].top);
- assert.equal(await todayMetrics.getByRole("link",{name:"View today’s sales"}).getAttribute("href"),"/businesses/"+depot+"/records?range=today");
+ assert.equal(await todayMetrics.getByRole("link",{name:"View sales"}).getAttribute("href"),"/businesses/"+depot+"/records?range=today");
  const observedDay=sql("select business_date from public.sales where id='"+ordinarySale+"' and business_id='"+depot+"'");
  assert.match(observedDay,/^\d{4}-\d{2}-\d{2}$/);
  const expectedTotal=Number(sql("select coalesce(sum(total_amount),0) from public.sales where business_id='"+depot+"' and business_date='"+observedDay+"' and receipt_status='valid'"));
