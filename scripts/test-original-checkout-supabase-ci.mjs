@@ -143,7 +143,7 @@ try{
  await mobileMasthead.getByText("Disposable checkout depot",{exact:true}).waitFor();
  await p.getByLabel("Customer name",{exact:true}).fill(enteredName);
  const customerNameField=p.getByLabel("Customer name",{exact:true});
- const phoneField=p.getByLabel("Phone number (optional)",{exact:true});
+ const phoneField=p.getByLabel("Phone number",{exact:true});
  assert.equal(await phoneField.getAttribute("required"),null);
  await phoneField.fill("12");
  await p.getByRole("button",{name:"Save customer",exact:true}).click();
@@ -173,16 +173,21 @@ try{
  assert.equal(await screen.getByRole("button",{name:"Check for matches",exact:true}).count(),0);
  const matches=screen.getByRole("region",{name:"Possible matches"});
  await matches.getByText(enteredName,{exact:true}).waitFor();
+ const nameBeforeMatches = await p.getByLabel("Customer name",{exact:true}).boundingBox();
+ const nameMatches = await matches.boundingBox();
+ const phoneAfterMatches = await p.getByLabel("Phone number",{exact:true}).boundingBox();
+ assert.ok(nameBeforeMatches.y + nameBeforeMatches.height <= nameMatches.y && nameMatches.y + nameMatches.height <= phoneAfterMatches.y);
+ assert.equal(await p.getByLabel("Phone number",{exact:true}).getAttribute("required"),null);
  assert.equal(await screen.getByRole("button",{name:"Save as a different customer"}).isEnabled(),false);
  assert.equal(sql("select count(*) from public.customers where business_id='"+depot+"' and lower(name)=lower('"+enteredName+"')"),"1");
- await matches.getByRole("button",{name:new RegExp(enteredName)}).click();
+ await matches.getByRole("button",{name:new RegExp(enteredName + ".*Select this customer")}).click();
  await screen.getByRole("heading",{name:"Choose drinks",exact:true}).waitFor();
  await screen.getByRole("region",{name:"Current customer"}).getByText(enteredName,{exact:true}).waitFor();
  await screen.getByRole("region",{name:"Current customer"}).getByRole("button",{name:"Change",exact:true}).click();
  await checkoutAdd.click();
  const inlineName="Sydney Checkout Customer";
  await p.getByLabel("Customer name",{exact:true}).fill(inlineName);
- await p.getByLabel("Phone number (optional)",{exact:true}).fill("08031234619");
+ await p.getByLabel("Phone number",{exact:true}).fill("08031234619");
  await p.getByRole("button",{name:"Save customer",exact:true}).click();
  await p.getByRole("button",{name:"Use customer and continue",exact:true}).click();
  await screen.getByRole("region",{name:"Current customer"}).getByText(inlineName,{exact:true}).waitFor();
@@ -190,8 +195,10 @@ try{
  await screen.getByRole("region",{name:"Current customer"}).getByRole("button",{name:"Change",exact:true}).click();
  await checkoutAdd.click();
  await p.getByLabel("Customer name",{exact:true}).fill("A different spelling");
- await p.getByLabel("Phone number (optional)",{exact:true}).fill("+234 (803) 123-4619");
+ await p.getByLabel("Phone number",{exact:true}).fill("+234 (803) 123-4619");
  await matches.getByRole("button",{name:new RegExp(inlineName)}).waitFor();
+ const phoneBeforeMatches = await p.getByLabel("Phone number",{exact:true}).boundingBox();
+ assert.ok(phoneBeforeMatches.y + phoneBeforeMatches.height <= (await matches.boundingBox()).y);
  assert.equal(sql("select count(*) from public.customers where business_id='"+depot+"' and phone='+2348031234619'"),"1");
  await screen.getByRole("button",{name:"Back to sale",exact:true}).click();
  // Clear the synthetic draft to keep the later checkout fixtures independent.

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { CustomerIdentityFields } from "@/components/customer-identity-fields";
 import { CustomerMatchPanel } from "@/components/customer-match-panel";
 import { useCustomerMatchSuggestions } from "@/components/use-customer-match-suggestions";
 import { useActionState, useCallback, useState } from "react";
@@ -30,6 +31,7 @@ export function CustomerForm({
   onCancel?: () => void;
 }) {
   const [values, setValues] = useState(initialValues);
+  const [activeField, setActiveField] = useState<"name" | "phone">("name");
   const [changedSinceSubmit, setChangedSinceSubmit] = useState(false);
   const [acknowledged, setAcknowledged] = useState(false);
   const [selectionError, setSelectionError] = useState("");
@@ -67,7 +69,7 @@ export function CustomerForm({
   const errors = { ...state.errors, ...clientErrors };
   const lookup = useCallback((form: FormData) =>
     addCustomer(id, { values: initialValues, errors: {} }, form), [id, initialValues]);
-  const suggestions = useCustomerMatchSuggestions(values.name, values.phone, !editing && !pending && !state.createdId, lookup);
+  const { suggestions, checking } = useCustomerMatchSuggestions(values.name, values.phone, !editing && !pending && !state.createdId, lookup);
   const matches = pending ? undefined : (!changedSinceSubmit ? state.possibleMatches : undefined) ?? suggestions;
   function changeField(field: keyof CustomerValues, value: string) {
     setValues({ ...values, [field]: value });
@@ -85,7 +87,7 @@ export function CustomerForm({
   return (
     <form
       action={action}
-      className="mt-7 space-y-5"
+      className={editing ? "mt-7 space-y-5" : "mt-4 space-y-3.5 pb-[var(--customer-keyboard-space,0px)]"}
       onSubmit={(event) => {
         if (pending || selecting) {
           event.preventDefault();
@@ -102,8 +104,8 @@ export function CustomerForm({
           {state.message}
         </p>
       )}
-      {(
-        [
+      {(() => {
+        const fields = [
           ["name", "Name", 120, true, "name"],
           ["phone", "Phone", 40, true, "tel"],
           [
@@ -114,8 +116,8 @@ export function CustomerForm({
             "organization",
           ],
           ["address", "Address (optional)", 500, false, "street-address"],
-        ] as const
-      ).map(([field, label, maxLength, required, autoComplete]) => (
+        ] as const;
+        const renderField = ([field, label, maxLength, required, autoComplete]: typeof fields[number]) => (
         <div key={field}>
           <label htmlFor={field}>{label}</label>
           {field === "address" ? (
@@ -138,6 +140,7 @@ export function CustomerForm({
               id={field}
               name={field}
               type={field === "phone" ? "tel" : "text"}
+              onFocus={() => { if (field === "name" || field === "phone") setActiveField(field); }}
               autoComplete={autoComplete}
               required={required}
               maxLength={maxLength}
@@ -161,13 +164,24 @@ export function CustomerForm({
             </p>
           )}
         </div>
-      ))}
-      {matches && <CustomerMatchPanel matches={matches} disabled={pending || selecting}
-        acknowledged={acknowledged} onAcknowledge={setAcknowledged}
-        onPick={onCreated ? id => void pick(id) : undefined}
-        hrefFor={id => `/customers/${id}`}/>}
+        );
+        if (editing) return fields.map(renderField);
+        return <>
+          <CustomerIdentityFields active={activeField} inputId={activeField}
+            nameField={renderField(fields[0])} phoneField={renderField(fields[1])}
+            feedback={matches ? <CustomerMatchPanel matches={matches} disabled={pending || selecting}
+              acknowledged={acknowledged} onAcknowledge={setAcknowledged}
+              onPick={onCreated ? id => void pick(id) : undefined}
+              hrefFor={id => `/customers/${id}`}/> :
+              checking ? <p role="status" className="text-xs text-[var(--review-muted)]">Checking existing customers…</p> : null}/>
+          <details>
+            <summary className="customer-extra-summary">More details (optional)</summary>
+            <div className="mt-2 space-y-3">{fields.slice(2).map(renderField)}</div>
+          </details>
+        </>;
+      })()}
       {selectionError && <p role="alert" className="text-sm text-red-800">{selectionError}</p>}
-      <button className="primary w-full" disabled={pending || selecting || (!!matches && !acknowledged)}>
+      <button className={matches && !acknowledged ? "customer-save-waiting w-full" : "primary w-full"} disabled={pending || selecting || (!!matches && !acknowledged)}>
         {pending
           ? "Saving…"
           : state.createdId
@@ -180,7 +194,7 @@ export function CustomerForm({
         !state.createdId && (
           <button
             type="button"
-            className="quiet-link block w-full text-center"
+            className="depot-flow-control"
             disabled={pending}
             onClick={onCancel}
           >
@@ -189,7 +203,7 @@ export function CustomerForm({
         )
       ) : (
         <Link
-          className="quiet-link block text-center"
+          className="depot-flow-control"
           href={editing ? `/customers/${id}` : "/customers"}
         >
           Cancel

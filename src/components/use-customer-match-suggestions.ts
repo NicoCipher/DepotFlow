@@ -32,5 +32,9 @@ export function useCustomerMatchSuggestions(
       window.clearTimeout(timer);
     };
   }, [enabled, key, lookup, name, phone]);
-  return enabled && result?.key === key ? result.matches : undefined;
+  const eligible = enabled && (name.length >= 3 || !!phone);
+  return {
+    checking: eligible && result?.key !== key,
+    suggestions: eligible && result?.key === key ? result.matches : undefined,
+  };
 }

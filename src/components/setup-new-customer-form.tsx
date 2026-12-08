@@ -1,5 +1,6 @@
 "use client";
 
+import { CustomerIdentityFields } from "@/components/customer-identity-fields";
 import { CustomerMatchPanel } from "@/components/customer-match-panel";
 import { useCustomerMatchSuggestions } from "@/components/use-customer-match-suggestions";
 import { useActionState, useCallback, useState, type ChangeEvent } from "react";
@@ -27,6 +28,7 @@ export function SetupNewCustomerForm({
   onCancel?: () => void;
 }) {
   const [state, action, pending] = useActionState(onCheckoutPick ? addCheckoutCustomer : addBusinessCustomer, initial);
+  const [activeField, setActiveField] = useState<"name" | "phone">("name");
   const [changedSinceSubmit, setChangedSinceSubmit] = useState(false);
   const [differentCustomer, setDifferentCustomer] = useState(false);
   const [selecting, setSelecting] = useState(false);
@@ -50,7 +52,7 @@ export function SetupNewCustomerForm({
     form.set("request_id", requestId);
     return addBusinessCustomer(initial, form);
   }, [businessId, requestId]);
-  const suggestions = useCustomerMatchSuggestions(values.name, values.phone, !pending && !savedId, lookup);
+  const { suggestions, checking } = useCustomerMatchSuggestions(values.name, values.phone, !pending && !savedId, lookup);
   const matches = pending ? undefined : (!changedSinceSubmit ? state.possibleMatches : undefined) ?? suggestions;
   const field = (name: keyof CustomerValues) => ({
     name, value: values[name], "aria-invalid": !!state.errors?.[name],
@@ -65,13 +67,13 @@ export function SetupNewCustomerForm({
   const error = (name: keyof CustomerValues) => state.errors?.[name] &&
     <p id={`setup-customer-${name}-error`} className="mt-1 text-sm font-semibold text-red-700">{state.errors[name]}</p>;
   return (
-    <form id="add-customer" action={action} onSubmit={() => setChangedSinceSubmit(false)} noValidate className="scroll-mt-5 space-y-4 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4 sm:p-5">
+    <form id="add-customer" action={action} onSubmit={() => setChangedSinceSubmit(false)} noValidate className="mx-auto w-full max-w-2xl scroll-mt-5 space-y-3.5 pb-[calc(1rem_+_var(--customer-keyboard-space,0px))]">
       <input type="hidden" name="business_id" value={businessId} />
       <input type="hidden" name="request_id" value={requestId} />
-      <div className="flex items-start gap-3">
-        <span aria-hidden="true" className="depot-identity-icon grid size-10 shrink-0 place-items-center rounded-xl"><CustomerIcon name="person" className="size-5" /></span>
-        <div><h2 className="font-extrabold">Add a customer</h2>
-        <p className="mt-1 text-sm text-[var(--review-muted)]">{phoneOptional ? "Enter a name." : "Enter a name and phone number."}{!onCheckoutPick && " Old balances can be added separately."}</p></div>
+      <div className="flex flex-wrap items-center justify-between gap-x-2">
+        <h2 className="text-xl font-extrabold tracking-tight">Add a customer</h2>
+        {onCancel && <button type="button" disabled={pending || selecting}
+          className="depot-flow-control" onClick={onCancel}><span aria-hidden="true">←</span> Back to sale</button>}
       </div>
       {savedId ? (
         <>
@@ -80,28 +82,28 @@ export function SetupNewCustomerForm({
             onClick={() => void pickCustomer(savedId)}>{selecting ? "Opening sale…" : "Use customer and continue"}</button>
         </>
       ) : <>
-      <div className="grid gap-4 sm:grid-cols-2">
-      <div>
-        <label className="block text-sm font-semibold" htmlFor="setup-customer-name">
-          Customer name
-        </label>
-        <input id="setup-customer-name" {...field("name")} type="text" required
-          maxLength={120} autoComplete="name" disabled={pending}
-          placeholder="Customer's full name" className="mt-2 w-full" />
-        {error("name")}
-      </div>
-      <div>
-        <label className="block text-sm font-semibold" htmlFor="setup-customer-phone">
-          Phone number{phoneOptional && " (optional)"}
-        </label>
-        <input id="setup-customer-phone" {...field("phone")} type="tel" required={!phoneOptional}
-          maxLength={40} autoComplete="tel" disabled={pending}
-          placeholder="080..." className="mt-2 w-full" />
-        {error("phone")}
-      </div>
-      </div>
-      <details className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] px-3 py-2">
-        <summary className="cursor-pointer text-sm font-semibold">
+      <CustomerIdentityFields active={activeField} inputId={`setup-customer-${activeField}`}
+        nameField={<>
+          <label className="block text-sm font-semibold" htmlFor="setup-customer-name">Customer name</label>
+          <input id="setup-customer-name" {...field("name")} type="text" required
+            maxLength={120} autoComplete="name" disabled={pending}
+            onFocus={() => setActiveField("name")} placeholder="Customer's full name"/>
+          {error("name")}
+        </>}
+        phoneField={<>
+          <label className="block text-sm font-semibold" htmlFor="setup-customer-phone">Phone number</label>
+          <input id="setup-customer-phone" {...field("phone")} type="tel" required={!phoneOptional}
+            maxLength={40} autoComplete="tel" disabled={pending}
+            onFocus={() => setActiveField("phone")} placeholder="080..."/>
+          {error("phone")}
+        </>}
+        feedback={matches ? <CustomerMatchPanel matches={matches} disabled={pending || selecting}
+          acknowledged={differentCustomer} onAcknowledge={setDifferentCustomer}
+          onPick={onCheckoutPick ? id => void pickCustomer(id) : undefined}
+          hrefFor={id => `/businesses/${businessId}/customers/${id}/pay`}/> :
+          checking ? <p role="status" className="text-xs text-[var(--review-muted)]">Checking existing customers…</p> : null}/>
+      <details>
+        <summary className="customer-extra-summary">
           More details (optional)
         </summary>
         <div className="mt-3 space-y-3">
@@ -129,18 +131,12 @@ export function SetupNewCustomerForm({
           {state.message}
         </p>
       )}
-      {matches && <CustomerMatchPanel matches={matches} disabled={pending || selecting}
-        acknowledged={differentCustomer} onAcknowledge={setDifferentCustomer}
-        onPick={onCheckoutPick ? id => void pickCustomer(id) : undefined}
-        hrefFor={id => `/businesses/${businessId}/customers/${id}/pay`}/>}
-      <button className="primary min-h-12 w-full gap-2" type="submit"
+      <button className={matches && !differentCustomer ? "customer-save-waiting w-full" : "primary min-h-12 w-full gap-2"} type="submit"
         disabled={pending || selecting || (!!matches && !differentCustomer)}>
         {pending ? "Saving customer…" : matches ? "Save as a different customer" : "Save customer"} <CustomerIcon name="arrow" className="size-4"/>
       </button>
       </>}
       {selectionError && <p role="alert" className="text-sm text-red-700">{selectionError}</p>}
-      {onCancel && <button type="button" disabled={pending || selecting}
-        className="depot-flow-control min-h-11" onClick={onCancel}>Back to sale</button>}
     </form>
   );
 }
