@@ -1,4 +1,5 @@
 "use client";
+import { SetupNewCustomerForm } from "@/components/setup-new-customer-form";
 import { WALK_IN, walkInPaymentMessage } from "@/domain/walk-in-sale";
 import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
@@ -743,7 +744,21 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
     step === "review" ? "payment" : null;
   const backLabel = backStep === "customer" ? "Customer" :
     backStep === "drinks" ? "Drinks" : backStep === "empties" ? "Empty returns" : "Payment";
-  const matchedCustomers = catalog.customers.filter((c) => matchesSaleCustomer(c, customerQuery));
+  const namedCustomers = catalog.customers.filter((c) => c.id !== WALK_IN);
+  const matchedCustomers = namedCustomers.filter((c) => matchesSaleCustomer(c, customerQuery));
+  const offerWalkIn = scope.kind === "depot" && catalog.customers.some(c => c.id === WALK_IN);
+  const canAddFromCheckout = scope.kind === "shop" || !runtime.readOnly;
+  function chooseSaleCustomer(customerId: string) {
+    if (draft.customerId && draft.customerId !== customerId && hasCustomerBoundSaleWork(draft)) {
+      setRequestedCustomerId(customerId);
+      return;
+    }
+    update(changeSaleCustomer(draft, customerId));
+  }
+  function beginNewCustomer() {
+    if (draft.customerId && hasCustomerBoundSaleWork(draft)) setConfirmNewCustomer(true);
+    else setNewCustomer({ id: crypto.randomUUID(), draftId: sales.state.active?.id ?? null });
+  }
   useEffect(() => {
     const previous = previousStep.current;
     // Rehydrating a locally saved draft switches the initial empty "customer"
@@ -848,6 +863,23 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
           Sign in again
         </Link>
       </div>
+    );
+  if (scope.kind === "depot" && newCustomer && !runtime.readOnly)
+    return (
+      <SetupNewCustomerForm key={newCustomer.id} businessId={scope.businessId} requestId={newCustomer.id} phoneOptional
+        onCancel={() => setNewCustomer(null)}
+        onCheckoutPick={async (id) => {
+          const response = await refreshSaleCatalog();
+          if ("error" in response || !response.catalog.customers.some(customer => customer.id === id))
+            throw new Error("Customer could not be loaded.");
+          if (!(await sales.selectCustomer(newCustomer.draftId, id)))
+            throw new Error("Could not select customer.");
+          setCatalog(response.catalog);
+          setCustomerQuery("");
+          setMessage("");
+          setNewCustomer(null);
+        }}
+      />
     );
   if (scope.kind==="shop" && newCustomer)
     return (
@@ -1066,6 +1098,15 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
         )}
         {step === "customer" && (
           <section aria-labelledby="sale-customer-heading" className="space-y-3 sm:space-y-4">
+            {offerWalkIn && <button type="button"
+              className="flex min-h-14 w-full items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-left"
+              onClick={() => chooseSaleCustomer(WALK_IN)}>
+              <span className="min-w-0 flex-1">
+                <strong className="block text-sm text-emerald-950">Continue as walk-in</strong>
+                <span className="block text-xs text-stone-600">No name or phone needed · Pay in full</span>
+              </span>
+              <SaleIcon name="arrow" className="size-4 shrink-0 text-emerald-800"/>
+            </button>}
             <div className={scope.kind === "depot" ? "sr-only sm:not-sr-only" : ""}>
               <h2 id="sale-customer-heading" className="text-xl font-bold text-stone-950">Find a customer</h2>
               <p className="mt-1 text-sm leading-6 text-stone-600">Select a customer to continue with their sale.</p>
@@ -1073,8 +1114,9 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
             <div>
               <div className="mb-1 flex flex-wrap items-center justify-between gap-x-3">
                 <label htmlFor="sale-customer-search" className="text-sm font-semibold">Search by name or phone</label>
-                {scope.kind === "depot" && links.customers && <Link href={links.customers}
-                  className="depot-flow-control min-h-11 px-2 text-sm no-underline">Manage customers</Link>}
+                {scope.kind === "depot" && canAddFromCheckout && <button type="button"
+                  className="depot-flow-control min-h-11 px-2 text-sm no-underline"
+                  onClick={beginNewCustomer}>+ Add customer</button>}
               </div>
               <input
                 id="sale-customer-search"
@@ -1088,14 +1130,11 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
             {scope.kind==="shop" && <button
               type="button"
               className="secondary w-full gap-2 border-emerald-200 text-emerald-900"
-              onClick={() => {
-                if (draft.customerId && hasCustomerBoundSaleWork(draft)) setConfirmNewCustomer(true);
-                else setNewCustomer({ id: crypto.randomUUID(), draftId: sales.state.active?.id ?? null });
-              }}
+              onClick={beginNewCustomer}
             >
               <SaleIcon name="plus" className="h-5 w-5" /> Add new customer
             </button>}
-            {scope.kind==="shop" && confirmNewCustomer && (
+            {canAddFromCheckout && confirmNewCustomer && (
               <div role="group" aria-label="Confirm creating a new customer for this sale" className="rounded-xl border border-amber-200 bg-amber-50 p-4">
                 <p className="font-bold text-amber-950">Create a different customer for this sale?</p>
                 <p className="mt-1 text-sm text-amber-950">Your drinks will stay, but payments and empty-return choices for the current customer will be cleared after the new customer is created.</p>
@@ -1108,15 +1147,10 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 </div>
               </div>
             )}
-            {catalog.customers.length > 0 && (
-              <p className="text-sm font-medium text-stone-600">
-                {matchedCustomers.length} {matchedCustomers.length === 1 ? "customer" : "customers"} found
-              </p>
-            )}
-            {!catalog.customers.length && (
+            {!namedCustomers.length && (
               <div className="rounded-xl border border-dashed border-stone-300 bg-white p-5">
                 <p className="font-bold">No customers yet</p>
-                <p className="mt-1 text-sm text-stone-600">Add your first customer to start recording sales.</p>
+                <p className="mt-1 text-sm text-stone-600">{offerWalkIn ? "You can still continue as a walk-in." : "Add a customer to start recording sales."}</p>
               </div>
             )}
             {requestedCustomerId && requestedCustomerId !== draft.customerId && (
@@ -1142,20 +1176,14 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                       ? "flex min-h-20 w-full items-center gap-3 rounded-xl border-2 border-emerald-700 bg-emerald-50 px-4 py-3 text-left"
                       : "flex min-h-20 w-full items-center gap-3 rounded-xl border border-stone-200 bg-white px-4 py-3 text-left hover:border-emerald-500 hover:bg-emerald-50"}
                     aria-pressed={draft.customerId === c.id}
-                    onClick={() => {
-                      if (draft.customerId && draft.customerId !== c.id && hasCustomerBoundSaleWork(draft)) {
-                        setRequestedCustomerId(c.id);
-                        return;
-                      }
-                      update(changeSaleCustomer(draft, c.id));
-                    }}
+                    onClick={() => chooseSaleCustomer(c.id)}
                   >
                     <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-stone-100 text-stone-700">
                       <SaleIcon name="user" />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block break-words font-bold text-stone-950">{c.id === WALK_IN ? "Walk-in sale" : c.name}</span>
-                      <span className="block text-sm text-stone-600">{c.id === WALK_IN ? "No name or phone needed · Pay in full" : c.phone || "No phone number"}</span>
+                      <span className="block break-words font-bold text-stone-950">{c.name}</span>
+                      <span className="block text-sm text-stone-600">{c.phone || "No phone number"}</span>
                     </span>
                     <span className="flex shrink-0 items-center gap-1 text-sm font-bold text-emerald-800">
                       {draft.customerId === c.id
@@ -1166,7 +1194,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 </li>
               ))}
             </ul>
-            {catalog.customers.length > 0 && !matchedCustomers.length && (
+            {namedCustomers.length > 0 && !matchedCustomers.length && (
               <div className="rounded-xl border border-stone-200 bg-white p-4">
                 <p className="font-semibold">No matching customers</p>
                 <p className="mt-1 text-sm text-stone-600">Try a different name or phone number.</p>

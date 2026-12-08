@@ -60,6 +60,17 @@ export function customerSearchFilter(query: string): string {
   return phone ? `${name},phone.ilike.${searchPattern(phone)}` : name;
 }
 
+/** Exact suggestions are advisory: two customers can share a name or number. */
+export function possibleCustomerPhoneForms(phone: string): string[] {
+  const normalized = normalizePhone(phone);
+  if (!/^\+?\d{7,15}$/.test(normalized)) return [];
+  if (/^\+234\d{10}$/.test(normalized)) return [normalized, normalized.slice(1), "0" + normalized.slice(4)];
+  return normalized.startsWith("+") ? [normalized, normalized.slice(1)] : [normalized, "+" + normalized];
+}
+export function exactCustomerNameFilter(name: string): string {
+  return "name.ilike." + JSON.stringify(name.replace(/[\\%_*]/g, "\\$&"));
+}
+
 /** Crate and bottle obligations are independent counts, not a single quantity to split. */
 export function sameCustomerDetails(
   a: ReturnType<typeof validateCustomer>["data"],
