@@ -26,9 +26,9 @@ export function CustomerMatchPanel({
           <span aria-hidden="true">→</span>
         </span></>;
       const style = "flex min-h-12 w-full items-center justify-between gap-3 rounded-xl border border-[var(--rule)] bg-[var(--surface-soft)] px-3 py-2 text-left text-[var(--foreground)] hover:bg-[var(--secondary-hover)] disabled:opacity-60";
-      return onPick ? <button key={customer.id} type="button" disabled={disabled}
+      return onPick ? <button key={customer.id} type="button" data-customer-match-choice="" disabled={disabled}
         className={style} onClick={() => onPick(customer.id)}>{label}</button> :
-        <Link key={customer.id} className={style} href={hrefFor(customer.id)}>{label}</Link>;
+        <Link key={customer.id} data-customer-match-choice="" className={style} href={hrefFor(customer.id)}>{label}</Link>;
     })}
     <label className="customer-match-confirm">
       <input type="checkbox" checked={acknowledged} disabled={disabled}
