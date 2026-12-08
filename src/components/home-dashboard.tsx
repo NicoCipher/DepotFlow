@@ -147,25 +147,25 @@ function MoneyHighlights({ recordsHref, snapshot, recordsLabel = "View sales", t
     { key: "paid", label: paidLabel, amount: formatNaira(snapshot.paid) },
     { key: "count", label: "Sales recorded", amount: snapshot.count.toLocaleString("en-NG") },
   ];
-  return <section aria-labelledby="money-heading" className="min-w-0">
-    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+  return <section aria-labelledby="money-heading" className="min-w-0 rounded-2xl border border-stone-200 bg-white p-3.5 sm:rounded-none sm:border-0 sm:bg-transparent sm:p-0">
+    <div className="mb-2 flex flex-wrap items-center justify-between gap-x-2 sm:gap-y-2">
       <h2 id="money-heading" className="text-lg font-extrabold tracking-tight text-stone-950">{title}</h2>
-      <Link href={recordsHref} className="depot-flow-control min-h-11 gap-2 text-sm no-underline">
+      <Link href={recordsHref} className="depot-flow-control min-h-11 gap-1.5 px-0 text-xs no-underline sm:gap-2 sm:text-sm">
         {recordsLabel}<HomeIcon name="arrow" size={17}/>
       </Link>
     </div>
     {metrics === null ? <p role="status" className="rounded-2xl border border-stone-200 bg-white p-4 text-sm text-stone-700">
       Couldn’t load today’s totals. You can still open Records.
-    </p> : <div className="rounded-2xl border border-stone-200 bg-white p-3 sm:p-4">
-      <dl className="grid grid-cols-2 gap-y-3 sm:grid-cols-3 sm:divide-x sm:divide-stone-200">
-        {metrics.map(metric => <div key={metric.key} className={`flex min-w-0 flex-col justify-between gap-1 ${metric.key === "value" ? "col-span-2 border-b border-stone-200 pb-3 sm:col-span-1 sm:border-b-0 sm:pb-0 sm:pr-3" : metric.key === "count" ? "border-l border-stone-200 pl-3" : "pr-3 sm:pl-3"}`}>
+    </p> : <div className="sm:rounded-2xl sm:border sm:border-stone-200 sm:bg-white sm:p-4">
+      <dl className="grid grid-cols-2 gap-y-3 sm:grid-cols-3 sm:gap-y-0">
+        {metrics.map(metric => <div key={metric.key} className={`flex min-w-0 justify-between gap-1 ${metric.key === "count" ? "col-span-2 flex-row items-center border-t border-stone-200 pt-2.5 sm:col-span-1 sm:flex-col sm:items-start sm:border-l sm:border-t-0 sm:pl-3 sm:pt-0" : metric.key === "paid" ? "flex-col border-l border-stone-200 pl-3 sm:pr-3" : "flex-col pr-3"}`}>
           <dt className="min-w-0 text-xs font-semibold leading-4 text-stone-700"><span>{metric.label}</span></dt>
-          <dd className={`min-w-0 font-extrabold leading-tight tabular-nums [overflow-wrap:anywhere] ${metric.key === "value" ? "text-3xl tracking-tight text-emerald-950 sm:text-lg" : "text-lg text-stone-950"}`}>
+          <dd className={`min-w-0 font-extrabold leading-tight tabular-nums [overflow-wrap:anywhere] ${metric.key === "value" ? "text-xl tracking-tight text-stone-950 sm:text-lg" : metric.key === "paid" ? "text-xl tracking-tight text-emerald-950 sm:text-lg" : "text-sm text-stone-950 sm:text-lg"}`}>
             {metric.amount}
           </dd>
         </div>)}
       </dl>
-      <p className="mt-3 border-t border-stone-100 pt-2 text-xs leading-4 text-stone-600">Sales value includes unpaid sales. {paidDescription}</p>
+      <p className="mt-2 text-xs leading-4 text-stone-600 sm:mt-3 sm:border-t sm:border-stone-100 sm:pt-2">Sales value includes unpaid sales. {paidDescription}</p>
     </div>}
   </section>;
 }

@@ -303,9 +303,16 @@ try{
  for (const label of ["Sales recorded","Sales value","Paid on today’s sales"]) {
    await todayMetrics.getByText(label,{exact:true}).waitFor();
  }
- const valueSize=await todayMetrics.getByText("Sales value",{exact:true}).evaluate(label=>parseFloat(getComputedStyle(label.nextElementSibling).fontSize));
- const paidSize=await todayMetrics.getByText("Paid on today’s sales",{exact:true}).evaluate(label=>parseFloat(getComputedStyle(label.nextElementSibling).fontSize));
- assert.ok(valueSize>paidSize,"The phone’s sales value should be the lead number, distinct from payments");
+ const metricBoxes=await todayMetrics.locator("dl dd").evaluateAll(amounts=>amounts.map(amount=>({
+   top:amount.getBoundingClientRect().top,
+   left:amount.getBoundingClientRect().left,
+   fontSize:getComputedStyle(amount).fontSize,
+ })));
+ assert.equal(metricBoxes.length,3);
+ assert.equal(metricBoxes[0].fontSize,metricBoxes[1].fontSize,"Sales and payments should have equal visual weight");
+ assert.ok(Math.abs(metricBoxes[0].top-metricBoxes[1].top)<2 && metricBoxes[0].left<metricBoxes[1].left,
+   "The phone should show sales and payments side by side");
+ assert.ok(metricBoxes[2].top>metricBoxes[0].top,"The sale count belongs below the two money amounts");
  const observedDay=sql("select business_date from public.sales where id='"+ordinarySale+"' and business_id='"+depot+"'");
  assert.match(observedDay,/^\d{4}-\d{2}-\d{2}$/);
  const expectedTotal=Number(sql("select coalesce(sum(total_amount),0) from public.sales where business_id='"+depot+"' and business_date='"+observedDay+"' and receipt_status='valid'"));
