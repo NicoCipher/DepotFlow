@@ -42,5 +42,6 @@ export async function linkWalkInCustomer(_previous: string, form: FormData): Pro
   revalidatePath(`${base}/customers/${data}/pay`);
   revalidatePath(`${base}/customers`);
   revalidatePath(`${base}/sales`);
+  revalidatePath(`${base}/records`);
   redirect(receipt);
 }

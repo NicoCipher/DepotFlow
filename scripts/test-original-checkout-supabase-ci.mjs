@@ -453,6 +453,17 @@ try{
  assert.equal(countCustomers(),String(Number(countBefore)+1));
  assert.equal(countOwed(),debtBefore);
  assert.equal(ordinaryStock(),guestStock-pack);
+ // Records is the owner-only list; the linked name must not get
+ // copied to the issued receipt or appear for another depot.
+ const recordNumber=sql("select receipt_number from public.sales where id='"+walkId+"'");
+ await walkin.getByRole("navigation",{name:"Receipt navigation"}).getByRole("link",{name:/Records/}).click();
+ const walkRow=walkin.getByRole("link").filter({hasText:recordNumber});
+ await walkRow.getByText("Android Name Only",{exact:true}).waitFor();
+ await walkRow.getByText("Linked after sale",{exact:true}).waitFor();
+ assert.equal(await walkRow.getAttribute("href"),walkReceipt);
+ assert.equal((await bPage.goto(app+"/businesses/"+depot+"/records")).status(),404);
+ await walkRow.click();
+ await walkin.getByText("Walk-in customer",{exact:true}).waitFor();
  await walkin.getByRole("link",{name:"View customer",exact:true}).click();
  await walkin.getByRole("heading",{name:"Android Name Only",exact:true}).waitFor();
  const linkedReceipt=walkin.getByRole("region",{name:"Linked sales"}).getByRole("link");

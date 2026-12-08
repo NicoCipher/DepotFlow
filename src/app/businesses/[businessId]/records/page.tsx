@@ -49,6 +49,18 @@ export default async function DepotRecordsPage({ params, searchParams }: {
   const rows = result.data;
   const failed = Boolean(result.error || !rows || rows.some(row => row.business_id !== businessId || !isUuid(row.id) || !recordDate(row.business_date)));
   const visible = failed ? [] : (rows ?? []).slice(0, pageSize);
+  // Records shows the later association separately from the name printed
+  // on the original receipt. Query only this page's walk-in sale IDs.
+  const walkInIds = visible.flatMap(row => "total_amount" in row && row.customer_id === null &&
+    row.receipt_customer_name === "Walk-in customer" ? [row.id] : []);
+  const walkInLinks = walkInIds.length
+    ? await supabase.from("walk_in_sale_customers").select("sale_id,customer_id")
+      .eq("business_id", businessId).in("sale_id", walkInIds) : null;
+  const customerIds = [...new Set(walkInLinks?.data?.map(link => link.customer_id) ?? [])];
+  const walkInCustomers = customerIds.length
+    ? await supabase.from("customers").select("id,name").eq("business_id", businessId).in("id", customerIds) : null;
+  const customerNames = new Map(walkInCustomers?.data?.map(customer => [customer.id, customer.name.trim()]));
+  const linkedNames = new Map(walkInLinks?.data?.map(link => [link.sale_id, customerNames.get(link.customer_id)]));
   // Link only immutable receipt references for this depot, never similar
   // amounts or nearby timestamps. An unverified link stays unlabelled.
   const refs = [...new Set(visible.flatMap(row => {
@@ -113,13 +125,14 @@ export default async function DepotRecordsPage({ params, searchParams }: {
       {recordRanges.map(r => <Link key={r} href={href(kind, r)} className={chip(range === r)}
         aria-current={range === r ? "page" : undefined}>{ranges[r]}</Link>)}
     </nav>
+    {(walkInLinks?.error || walkInCustomers?.error) && <p role="status" className="text-sm text-[var(--review-muted)]">Couldn’t check linked customer names. The original receipt names are shown.</p>}
     {linkageUnavailable && <p role="status" className="text-sm text-[var(--review-muted)]">Records are shown separately because checkout payment links couldn’t be checked right now.</p>}
     {failed ? <p role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Couldn’t load this depot’s records. Refresh to try again.</p> :
       !items.length ? <p className="rounded-2xl border border-stone-200 bg-white p-4 text-sm text-stone-700">No {kind === "sale" ? "sales" : "debt payments"} found for this page and date range.</p> :
       Array.from(groups, ([day, entries]) => <section key={day} aria-label={formatBusinessDate(day)}>
         <h2 className="mb-2 text-sm font-extrabold">{formatBusinessDate(day)}</h2>
         <ul className="overflow-hidden rounded-2xl border border-stone-200 bg-white divide-y divide-stone-100">
-          {entries.map(item => <RecordHistoryRow key={item.id} item={item} navigable={Boolean(item.detail)} combinedAmountLabel="Drinks + debt paid"/>)}
+          {entries.map(item => <RecordHistoryRow key={item.id} item={item} navigable={Boolean(item.detail)} combinedAmountLabel="Drinks + debt paid" linkedCustomerName={linkedNames.get(item.id)}/>)}
         </ul>
       </section>)}
     {!failed && (page > 1 || (rows?.length ?? 0) > pageSize) && <nav aria-label="Record pages" className="flex flex-wrap gap-2">
