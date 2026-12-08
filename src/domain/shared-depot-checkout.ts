@@ -35,7 +35,7 @@ export function readDepotSaleQuantity(line: {
       (eighths !== 0 && eighths !== 1 && eighths !== 3 && eighths !== 5 && eighths !== 7) ||
       (fraction !== 0 && eighths !== 0) ||
       (crates === 0 && bottles === 0 && fraction === 0 && eighths === 0)) return null;
-  return { crates, bottles, fraction, ...(eighths ? { eighths } : {}) };
+  return { crates, fraction, ...(eighths ? { eighths } : {}), bottles };
 }
 
 /**
