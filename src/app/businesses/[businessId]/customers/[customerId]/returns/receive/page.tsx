@@ -4,7 +4,7 @@ import {randomUUID} from "node:crypto";
 import Link from "next/link";
 import {createClient} from "@/lib/supabase/server";
 import {isUuid} from "@/domain/ids";
-import type {ReturnBrewery} from "@/domain/customer-return-intake";
+import {readEmptyAgreementBalance,type ReturnBrewery} from "@/domain/customer-return-intake";
 import {ActualReturnForm} from "./return-form";
 
 function family(value:string|null):ReturnBrewery|null {
@@ -24,7 +24,7 @@ export default async function ReceiveCustomerEmpties({params}:{params:Promise<{b
   const rpc=customerEmptiesRpc(client);
   const access=await rpc("can_record_customer_empty_intake",{p_business_id:businessId});
   if(access.error||access.data!==true)notFound();
-  const [customer,debt,crates,products,history]=await Promise.all([
+  const [customer,debt,crates,products,history,agreement]=await Promise.all([
     client.from("customers").select("id,name").eq("business_id",businessId).eq("id",customerId).is("archived_at",null).maybeSingle(),
     client.from("bottle_obligations").select("bottle_type,quantity").filter("business_id","eq",businessId)
       .eq("customer_id",customerId).gt("quantity",0).order("bottle_type").limit(201),
@@ -32,6 +32,7 @@ export default async function ReceiveCustomerEmpties({params}:{params:Promise<{b
     client.from("products").select("bottle_type,empty_family").eq("business_id",businessId).eq("bottles_returnable",true)
       .not("bottle_type","is",null).order("bottle_type").limit(501),
     rpc("owner_customer_empty_intakes",{p_business_id:businessId,p_customer_id:customerId}),
+    rpc("preview_customer_empty_agreement",{p_business_id:businessId,p_customer_id:customerId}),
   ]);
   if(customer.error||!customer.data)notFound();
   const base=`/businesses/${businessId}/customers/${customerId}/pay`;
@@ -51,7 +52,7 @@ export default async function ReceiveCustomerEmpties({params}:{params:Promise<{b
   });
   const date=new Intl.DateTimeFormat("en-CA",{timeZone:"Africa/Lagos",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
   const previous = Array.isArray(history.data) ? history.data.filter((row):row is {
-    requestId:string;businessDate:string;complete:{quantity:number}[];bare:{quantity:number}[];loose:{quantity:number}[];
+    requestId:string;businessDate:string;settlementKind?:string;complete:{quantity:number}[];bare:{quantity:number}[];loose:{quantity:number}[];
   }=>row && typeof row.requestId==="string" && typeof row.businessDate==="string" &&
     [row.complete,row.bare,row.loose].every(list=>Array.isArray(list) &&
       list.every((item:{quantity?:number})=>item && Number.isSafeInteger(item.quantity) && Number(item.quantity)>0))) : [];
@@ -59,13 +60,13 @@ export default async function ReceiveCustomerEmpties({params}:{params:Promise<{b
   return <section className="mx-auto w-full max-w-xl space-y-4 pb-8">
     <Link href={base} className="depot-flow-control">← Customer account</Link>
     <header><h1>Return empties</h1><p className="text-sm text-stone-600">{customer.data.name}</p></header>
-    <ActualReturnForm actorId={session.data.user.id} businessId={businessId} customerId={customerId} date={date} requestId={randomUUID()}
+    <ActualReturnForm agreementBalance={agreement.error?null:readEmptyAgreementBalance(agreement.data)} actorId={session.data.user.id} businessId={businessId} customerId={customerId} date={date} requestId={randomUUID()}
       owed={owed} bottleTypes={[...brands.keys()]} crateOptions={crates.data.map(c=>({id:c.id,label:c.pocket_count?`${c.name} · ${c.pocket_count} pockets`:c.name}))} accountHref={base}/>
     {!!previous.length&&<details className="rounded-2xl border border-[var(--rule)] p-3">
       <summary className="min-h-11 cursor-pointer py-3 font-extrabold">Previous returns</summary>
       <ul className="divide-y divide-stone-200">
         {previous.map(row=><li key={row.requestId} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-          <strong>{row.businessDate}</strong>
+          <strong>{row.businessDate}{row.settlementKind==="agreement"?" · Settled by agreement":""}</strong>
           <span>{[row.complete.length&&`${total(row.complete)} complete`,row.bare.length&&`${total(row.bare)} bare`,row.loose.length&&`${total(row.loose)} loose`].filter(Boolean).join(" · ")}</span>
         </li>)}
       </ul>

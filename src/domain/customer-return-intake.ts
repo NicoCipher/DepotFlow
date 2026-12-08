@@ -38,3 +38,19 @@ export function planActualReturn(
   }).filter(x=>x.quantity>0);
   return {complete,bare:bareRows,loose:looseRows,credits};
 }
+
+export type EmptyAgreementBalance = {
+  bottles: { name: string; quantity: number }[];
+  crates: { id: string; name: string; pockets: number | null; quantity: number }[];
+};
+export type EmptyAgreement = { expected: EmptyAgreementBalance; reason: string };
+export function readEmptyAgreementBalance(value: unknown): EmptyAgreementBalance | null {
+  if (!value || typeof value !== "object" || !("bottles" in value) || !("crates" in value)
+      || !Array.isArray(value.bottles) || !Array.isArray(value.crates)) return null;
+  const validQty = (x: unknown) => typeof x === "number" && Number.isSafeInteger(x) && x > 0;
+  if (!value.bottles.every(x=>x && typeof x.name==="string" && x.name.trim() && validQty(x.quantity))
+      || !value.crates.every(x=>x && typeof x.id==="string" && typeof x.name==="string" && x.name.trim()
+        && (x.pockets===null || validQty(x.pockets)) && validQty(x.quantity))) return null;
+  if (!value.bottles.length && !value.crates.length) return null;
+  return { bottles:value.bottles, crates:value.crates };
+}
