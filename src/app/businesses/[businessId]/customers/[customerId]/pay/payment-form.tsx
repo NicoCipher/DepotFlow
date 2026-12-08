@@ -9,11 +9,10 @@ import {
 const initial: CustomerPaymentState = { message: "", saved: false };
 
 export function BusinessCustomerPaymentForm({
-  businessId, customerId, customerName, requestId, businessDate, outstanding,
+  businessId, customerId, requestId, businessDate, outstanding,
 }: {
   businessId: string;
   customerId: string;
-  customerName: string;
   requestId: string;
   businessDate: string;
   outstanding: number;
@@ -22,43 +21,41 @@ export function BusinessCustomerPaymentForm({
   const [state, action, pending] = useActionState(recordBusinessCustomerPayment, initial);
 
   return (
-    <form action={action} className="space-y-4 rounded-2xl border border-stone-200 p-4">
+    <form action={action} className="space-y-3 rounded-2xl border border-[var(--rule)] bg-[var(--surface)] p-4">
       <input type="hidden" name="business_id" value={businessId} />
       <input type="hidden" name="customer_id" value={customerId} />
       <input type="hidden" name="request_id" value={stableRequestId} />
       <input type="hidden" name="business_date" value={businessDate} />
-      <div>
-        <h2 className="text-lg font-bold">Record a debt payment</h2>
-        <p className="mt-1 text-sm text-stone-600">
-          This reduces {customerName}&apos;s existing money debt. It does not change sales, deposits or empty-container balances.
-        </p>
+      <h2 className="text-lg font-bold">Record a debt payment</h2>
+      <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2">
+        <div className="min-w-0">
+          <label className="block text-sm font-semibold" htmlFor="tenant-customer-payment-amount">Amount received (₦)</label>
+          <input id="tenant-customer-payment-amount" name="amount" type="number"
+            inputMode="numeric" min={1} max={outstanding} step={1} required
+            aria-describedby="tenant-customer-payment-limit"
+            disabled={pending || state.saved} className="mt-1.5 min-h-11 w-full tabular-nums" />
+          <p id="tenant-customer-payment-limit" className="mt-1.5 text-xs text-[var(--review-muted)]">
+            Up to ₦{outstanding.toLocaleString("en-NG")}
+          </p>
+        </div>
+        <div className="min-w-0">
+          <label className="block text-sm font-semibold" htmlFor="tenant-customer-payment-method">Payment method</label>
+          <select id="tenant-customer-payment-method" name="method" required
+            disabled={pending || state.saved} defaultValue="cash" className="mt-1.5 min-h-11 w-full">
+            <option value="cash">Cash</option>
+            <option value="transfer">Bank transfer</option>
+            <option value="pos">POS</option>
+          </select>
+        </div>
       </div>
-      <label className="block text-sm font-semibold" htmlFor="tenant-customer-payment-amount">
-        Amount received (₦)
-        <input id="tenant-customer-payment-amount" name="amount" type="number"
-          inputMode="numeric" min={1} max={outstanding} step={1} required
-          disabled={pending || state.saved} className="mt-2 w-full" />
-      </label>
-      <p className="text-xs text-stone-600">
-        Maximum: ₦{outstanding.toLocaleString("en-NG")}. The database rejects payments above the current balance.
-      </p>
-      <label className="block text-sm font-semibold" htmlFor="tenant-customer-payment-method">
-        Payment method
-        <select id="tenant-customer-payment-method" name="method" required
-          disabled={pending || state.saved} defaultValue="cash" className="mt-2 w-full">
-          <option value="cash">Cash</option>
-          <option value="transfer">Bank transfer</option>
-          <option value="pos">POS</option>
-        </select>
-      </label>
       {state.message && (
-        <div role={state.saved ? "status" : "alert"} className="rounded-xl bg-stone-100 p-3 text-sm">
+        <div role={state.saved ? "status" : "alert"} className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-3 text-sm">
           <p className="font-semibold">{state.message}</p>
           {state.saved && (
             <>
               <p className="mt-2">Receipt: <strong>{state.receiptNumber}</strong></p>
               <p>Remaining debt: <strong>₦{state.owing?.toLocaleString("en-NG")}</strong></p>
-              <p className="mt-2 text-xs text-stone-600">Reload this page to verify the latest balance before recording another payment.</p>
+              <p className="mt-2 text-xs text-[var(--review-muted)]">Refresh before recording another payment.</p>
             </>
           )}
         </div>
