@@ -88,7 +88,7 @@ export default async function CustomerPage({
 
   const { saved } = await searchParams;
   const success = saved ? successMessages[saved] : undefined;
-  const contactPhone = customer.phone.replace(/[^+0-9]/g, "");
+  const contactPhone = (customer.phone ?? "").replace(/[^+0-9]/g, "");
   const activityLink = "/activity?customer=" + encodeURIComponent(id);
 
   return (

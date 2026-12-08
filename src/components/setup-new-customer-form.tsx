@@ -15,10 +15,11 @@ const initial: NewBusinessCustomerState = { message: "", saved: false };
  * those are separate audited steps after the identity is created.
  */
 export function SetupNewCustomerForm({
-  businessId, requestId,
+  businessId, requestId, phoneOptional = false,
 }: {
   businessId: string;
   requestId: string;
+  phoneOptional?: boolean;
 }) {
   const [state, action, pending] = useActionState(addBusinessCustomer, initial);
   const [values, setValues] = useState<CustomerValues>(emptyCustomer);
@@ -39,7 +40,7 @@ export function SetupNewCustomerForm({
       <div className="flex items-start gap-3">
         <span aria-hidden="true" className="depot-identity-icon grid size-10 shrink-0 place-items-center rounded-xl"><CustomerIcon name="person" className="size-5" /></span>
         <div><h2 className="font-extrabold">Add a customer</h2>
-        <p className="mt-1 text-sm text-[var(--review-muted)]">Start with a name and phone number. Old balances are recorded separately.</p></div>
+        <p className="mt-1 text-sm text-[var(--review-muted)]">{phoneOptional ? "Enter a name." : "Enter a name and phone number."} Old balances can be added separately.</p></div>
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
       <div>
@@ -53,9 +54,9 @@ export function SetupNewCustomerForm({
       </div>
       <div>
         <label className="block text-sm font-semibold" htmlFor="setup-customer-phone">
-          Phone number
+          Phone number{phoneOptional && " (optional)"}
         </label>
-        <input id="setup-customer-phone" {...field("phone")} type="tel" required
+        <input id="setup-customer-phone" {...field("phone")} type="tel" required={!phoneOptional}
           maxLength={40} autoComplete="tel" disabled={pending}
           placeholder="080..." className="mt-2 w-full" />
         {error("phone")}

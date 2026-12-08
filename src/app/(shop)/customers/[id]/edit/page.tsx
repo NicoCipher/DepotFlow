@@ -60,7 +60,7 @@ export default async function EditCustomerPage({
         editing
         initialValues={{
           name: customer.name,
-          phone: customer.phone,
+          phone: customer.phone ?? "",
           business_name: customer.business_name ?? "",
           address: customer.address ?? "",
         }}

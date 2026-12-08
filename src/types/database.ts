@@ -298,7 +298,7 @@ export type Database = {
           empties_deposit_required: boolean
           id: string
           name: string
-          phone: string
+          phone: string | null
         }
         Insert: {
           business_id?: string | null
@@ -309,7 +309,7 @@ export type Database = {
           empties_deposit_required?: boolean
           id?: string
           name: string
-          phone: string
+          phone: string | null
         }
         Update: {
           business_id?: string | null
@@ -320,8 +320,14 @@ export type Database = {
           empties_deposit_required?: boolean
           id?: string
           name?: string
-          phone?: string
+          phone?: string | null
         }
+        Relationships: []
+      }
+      walk_in_sale_customers: {
+        Row: { business_id: string; sale_id: string; customer_id: string; linked_by: string; linked_at: string }
+        Insert: never
+        Update: never
         Relationships: []
       }
       deposits: {
@@ -1112,12 +1118,16 @@ export type Database = {
         }
         Returns: Json
       }
+      attach_walk_in_sale_customer: {
+        Args: { p_business_id: string; p_sale_id: string; p_customer_id: string | null; p_request_id: string; p_name: string | null; p_phone: string | null }
+        Returns: string
+      }
       register_business_customer: {
         Args: {
           p_business_id: string
           p_request_id: string
           p_name: string
-          p_phone: string
+          p_phone: string | null
           p_customer_business_name: string | null
           p_address: string | null
         }

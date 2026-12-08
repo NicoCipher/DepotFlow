@@ -99,6 +99,12 @@ export default async function BusinessSaleReceiptPage({
   const unpaid = sale.total_amount > sale.paid_amount;
   const collected = sale.paid_amount;
   const voided = sale.receipt_status === "voided";
+  const walkIn = sale.customer_id === null && sale.receipt_customer_name === "Walk-in customer" &&
+    sale.receipt_status === "valid" && sale.total_amount > 0 && sale.total_amount === sale.paid_amount;
+  const linked = walkIn ? await supabase.from("walk_in_sale_customers").select("customer_id")
+    .eq("business_id", businessId).eq("sale_id", saleId).maybeSingle() : null;
+  const linkedCustomer = linked?.data ? await supabase.from("customers").select("name")
+    .eq("business_id", businessId).eq("id", linked.data.customer_id).is("archived_at", null).maybeSingle() : null;
   const date = formatBusinessDate(sale.business_date ?? sale.created_at.slice(0, 10));
   const paymentStatus = voided ? "Voided"
     : account ? account.cd > 0 ? "Customer balance outstanding" : "Paid in full"
@@ -125,6 +131,11 @@ export default async function BusinessSaleReceiptPage({
         </div>
       </header>
       {voided && <p role="status" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-950">This receipt was voided. Do not treat it as a valid payment.</p>}
+      {linked?.data && <section className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--rule)] p-4 text-sm" aria-label="Linked customer">
+        <strong>{linkedCustomer?.data?.name ? `Linked to ${linkedCustomer.data.name}` : "Customer linked"}</strong>
+        {linkedCustomer?.data && <Link className="depot-flow-control" href={`/businesses/${businessId}/customers/${linked.data.customer_id}/pay`}>View customer</Link>}
+      </section>}
+      {linked && !linked.error && !linked.data && <Link className="secondary inline-flex min-h-12 items-center" href={`/businesses/${businessId}/sales/${saleId}/receipt/customer`}>Add customer</Link>}
       <ReceiptDrinksTable items={items.map(item => ({ ...item, name: item.product_name, amount: item.line_total }))} />
       {!account && <section aria-label="Sale totals" className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] px-4 py-3 sm:px-5">
         <h2 className="text-sm font-extrabold">Sale totals</h2>

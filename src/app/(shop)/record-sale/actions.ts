@@ -63,7 +63,7 @@ async function loadCatalog(supabase: OwnerClient): Promise<SaleCatalog> {
         .order("id")
         .range(offset, offset + 999);
       if (error) throw new Error("Could not load customers.");
-      rows.push(...data);
+      rows.push(...data.map(customer => ({ ...customer, phone: customer.phone ?? "" })));
       if (data.length < 1000) return rows;
     }
   }

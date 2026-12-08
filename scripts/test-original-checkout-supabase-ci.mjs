@@ -438,6 +438,27 @@ try{
  assert.equal(countOwed(),debtBefore);
  assert.equal((await bPage.goto(app+walkReceipt)).status(),404);
  console.log("PASS: Android walk-in uses no customer, records paid stock once, opens its receipt, and denies another owner.");
+ const guestToken=sql("select verification_token from public.sales where id='"+walkId+"'");
+ const guestReceiptSnapshot=sql("select public.verify_receipt('"+guestToken+"')");
+ await walkin.getByRole("link",{name:"Add customer",exact:true}).click();
+ await walkin.getByRole("heading",{name:"Add customer",exact:true}).waitFor();
+ assert.equal((await bPage.goto(app+walkReceipt+"/customer")).status(),404);
+ await walkin.getByText("Add a new customer",{exact:true}).click();
+ await walkin.getByLabel("Name",{exact:true}).fill("Android Name Only");
+ await walkin.getByRole("button",{name:"Add and link customer",exact:true}).click();
+ await walkin.getByText("Linked to Android Name Only",{exact:true}).waitFor();
+ await walkin.getByText("Walk-in customer",{exact:true}).waitFor();
+ assert.equal(sql("select public.verify_receipt('"+guestToken+"')"),guestReceiptSnapshot);
+ assert.equal(countCustomers(),String(Number(countBefore)+1));
+ assert.equal(countOwed(),debtBefore);
+ assert.equal(ordinaryStock(),guestStock-pack);
+ await walkin.getByRole("link",{name:"View customer",exact:true}).click();
+ await walkin.getByRole("heading",{name:"Android Name Only",exact:true}).waitFor();
+ const linkedReceipt=walkin.getByRole("region",{name:"Linked sales"}).getByRole("link");
+ assert.equal(await linkedReceipt.getAttribute("href"),walkReceipt);
+ await linkedReceipt.click();
+ await walkin.getByText("Linked to Android Name Only",{exact:true}).waitFor();
+ console.log("PASS: Android links a name-only customer after sale, shows it in customer history, and preserves the issued receipt.");
 
 }finally{
  if(b) await b.close();

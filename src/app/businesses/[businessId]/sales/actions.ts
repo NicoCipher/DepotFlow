@@ -134,7 +134,7 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
       bottles_returnable:p.bottles_returnable,bottle_type:p.bottle_type,
     })),
     customers:[{
-      id:customer.id,name:customer.name,phone:customer.phone,
+      id:customer.id,name:customer.name,phone:customer.phone ?? "",
       empties_deposit_required:customer.empties_deposit_required,
     }],
     crateTypes:(crateResult.data??[]).map(({id,name,is_legacy,pocket_count})=>({id,name,is_legacy,pocket_count})),

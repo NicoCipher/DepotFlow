@@ -99,3 +99,12 @@ test("retry recognition requires all details to match and validates form IDs", (
   assert.equal(isCustomerId("not-an-id"), false);
   assert.equal(isCustomerId("10000000-0000-4000-8000-000000000001"), true);
 });
+
+test("depot customers can omit phone, but a supplied number must be valid", () => {
+  const values = { ...emptyCustomer, name: "Ava" };
+  assert.equal(validateCustomer(values, { phoneOptional: true }).valid, true);
+  assert.equal(validateCustomer({ ...values, name: "" }, { phoneOptional: true }).valid, false);
+  assert.equal(validateCustomer({ ...values, phone: "---" }, { phoneOptional: true }).valid, false);
+  assert.equal(validateCustomer({ ...values, phone: "08031234567" }, { phoneOptional: true }).data.phone, "+2348031234567");
+  assert.equal(customerSearchFilter("---"), 'name.ilike."%---%"');
+});
