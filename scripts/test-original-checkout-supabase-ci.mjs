@@ -98,7 +98,15 @@ try{
  const homeMasthead=p.locator("[data-shop-home] [data-depot-masthead]");
  await homeMasthead.getByText("Disposable checkout depot",{exact:true}).waitFor();
  assert.equal(await p.locator("[data-depot-page-brand]").isVisible(),false);
- const homePriceButton=p.getByRole("button",{name:"Selling prices",exact:true});
+ const saleHero=p.getByRole("region",{name:"Start a sale",exact:true});
+ const homePriceButton=saleHero.getByRole("button",{name:"Selling prices",exact:true});
+ const saleLink=saleHero.getByRole("link",{name:"Record a sale",exact:true});
+ const priceBounds=await homePriceButton.boundingBox();
+ const saleBounds=await saleLink.boundingBox();
+ assert.ok(priceBounds && saleBounds && priceBounds.width>=44 && priceBounds.height>=44);
+ assert.ok(priceBounds.x>=saleBounds.x+saleBounds.width, "Price icon must be to the right of Record a sale");
+ assert.ok(Math.abs(priceBounds.y-saleBounds.y)<8, "Price icon and sale button should share a row");
+ assert.equal(await homePriceButton.evaluate(el=>el.closest("a")===null),true);
  await homePriceButton.click();
  const homePrices=p.getByRole("dialog",{name:"Selling prices",exact:true});
  const firstPricedDrink=sql("select name from public.products where business_id='"+depot+"' and is_active order by name,id limit 1");

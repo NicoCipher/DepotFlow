@@ -10,10 +10,10 @@ function Price({ value }: { value: number | null }) {
 }
 
 type PriceCheckProps =
-  | { products: readonly PriceRow[]; source?: never; loadPrices?: never }
-  | { products?: never; source: "home"; loadPrices: () => Promise<HomeSellingPrices> };
+  | { products: readonly PriceRow[]; source?: never; loadPrices?: never; saleAvailable?: never }
+  | { products?: never; source: "home"; saleAvailable: boolean; loadPrices: () => Promise<HomeSellingPrices> };
 
-export function SalePriceCheck({ products, source, loadPrices }: PriceCheckProps) {
+export function SalePriceCheck({ products, source, loadPrices, saleAvailable }: PriceCheckProps) {
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
@@ -22,7 +22,7 @@ export function SalePriceCheck({ products, source, loadPrices }: PriceCheckProps
   const [loaded, setLoaded] = useState<HomeSellingPrices | null>(null);
   const request = useRef(0);
   const prices = products ?? (loaded?.ok ? loaded.prices : []);
-  const heading = source === "home" ? "Selling prices" : "Check prices";
+  const onHome = source === "home";
 
   async function readPrices() {
     if (!loadPrices) return;
@@ -44,14 +44,23 @@ export function SalePriceCheck({ products, source, loadPrices }: PriceCheckProps
 
   return <>
     <button ref={opener} type="button" aria-haspopup="dialog"
-      className={source === "home"
-        ? "flex min-h-12 items-center gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-left text-sm font-bold text-emerald-950 hover:border-emerald-500 focus-visible:outline-emerald-700"
+      aria-label={onHome ? "Selling prices" : undefined} title={onHome ? "Selling prices" : undefined}
+      className={onHome
+        ? `relative z-10 grid size-12 shrink-0 place-items-center rounded-xl border focus-visible:outline-2 focus-visible:outline-offset-2 ${saleAvailable
+          ? "border-white/45 bg-white/10 text-white hover:bg-white/20 focus-visible:outline-white"
+          : "border-stone-400 bg-white text-emerald-900 hover:border-emerald-700 focus-visible:outline-emerald-700"}`
         : "depot-flow-control shrink-0"} onClick={() => {
         dialog.current?.showModal();
         setOpened(true);
         if (loadPrices) void readPrices();
       }}>
-      <SaleIcon name="search" className="size-4 shrink-0" /> {heading}
+      {onHome
+        ? <svg aria-hidden="true" className="size-6" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+            <path d="m20.5 14.3-6.2 6.2a1.5 1.5 0 0 1-2.1 0L3.5 11.8V3.5h8.3l8.7 8.7a1.5 1.5 0 0 1 0 2.1Z" />
+            <circle cx="8" cy="8" r="1.25" />
+          </svg>
+        : <><SaleIcon name="search" className="size-4 shrink-0" /> Check prices</>}
     </button>
     <dialog ref={dialog} aria-labelledby={id + "-title"}
       onKeyDown={(event) => {
