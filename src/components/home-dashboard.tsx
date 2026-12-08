@@ -64,9 +64,9 @@ type HomeLinks = Record<(typeof homeLinks)[number], string>;
 
 function QuickAction({ action, target }: { action: HomeAction; target: ActionTarget }) {
   const available = "href" in target;
-  const style = "group flex min-h-[4.25rem] min-w-0 items-center gap-2.5 rounded-xl border p-3 text-left no-underline sm:min-h-32 sm:flex-col sm:items-start sm:justify-between sm:gap-3 sm:rounded-2xl sm:p-4";
+  const style = "group flex min-h-14 min-w-0 items-center gap-2.5 p-2.5 text-left no-underline focus-visible:z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 sm:min-h-32 sm:border sm:flex-col sm:items-start sm:justify-between sm:gap-3 sm:rounded-2xl sm:p-4";
   const content = <>
-    <span className={`inline-grid size-9 shrink-0 place-items-center rounded-lg sm:size-11 sm:rounded-xl ${available ? action.colour : "bg-stone-200 text-stone-600"}`}>
+    <span className={`inline-grid size-8 shrink-0 place-items-center rounded-lg sm:size-11 sm:rounded-xl ${available ? action.colour : "bg-stone-200 text-stone-600"}`}>
       <HomeIcon name={action.icon} size={20}/>
     </span>
     <span className="min-w-0 flex-1 sm:w-full sm:flex-initial">
@@ -78,7 +78,7 @@ function QuickAction({ action, target }: { action: HomeAction; target: ActionTar
     {available && <span className="hidden shrink-0 self-end text-emerald-800 sm:block"><HomeIcon name="arrow" size={17}/></span>}
   </>;
   return available
-    ? <Link href={target.href} className={`${style} border-stone-200 bg-white hover:border-emerald-300 focus-visible:outline-emerald-700`}>{content}</Link>
+    ? <Link href={target.href} className={`${style} border-stone-200 bg-white hover:bg-emerald-50 focus-visible:outline-emerald-700 sm:hover:border-emerald-300`}>{content}</Link>
     : <button type="button" disabled className={`${style} cursor-not-allowed border-stone-200 bg-stone-100`}>{content}</button>;
 }
 
@@ -105,11 +105,11 @@ function AttentionRow({
 }
 
 function SaleHero({ href, scoped = false }: { href: string | null; scoped?: boolean }) {
-  const frame = "group relative isolate flex min-h-[164px] flex-1 flex-col justify-between overflow-hidden rounded-[1.5rem] p-5 text-left sm:min-h-[310px] sm:p-7 md:min-h-[340px] xl:p-8";
+  const frame = "group relative isolate flex min-h-20 flex-1 flex-col justify-between overflow-hidden rounded-2xl p-4 text-left sm:min-h-[310px] sm:p-7 md:min-h-[340px] xl:p-8";
   const content = <>
-            <span aria-hidden="true" className="pointer-events-none absolute -right-24 -top-24 -z-10 size-72 rounded-full border-[46px] border-white/[0.045] sm:size-96" />
-            <span aria-hidden="true" className="pointer-events-none absolute -bottom-44 right-2 -z-10 size-80 rounded-full bg-emerald-300/[0.075] blur-2xl" />
-            <span className="relative">
+            <span aria-hidden="true" className="pointer-events-none absolute hidden sm:block -right-24 -top-24 -z-10 size-72 rounded-full border-[46px] border-white/[0.045] sm:size-96" />
+            <span aria-hidden="true" className="pointer-events-none absolute hidden sm:block -bottom-44 right-2 -z-10 size-80 rounded-full bg-emerald-300/[0.075] blur-2xl" />
+            <span className={`relative ${href ? "hidden sm:block" : ""}`}>
               <span className="hidden items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.13em] sm:inline-flex">
                 <HomeIcon name="cart" size={16}/> Daily work
               </span>
@@ -120,9 +120,9 @@ function SaleHero({ href, scoped = false }: { href: string | null; scoped?: bool
                 {href ? "Add drinks and take payment. Walk-ins welcome." : "You can still view this depot’s records, customers and stock."}
               </span>
             </span>
-            <span className="relative mt-4 flex flex-wrap items-center justify-between gap-4 sm:mt-7">
-              <span className="inline-flex min-h-12 items-center gap-3 rounded-xl bg-white px-5 py-3 text-sm font-extrabold text-emerald-950 transition-colors group-hover:bg-emerald-50 sm:text-base">
-                Record a sale <HomeIcon name="arrow" size={19}/>
+            <span className={`relative ${href ? "flex" : "hidden sm:flex"} flex-wrap items-center justify-between gap-4 sm:mt-7`}>
+              <span className="inline-flex min-h-12 w-full items-center justify-between gap-3 rounded-xl px-1 text-base font-extrabold text-white sm:w-auto sm:bg-white sm:px-5 sm:py-3 sm:text-emerald-950 sm:transition-colors sm:group-hover:bg-emerald-50">
+                <span className="flex items-center gap-3"><span className="grid size-10 place-items-center rounded-lg bg-white/15 sm:hidden"><HomeIcon name="cart" size={20}/></span>Record a sale</span><HomeIcon name="arrow" size={19}/>
               </span>
               <span className="hidden text-right text-xs font-medium sm:block">Customer → Drinks → Payment</span>
             </span>
@@ -143,9 +143,9 @@ function MoneyHighlights({ recordsHref, snapshot, recordsLabel = "View sales", t
   paidLabel?: string; paidDescription?: string;
 }) {
   const metrics = snapshot && [
-    { label: "Sales recorded", amount: snapshot.count.toLocaleString("en-NG") },
-    { label: "Sales value", amount: formatNaira(snapshot.value) },
-    { label: paidLabel, amount: formatNaira(snapshot.paid), emphasise: true },
+    { key: "value", label: "Sales value", amount: formatNaira(snapshot.value) },
+    { key: "paid", label: paidLabel, amount: formatNaira(snapshot.paid) },
+    { key: "count", label: "Sales recorded", amount: snapshot.count.toLocaleString("en-NG") },
   ];
   return <section aria-labelledby="money-heading" className="min-w-0">
     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -157,15 +157,15 @@ function MoneyHighlights({ recordsHref, snapshot, recordsLabel = "View sales", t
     {metrics === null ? <p role="status" className="rounded-2xl border border-stone-200 bg-white p-4 text-sm text-stone-700">
       Couldn’t load today’s totals. You can still open Records.
     </p> : <div className="rounded-2xl border border-stone-200 bg-white p-3 sm:p-4">
-      <dl className="grid grid-cols-[minmax(0,.8fr)_minmax(0,1fr)_minmax(0,1.15fr)] divide-x divide-stone-200">
-        {metrics.map(metric => <div key={metric.label} className="flex min-w-0 flex-col justify-between gap-1 px-2 first:pl-0 last:pr-0 sm:px-3">
+      <dl className="grid grid-cols-2 gap-y-3 sm:grid-cols-3 sm:divide-x sm:divide-stone-200">
+        {metrics.map(metric => <div key={metric.key} className={`flex min-w-0 flex-col justify-between gap-1 ${metric.key === "value" ? "col-span-2 border-b border-stone-200 pb-3 sm:col-span-1 sm:border-b-0 sm:pb-0 sm:pr-3" : metric.key === "count" ? "border-l border-stone-200 pl-3" : "pr-3 sm:pl-3"}`}>
           <dt className="min-w-0 text-xs font-semibold leading-4 text-stone-700"><span>{metric.label}</span></dt>
-          <dd className={`min-w-0 text-sm font-extrabold leading-tight tabular-nums [overflow-wrap:anywhere] sm:text-lg ${metric.emphasise ? "text-emerald-950" : "text-stone-950"}`}>
+          <dd className={`min-w-0 font-extrabold leading-tight tabular-nums [overflow-wrap:anywhere] ${metric.key === "value" ? "text-3xl tracking-tight text-emerald-950 sm:text-lg" : "text-lg text-stone-950"}`}>
             {metric.amount}
           </dd>
         </div>)}
       </dl>
-      <p className="mt-2 border-t border-stone-100 pt-2 text-xs leading-4 text-stone-600">Sales value includes unpaid sales. {paidDescription}</p>
+      <p className="mt-3 border-t border-stone-100 pt-2 text-xs leading-4 text-stone-600">Sales value includes unpaid sales. {paidDescription}</p>
     </div>}
   </section>;
 }
@@ -197,10 +197,10 @@ function ShopHomeLayout({ dayLabel, shopName, headerAction, sale, money,
       <div className="grid min-w-0 gap-5 md:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] md:items-start md:gap-5">
         <section aria-label="Start a sale" className="flex min-w-0 flex-col gap-3 md:col-start-1 md:row-start-1">{sale}</section>
         <section aria-labelledby="quick-heading" className="min-w-0 md:col-start-1 md:row-start-2">
-          <div className="mb-4">
+          <div className="mb-2 sm:mb-4">
             <h2 id="quick-heading" className="text-lg font-extrabold tracking-tight text-stone-950 sm:text-xl">Quick actions</h2>
           </div>
-          <div className="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-4 md:grid-cols-2 xl:grid-cols-4">
+          <div className="grid min-w-0 grid-cols-2 gap-px overflow-hidden rounded-xl border border-stone-200 bg-stone-200 sm:grid-cols-4 sm:gap-3 sm:overflow-visible sm:rounded-none sm:border-0 sm:bg-transparent md:grid-cols-2 xl:grid-cols-4">
             {homeActions.map(action => <QuickAction key={action.id} action={action} target={targets[action.id]}/>)}
           </div>
         </section>
