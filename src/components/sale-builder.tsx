@@ -1317,6 +1317,13 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                           disabled={!selectable}
                           onClick={() => edit(p)}
                         >
+                          <span data-drink-picker-photo="" aria-hidden="true" className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-lg bg-stone-50 sm:size-11">
+                            <ProductImage src={p.image_url} name={p.name} fallback={
+                              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="size-5 text-stone-500">
+                                <path d="M10 3h4M10.5 3v4l-2 3v9a2 2 0 0 0 2 2h3a2 2 0 0 0 2-2v-9l-2-3V3M8.5 12h7M8.5 16h7" />
+                              </svg>
+                            } />
+                          </span>
                           <span className="min-w-0 flex-1">
                             <span className="block break-words text-sm font-bold leading-tight text-stone-950 sm:text-base">{p.name} {p.size}</span>
                             <span className={p.available === 0 ? "mt-0.5 block text-xs font-semibold text-red-800" : "mt-0.5 block text-xs text-stone-600"}>
@@ -1324,14 +1331,11 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                             </span>
                             {qtyInSale && <span className="mt-0.5 block text-xs font-semibold text-emerald-900">{qtyInSale} in sale</span>}
                           </span>
-                          {p.image_url && <span data-drink-picker-photo="" aria-hidden="true" className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-lg bg-stone-50 sm:size-11">
-                            <ProductImage src={p.image_url} name={p.name} />
-                          </span>}
                           {amount && <span className="max-w-[42%] shrink-0 text-right" aria-label={line ? "Line total: " + amount : cardMode + " price: " + shownPrice.primary}>
                             <span className="block break-words text-sm font-bold leading-tight tabular-nums text-emerald-950">{amount}</span>
                             <span className="block text-xs text-stone-600">{line ? "Line total" : `per ${unit}`}</span>
                           </span>}
-                          {selectable && <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-900">
+                          {selectable && <span className="ml-2 grid size-8 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-900">
                             <SaleIcon name={line ? "edit" : "plus"} className="size-4"/>
                             <span className="sr-only">{line ? "Change quantity" : "Add this drink"}</span>
                           </span>}
