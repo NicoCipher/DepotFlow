@@ -192,7 +192,7 @@ try{
  await p.getByLabel("Customer name",{exact:true}).fill("A different spelling");
  await p.getByLabel("Phone number (optional)",{exact:true}).fill("+234 (803) 123-4619");
  await p.getByRole("button",{name:"Save customer",exact:true}).click();
- await matches.getByText(inlineName,{exact:true}).waitFor();
+ await matches.getByRole("button",{name:new RegExp(inlineName)}).waitFor();
  assert.equal(sql("select count(*) from public.customers where business_id='"+depot+"' and phone='+2348031234619'"),"1");
  await screen.getByRole("button",{name:"Back to sale",exact:true}).click();
  // Clear the synthetic draft to keep the later checkout fixtures independent.
