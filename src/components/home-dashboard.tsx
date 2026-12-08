@@ -146,31 +146,36 @@ function MoneyHighlights({ recordsHref, snapshot, recordsLabel = "View sales", t
     { label: compact ? "Total sales" : "Sales value", detail: "Includes unpaid sales", value: snapshot.value, icon: "sales" },
     { label: paidLabel, detail: paidDescription, value: snapshot.paid, icon: "wallet" },
   ] as const;
-  return <section aria-labelledby="money-heading" className="min-w-0 overflow-hidden rounded-2xl border border-stone-200 bg-white">
-    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-stone-200 bg-emerald-50 px-4 py-3.5">
-      <h2 id="money-heading" className="text-base font-extrabold tracking-tight text-emerald-950">{title}</h2>
-      {snapshot && <p className="rounded-full bg-white px-2.5 py-1 text-xs font-semibold tabular-nums text-emerald-900">
-        {snapshot.count.toLocaleString("en-NG")} {snapshot.count === 1 ? "sale" : "sales"}
-      </p>}
-    </div>
-    {metrics === null ? <p role="status" className="px-4 py-3 text-sm text-stone-700">
-      Couldn’t load today’s totals. You can still open Records.
-    </p> : <dl className="mx-4 divide-y divide-stone-200">
-      {metrics.map(({ label, detail, value, icon }) => <div key={icon}
-        className="grid min-w-0 grid-cols-[auto_minmax(0,1.25fr)_minmax(0,1fr)] items-start gap-x-2.5 py-3">
-        <span aria-hidden="true" className="grid size-8 place-items-center rounded-lg bg-emerald-50 text-emerald-900 row-span-2">
-          <HomeIcon name={icon} size={16}/>
+  const linkLabel = snapshot
+    ? `${snapshot.count.toLocaleString("en-NG")} ${snapshot.count === 1 ? "sale" : "sales"}`
+    : recordsLabel;
+  return <section aria-labelledby="money-heading" className="min-w-0">
+    <div className="mb-2 flex flex-wrap items-center justify-between gap-x-2">
+      <h2 id="money-heading" className="text-lg font-extrabold tracking-tight text-stone-950">{title}</h2>
+      <Link href={recordsHref} aria-label={snapshot ? `${recordsLabel}, ${linkLabel}` : recordsLabel}
+        className="inline-flex min-h-11 items-center rounded-xl px-1 text-xs font-bold text-emerald-900 no-underline">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 bg-white px-2.5 py-1.5">
+          {linkLabel}<HomeIcon name="arrow" size={15}/>
         </span>
-        <dt className="self-center text-sm font-semibold leading-tight text-stone-900">{label}</dt>
-        <dd className="self-center text-right text-base font-extrabold leading-tight tabular-nums tracking-tight text-emerald-950 [overflow-wrap:anywhere] sm:text-lg">
+      </Link>
+    </div>
+    {metrics === null ? <p role="status" className="rounded-2xl border border-stone-200 bg-white p-4 text-sm text-stone-700">
+      Couldn’t load today’s totals. You can still open Records.
+    </p> : <dl className="grid grid-cols-2 gap-2.5">
+      {metrics.map(({ label, detail, value, icon }) => <div key={icon}
+        className={`flex min-w-0 flex-col rounded-2xl border p-3 sm:p-3.5 ${icon === "wallet" ? "border-emerald-200 bg-emerald-50" : "border-stone-200 bg-white"}`}>
+        <dt className="flex flex-col items-start gap-2.5 text-xs font-semibold leading-4 text-stone-700 sm:text-sm">
+          <span aria-hidden="true" className={`grid size-8 place-items-center rounded-lg text-emerald-900 ${icon === "wallet" ? "bg-white" : "bg-emerald-50"}`}>
+            <HomeIcon name={icon} size={17}/>
+          </span>
+          <span>{label}</span>
+        </dt>
+        <dd className="mt-auto pt-1 text-[clamp(1.125rem,5.5vw,1.5rem)] font-extrabold leading-tight tabular-nums tracking-tight text-emerald-950 [overflow-wrap:anywhere] sm:text-xl">
           {formatNaira(value)}
         </dd>
-        <dd className={compact ? "sr-only" : "col-span-2 col-start-2 mt-0.5 text-xs leading-4 text-stone-600"}>{detail}</dd>
+        <dd className={compact ? "sr-only" : "mt-1 text-xs leading-4 text-stone-600"}>{detail}</dd>
       </div>)}
     </dl>}
-    <Link href={recordsHref} className="flex min-h-11 items-center justify-between gap-2 border-t border-stone-200 px-4 text-sm font-bold text-emerald-900 no-underline hover:bg-emerald-50 focus-visible:-outline-offset-2">
-      {recordsLabel}<HomeIcon name="arrow" size={17}/>
-    </Link>
   </section>;
 }
 

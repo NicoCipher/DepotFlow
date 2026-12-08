@@ -304,15 +304,13 @@ try{
    await todayMetrics.getByText(label,{exact:true}).waitFor();
  }
  await todayMetrics.getByText(/^\d[\d,]* sales?$/).waitFor();
- const amountRows=await todayMetrics.locator("dl > div").evaluateAll(rows=>rows.map(row=>{
-   const label=row.querySelector("dt").getBoundingClientRect();
-   const amount=row.querySelector("dd").getBoundingClientRect();
-   return {labelRight:label.right,amountLeft:amount.left,amountRight:amount.right,top:amount.top};
+ const amountTiles=await todayMetrics.locator("dl > div").evaluateAll(tiles=>tiles.map(tile=>{
+   const box=tile.getBoundingClientRect();
+   return {left:box.left,right:box.right,top:box.top};
  }));
- assert.equal(amountRows.length,2);
- assert.ok(amountRows.every(row=>row.labelRight<row.amountLeft));
- assert.ok(Math.abs(amountRows[0].amountRight-amountRows[1].amountRight)<2 && amountRows[0].top<amountRows[1].top);
- assert.equal(await todayMetrics.getByRole("link",{name:"View sales"}).getAttribute("href"),"/businesses/"+depot+"/records?range=today");
+ assert.equal(amountTiles.length,2);
+ assert.ok(amountTiles[0].right<amountTiles[1].left && Math.abs(amountTiles[0].top-amountTiles[1].top)<2);
+ assert.equal(await todayMetrics.getByRole("link",{name:/^View sales, /}).getAttribute("href"),"/businesses/"+depot+"/records?range=today");
  const observedDay=sql("select business_date from public.sales where id='"+ordinarySale+"' and business_id='"+depot+"'");
  assert.match(observedDay,/^\d{4}-\d{2}-\d{2}$/);
  const expectedTotal=Number(sql("select coalesce(sum(total_amount),0) from public.sales where business_id='"+depot+"' and business_date='"+observedDay+"' and receipt_status='valid'"));
