@@ -173,6 +173,16 @@ function MoneyHighlights({ recordsHref, snapshot, recordsLabel = "View sales", t
   );
 }
 
+const activityLinkStyle = "inline-flex min-h-11 items-center gap-2 rounded-xl border px-4 py-2 text-sm font-bold no-underline";
+
+function HomeActivityShortcut({ href }: { href?: string }) {
+  const content = <><HomeIcon name="activity" size={18}/> View activity</>;
+  return href
+    ? <Link href={href} className={`${activityLinkStyle} border-stone-200 bg-white text-emerald-900 hover:border-emerald-300 hover:bg-emerald-50`}>{content}</Link>
+    : <button type="button" disabled title="Activity summary isn’t available for this depot yet."
+        className={`${activityLinkStyle} cursor-not-allowed border-stone-200 bg-stone-100 text-stone-500`}>{content}</button>;
+}
+
 /** Both active-home routes render this layout; their data and actions are supplied by their own route. */
 function ShopHomeLayout({ dayLabel, shopName, headerAction, sale, money,
   targets, navigation, attention, footer,
@@ -231,7 +241,9 @@ export function DepotDashboard({ businessId, businessName, dayLabel, canSell, ca
     empties: canReturn ? { href: `${base}/customers?task=returns`, note: "Find returns from deposit sales" } : { reason: "Customer returns aren’t available for this depot yet." },
   };
   return <ShopHomeLayout dayLabel={dayLabel} shopName={businessName}
-    headerAction={canSwitch && <Link href="/businesses" className="depot-flow-control">Switch depot <HomeIcon name="arrow" size={17}/></Link>}
+    headerAction={<div className="flex flex-wrap gap-2"><HomeActivityShortcut/>
+      {canSwitch && <Link href="/businesses" className="depot-flow-control">Switch depot <HomeIcon name="arrow" size={17}/></Link>}
+    </div>}
     sale={<SaleHero href={canSell ? `${base}/sales` : null} scoped/>}
     money={{ recordsHref: `${base}/records?range=today`, recordsLabel: "View today’s sales",
       title: "Today’s sales", paidLabel: "Paid on today’s sales",
@@ -262,9 +274,7 @@ export function HomeDashboard({
     Number(drinksNeedingSetup > 0);
 
   return <ShopHomeLayout dayLabel={dayLabel}
-    headerAction={<Link href="/activity" className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-stone-200 bg-white px-4 py-2 text-sm font-bold text-emerald-900 hover:border-emerald-300 hover:bg-emerald-50">
-      <HomeIcon name="activity" size={18}/> View activity
-    </Link>}
+    headerAction={<HomeActivityShortcut href="/activity"/>}
     sale={<><SaleHero href="/record-sale"/><PausedSalesLink ownerId={ownerId} prominent/></>}
     money={{ recordsHref: "/sales", snapshot: { paid: snapshot.received, value: snapshot.sales_value, count: snapshot.sales_count } }}
     targets={originalTargets} navigation={{ Customers: "/customers", Stock: "/stock", Records: "/sales", "Deposit prices": "/empties-rules" }}
