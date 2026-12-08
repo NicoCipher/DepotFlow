@@ -253,6 +253,10 @@ try{
  assert.ok(receiptNumber);
  assert.equal((await p.goto(appHome)).status(),200);
  await p.getByRole("heading",{name:"Your shop today",exact:true}).waitFor();
+ const homeName=sql("select coalesce((select name from public.business_profiles where business_id='"+depot+"'),'Business setup not completed')");
+ await p.getByRole("heading",{name:homeName,level:1,exact:true}).waitFor();
+ assert.equal(await p.getByRole("region",{name:"Start a sale",exact:true})
+   .getByRole("link",{name:"Record a sale",exact:true}).getAttribute("href"),route);
  const quick=p.getByRole("region",{name:"Quick actions",exact:true});
  for(const [label,suffix] of [["Customers","customers"],["Stock","stock"],["Records","records"]]) {
    assert.equal(await quick.getByRole("link",{name:new RegExp("^"+label)}).getAttribute("href"),"/businesses/"+depot+"/"+suffix);
