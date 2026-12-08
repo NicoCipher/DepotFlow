@@ -153,7 +153,7 @@ export async function rehearseActivatedDepots({ app, sql, admin, signIn, passwor
       assert.equal((await other.page.goto(app + payPath)).status(), 404);
       await page.goto(app + payPath);
       await field("Amount received (₦)").fill(String(payment));
-      await field("Payment method").selectOption("transfer");
+      await page.getByRole("combobox", {name:/^Payment method\b/}).selectOption({label:"Bank transfer"});
       await button("Confirm payment").click();
       await page.getByText("Payment recorded successfully.",{exact:true}).waitFor();
       assert.equal(ledger(), debt - payment);
