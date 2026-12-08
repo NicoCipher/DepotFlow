@@ -1,3 +1,4 @@
+import { CustomerAccountActivity, CustomerAccountBalances, CustomerAccountHeader, CustomerActivityRow } from "@/components/customer-account-ui";
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -101,25 +102,15 @@ export default async function BusinessCustomerPaymentPage({
       <Link href={`/businesses/${businessId}/customers`} className="depot-flow-control">
         ← Customers
       </Link>
-      <header className="space-y-2">
-        <p className="text-xs font-bold uppercase tracking-widest text-emerald-800">
-          {business.business_name} · Customer account
-        </p>
-        <h1 className="text-2xl font-extrabold">{customerResult.data.name}</h1>
-        <p className="text-sm text-stone-600">{customerResult.data.phone}</p>
-      </header>
+      <CustomerAccountHeader name={customerResult.data.name} phone={customerResult.data.phone}
+        subtitle={business.business_name}/>
       {!paymentAvailable ? (
         <p className="rounded-xl bg-stone-50 p-4 text-sm text-stone-700">
           {paymentGateError ? "Payment information couldn’t load. Try again in a moment." : "Payments aren’t available for this depot yet."}
         </p>
       ) : (
         <>
-          <section className="rounded-2xl border border-stone-200 bg-stone-50 p-4">
-            <p className="text-sm font-semibold text-stone-600">Outstanding debt</p>
-            <p className="mt-1 text-3xl font-bold tabular-nums">
-              {owed === null ? "Not recorded" : formatNaira(owed)}
-            </p>
-          </section>
+          <CustomerAccountBalances money={owed}/>
           {owed !== null && owed > 0 ? (
             <BusinessCustomerPaymentForm
               businessId={businessId}
@@ -145,29 +136,17 @@ export default async function BusinessCustomerPaymentPage({
         <BroughtForwardForm businessId={businessId} customerId={customerId} requestId={randomUUID()} today={lagosBusinessDate()}/>}
       {returns.data === true && !returns.error &&
         <Link className="secondary inline-flex min-h-11 items-center" href={`/businesses/${businessId}/customers/${customerId}/returns`}>Return empties</Link>}
-      <section aria-labelledby="recent-customer-activity" className="space-y-2 rounded-2xl border border-[var(--rule)] p-4">
-        <h2 id="recent-customer-activity" className="font-extrabold">Recent activity</h2>
-        {historyIncomplete && <p role="status" className="text-sm text-amber-900">Some activity couldn’t load. Refresh to check again.</p>}
-        {!historyIncomplete && activity.length === 0 && <p className="text-sm text-stone-600">No sales or debt payments recorded yet.</p>}
-        {activity.length > 0 && <ul className="divide-y divide-[var(--rule)]">
-          {activity.map(item => {
-            const details = <>
-              <span className="min-w-0">
-                <strong className="block text-sm">{item.title}</strong>
-                <span className="block break-words text-xs text-stone-600">
-                  {[item.date ? formatBusinessDate(item.date) : null, item.reference].filter(Boolean).join(" · ")}
-                </span>
-              </span>
-              <strong className="text-sm tabular-nums">{item.voided ? "Voided" : formatNaira(item.amount)}</strong>
-            </>;
-            return <li key={`${item.title}:${item.id}`}>
-              {item.href ?
-                <Link className="depot-flow-control flex min-h-12 w-full items-center justify-between gap-2" href={item.href}>{details}</Link> :
-                <div className="flex min-h-12 items-center justify-between gap-2 px-3 py-2">{details}</div>}
-            </li>;
-          })}
-        </ul>}
-      </section>
+      <CustomerAccountActivity description="Sales and debt payments for this customer."
+        emptyTitle="No sales or debt payments recorded yet."
+        notice={historyIncomplete ? <p role="status" className="mb-2 text-sm text-amber-900">Some activity couldn’t load. Refresh to check again.</p> : undefined}>
+        {activity.length ? activity.map(item =>
+          <CustomerActivityRow key={`${item.title}:${item.id}`}
+            kind={item.title === "Sale" ? "sale" : "payment"} label={item.title}
+            title={item.reference ?? item.title} href={item.href}
+            metadata={item.date ? formatBusinessDate(item.date) : null}
+            amount={item.voided ? "Voided" : formatNaira(item.amount)}/>
+        ) : null}
+      </CustomerAccountActivity>
     </section>
   );
 }

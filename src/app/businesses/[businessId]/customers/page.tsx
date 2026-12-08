@@ -1,3 +1,4 @@
+import { CustomerDirectoryCard, CustomerDirectoryCards } from "@/components/customer-account-ui";
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -140,7 +141,10 @@ export default async function BusinessCustomersPage({
           <button className="secondary min-h-11 shrink-0" type="submit">Search</button>
           {search&&<Link className="depot-flow-control self-center" href={list}>Clear</Link>}
         </form>
-        {result.data.length>0 ? <ul className="space-y-2">
+        {result.data.length>0 ? !isSetup ? <CustomerDirectoryCards>
+          {result.data.map(customer => <CustomerDirectoryCard key={customer.id} name={customer.name}
+            phone={customer.phone} href={`${list}/${customer.id}/pay`}/>)}
+        </CustomerDirectoryCards> : <ul className="space-y-2">
             {result.data.map(customer=>{
               const saved=recorded?.has(customer.id);
               return <li key={customer.id} className="grid gap-2 rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-3 sm:grid-cols-[1fr_auto] sm:items-center">
@@ -154,10 +158,10 @@ export default async function BusinessCustomersPage({
                     </p>}
                   </div>
                 </div>
-                {isSetup?<Link href={`${list}/${customer.id}/opening`} className="secondary min-h-11 justify-center gap-2 text-sm"
+                {<Link href={`${list}/${customer.id}/opening`} className="secondary min-h-11 justify-center gap-2 text-sm"
                   aria-label={`${saved?"Review opening for":"Old balances for"} ${customer.name}`}>
                   {saved?"Review opening":"Old balances"} <CustomerIcon name="chevron" className="size-4"/>
-                </Link>:<Link href={`${list}/${customer.id}/pay`} className="secondary min-h-11 justify-center text-sm" aria-label={`View account for ${customer.name}`}>View account</Link>}
+                </Link>}
               </li>;
             })}
           </ul>:<p className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-3 text-sm text-[var(--review-muted)]">

@@ -409,7 +409,12 @@ try{
  console.log("PASS: depot sales totals exclude deposits and debt; the payment and sale lead back to the same receipt without leaking to another owner.");
 
  const namedAccount = customerListPath+"/"+customer+"/pay";
- assert.equal((await p.goto(app+namedAccount)).status(),200);
+ assert.equal((await p.goto(app+customerListPath)).status(),200);
+ const accountLinks=p.getByRole("region",{name:"Customer list"}).getByRole("link",{name:/^View account for /});
+ const expectedAccount=accountLinks.and(p.locator(`a[href="${namedAccount}"]`));
+ await expectedAccount.click();
+ await p.waitForURL(url=>url.pathname===namedAccount);
+ await p.getByRole("region",{name:"Current balances",exact:true}).waitFor();
  const accountActivity = p.getByRole("region",{name:"Recent activity",exact:true});
  await accountActivity.getByRole("link").filter({hasText:combined.receipt_number}).waitFor();
  assert.equal(await accountActivity.getByText(combined.debt_ref,{exact:false}).count(),1);

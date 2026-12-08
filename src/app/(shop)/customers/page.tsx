@@ -1,6 +1,6 @@
+import { CustomerDirectoryCard, CustomerDirectoryCards } from "@/components/customer-account-ui";
 import { PageIntro } from "@/components/page-intro";
 import { CustomerIcon } from "@/components/customer-icon";
-import { formatNaira } from "@/domain/products";
 import { customerHasOutstanding } from "@/domain/customer-overview";
 import Link from "next/link";
 import { requireOwner } from "@/lib/auth/owner";
@@ -94,64 +94,18 @@ export default async function CustomersPage({
           {!query && <Link href="/customers/new" className="primary mt-5">Add your first customer</Link>}
         </div>
       ) : (
-        <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {data.map((customer) => {
-            const money = customer.money_owed?.amount ?? 0;
+        <CustomerDirectoryCards>
+          {data.map(customer => {
             const account = accountById.get(customer.id);
-            const owedCrates = account?.crates_owed ?? 0;
-            const owedBottles = account?.bottles_owed ?? 0;
-            const heldCount = account?.held_entries ?? 0;
-            const needsAttention = customerHasOutstanding(money, owedCrates, owedBottles, heldCount);
-            return (
-              <li key={customer.id}>
-                <Link
-                  href={"/customers/" + customer.id}
-                  className="group flex h-full min-h-48 flex-col rounded-2xl border border-stone-200 bg-white p-4 transition-colors hover:border-emerald-400 hover:bg-emerald-50/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-800 sm:p-5"
-                >
-                  <span className="flex items-start justify-between gap-3">
-                    <span className="min-w-0">
-                      <strong className="block break-words text-lg leading-6 text-stone-950">
-                        {customer.name}
-                      </strong>
-                      {customer.business_name && <span className="mt-1 block break-words text-sm text-stone-600">{customer.business_name}</span>}
-                      <span className="mt-1 block text-sm text-stone-500">{customer.phone}</span>
-                    </span>
-                    <span className={"shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold " +
-                      (needsAttention ? "bg-amber-100 text-amber-950" : "bg-emerald-100 text-emerald-900")}>
-                      {needsAttention ? "Needs attention" : "Nothing owed"}
-                    </span>
-                  </span>
-                  <span className="mt-4 grid grid-cols-2 gap-3 border-t border-stone-100 pt-3">
-                    <span className="col-span-2">
-                      <span className="block text-xs font-medium text-stone-500">Money owed</span>
-                      <span className={"mt-0.5 block break-words text-xl font-bold tabular-nums " +
-                        (money > 0 ? "text-amber-950" : "text-stone-900")}>
-                        {formatNaira(money)}
-                      </span>
-                    </span>
-                    <span className="flex items-center gap-2 text-sm text-stone-700">
-                      <CustomerIcon name="crate" className="h-5 w-5 shrink-0 text-stone-500" />
-                      <span><strong className="tabular-nums">{owedCrates}</strong> {owedCrates === 1 ? "crate" : "crates"} owed</span>
-                    </span>
-                    <span className="flex items-center gap-2 text-sm text-stone-700">
-                      <CustomerIcon name="bottle" className="h-5 w-5 shrink-0 text-stone-500" />
-                      <span><strong className="tabular-nums">{owedBottles}</strong> {owedBottles === 1 ? "bottle" : "bottles"} owed</span>
-                    </span>
-                  </span>
-                  {heldCount > 0 && (
-                    <span className="mt-3 rounded-lg bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-900">
-                      {heldCount} {heldCount === 1 ? "wrong-empty return" : "wrong-empty returns"} held
-                    </span>
-                  )}
-                  <span className="mt-auto flex items-center justify-between gap-2 pt-4 text-sm font-semibold text-emerald-900">
-                    View account and activity
-                    <CustomerIcon name="arrow" className="h-5 w-5 shrink-0 transition-transform group-hover:translate-x-1" />
-                  </span>
-                </Link>
-              </li>
-            );
+            const money = customer.money_owed?.amount ?? 0;
+            const crates = account?.crates_owed ?? 0;
+            const bottles = account?.bottles_owed ?? 0;
+            const held = account?.held_entries ?? 0;
+            return <CustomerDirectoryCard key={customer.id} name={customer.name} phone={customer.phone}
+              subtitle={customer.business_name} href={"/customers/" + customer.id}
+              balances={{ money, crates, bottles, held }} attention={customerHasOutstanding(money, crates, bottles, held)}/>;
           })}
-        </ul>
+        </CustomerDirectoryCards>
       )}
       <nav aria-label="Customer pages" className="mt-6 flex flex-wrap justify-between gap-3">
         {page > 1
