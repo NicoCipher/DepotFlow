@@ -10,7 +10,7 @@ The new rollout switch is a release control, not a step for depot owners. On rel
 
 ## Release checks still required
 
-- Complete real owner-reviewed activation from the onboarding UI in a disposable environment. The current writer fixture fabricates only the resulting activation marker for an already-stocked synthetic depot; that is not a full onboarding rehearsal.
+- Complete real owner-reviewed activation from the onboarding UI in a disposable environment. The browser acceptance lane follows the real owner activation through Home into the original checkout, then checks the rollout pause. It leaves the sale writer unchanged for its older regression tests. The separate writer fixture uses a synthetic activation record; neither test alone proves the whole two-depot sales flow.
 - Run signed-in checkout, customer payment, exact stock receiving and receipt recovery for two independent owners on the standard path, with separate stock and customers. Check that their account balances, Records and stock reflect only their own depot.
 - Exercise a rollout pause during a write, a resumed sale submitted once, and rollback to the previous production configuration without changing posted records.
 - Verified historical active depots without the standard activation record need separate reconciliation. Do not generate activation records to bypass review. Cost history and account creation are separate from this release.

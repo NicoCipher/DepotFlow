@@ -596,8 +596,79 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await activate.waitFor();
   assert.equal(sql(`select status from private.businesses where id='${businessId}'`), "setup",
     "Owner review must not activate the depot by itself");
-  await activate.click();
-  await page.waitForURL("**/businesses");
+  // The rollout candidate is loaded in this disposable lane only. Borrow
+  // the real scoped read predicate while preserving the previous writer for
+  // the legacy compatibility checks later in this file.
+  assertLoopback();
+  const readDefinition = sql("select pg_get_functiondef('private.business_sale_write_allowed(uuid,uuid)'::regprocedure)");
+  const oldGate = "exists(select 1 from private.business_sales_gate g where g.singleton is true and g.enabled is true)";
+  assert.equal(readDefinition.split(oldGate).length, 2, "Scoped checkout read baseline changed");
+  // Install the exact release candidate, but never open it outside loopback.
+  execFileSync("psql", [DB, "-X", "-v", "ON_ERROR_STOP=1", "-f",
+    "docs/release-evidence/candidate-checkout-after-activation.sql"], { stdio: "inherit" });
+  sql(readDefinition.replace(oldGate, "private.full_checkout_pilot_allowed(p_business_id)"));
+  // Install the real recovery reader for the ordinary checkout health
+  // probe. This lane only checks a fresh reference (no deposit read or sale).
+  const recoverySource = readFileSync("docs/release-evidence/candidate-atomic-deposit-checkout.sql", "utf8");
+  const recoveryStart = "create function public.check_business_deposit_sale_request(";
+  assert.equal(recoverySource.split(recoveryStart).length, 2);
+  sql("begin;\n" + recoveryStart + recoverySource.split(recoveryStart)[1]);
+  sql("notify pgrst, 'reload schema'");
+  sql("update private.depot_checkout_rollout set enabled=true where singleton");
+  try {
+    // Even with rollout already enabled, the signed-in owner cannot enter
+    // checkout until clicking the real activation button.
+    const probe = await page.context().newPage();
+    try {
+      const saleUrl = APP + depot + "/sales";
+      // Wait for PostgREST to expose the newly installed function before
+      // clicking an action that would otherwise race the schema refresh.
+      const makeAuth = createClient(API, env("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY"), {auth:{persistSession:false,autoRefreshToken:false}});
+      const ownerLogin = await makeAuth.auth.signInWithPassword({email,password});
+      assert.ifError(ownerLogin.error);
+      let probeError;
+      for (let attempt = 0; attempt < 20; attempt++) {
+        ({error:probeError} = await makeAuth.rpc("check_business_deposit_sale_request", {
+          p_business_id:businessId,p_request_id:randomUUID(),p_close:false,
+        }));
+        if (probeError?.code !== "PGRST202") break;
+        await delay(300);
+      }
+      assert.equal(probeError?.code, "42501", "Setup owner must not recover checkout requests");
+      assert.equal((await probe.goto(saleUrl))?.status(), 404);
+      assert.equal(sql(`select count(*) from private.business_opening_activations where business_id='${businessId}'`), "0");
+      await activate.click();
+      await page.waitForURL("**/businesses");
+      await page.getByRole("link", { name: new RegExp(businessName) }).click();
+      await page.waitForURL(APP + depot);
+      const start = page.getByRole("link", { name: "Record a sale", exact: true });
+      assert.equal(await start.getAttribute("href"), depot + "/sales");
+      await start.click();
+      await page.waitForURL(saleUrl);
+      const checkout = page.getByRole("region", { name: "Original depot checkout" });
+      await checkout.getByRole("heading", { name: "Who is buying?", exact: true }).waitFor();
+      await checkout.getByRole("searchbox", { name: "Search by name or phone" }).fill("E2E opening customer");
+      await checkout.getByRole("button", { name: /E2E opening customer/ }).waitFor();
+      assert.equal((await otherOwnerPage.goto(saleUrl))?.status(), 404);
+      assert.equal(sql(`select count(*) from private.business_opening_activations where business_id='${businessId}'`), "1");
+      assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "0");
+      sql("update private.depot_checkout_rollout set enabled=false where singleton");
+      await page.reload();
+      await page.getByRole("heading", { name: "Original checkout paused", exact: true }).waitFor();
+      await page.goto(APP + "/businesses");
+    } finally {
+      await probe.close();
+    }
+  } finally {
+    // Restore compatibility with the later broad-gate regression checks.
+    sql("update private.depot_checkout_rollout set enabled=false where singleton");
+    sql(readDefinition);
+    sql("drop function public.check_business_deposit_sale_request(uuid,uuid,boolean)");
+    sql("notify pgrst, 'reload schema'");
+    sql(readFileSync("docs/release-evidence/candidate-original-checkout-access.sql", "utf8")
+      .replace("create function public.depot_original_checkout_access", "create or replace function public.depot_original_checkout_access"));
+  }
+  console.log("PASS: ordinary owner activation unlocked the original checkout without a depot-specific switch; a second owner was denied and rollout pause stopped entry.");
   const activeDepot = page.getByRole("link", { name: new RegExp(businessName) });
   await activeDepot.getByText("Active depot · Owner", { exact: true }).waitFor();
   await activeDepot.getByText("Open depot", { exact: true }).waitFor();
