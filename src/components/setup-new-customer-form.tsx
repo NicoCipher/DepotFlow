@@ -1,7 +1,8 @@
 "use client";
 
 import { CustomerMatchPanel } from "@/components/customer-match-panel";
-import { useActionState, useState, type ChangeEvent } from "react";
+import { useCustomerMatchSuggestions } from "@/components/use-customer-match-suggestions";
+import { useActionState, useCallback, useState, type ChangeEvent } from "react";
 import {
   addBusinessCustomer,
   addCheckoutCustomer,
@@ -30,7 +31,6 @@ export function SetupNewCustomerForm({
   const [differentCustomer, setDifferentCustomer] = useState(false);
   const [selecting, setSelecting] = useState(false);
   const [selectionError, setSelectionError] = useState("");
-  const matches = changedSinceSubmit ? undefined : state.possibleMatches;
   const savedId = state.saved ? state.customerId : undefined;
   async function pickCustomer(id: string) {
     if (!onCheckoutPick || selecting || pending) return;
@@ -45,6 +45,13 @@ export function SetupNewCustomerForm({
     }
   }
   const [values, setValues] = useState<CustomerValues>(emptyCustomer);
+  const lookup = useCallback((form: FormData) => {
+    form.set("business_id", businessId);
+    form.set("request_id", requestId);
+    return addBusinessCustomer(initial, form);
+  }, [businessId, requestId]);
+  const suggestions = useCustomerMatchSuggestions(values.name, values.phone, !pending && !savedId, lookup);
+  const matches = pending ? undefined : (!changedSinceSubmit ? state.possibleMatches : undefined) ?? suggestions;
   const field = (name: keyof CustomerValues) => ({
     name, value: values[name], "aria-invalid": !!state.errors?.[name],
     "aria-describedby": state.errors?.[name] ? `setup-customer-${name}-error` : undefined,
@@ -122,7 +129,6 @@ export function SetupNewCustomerForm({
           {state.message}
         </p>
       )}
-      {state.matchCheckMessage && !changedSinceSubmit && <p role="status" className="text-sm">{state.matchCheckMessage}</p>}
       {matches && <CustomerMatchPanel matches={matches} disabled={pending || selecting}
         acknowledged={differentCustomer} onAcknowledge={setDifferentCustomer}
         onPick={onCheckoutPick ? id => void pickCustomer(id) : undefined}
@@ -131,8 +137,6 @@ export function SetupNewCustomerForm({
         disabled={pending || selecting || (!!matches && !differentCustomer)}>
         {pending ? "Saving customer…" : matches ? "Save as a different customer" : "Save customer"} <CustomerIcon name="arrow" className="size-4"/>
       </button>
-      <button type="submit" name="customer_intent" value="check" disabled={pending || selecting}
-        className="depot-flow-control min-h-11">Check for matches</button>
       </>}
       {selectionError && <p role="alert" className="text-sm text-red-700">{selectionError}</p>}
       {onCancel && <button type="button" disabled={pending || selecting}

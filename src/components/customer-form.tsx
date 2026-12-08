@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { CustomerMatchPanel } from "@/components/customer-match-panel";
-import { useActionState, useState } from "react";
+import { useCustomerMatchSuggestions } from "@/components/use-customer-match-suggestions";
+import { useActionState, useCallback, useState } from "react";
 import {
   addCustomer,
   addCustomerForSale,
@@ -64,7 +65,10 @@ export function CustomerForm({
     { values: initialValues, errors: {} } as CustomerFormState,
   );
   const errors = { ...state.errors, ...clientErrors };
-  const matches = changedSinceSubmit ? undefined : state.possibleMatches;
+  const lookup = useCallback((form: FormData) =>
+    addCustomer(id, { values: initialValues, errors: {} }, form), [id, initialValues]);
+  const suggestions = useCustomerMatchSuggestions(values.name, values.phone, !editing && !pending && !state.createdId, lookup);
+  const matches = pending ? undefined : (!changedSinceSubmit ? state.possibleMatches : undefined) ?? suggestions;
   function changeField(field: keyof CustomerValues, value: string) {
     setValues({ ...values, [field]: value });
     setAcknowledged(false);
@@ -88,11 +92,6 @@ export function CustomerForm({
           return;
         }
         setChangedSinceSubmit(false);
-        const submitter = (event.nativeEvent as SubmitEvent).submitter;
-        if (submitter?.getAttribute("value") === "check") {
-          setClientErrors({});
-          return;
-        }
         const checked = validateCustomer(values);
         setClientErrors(checked.errors);
         if (!checked.valid) event.preventDefault();
@@ -163,7 +162,6 @@ export function CustomerForm({
           )}
         </div>
       ))}
-      {state.matchCheckMessage && !changedSinceSubmit && <p role="status" className="text-sm">{state.matchCheckMessage}</p>}
       {matches && <CustomerMatchPanel matches={matches} disabled={pending || selecting}
         acknowledged={acknowledged} onAcknowledge={setAcknowledged}
         onPick={onCreated ? id => void pick(id) : undefined}
@@ -178,8 +176,6 @@ export function CustomerForm({
               ? "Save changes"
               : matches ? "Save as a different customer" : "Save Customer"}
       </button>
-      {!editing && !state.createdId && <button type="submit" name="customer_intent" value="check" formNoValidate
-        className="depot-flow-control min-h-11" disabled={pending || selecting}>Check for matches</button>}
       {onCancel ? (
         !state.createdId && (
           <button

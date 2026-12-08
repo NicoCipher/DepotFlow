@@ -170,7 +170,7 @@ try{
  const checkoutAdd=screen.getByRole("button",{name:/Add customer/});
  await checkoutAdd.click();
  await p.getByLabel("Customer name",{exact:true}).fill(enteredName.toUpperCase());
- await p.getByRole("button",{name:"Check for matches",exact:true}).click();
+ assert.equal(await screen.getByRole("button",{name:"Check for matches",exact:true}).count(),0);
  const matches=screen.getByRole("region",{name:"Possible matches"});
  await matches.getByText(enteredName,{exact:true}).waitFor();
  assert.equal(await screen.getByRole("button",{name:"Save as a different customer"}).isEnabled(),false);
@@ -191,7 +191,6 @@ try{
  await checkoutAdd.click();
  await p.getByLabel("Customer name",{exact:true}).fill("A different spelling");
  await p.getByLabel("Phone number (optional)",{exact:true}).fill("+234 (803) 123-4619");
- await p.getByRole("button",{name:"Save customer",exact:true}).click();
  await matches.getByRole("button",{name:new RegExp(inlineName)}).waitFor();
  assert.equal(sql("select count(*) from public.customers where business_id='"+depot+"' and phone='+2348031234619'"),"1");
  await screen.getByRole("button",{name:"Back to sale",exact:true}).click();
