@@ -178,6 +178,40 @@ begin
 end;
 $assert$;
 
+-- A newer sale makes the write preview disappear. It must not hide the old
+-- settlement or generate a second return in the customer account.
+savepoint later_sale;
+alter table public.sales disable trigger legacy_scope_business_write;
+insert into public.sales(id,business_id,customer_id,total_amount,paid_amount,created_at,business_date,receipt_status)
+values ('aac00000-0000-4000-8000-000000000063','aac00000-0000-4000-8000-000000000011',
+ 'aac00000-0000-4000-8000-000000000021',100,100,now()+interval '2 minutes',current_date,'valid');
+set constraints all immediate;
+alter table public.sales enable trigger legacy_scope_business_write;
+set local role authenticated;
+do $read_history$
+declare b constant uuid:='aac00000-0000-4000-8000-000000000011';
+ c constant uuid:='aac00000-0000-4000-8000-000000000021';
+ receipt jsonb;
+begin
+ perform set_config('request.jwt.claim.sub','aac00000-0000-4000-8000-000000000002',true);
+ if public.owner_customer_empty_intakes(b,c) is not null then raise exception 'Other depot saw pickup history'; end if;
+ perform set_config('request.jwt.claim.sub','aac00000-0000-4000-8000-000000000001',true);
+ if public.preview_linked_bottle_settlement(b,c) is not null then raise exception 'A later sale should remove the write preview'; end if;
+ receipt:=public.owner_customer_empty_intakes(b,c);
+ if jsonb_array_length(receipt) is distinct from 1
+   or receipt->0->>'requestId' is distinct from 'aac00000-0000-4000-8000-000000000051'
+   or receipt->0->'linkedSettlement'->>'saleId' is distinct from 'aac00000-0000-4000-8000-000000000061'
+   or nullif(receipt->0->'linkedSettlement'->>'receipt','') is null
+   or receipt->0->'linkedSettlement'->'saleVoided' is distinct from 'false'::jsonb
+   or receipt->0->'linkedSettlement'->'bottles' is distinct from '[{"name":"Synthetic Trophy","quantity":6}]'::jsonb
+   or (select sum((item->>'quantity')::integer) from jsonb_array_elements(receipt->0->'complete') item) is distinct from 69::bigint
+   then raise exception 'Pickup did not retain its recorded quantity and linked settlement: %',receipt; end if;
+end;
+$read_history$;
+reset role;
+rollback to savepoint later_sale;
+release savepoint later_sale;
+
 -- Add disposable history sources and verify the combined index never writes
 -- or counts the linked settlement as a second physical return.
 insert into private.customer_deposit_return_visits(business_id,request_id,actor_id,customer_id,sale_id,product_id,reviewed_parts,result)

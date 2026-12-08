@@ -121,6 +121,28 @@ export function CustomerAccountBalances({ money, crates, bottles, attention, dep
   </section>;
 }
 
+export function CustomerBalanceDetail({ label, value, icon, tone = "neutral", children, initiallyOpen = false }: {
+  label: string; value: string; icon: "money" | "crate"; tone?: "due" | "neutral";
+  children?: ReactNode; initiallyOpen?: boolean;
+}) {
+  const row = <>
+    <span data-balance-label className="flex min-w-0 items-center gap-2 text-sm font-semibold">
+      <CustomerIcon name={icon} className="size-4 shrink-0"/>{label}
+    </span>
+    <span className="flex min-w-0 flex-wrap items-center gap-x-2 font-bold tabular-nums">
+      <span className="min-w-0 wrap-break-word">{value}</span>
+      {children && <CustomerIcon name="chevron" className="size-4 shrink-0 group-open/balance:rotate-90"/>}
+    </span>
+  </>;
+  const shell = "customer-account-balance min-w-0 rounded-2xl border";
+  const layout = "flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-2";
+  if (!children) return <div data-balance-tone={tone} className={`${shell} ${layout}`}>{row}</div>;
+  return <details data-balance-tone={tone} open={initiallyOpen || undefined} className={`group/balance ${shell}`}>
+    <summary className={`${layout} cursor-pointer list-none rounded-2xl [&::-webkit-details-marker]:hidden`}>{row}</summary>
+    <div className="mx-4 space-y-3 border-t border-[var(--rule)] py-3 text-sm">{children}</div>
+  </details>;
+}
+
 export function CustomerReturnActions({returnPath, canReturnEmpties, canReturnDeposits, alignEnd}: {
   returnPath: string; canReturnEmpties: boolean; canReturnDeposits: boolean; alignEnd: boolean;
 }) {

@@ -160,7 +160,10 @@ try{
    assert.equal(pausedCap.data,false);
    assert.equal((await p.goto(app+profilePath)).status(),200);
    await p.getByRole("heading",{name:profileName,exact:true}).waitFor();
-   await p.getByText("Payments aren’t available for this depot yet.",{exact:true}).waitFor();
+   const pausedMoney=p.locator("summary").filter({hasText:"Money owed"});
+   await pausedMoney.getByText("Unavailable",{exact:true}).waitFor();
+   await pausedMoney.click();
+   await p.getByText("Money balances aren’t available for this depot yet.",{exact:true}).waitFor();
    assert.equal(await p.getByText("Outstanding debt",{exact:true}).count(),0);
    assert.equal((await bPage.goto(app+profilePath)).status(),404);
  } finally {
@@ -781,6 +784,9 @@ try{
  const beforeOpening=counters();
  assert.equal((await half.goto(app+broughtPath)).status(),200);
  assert.equal((await bPage.goto(app+broughtPath)).status(),404);
+ const moneySummary=half.locator("summary").filter({hasText:"Money owed"});
+ await half.getByText("Not recorded",{exact:true}).waitFor();
+ await half.getByText("No empties owed",{exact:true}).waitFor();
  await half.getByText("Record old balance",{exact:true}).click();
  await half.getByLabel("Old balance (₦)",{exact:true}).fill("189400");
  await half.getByLabel("Balance date",{exact:true}).fill(combined.business_date);
@@ -792,6 +798,11 @@ try{
  await half.reload();
  await half.getByRole("region",{name:"Recent activity"}).getByRole("listitem")
    .filter({hasText:"Opening balance"}).getByText("₦189,400",{exact:true}).waitFor();
+ await moneySummary.filter({hasText:"₦189,400"}).click();
+ await half.locator("details[open]").filter({has:moneySummary})
+   .getByText("Recent changes, not a full statement.",{exact:true}).waitFor();
+ await half.locator("details[open]").filter({has:moneySummary})
+   .getByText("₦189,400",{exact:true}).last().waitFor();
  assert.equal(await half.getByText("Record old balance",{exact:true}).count(),0);
  assert.equal(sql("select amount from public.money_owed where business_id='"+depot+"' and customer_id='"+savedCustomerId+"'"),"189400");
  assert.equal(counters(),beforeOpening);
