@@ -94,8 +94,8 @@ export async function rehearseActivatedDepots({ app, sql, admin, signIn, passwor
       await field("Customer name").fill(customerName);
       await button("Save customer").click();
       await link(`Record old balances for ${customerName}`).click();
-      await field("Customer owes depot").fill(String(debt));
-      await field("Refundable deposit held").fill("0");
+      await field("Customer owes depot (₦)").fill(String(debt));
+      await field("Refundable deposit held (₦)").fill("0");
       await page.getByLabel(/I checked these previous balances/).check();
       await button("Confirm opening balances").click();
       await page.getByRole("status").filter({hasText:"Opening balances saved."}).waitFor();
