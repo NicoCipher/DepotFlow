@@ -709,7 +709,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   const reviewResponse=page.waitForResponse(resp=>resp.url()===reviewUrl&&resp.request().method()==="POST");
   await originalScreen.getByRole("button",{name:/E2E opening customer/}).click();
   assert.equal((await reviewResponse).status(),200);
-  await originalScreen.getByRole("heading",{name:"Choose drinks",exact:true}).waitFor();
+  await originalScreen.getByRole("heading",{name:"Pick drinks",exact:true}).waitFor();
   const pickGoldberg=originalScreen.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Goldberg/});
   await pickGoldberg.waitFor();
   await pickGoldberg.click();

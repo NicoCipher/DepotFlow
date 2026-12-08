@@ -171,14 +171,15 @@ export function ShopNavigation({ depot }: {
         <div className="mx-auto flex max-w-xl items-stretch justify-around px-1 pb-[env(safe-area-inset-bottom)]">
           {primary.map(({ href, label }) => {
             const style = "flex min-h-16 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl px-0.5 text-center text-[11px] font-semibold leading-tight no-underline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-emerald-700";
+            const isActive = active(href);
             const content = <>
-              <span className={`flex h-8 w-10 items-center justify-center rounded-full ${active(href) ? "bg-emerald-100" : label === "Record Sale" && href ? "bg-emerald-900 text-white" : ""}`}>
+              <span className={`flex h-8 w-10 items-center justify-center rounded-full ${isActive ? "bg-emerald-100" : ""}`}>
                 <NavigationIcon kind={label}/>
               </span>
               <span>{label === "Record Sale" ? "Sale" : label}</span>
             </>;
-            return href ? <Link key={label} href={href} aria-current={active(href) ? "page" : undefined}
-              className={`${style} ${active(href) ? "text-emerald-900" : "text-stone-600"}`}>{content}</Link>
+            return href ? <Link key={label} href={href} aria-current={isActive ? "page" : undefined}
+              className={`${style} ${isActive ? "text-emerald-900" : "text-stone-600"}`}>{content}</Link>
               : <span key={label} role="link" aria-disabled="true" title="Sales aren’t available for this depot yet."
                 className={`${style} cursor-not-allowed text-stone-500`}>{content}</span>;
           })}
