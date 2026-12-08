@@ -1,3 +1,5 @@
+-- Apply separately after the existing checkout/deposit release package.
+-- Kept out of the automatic migration chain so the frozen package remains replayable.
 begin;
 set local lock_timeout = '5s';
 set local statement_timeout = '45s';
