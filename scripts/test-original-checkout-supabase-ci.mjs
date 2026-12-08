@@ -627,7 +627,12 @@ try{
  await expectedAccount.click();
  await p.waitForURL(url=>url.pathname===namedAccount);
  await p.getByRole("heading",{name:profileName,exact:true}).waitFor();
- assert.equal(await p.getByRole("region",{name:"Current balances",exact:true}).count(),0);
+ // Pausing payments keeps the balance section visible without exposing money.
+ const balancesWhenPaused=p.getByRole("region",{name:"Current balances",exact:true});
+ const pausedMoneySummary=balancesWhenPaused.locator("summary").filter({hasText:"Money owed"});
+ await pausedMoneySummary.getByText("Unavailable",{exact:true}).waitFor();
+ assert.equal(await balancesWhenPaused.getByText(naira(storedOpening-500),{exact:true}).count(),0);
+ assert.equal(await p.getByRole("button",{name:"Record payment",exact:true}).count(),0);
  const accountActivity = p.getByRole("region",{name:"Recent activity",exact:true});
  await accountActivity.getByRole("link").filter({hasText:combined.receipt_number}).waitFor();
  assert.equal(await accountActivity.getByText(combined.debt_ref,{exact:false}).count(),1);
