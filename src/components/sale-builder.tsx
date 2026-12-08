@@ -1240,7 +1240,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                     placeholder="Search drinks"
                     autoComplete="off"
                     maxLength={120}
-                    className="rounded-xl pr-12 pl-10 [appearance:none] [&::-webkit-search-cancel-button]:appearance-none"
+                    className="rounded-xl! pr-12! pl-10! [appearance:none] [&::-webkit-search-cancel-button]:appearance-none"
                     value={draft.productQuery}
                     onChange={(e) => update({ productQuery: e.target.value })}
                   />
