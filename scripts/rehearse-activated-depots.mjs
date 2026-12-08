@@ -12,29 +12,35 @@ export async function rehearseActivatedDepots({ app, sql, admin, signIn, passwor
   sql("update private.depot_checkout_rollout set enabled=true where singleton");
   const accounts = [];
   try {
+    // Invited owners use a different posted-opening flow. Exercise the
+    // real standard registration and activation path in loopback only.
+    sql("update private.business_auth_signup_gate set enabled=true where singleton; update private.business_registration_gate set enabled=true where singleton");
     for (const [tag, stock, empties, debt, price, payment] of [
       ["A", 43, 2, 1200, 8000, 200],
       ["B", 64, 3, 2400, 9000, 300],
     ]) {
-      const id = randomUUID();
-      const email = `activation-${id}@example.test`;
+      const email = `activation-${randomUUID()}@example.test`;
       const name = `Activation depot ${tag}`;
-      sql(`select private.prepare_business_invitation('${id}','${email}','${name}',
-        'Disposable rehearsal address','08000000001')`);
-      const invite = await admin.auth.admin.inviteUserByEmail(email);
-      assert.ifError(invite.error);
-      const provision = JSON.parse(sql(`select private.provision_invited_business('${id}')`));
-      assert.equal(provision.status, "setup");
-      const business = provision.businessId;
-      assert.match(business, /^[a-f0-9-]{36}$/);
-      const credentials = await admin.auth.admin.updateUserById(invite.data.user.id, {password,email_confirm:true});
-      assert.ifError(credentials.error);
+      const synthetic = await admin.auth.admin.createUser({email,password,email_confirm:true});
+      assert.ifError(synthetic.error);
       const page = await signIn(email);
+      await page.goto(app + "/businesses/new");
+      await page.getByRole("heading",{name:"Register your depot",exact:true}).waitFor();
+      await page.getByLabel(/business name/i).fill(name);
+      await page.getByLabel(/location/i).fill("Disposable rehearsal address");
+      const phone = page.getByLabel(/phone/i);
+      if (await phone.count()) await phone.fill("08000000001");
+      await page.getByRole("button",{name:"Create depot",exact:true}).click();
+      await page.waitForURL(/\/businesses\/[a-f0-9-]{36}\/drinks$/);
+      const business = new URL(page.url()).pathname.split("/")[2];
+      assert.match(business, /^[a-f0-9-]{36}$/);
+      assert.equal(sql(`select status from private.businesses where id='${business}'`), "setup");
       const base = `/businesses/${business}`;
       assert.equal((await page.goto(app + base + "/sales")).status(), 404);
       accounts.push({ page, business, base, name, tag, stock, empties, debt, price, payment });
     }
 
+    sql("update private.business_auth_signup_gate set enabled=false where singleton; update private.business_registration_gate set enabled=false where singleton");
     for (const [index, account] of accounts.entries()) {
       const {page, business, base, name, tag, stock, empties, debt, price, payment} = account;
       const other = accounts[1 - index];
@@ -191,6 +197,7 @@ export async function rehearseActivatedDepots({ app, sql, admin, signIn, passwor
     console.log("PASS: both newly activated depots stop new checkouts after pause and keep their receipts.");
   } finally {
     sql("update private.depot_checkout_rollout set enabled=false where singleton");
+    sql("update private.business_auth_signup_gate set enabled=false where singleton; update private.business_registration_gate set enabled=false where singleton");
     for (const {page} of accounts) await page.context().close();
   }
 }
