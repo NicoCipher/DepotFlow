@@ -121,14 +121,34 @@ export function CustomerAccountBalances({ money, crates, bottles, attention, dep
   </section>;
 }
 
+export function CustomerReturnActions({returnPath, canReturnEmpties, canReturnDeposits, alignEnd}: {
+  returnPath: string; canReturnEmpties: boolean; canReturnDeposits: boolean; alignEnd: boolean;
+}) {
+  return canReturnEmpties && canReturnDeposits ? (
+    <details className="group/returns">
+      <summary className="secondary inline-flex min-h-11 cursor-pointer list-none items-center gap-2 [&::-webkit-details-marker]:hidden">
+        Returns <CustomerIcon name="chevron" className="size-4 rotate-90 group-open/returns:-rotate-90"/>
+      </summary>
+      <div className={`absolute top-full z-10 mt-1 w-44 rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-1 shadow-lg ${alignEnd ? "right-0" : "left-0"}`}>
+        <Link className="depot-flow-control flex min-h-11 rounded-lg px-3 text-sm" href={`${returnPath}/receive`}>Return empties</Link>
+        <Link className="depot-flow-control flex min-h-11 rounded-lg px-3 text-sm" href={returnPath}>Deposit returns</Link>
+      </div>
+    </details>
+  ) : (canReturnEmpties || canReturnDeposits) ? (
+    <Link className="secondary inline-flex min-h-11 items-center" href={canReturnEmpties ? `${returnPath}/receive` : returnPath}>
+      {canReturnEmpties ? "Return empties" : "Deposit returns"}
+    </Link>
+  ) : null;
+}
+
 export function CustomerAccountActivity({ description, moreHref, notice, emptyTitle, emptyDetail, children }: {
-  description: string; moreHref?: string; notice?: ReactNode; emptyTitle: string; emptyDetail?: string; children?: ReactNode;
+  description?: string; moreHref?: string; notice?: ReactNode; emptyTitle: string; emptyDetail?: string; children?: ReactNode;
 }) {
   return <section aria-labelledby="customer-activity" className="min-w-0">
     <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
       <div>
         <h2 id="customer-activity" className="text-xl font-semibold">Recent activity</h2>
-        <p className="mt-1 text-sm text-stone-600">{description}</p>
+        {description && <p className="mt-1 text-sm text-stone-600">{description}</p>}
       </div>
       {moreHref && <Link href={moreHref} className="depot-flow-control text-sm">View full history <CustomerIcon name="arrow" className="h-4 w-4"/></Link>}
     </div>
@@ -142,9 +162,31 @@ export function CustomerAccountActivity({ description, moreHref, notice, emptyTi
   </section>;
 }
 
-export function CustomerActivityRow({ kind, label, title, metadata, amount, href }: {
-  kind: string; label: string; title: string; metadata: ReactNode; amount?: ReactNode; href?: string | null;
+export function CustomerActivityRow({ kind, label, title, metadata, amount, href, compact }: {
+  kind: string; label: string; title: string; metadata: ReactNode; amount?: ReactNode; href?: string | null; compact?: boolean;
 }) {
+  if (compact) {
+    const icon = kind === "sale" ? "receipt" : kind === "payment" ? "money" : kind === "opening" ? "clipboard" : "return";
+    const rowClass = "grid min-h-16 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 px-3 py-2.5 no-underline";
+    const contents = <>
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-soft)] text-[var(--foreground)]">
+        <CustomerIcon name={icon} className="size-4.5"/>
+      </span>
+      <span className="min-w-0">
+        <strong className="block wrap-break-word text-sm">{label}</strong>
+        <span className="mt-0.5 block wrap-break-word text-xs text-[var(--review-muted)]">
+          {title !== label && <>{title}{metadata && " · "}</>}{metadata}
+        </span>
+      </span>
+      <span className="flex items-center gap-1.5">
+        {amount && <strong className="max-w-[28vw] wrap-break-word text-right text-sm tabular-nums sm:max-w-40">{amount}</strong>}
+        {href && <CustomerIcon name="chevron" className="size-4 shrink-0 text-[var(--review-muted)]"/>}
+      </span>
+    </>;
+    return <li>{href
+      ? <Link href={href} className={`${rowClass} hover:bg-[var(--surface-soft)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px]`}>{contents}</Link>
+      : <div className={rowClass}>{contents}</div>}</li>;
+  }
   const className = "group flex min-h-20 items-start gap-3 px-4 py-4 no-underline";
   const content = <>
     <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-900">

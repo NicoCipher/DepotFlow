@@ -26,7 +26,7 @@ export function BusinessCustomerPaymentForm({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Customer actions">
+      <div className="relative flex flex-wrap items-center gap-2" role="group" aria-label="Customer actions">
         <button type="button" className="primary min-h-11" aria-expanded={open} aria-controls={panelId}
           disabled={pending} onClick={() => setOpen(!open)}>
           {open ? "Hide payment form" : "Record payment"}

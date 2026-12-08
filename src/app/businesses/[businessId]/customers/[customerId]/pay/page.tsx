@@ -1,7 +1,7 @@
 import { customerEmptiesRpc } from "@/lib/depot/customer-empties-access";
 import { Suspense } from "react";
 import { DepotCustomerEmptiesOwed } from "@/components/depot-customer-empties-owed";
-import { CustomerAccountActivity, CustomerAccountBalances, CustomerAccountHeader, CustomerActivityRow } from "@/components/customer-account-ui";
+import { CustomerAccountActivity, CustomerAccountBalances, CustomerAccountHeader, CustomerActivityRow, CustomerReturnActions } from "@/components/customer-account-ui";
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -88,7 +88,10 @@ export default async function BusinessCustomerPaymentPage({
   const historyIncomplete = Boolean(direct.error || linked.error || attached?.error || payments.error ||
     (saleIds.length && attached?.data?.length !== saleIds.length));
   const sales = new Map([...(direct.data ?? []), ...(attached?.data ?? [])].map(sale => [sale.id, sale]));
-  const activity = [
+  const orderActivity = (a: { date: string | null; createdAt: string | null; id: string },
+    b: { date: string | null; createdAt: string | null; id: string }) => (b.date ?? "").localeCompare(a.date ?? "") ||
+      (b.createdAt ?? "").localeCompare(a.createdAt ?? "") || a.id.localeCompare(b.id);
+  const recent = [
     ...Array.from(sales.values(), sale => ({
       id: sale.id, title: "Sale", amount: sale.total_amount, date: sale.business_date, createdAt: sale.created_at,
       reference: sale.receipt_number, voided: sale.receipt_status === "voided",
@@ -98,18 +101,18 @@ export default async function BusinessCustomerPaymentPage({
       id: payment.id, title: "Debt payment", amount: payment.amount, date: payment.business_date, createdAt: payment.created_at,
       reference: payment.receipt_number, voided: payment.receipt_status === "voided", href: null,
     })),
-  ].sort((a, b) => (b.date ?? "").localeCompare(a.date ?? "") ||
-      (b.createdAt ?? "").localeCompare(a.createdAt ?? "") || a.id.localeCompare(b.id)).slice(0, limit);
+  ].sort(orderActivity).slice(0, limit);
+  const activity = priorEntry?.data ? [...recent, {
+    id: "opening-balance", title: "Opening balance", amount: priorEntry.data.amount,
+    date: priorEntry.data.business_date, createdAt: null, reference: null, voided: false, href: null,
+  }].sort(orderActivity) : recent;
   const owed = balanceResult?.data?.amount ?? null;
   const canReturnEmpties = actualReturnAccess.data === true && !actualReturnAccess.error;
   const canReturnDeposits = returns.data === true && !returns.error;
   const showPayment = paymentAvailable && owed !== null && owed > 0;
-  const returnLinks = <>
-    {canReturnEmpties &&
-      <Link className="secondary inline-flex min-h-11 items-center" href={`/businesses/${businessId}/customers/${customerId}/returns/receive`}>Return empties</Link>}
-    {canReturnDeposits &&
-      <Link className="secondary inline-flex min-h-11 items-center" href={`/businesses/${businessId}/customers/${customerId}/returns`}>{canReturnEmpties ? "Deposit returns" : "Return empties"}</Link>}
-  </>;
+  const returnPath = `/businesses/${businessId}/customers/${customerId}/returns`;
+  const returnLinks = <CustomerReturnActions returnPath={returnPath} canReturnEmpties={canReturnEmpties}
+    canReturnDeposits={canReturnDeposits} alignEnd={showPayment}/>;
   return (
     <section className="mx-auto w-full max-w-xl space-y-4 pb-8">
       <Link href={`/businesses/${businessId}/customers`} className="depot-flow-control">
@@ -118,7 +121,7 @@ export default async function BusinessCustomerPaymentPage({
       <CustomerAccountHeader name={customerResult.data.name} phone={customerResult.data.phone} compact/>
       {paymentAvailable && <CustomerAccountBalances money={owed} compact/>}
       <Suspense><DepotCustomerEmptiesOwed businessId={businessId} customerId={customerId}/></Suspense>
-      {!showPayment && (canReturnEmpties || canReturnDeposits) && <div className="flex flex-wrap gap-2" role="group" aria-label="Customer actions">{returnLinks}</div>}
+      {!showPayment && (canReturnEmpties || canReturnDeposits) && <div className="relative flex flex-wrap gap-2" role="group" aria-label="Customer actions">{returnLinks}</div>}
       {!paymentAvailable ? (
         <p className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-4 text-sm text-[var(--review-muted)]">
           {paymentGateError ? "Payment information couldn’t load. Try again in a moment." : "Payments aren’t available for this depot yet."}
@@ -141,19 +144,14 @@ export default async function BusinessCustomerPaymentPage({
           )}
         </>
       )}
-      {priorEntry?.data && <section aria-label="Opening balance" className="rounded-2xl border border-[var(--rule)] p-4 text-sm">
-        <h2 className="font-extrabold">Old balance recorded</h2>
-        <p>{formatNaira(priorEntry.data.amount)} · {formatBusinessDate(priorEntry.data.business_date)}</p>
-      </section>}
       {priorEntry && !priorEntry.error && !priorEntry.data && !balanceResult?.data &&
         !historyIncomplete && !activity.length && !saleIds.length &&
         <BroughtForwardForm businessId={businessId} customerId={customerId} requestId={randomUUID()} today={lagosBusinessDate()}/>}
-      <CustomerAccountActivity description="Sales and debt payments for this customer."
-        emptyTitle="No sales or debt payments recorded yet."
+      <CustomerAccountActivity emptyTitle="No activity recorded yet."
         notice={historyIncomplete ? <p role="status" className="mb-2 text-sm text-amber-900">Some activity couldn’t load. Refresh to check again.</p> : undefined}>
         {activity.length ? activity.map(item =>
           <CustomerActivityRow key={`${item.title}:${item.id}`}
-            kind={item.title === "Sale" ? "sale" : "payment"} label={item.title}
+            compact kind={item.title === "Sale" ? "sale" : item.title === "Opening balance" ? "opening" : "payment"} label={item.title}
             title={item.reference ?? item.title} href={item.href}
             metadata={item.date ? formatBusinessDate(item.date) : null}
             amount={item.voided ? "Voided" : formatNaira(item.amount)}/>

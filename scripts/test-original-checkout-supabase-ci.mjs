@@ -642,6 +642,11 @@ try{
  assert.equal((await walkin.goto(app+namedAccount)).status(),200);
  await walkin.getByRole("region",{name:"Current balances",exact:true})
    .getByText(naira(storedOpening-500),{exact:true}).waitFor();
+ const updatedActivity=walkin.getByRole("region",{name:"Recent activity",exact:true});
+ const openingRow=updatedActivity.getByRole("listitem").filter({hasText:"Opening balance"});
+ await openingRow.getByText(naira(storedOpening),{exact:true}).waitFor();
+ assert.equal(await openingRow.getByRole("link").count(),0);
+ assert.equal(await walkin.getByRole("heading",{name:"Old balance recorded",exact:true}).count(),0);
  const due=walkin.locator('[data-balance-tone="due"]');
  await due.waitFor();
  for (const theme of ["light","dark"]) {
