@@ -1,7 +1,7 @@
 -- Disposable candidate for the tenant writer. Requires the exact quote and
--- storage candidates in the same sandbox. No production rollout or grants.
--- Original-shop writer, previous-balance and split wrappers and receipts
--- still require independent verification before enabling this capability.
+-- line precision and receipt candidates in the same sandbox. No production
+-- rollout or grants. Tender, customer balances and the final charge use the
+-- existing whole-naira contract; only the item display retains kobo.
 create table private.exact_checkout_gate (
   singleton boolean primary key default true check(singleton),
   enabled boolean not null default false
@@ -17,7 +17,6 @@ declare
   );
   decl constant text := $a$  v_total integer := 0;
   v_line_total integer;$a$;
-  paid_check constant text := $a$p_paid<>trunc(p_paid)$a$;
   payload constant text := $a$  v_payload:=jsonb_build_object($a$;
   pre_write constant text := $a$  if exists(select 1 from public.stock_movements where business_id=p_business_id and request_id=p_request_id)$a$;
   first_price constant text := $a$    if ((v_crates>0 or v_eighths>0) and v_product.full_crate_price is null)$a$;
@@ -32,17 +31,16 @@ declare
   affected integer;
 begin
   -- Every hook must occur exactly once, otherwise don't change the writer.
-  foreach anchor in array array[decl,paid_check,payload,pre_write,first_price,first_end,snapshot,paid_limit,write_loop] loop
+  foreach anchor in array array[decl,payload,pre_write,first_price,first_end,snapshot,paid_limit,write_loop] loop
     affected := (length(definition)-length(replace(definition,anchor,'')))/length(anchor);
     if affected <> 1 then raise exception 'Tenant exact sale writer source changed. Review its SQL before rehearsing.'; end if;
   end loop;
-  definition := replace(definition,decl,$b$  v_total numeric := 0;
+  definition := replace(definition,decl,$b$  v_total integer := 0;
   v_line_total numeric;
   v_exact boolean := false;
   v_exact_ratios jsonb := '[]'::jsonb;
   v_exact_charge jsonb;
   v_exact_index integer := 0;$b$);
-  definition := replace(definition,paid_check,$b$p_paid<>trunc(p_paid,2)$b$);
   definition := replace(definition,payload,$b$  v_exact := exists (select from jsonb_array_elements(p_lines) x where x ? 'priceVersion');
   if v_exact then
     if jsonb_array_length(p_lines) > 100 or exists (
@@ -50,8 +48,6 @@ begin
         where (x->>'priceVersion') is distinct from 'exact-naira10-up-v3'
         or coalesce((x->>'mode') not in ('retail','wholesale'), true)
     ) then raise exception using errcode='22023',message='Review the pricing for every drink.'; end if;
-  elsif p_paid <> trunc(p_paid) then
-    raise exception using errcode='22023',message='Check the amount paid.';
   end if;
   v_payload:=jsonb_build_object($b$);
   definition := replace(definition,pre_write,$b$  if v_exact then
@@ -87,11 +83,6 @@ begin
         +(v_fraction%2)*coalesce(v_quarter_price,0)+v_eighths*coalesce(v_product.full_crate_price::numeric,0)/8)/50)*50+v_loose::numeric*coalesce(v_product.bottle_price,0);
     end if;
     insert into public.sale_items$b$);
-  -- All financial casts of p_paid in the original tenant base writer must
-  -- already be understood before replacing them. No quantity casts touched.
-  affected := (length(definition)-length(replace(definition,'p_paid::integer','')))/length('p_paid::integer');
-  if affected <> 4 then raise exception 'Tenant paid-amount casts changed. Review its SQL before rehearsing.'; end if;
-  definition := replace(definition,'p_paid::integer','p_paid');
   execute definition;
 end;
 $migration$;

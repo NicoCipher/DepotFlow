@@ -106,6 +106,17 @@ await go("docs/release-evidence/candidate-tenant-checkout-previous-balance.sql")
 const unscopedCheckout=fs.readFileSync("supabase/tests/business-browser/verify_tenant_checkout_previous_balance.sql","utf8");
 await db.exec(`begin;\n${unscopedCheckout}\nrollback;`);
 console.log("PASS: atomic previous-balance payment, split drinks, separate deposit, both gates, stale balance, replay and verification");
+// Exercise a customer with a split drinks payment and a separate deposit.
+// Leave already-tested checkout, pricing and stock unchanged outside the fixture.
+const roundingFixture=[
+  ...["exact-checkout-kobo-quote","exact-sale-line-precision","exact-receipt-rounding","tenant-exact-sale-writer"]
+    .map(name=>fs.readFileSync(`docs/release-evidence/candidate-${name}.sql`,"utf8")),
+  fs.readFileSync("supabase/tests/business-browser/verify_exact_split_deposit_rounding.sql","utf8"),
+].join("\n");
+try {await db.exec(`begin;\n${roundingFixture}\nrollback;`);}
+catch(e){console.error("Exact rounded checkout",e.message,e.code,e.detail,e.where);throw new Error("Exact split and deposit rehearsal failed");}
+console.log("PASS: exact ₦13,740 sale with ₦6.67 rounding, split tender, separate deposit and safe retry.");
+
 
 console.log("PASS: a stale unrelated crate does not block verified crates or a bottle-only deposit; needed stale crate rolls back");
 

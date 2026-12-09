@@ -5,10 +5,9 @@ begin;
 -- Install candidates before the first write so this session never caches a
 -- whole-naira plan before widening the schema. The exact gate defaults off.
 \ir ../../docs/release-evidence/candidate-exact-checkout-kobo-quote.sql
-\ir ../../docs/release-evidence/candidate-exact-checkout-money-storage.sql
+\ir ../../docs/release-evidence/candidate-exact-sale-line-precision.sql
 \ir ../../docs/release-evidence/candidate-exact-receipt-rounding.sql
 \ir ../../docs/release-evidence/candidate-tenant-exact-sale-writer.sql
-\ir ../../docs/release-evidence/candidate-tenant-exact-customer-payment.sql
 
 insert into auth.users(id) values
  ('89e00000-0000-4000-8000-000000000001'),
