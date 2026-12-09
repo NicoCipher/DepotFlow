@@ -1443,9 +1443,41 @@ try {
     viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
   });
   const depotHomePage = await depotHomeContext.newPage();
+  // Test the same launch URL and public assets used by a home-screen install.
+  const start = await depotHomePage.goto(APP + "/sign-in");
+  assert.equal(start?.status(), 200);
+  assert.match(start.headers()["cache-control"] ?? "", /no-store/);
+  const manifestPath = "/manifest.webmanifest";
+  assert.equal(new URL(await depotHomePage.locator('link[rel="manifest"]').getAttribute("href"), APP).pathname, manifestPath);
+  // An unauthenticated installer must receive JSON, not a sign-in redirect.
+  const installResponse = await depotHomePage.request.get(APP + manifestPath, { maxRedirects: 0 });
+  assert.equal(installResponse.status(), 200);
+  assert.match(installResponse.headers()["content-type"] ?? "", /^application\/(manifest\+)?json\b/);
+  assert.equal(installResponse.headers()["set-cookie"], undefined);
+  const manifest = await installResponse.json();
+  assert.equal(manifest.id, "/");
+  assert.equal(manifest.name, "DepotFlow");
+  assert.equal(manifest.scope, "/");
+  assert.equal(manifest.start_url, "/sign-in");
+  assert.equal(manifest.display, "standalone");
+  for (const [size, purpose] of [[192, "any"], [512, "any"], [512, "maskable"]]) {
+    const icon = manifest.icons.find((item) => item.sizes === `${size}x${size}` && item.purpose === purpose);
+    assert.ok(icon, `Missing ${size}px ${purpose} icon`);
+    const iconUrl = new URL(icon.src, APP);
+    assert.equal(iconUrl.origin, new URL(APP).origin);
+    const response = await depotHomePage.request.get(iconUrl.href, { maxRedirects: 0 });
+    assert.equal(response.status(), 200);
+    assert.match(response.headers()["content-type"] ?? "", /^image\/png\b/);
+    const png = await response.body();
+    assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+    assert.equal(png.readUInt32BE(16), size);
+    assert.equal(png.readUInt32BE(20), size);
+  }
+  console.log("PASS: DepotFlow installation manifest, public launcher icons, and signed-out launch.");
+  const launchInstalled = () => depotHomePage.goto(new URL(manifest.start_url, APP).href);
   const signInNormally = async (email, destination) => {
     await depotHomeContext.clearCookies();
-    await depotHomePage.goto(APP + "/sign-in");
+    await launchInstalled();
     await depotHomePage.getByLabel("Email").fill(email);
     await depotHomePage.getByLabel("Password").fill(password);
     await depotHomePage.getByRole("button", { name: "Sign in", exact: true }).click();
@@ -1454,6 +1486,8 @@ try {
   const homeA = `/businesses/${businessA}`;
   const homeB = `/businesses/${businessB}`;
   await signInNormally(owners[0].email, homeA);
+  await launchInstalled();
+  await depotHomePage.waitForURL(APP + homeA);
   await depotHomePage.getByRole("heading", { name: "Your shop today", level: 1, exact: true }).waitFor();
   await depotHomePage.getByText(owners[0].name, { exact: true }).waitFor();
   const mobileNav = depotHomePage.getByRole("navigation", { name: "Mobile shop", exact: true });
@@ -1473,6 +1507,8 @@ try {
   const branchId = await registerDepot(depotHomePage, branchName, "202 Prototype Avenue", "08000000019");
   const branchHome = `/businesses/${branchId}`;
   await signInNormally(owners[1].email, "/businesses");
+  await launchInstalled();
+  await depotHomePage.waitForURL(APP + "/businesses");
   await depotHomePage.getByRole("link", { name: new RegExp(owners[1].name) }).click();
   await depotHomePage.waitForURL(APP + homeB);
   await depotHomePage.getByRole("link", { name: "Switch depot" }).click();

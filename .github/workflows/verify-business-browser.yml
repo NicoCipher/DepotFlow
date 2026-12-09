@@ -18,6 +18,7 @@ on:
       - "supabase/tests/legacy_creation_pre_cutover_compat.sql"
       - "scripts/test-business-owner-browser.mjs"
       - "src/**"
+      - "public/icons/depotflow*"
       - "package.json"
       - "package-lock.json"
   workflow_dispatch: {}
