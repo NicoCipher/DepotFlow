@@ -81,7 +81,7 @@ export function SetupNewCustomerForm({
     maxLength={40} autoComplete="tel" disabled={pending} onFocus={()=>setActiveField("phone")}
     className={quickCheckout ? quickCustomerInput : undefined} placeholder="080..."/>;
   return (
-    <form id="add-customer" action={action} onSubmit={() => setChangedSinceSubmit(false)} noValidate className={`mx-auto w-full scroll-mt-5 ${quickCheckout ? "space-y-2.5 pb-[calc(0.75rem_+_var(--customer-keyboard-space,0px))]" : "max-w-2xl space-y-3.5 pb-[calc(1rem_+_var(--customer-keyboard-space,0px))]"}`}>
+    <form id="add-customer" action={action} onSubmit={() => setChangedSinceSubmit(false)} noValidate className={`mx-auto w-full scroll-mt-5 ${quickCheckout ? "space-y-2.5 pb-3" : "max-w-2xl space-y-3.5 pb-[calc(1rem_+_var(--customer-keyboard-space,0px))]"}`}>
       <input type="hidden" name="business_id" value={businessId} />
       <input type="hidden" name="request_id" value={requestId} />
       {!quickCheckout && <div className="flex flex-wrap items-center justify-between gap-x-2">
