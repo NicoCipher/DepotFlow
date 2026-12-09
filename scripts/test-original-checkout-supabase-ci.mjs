@@ -476,15 +476,15 @@ try{
    const presets=retailForm.getByRole("group",{name:"Quick quantities",exact:true});
    const bottleInput=retailForm.locator("#sale-bottles");
    await presets.getByRole("button",{name:"12 bottles",exact:true}).click();
-   assert.equal(await bottleInput.inputValue(),"12");
    const price=retailForm.getByRole("status",{name:"Selected quantity"});
    await price.getByText("12 bottles at retail price",{exact:true}).waitFor();
+   assert.equal(await bottleInput.inputValue(),"12");
    const [priceBox,presetsBox,counterBox]=await Promise.all([price.boundingBox(),presets.boundingBox(),bottleInput.boundingBox()]);
    assert.ok(priceBox&&presetsBox&&counterBox&&priceBox.y+priceBox.height<=presetsBox.y&&presetsBox.y+presetsBox.height<=counterBox.y,
      "Retail total must sit above Quick quantities, with the bottle counter below the presets");
    await retailForm.getByRole("button",{name:"Remove one bottle",exact:true}).click();
-   assert.equal(await bottleInput.inputValue(),"11");
    await price.getByText("11 bottles at retail price",{exact:true}).waitFor();
+   assert.equal(await bottleInput.inputValue(),"11");
    console.log("PASS: retail total sits above presets; the counter stays below and updates the total.");
  } finally { await retailLayout.context().close(); }
  await ordinaryCustomer.click();
