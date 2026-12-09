@@ -41,12 +41,14 @@ begin
   v_exact_ratios jsonb := '[]'::jsonb;
   v_exact_charge jsonb;
   v_exact_index integer := 0;$b$);
-  definition := replace(definition,payload,$b$  v_exact := exists (select from jsonb_array_elements(p_lines) x where x ? 'priceVersion');
+  definition := replace(definition,payload,$b$  v_exact := exists (select from jsonb_array_elements(p_lines) x where x ? 'priceVersion' or x ? 'quotedTotalKobo');
   if v_exact then
     if jsonb_array_length(p_lines) > 100 or exists (
       select from jsonb_array_elements(p_lines) x
         where (x->>'priceVersion') is distinct from 'exact-naira10-up-v3'
         or coalesce((x->>'mode') not in ('retail','wholesale'), true)
+        or jsonb_typeof(x->'quotedTotalKobo') is distinct from 'string'
+        or coalesce((x->>'quotedTotalKobo') !~ '^(0|[1-9][0-9]{0,11})$',true)
     ) then raise exception using errcode='22023',message='Review the pricing for every drink.'; end if;
   end if;
   v_payload:=jsonb_build_object($b$);
@@ -65,6 +67,10 @@ begin
   definition := replace(definition,first_end,first_end||E'\n    end if;');
   definition := replace(definition,paid_limit,$b$  if v_exact then
     v_exact_charge := private.exact_checkout_charge(v_exact_ratios);
+    if exists (select from jsonb_array_elements(p_lines) x
+      where (x->>'quotedTotalKobo') is distinct from (v_exact_charge->>'totalKobo')) then
+      raise exception using errcode='22023',message='The sale total changed. Review the sale again.';
+    end if;
     v_total := trim_scale((v_exact_charge->>'totalKobo')::numeric / 100);
   end if;
   if p_paid>v_total then$b$);
