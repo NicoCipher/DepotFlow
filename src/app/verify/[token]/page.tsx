@@ -10,6 +10,8 @@ import { readDepositReceiptPayment, readReceiptEmpties } from "@/domain/deposit-
 import { readDepositDrinkTenders, receiptItemsMatchTotal } from "@/domain/deposit-receipt-tenders";
 import { readAccountReceipt, readCheckoutAccountReceipt } from "@/domain/account-receipt";
 
+import { readReceiptRounding } from "@/domain/receipt-rounding";
+
 export const dynamic = "force-dynamic";
 export const metadata = {
   robots: { index: false, follow: false },
@@ -49,6 +51,7 @@ type PublicReceipt = {
   total?: number | null;
   balance?: number;
   account?: unknown;
+  pricing?: unknown;
   refundable_deposit?: unknown;
   business_snapshot?: boolean;
   business?: PublicBusiness | null;
@@ -97,6 +100,14 @@ export default async function VerifyPage({
 
   const isSale = result.kind === "sale" || result.kind === "sale payment";
   const items = Array.isArray(result.items) ? result.items : [];
+  const rounding = result.kind === "sale" ? readReceiptRounding(result.pricing, items.map(item=>item?.amount), result.total) : null;
+  if (result.pricing != null && !rounding) throw new Error("Could not verify the saved sale rounding.");
+  const roundingRow = rounding?.adjustment ? (
+    <dl className="flex items-center justify-between gap-3 px-4 py-2 text-sm">
+      <dt className="text-[var(--review-muted)]">Rounding</dt>
+      <dd className="font-semibold tabular-nums">+{rounding.adjustment}</dd>
+    </dl>
+  ) : null;
   const business = result.business ?? null;
   const hasBalance = typeof result.balance === "number";
   const legacyCustomer =
@@ -111,7 +122,7 @@ export default async function VerifyPage({
   });
   const drinkTenders=depositPayment && result.method==="mixed" ? readDepositDrinkTenders(result.tenders,depositPayment.drinksPaid) : null;
   if (result.refundable_deposit!=null && (!depositPayment || result.kind!=="sale" || (result.account!=null&&!tenantAccount) ||
-    !receiptItemsMatchTotal(items.map(item=>item?.amount),depositPayment.drinksTotal) ||
+    (!rounding && !receiptItemsMatchTotal(items.map(item=>item?.amount),depositPayment.drinksTotal)) ||
     (result.method==="mixed"&&!drinkTenders)))
     throw new Error("Could not verify the saved deposit.");
   if (depositPayment) {
@@ -133,6 +144,7 @@ export default async function VerifyPage({
         <DepositReceiptSummary payment={depositPayment} voided={!isValid} empties={readReceiptEmpties(result.refundable_deposit)} />
         {tenantAccount&&<AccountReceiptSummary account={tenantAccount} voided={!isValid} />}
         <ReceiptDrinksTable items={items} total={tenantAccount?undefined:depositPayment.drinksTotal} compact />
+        {roundingRow}
         {drinkTenders&&<section className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] px-4 py-3 sm:px-5" aria-label="Split payment for drinks">
           <h2 className="text-sm font-extrabold">How drinks were paid</h2>
           <dl className="mt-1.5 divide-y divide-[var(--rule)] text-sm">
@@ -216,6 +228,7 @@ export default async function VerifyPage({
           </dl>
         </section>}
         {items.length > 0 && <ReceiptDrinksTable items={items} compact />}
+        {roundingRow}
         {validTenders && <section aria-label="Verified payment methods" className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] px-4 py-3 sm:px-5">
           <h2 className="text-sm font-extrabold">{tenantAccount?"How drinks were paid":"How the customer paid"}</h2>
           <dl className="mt-1.5 divide-y divide-[var(--rule)] text-sm">

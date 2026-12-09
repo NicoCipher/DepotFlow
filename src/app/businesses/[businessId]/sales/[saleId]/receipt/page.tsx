@@ -12,6 +12,7 @@ import { DepositReceiptSummary } from "@/components/deposit-receipt-summary";
 import { readDepositReceiptPayment, readReceiptEmpties, receiptEmptyPieces } from "@/domain/deposit-receipt-payment";
 import { readDepositDrinkTenders, receiptItemsMatchTotal } from "@/domain/deposit-receipt-tenders";
 import { ReceiptDrinksTable } from "@/components/receipt-drinks-table";
+import { readReceiptRounding } from "@/domain/receipt-rounding";
 import { ShareReceipt } from "@/components/share-receipt";
 
 type ReceiptBusiness = { name: string; address: string; phone: string };
@@ -70,7 +71,9 @@ export default async function BusinessSaleReceiptPage({
   });
   if (savedDeposit!=null && !deposit) throw new Error("Could not read the saved deposit.");
   const mixed=sale.payment_method==="mixed";
-  const verification=deposit||mixed||account ? await supabase.rpc("verify_receipt",{p_token:sale.verification_token}) : null;
+  const privateAmounts=items.map(item=>item.line_total);
+  const legacyAmountsMatch=receiptItemsMatchTotal(privateAmounts,sale.total_amount);
+  const verification=deposit||mixed||account||!legacyAmountsMatch ? await supabase.rpc("verify_receipt",{p_token:sale.verification_token}) : null;
   const verified=verification?.data;
   const publicAccount=verified&&typeof verified==="object"&&!Array.isArray(verified)
     ? readCheckoutAccountReceipt(verified.account,verified.total,verified.amount):null;
@@ -78,14 +81,22 @@ export default async function BusinessSaleReceiptPage({
     ? readDepositReceiptPayment({total:verified.total,paid:verified.amount,balance:verified.balance,deposit:verified.refundable_deposit,priorBalancePaid:publicAccount?.paidOld}) : null;
   const shareTenders=mixed&&verified&&typeof verified==="object"&&!Array.isArray(verified)
     ? readDepositDrinkTenders(verified.tenders,sale.paid_amount) : null;
-  const shareAllowed=(!deposit && !mixed && !account) || Boolean(verified && typeof verified==="object" && !Array.isArray(verified) &&
+  const publicItems=verified&&typeof verified==="object"&&!Array.isArray(verified)&&Array.isArray(verified.items)
+    ? verified.items.map(item=>item&&typeof item==="object"&&!Array.isArray(item)?item.amount:null) : null;
+  const proof=verified&&typeof verified==="object"&&!Array.isArray(verified)?verified.pricing:null;
+  const rounding=readReceiptRounding(proof,privateAmounts,sale.total_amount);
+  const publicRounding=publicItems?readReceiptRounding(proof,publicItems,sale.total_amount):null;
+  const matchingAmounts=proof!=null ? Boolean(rounding && publicRounding)
+    : legacyAmountsMatch && Boolean(publicItems && receiptItemsMatchTotal(publicItems,sale.total_amount));
+  if (proof!=null && !(rounding && publicRounding))
+    throw new Error("Could not verify the saved sale rounding.");
+  const shareAllowed=(!deposit && !mixed && !account && legacyAmountsMatch && proof==null) || Boolean(verified && typeof verified==="object" && !Array.isArray(verified) &&
     !verification?.error && verified.kind==="sale" && verified.number===sale.receipt_number &&
     verified.status===sale.receipt_status && verified.method===sale.payment_method &&
     (account?JSON.stringify(account)===JSON.stringify(publicAccount):verified.account==null) &&
     verified.total===sale.total_amount && verified.amount===sale.paid_amount && verified.balance===sale.total_amount-sale.paid_amount &&
     (!mixed||shareTenders) &&
-    receiptItemsMatchTotal(items.map(item=>item.line_total),sale.total_amount) &&
-    Array.isArray(verified.items) && receiptItemsMatchTotal(verified.items.map(item=>item&&typeof item==="object"&&!Array.isArray(item)?item.amount:null),sale.total_amount) &&
+    matchingAmounts &&
     (deposit ? publicDeposit?.deposit.amount===deposit.deposit.amount && publicDeposit.deposit.method===deposit.deposit.method
       : verified.refundable_deposit==null));
 
@@ -137,6 +148,9 @@ export default async function BusinessSaleReceiptPage({
       </section>}
       {linked && !linked.error && !linked.data && <Link className="secondary inline-flex min-h-12 items-center" href={`/businesses/${businessId}/sales/${saleId}/receipt/customer`}>Add customer</Link>}
       <ReceiptDrinksTable items={items.map(item => ({ ...item, name: item.product_name, amount: item.line_total }))} />
+      {rounding?.adjustment && <dl className="flex justify-between gap-3 px-4 text-sm">
+        <dt>Rounding</dt><dd className="font-semibold tabular-nums">+{rounding.adjustment}</dd>
+      </dl>}
       {!account && <section aria-label="Sale totals" className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] px-4 py-3 sm:px-5">
         <h2 className="text-sm font-extrabold">Sale totals</h2>
         <dl className="mt-2 divide-y divide-[var(--rule)] text-sm">
@@ -173,6 +187,7 @@ export default async function BusinessSaleReceiptPage({
             collected:formatNaira(account.collected),cd:formatNaira(account.cd),priorPaid:formatNaira(account.paidOld),
             priorMethod:methodLabel(account.oldDebtMethod ?? "not_recorded")}}:{}),
           total: formatNaira(sale.total_amount),
+          ...(rounding?.adjustment ? {rounding:rounding.adjustment} : {}),
           balanceLabel: "Balance on this sale",
           balance: formatNaira(sale.total_amount - sale.paid_amount),
           status: sale.receipt_status === "voided" ? "voided" : (account?.collected ?? collected) === 0 && !deposit ? "unpaid" : (account ? account.cd>0 : unpaid) ? "partial" : "paid",

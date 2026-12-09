@@ -80,6 +80,7 @@ export type SaleQuantity = {
 export type DraftLine = {
   productId: string;
   quantity: SaleQuantity;
+  priceMode?: "wholesale" | "retail";
   priceSnapshot?: string;
   crateSizeSnapshot?: number;
   reviewExpected?: {
@@ -227,9 +228,10 @@ export function putSaleLine(
   lines: DraftLine[],
   line: DraftLine,
   product: SaleProduct,
+  validate: typeof priceQuantity=priceQuantity,
 ): DraftLine[] {
   if (line.productId !== product.id) throw new Error("Choose a drink.");
-  priceQuantity(product, line.quantity);
+  validate(product, line.quantity);
   line = {
     ...line,
     priceSnapshot: salePriceSnapshot(product, line.quantity),
@@ -674,7 +676,8 @@ export function quantityPriceSet(product: SaleProduct, q: SaleQuantity) {
     (!q.bottles || product.bottle_price !== null)
   );
 }
-export function revalidateSaleDraft(draft: SaleDraft, catalog: SaleCatalog) {
+export function revalidateSaleDraft(draft: SaleDraft, catalog: SaleCatalog,
+  exact?: { validate(product:SaleProduct,line:DraftLine):unknown; total():number }) {
   const warnings: string[] = [];
   if (
     draft.customerId &&
@@ -694,7 +697,10 @@ export function revalidateSaleDraft(draft: SaleDraft, catalog: SaleCatalog) {
       warnings.push(`${p.name}: ${setupIssue}`);
       continue;
     }
-    const priceChange = salePriceChangeMessage(line, p);
+    const priceChange = exact
+      ? line.priceSnapshot!==undefined&&line.priceSnapshot!==salePriceSnapshot(p,line.quantity)
+        ? `${p.name}: Price changed. Current prices are shown.` : null
+      : salePriceChangeMessage(line, p);
     if (priceChange) warnings.push(priceChange);
     if (
       line.crateSizeSnapshot !== undefined &&
@@ -704,14 +710,14 @@ export function revalidateSaleDraft(draft: SaleDraft, catalog: SaleCatalog) {
         `${p.name}: Bottles per crate changed. Check the quantity.`,
       );
     try {
-      priceQuantity(p, line.quantity);
+      if(exact) exact.validate(p,line); else priceQuantity(p, line.quantity);
     } catch (error) {
       warnings.push(`${p.name}: ${(error as Error).message}`);
     }
   }
   let total: number | undefined;
   try {
-    total = saleTotal(draft.lines, catalog.products);
+    total = exact ? exact.total() : saleTotal(draft.lines, catalog.products);
   } catch {
     /* Invalid lines must be corrected before a grand total is shown. */
   }

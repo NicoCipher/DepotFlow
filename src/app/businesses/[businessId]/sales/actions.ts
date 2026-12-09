@@ -9,10 +9,12 @@ import { WALK_IN, walkInChoice, walkInPaymentMessage } from "@/domain/walk-in-sa
 import { emptySaleDraft, priceQuantity, reviewedLine, reviewedTotal, saleProductSetupIssue, type SaleCatalog, type SaleDraft, type DraftLine, type SaleQuantity } from "@/domain/sale-builder";
 import { actualSaleEmpties, assertSaleEmptiesResolved, cratesTakenFor, hasConfirmedAllReturned, matchSaleEmpties } from "@/domain/sale-empties";
 
+import { EXACT_CHECKOUT_PRICE_VERSION, reviewExactCheckout } from "@/domain/exact-checkout-review";
+import { canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
 import { readDepotSaleQuantity } from "@/domain/shared-depot-checkout";
 
 type ReviewedTerms = Omit<NonNullable<DraftLine["reviewExpected"]>, "stock">;
-type Line = { productId: string; reviewed: ReviewedTerms } & Omit<SaleQuantity, "fraction"> & Partial<Pick<SaleQuantity, "fraction">>;
+type Line = { productId: string; reviewed: ReviewedTerms; mode?:"retail"|"wholesale"; priceVersion?:string; quotedTotalKobo?:string } & Omit<SaleQuantity, "fraction"> & Partial<Pick<SaleQuantity, "fraction">>;
 type Input = {
   businessId: string; requestId: string; sessionOwnerId: string; customerId: string; businessDate: string;
   paid: number; paymentMethod: DrinkMethod | "mixed"; tenders?: DrinkTender[]; lines: Line[];
@@ -142,6 +144,12 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
       .map(({owed_crate_type_id,returned_crate_type_id})=>({owed_crate_type_id,returned_crate_type_id})),
     bottleDepositPrice:null,crateDepositPrices:[],
   };
+  const exact=input.lines.some(line=>line.mode!==undefined||line.priceVersion!==undefined||line.quotedTotalKobo!==undefined);
+  if (exact && (walkIn || process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E!=="true"
+      || !canWriteOriginalCheckoutRehearsal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
+        process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,input.businessId))) {
+    return rejectBeforeWrite("Exact pricing isn’t available for this checkout.");
+  }
   const byId=new Map(fresh.products.map(product=>[product.id,product]));
   const draftLines:DraftLine[]=[];
   for(const line of input.lines){
@@ -164,13 +172,27 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
     if(stock===null||!Number.isSafeInteger(stock)||stock<0)
       return rejectBeforeWrite("Starting stock has not been verified for every selected drink.");
     try {
-      const checked=priceQuantity(product,quantity);
-      if(checked.totalBottles>2147483647 || checked.lineTotal>2147483647)
+      const checked=exact ? null : priceQuantity(product,quantity);
+      if(checked&&(checked.totalBottles>2147483647 || checked.lineTotal>2147483647))
         return rejectBeforeWrite(product.name+": This sale line is too large.");
     } catch(cause) {
       return rejectBeforeWrite(product.name+": "+(cause instanceof Error?cause.message:"Check the quantity."));
     }
     draftLines.push(checkedLine);
+  }
+
+  if(exact) {
+    try {
+      const quote=reviewExactCheckout(input.lines.map((line,i)=>{
+        if ((line.mode!=="retail"&&line.mode!=="wholesale")||line.priceVersion!==EXACT_CHECKOUT_PRICE_VERSION)
+          throw new Error("Review each drink’s selling mode before recording this sale.");
+        return {productId:line.productId,mode:line.mode,quantity:draftLines[i].quantity};
+      }),fresh.products);
+      if (input.lines.some(line=>line.quotedTotalKobo!==quote.totalKobo)||input.paid>Number(quote.totalKobo)/100)
+        return rejectBeforeWrite("The sale total changed. Review it before recording payment.");
+    } catch(cause) {
+      return rejectBeforeWrite(cause instanceof Error?cause.message:"Check the sale prices and stock.");
+    }
   }
 
   const draft:SaleDraft={
@@ -222,13 +244,16 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
   }
 
   const resolutions=new Map(empties.lines.map(line=>[line.productId,line]));
+  const submittedLines=new Map(input.lines.map(line=>[line.productId,line]));
   const rpcLines=draft.lines.map(line=>{
     if(!line.reviewExpected) throw new Error("Review current prices and stock before saving.");
     const resolved=resolutions.get(line.productId);
     if(!resolved) throw new Error("Check the returned empties.");
+    const submitted=submittedLines.get(line.productId);
     return {
       productId:line.productId,
       quantity:line.quantity,
+      ...(exact&&submitted ? {mode:submitted.mode,priceVersion:submitted.priceVersion,quotedTotalKobo:submitted.quotedTotalKobo} : {}),
       cratesTaken:cratesTakenFor(draft,line),
       returnedCrates:resolved.cratesSettled,
       returnedBottles:resolved.bottlesSettled,

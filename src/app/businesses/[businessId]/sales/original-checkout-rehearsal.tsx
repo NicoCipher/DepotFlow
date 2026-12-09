@@ -11,8 +11,8 @@ import type { SaleCatalog } from "@/domain/sale-builder";
 import type { CheckoutDepositRates } from "@/domain/checkout-deposit";
 import { saveOriginalCheckoutRehearsal,recoverOriginalCheckoutRehearsal,saveOriginalDepotPilotSale,recoverOriginalDepotPilotSale } from "./shared-checkout-actions";
 
-export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite,pilot=false}:{
-  businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;depositRates:CheckoutDepositRates|null;allowSyntheticWrite:boolean;pilot?:boolean;
+export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite,pilot=false,exactPricing=false}:{
+  businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;depositRates:CheckoutDepositRates|null;allowSyntheticWrite:boolean;pilot?:boolean;exactPricing?:boolean;
 }) {
   const runtime=useMemo<CheckoutRuntime>(()=>{
     const scope={businessId,sessionOwnerId};
@@ -24,6 +24,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
     return {
       kind:"depot",
       readOnly:!canWrite,
+      exactPricing:allowSyntheticWrite&&!pilot&&exactPricing,
       initialDepositRates:depositRates,
       refreshSaleCatalog:async()=>({catalog:(await requestSharedDepotReview(scope,null)).catalog}),
       readBalance:async(customerId,signal)=>{
@@ -58,7 +59,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
         customers:`${root}/customers`,
       },
     };
-  },[businessId,sessionOwnerId,depositRates,allowSyntheticWrite,pilot]);
+  },[businessId,sessionOwnerId,depositRates,allowSyntheticWrite,pilot,exactPricing]);
   return <section aria-label={pilot?"Original depot checkout":"Original checkout rehearsal"}>
     {pilot ? <>
       <nav aria-label="Depot shortcuts" className="mb-2 hidden flex-wrap gap-x-2 gap-y-1 sm:flex">

@@ -20,6 +20,7 @@ type ReceiptImageData = {
   tenders?: { method: string; amount: string }[];
   amount: string;
   total?: string;
+  rounding?: string;
   balanceLabel: string;
   balance: string;
   deposit?: { amount: string; method: string; totalReceived: string; empties?: string[] };
@@ -238,7 +239,7 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
     c.font = "400 26px Arial, sans-serif";
     return wrapReceiptLabel(c, value, end - pad - 40);
   }) : [];
-  const heightBudget = (data.deposit ? (data.account ? 1700 : 1470) + coverageLines.length * 34 : 1560) + rowsHeight;
+  const heightBudget = (data.deposit ? (data.account ? 1700 : 1470) + coverageLines.length * 34 : 1560) + rowsHeight + (data.rounding ? 42 : 0);
   if (heightBudget > 4000) throw new ReceiptTooLongError(longReceiptMessage);
   canvas.height = heightBudget;
 
@@ -324,6 +325,11 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
       baseline += height;
     }
     y += sectionHeight + 16;
+    if (data.rounding) {
+      line(pad, end, y - 16);
+      row("Rounding", "+" + data.rounding, y + 20);
+      y += 42;
+    }
     if (deposit && data.total) {
       line(pad, end, y - 16);
       row("Drinks total", data.total, y + 20, true);

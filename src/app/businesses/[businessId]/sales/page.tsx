@@ -10,7 +10,7 @@ import { canRehearseOriginalCheckout,canWriteOriginalCheckoutRehearsal } from "@
 
 export default async function BusinessSalesPage({params,searchParams}:{
   params:Promise<{businessId:string}>;
-  searchParams:Promise<{rehearseOriginal?:string|string[]}>;
+  searchParams:Promise<{rehearseOriginal?:string|string[];exactPricing?:string|string[]}>;
 }) {
   const {businessId}=await params;
   if(!isUuid(businessId)) notFound();
@@ -23,7 +23,8 @@ export default async function BusinessSalesPage({params,searchParams}:{
   if(listError||!business) notFound();
 
 
-  const rehearse=canRehearseOriginalCheckout((await searchParams).rehearseOriginal,
+  const search=await searchParams;
+  const rehearse=canRehearseOriginalCheckout(search.rehearseOriginal,
     process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,process.env.NEXT_PUBLIC_SUPABASE_URL);
   const allowSyntheticWrite=rehearse&&canWriteOriginalCheckoutRehearsal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
     process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,businessId);
@@ -73,7 +74,7 @@ export default async function BusinessSalesPage({params,searchParams}:{
     return checkoutUnavailable("Add available drinks and a customer before recording a sale.");
   if(rehearse||pilot==="ready") return <OriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId}
     businessName={business.business_name} catalog={catalog} depositRates={depositRates}
-    allowSyntheticWrite={allowSyntheticWrite} pilot={pilot==="ready"}/>;
+    allowSyntheticWrite={allowSyntheticWrite} exactPricing={allowSyntheticWrite&&search.exactPricing==="1"&&process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true"} pilot={pilot==="ready"}/>;
 
   return <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
     <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>

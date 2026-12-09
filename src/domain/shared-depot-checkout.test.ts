@@ -113,3 +113,19 @@ test("legacy whole/bottle inputs and exact 24-pocket eighths remain distinct", (
   const out=prepareSharedDepotSale(scope,request,draft({lines:[line],paid:"3000"}),{});
   assert.deepEqual(readDepotSaleQuantity(out.lines[0]),line.quantity);
 });
+
+test("the original depot adapter keeps the rounded quote and wholesale mode in the write payload",()=>{
+  const rounded={
+    ...recipe,
+    priceMode:"wholesale" as const,
+    quantity:{crates:1,fraction:0 as const,bottles:4},
+    reviewExpected:{...recipe.reviewExpected!,full:10300,half:null,quarter:null,bottle:1100,size:12,stock:24},
+  };
+  const snapshot=draft({paid:"13740",lines:[rounded]});
+  const exact=prepareSharedDepotSale(scope,request,snapshot,{},true);
+  assert.equal(exact.lines[0].quotedTotalKobo,"1374000");
+  assert.equal(exact.lines[0].mode,"wholesale");
+  assert.equal(exact.lines[0].priceVersion,"exact-naira10-up-v3");
+  assert.equal(prepareSharedDepotSale(scope,request,snapshot,{}).lines[0].quotedTotalKobo,undefined);
+  assert.throws(()=>prepareSharedDepotSale(scope,request,{...snapshot,lines:[{...rounded,priceMode:undefined}]},{},true),/reopen each drink/i);
+});

@@ -1050,6 +1050,115 @@ try{
  assert.equal(sql("select count(*) from public.stock_movements where business_id='"+depot+"' and product_id='"+ordinaryProduct+"' and movement_type='receive' and business_date='"+receiveDate+"'"),"1");
  assert.equal(sql("select enabled from private.business_receiving_gate where singleton"),"f");
  console.log("PASS: signed-in pilot receives a dated exact-crate delivery without widening the receiving gate.");
+ // Finish the existing coverage before enabling exact pricing in this local
+ // database only. A fresh PostgreSQL connection handles the line type change.
+ if(process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true"){
+   for(const name of ["exact-checkout-kobo-quote","exact-sale-line-precision","exact-receipt-rounding","tenant-exact-sale-writer"])
+     execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","docs/release-evidence/candidate-"+name+".sql"],{stdio:"inherit"});
+   const product="a7300000-0000-4000-9000-000000000042";
+   const client="a7300000-0000-4000-9000-000000000051";
+   sql(`begin;
+       alter table public.products disable trigger legacy_scope_business_write;
+       alter table public.products disable trigger record_product_selling_price;
+       update public.products set full_crate_price=10300 where id='${product}';
+       alter table public.products enable trigger legacy_scope_business_write;
+       alter table public.products enable trigger record_product_selling_price;
+       alter table public.customers disable trigger legacy_scope_business_write;
+       update public.customers set empties_deposit_required=true where id='${client}';
+       alter table public.customers enable trigger legacy_scope_business_write;
+       update private.full_checkout_pilot set enabled=true where singleton and business_id='${depot}';
+       update private.exact_checkout_gate set enabled=true where singleton;
+       notify pgrst, 'reload schema'; commit;`);
+   // The scoped pilot is the release authority even on the synthetic route.
+   // Opening either broad gate would make the scoped checkout fail closed.
+   assert.equal(sql("select enabled from private.business_sales_gate where singleton"),"f");
+   assert.equal(sql("select enabled from private.business_customer_payment_gate where singleton"),"f");
+   const own=clients.get(depot), foreign=clients.get(second);
+   const [writeAccess,recovery,foreignAccess]=await Promise.all([
+     own.rpc("can_record_business_sale",{p_business_id:depot}),
+     own.rpc("check_business_sale_request",{p_business_id:depot,p_request_id:randomUUID(),p_close:false}),
+     foreign.rpc("can_record_business_sale",{p_business_id:depot}),
+   ]);
+   assert.ifError(writeAccess.error);
+   assert.ifError(recovery.error);
+   assert.ifError(foreignAccess.error);
+   assert.equal(writeAccess.data,true,"Selected synthetic depot must be sales ready");
+   assert.equal(recovery.data?.status,"unknown","Original checkout must be able to look up an unused request");
+   assert.equal(foreignAccess.data,false,"Other owner must not be able to sell in the selected depot");
+   const exact=await signIn("rehearsal-owner-a@example.test");
+   const stats=()=>Number(sql(`select total_bottles from public.stock where product_id='${product}'`));
+   const startingStock=stats();
+   const {data:rates,error:rateError}=await clients.get(depot).rpc("owner_checkout_deposit_rates",{p_business_id:depot});
+   assert.ifError(rateError);
+   const deposit=rates.bottleAmount*4;
+   assert.ok(deposit>0);
+   const currency=value=>"₦"+value.toLocaleString("en-NG");
+   assert.equal((await exact.goto(app+route+"?rehearseOriginal=1&exactPricing=1")).status(),200);
+   const form=exact.getByRole("region",{name:"Original checkout rehearsal"});
+   try {
+     await form.waitFor({timeout:10000});
+     await form.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor({timeout:10000});
+   } catch (cause) {
+     const headings=await exact.getByRole("heading").allTextContents();
+     const alerts=await exact.getByRole("alert").allTextContents();
+     throw new Error("Exact mobile checkout did not open: "+[...headings,...alerts].join(" | "),{cause});
+   }
+   await form.getByRole("button",{name:/Demo Customer/}).click();
+   await form.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Goldberg 60 cl/}).click();
+   await form.getByLabel(/Whole crates/).fill("1");
+   const extraBottles=form.getByRole("group",{name:"Bottles added at wholesale price"});
+   for(let i=1;i<=4;i++){
+     await extraBottles.getByRole("button",{name:"Add one wholesale bottle",exact:true}).click();
+     await extraBottles.getByLabel("Extra bottles",{exact:true}).filter({hasText:new RegExp("^"+i+"$")}).waitFor();
+   }
+   await form.getByRole("status",{name:"Selected quantity"}).getByText("1 crate + 4 bottles",{exact:true}).waitFor();
+   await form.getByRole("button",{name:"Add to sale",exact:true}).click();
+   await form.getByRole("button",{name:"Next: Empty returns"}).click();
+   await form.getByRole("button",{name:/Something is different/}).click();
+   await form.getByRole("textbox",{name:"B return crate empty crates"}).fill("1");
+   await form.getByRole("textbox",{name:"Empty bottles · B return bottle"}).fill("12");
+   await form.getByRole("button",{name:"Next: Enter payment"}).click();
+   await form.getByRole("button",{name:"Multiple methods",exact:true}).click();
+   const options=form.getByRole("group",{name:"Select methods received"});
+   for(const [method,value] of [["Cash","8000"],["Transfer","5740"]]){
+     const button=options.getByRole("button",{name:method,exact:true});
+     if(await button.getAttribute("aria-pressed")!=="true") await button.click();
+     await form.getByLabel(method+" received (₦)",{exact:true}).fill(value);
+   }
+   await form.getByRole("button",{name:"Review · Collect "+currency(13740+deposit),exact:true}).click();
+   await form.getByText("+₦6.67",{exact:true}).waitFor();
+   const collect=form.getByRole("region",{name:"Collection breakdown"});
+   await collect.getByLabel("How was the deposit paid?").selectOption("transfer");
+   await collect.getByRole("checkbox",{name:new RegExp("I collected the "+currency(deposit)+" deposit")}).check();
+   await form.getByRole("button",{name:"Continue to save",exact:true}).click();
+   await form.getByRole("button",{name:"Confirm & save sale",exact:true}).click();
+   await exact.getByRole("heading",{name:"Sale recorded",exact:true}).waitFor();
+   await exact.getByRole("link",{name:"View receipt",exact:true}).click();
+   await exact.getByRole("heading",{name:"Sale receipt",exact:true}).waitFor();
+   const id=new URL(exact.url()).pathname.match(/\/sales\/([0-9a-f-]{36})\/receipt$/)?.[1];
+   assert.ok(id);
+   assert.equal(stats(),startingStock-16);
+   const number=sql(`select verification_token from public.sales where id='${id}'`);
+   for(const value of ["₦13,733.33","+₦6.67","₦13,740"]) await exact.getByText(value,{exact:true}).first().waitFor();
+   const publicPage=await (await b.newContext({viewport:{width:393,height:852},isMobile:true,hasTouch:true})).newPage();
+   assert.equal((await publicPage.goto(app+"/verify/"+number)).status(),200);
+   for(const value of ["₦13,733.33","+₦6.67","₦13,740"]) await publicPage.getByText(value,{exact:true}).first().waitFor();
+   await exact.evaluate(()=>{
+     window.receiptDrawnText=[];
+     const original=CanvasRenderingContext2D.prototype.fillText;
+     CanvasRenderingContext2D.prototype.fillText=function(value,...args){
+       window.receiptDrawnText.push(value);
+       return original.call(this,value,...args);
+     };
+   });
+   const download=exact.waitForEvent("download");
+   await exact.getByRole("button",{name:/Save PNG|Save image/}).click();
+   assert.match((await download).suggestedFilename(),/\.png$/);
+   const drawn=await exact.evaluate(()=>window.receiptDrawnText);
+   for(const value of ["₦13,733.33","+₦6.67","₦13,740"]) assert.ok(drawn.includes(value),value+" missing from receipt PNG");
+   console.log("PASS: Android-sized shared checkout charged ₦13,740 from ₦13,733.33; owner, public and PNG receipt matched.");
+ }
+
 
 
 
