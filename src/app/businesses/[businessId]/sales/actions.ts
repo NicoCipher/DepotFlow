@@ -1,4 +1,5 @@
 "use server";
+import { readExactDepotCheckout } from "@/lib/businesses/sales-availability";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { checkoutDeposit, depositCheckoutIssueText, readCheckoutDepositRates, readSavedDeposit, type ReviewedDeposit, type SavedDeposit } from "@/domain/checkout-deposit";
@@ -145,10 +146,11 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
     bottleDepositPrice:null,crateDepositPrices:[],
   };
   const exact=input.lines.some(line=>line.mode!==undefined||line.priceVersion!==undefined||line.quotedTotalKobo!==undefined);
-  if (exact && (walkIn || process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E!=="true"
-      || !canWriteOriginalCheckoutRehearsal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
-        process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,input.businessId))) {
-    return rejectBeforeWrite("Exact pricing isn’t available for this checkout.");
+  const syntheticExact=process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true"
+    &&canWriteOriginalCheckoutRehearsal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
+      process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,input.businessId);
+  if (exact && !syntheticExact && !await readExactDepotCheckout(supabase,input.businessId)) {
+    return rejectBeforeWrite("Checkout pricing changed. Refresh and review the sale again.");
   }
   const byId=new Map(fresh.products.map(product=>[product.id,product]));
   const draftLines:DraftLine[]=[];
@@ -181,6 +183,7 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
     draftLines.push(checkedLine);
   }
 
+  let exactTotal:number|undefined;
   if(exact) {
     try {
       const quote=reviewExactCheckout(input.lines.map((line,i)=>{
@@ -188,7 +191,8 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
           throw new Error("Review each drink’s selling mode before recording this sale.");
         return {productId:line.productId,mode:line.mode,quantity:draftLines[i].quantity};
       }),fresh.products);
-      if (input.lines.some(line=>line.quotedTotalKobo!==quote.totalKobo)||input.paid>Number(quote.totalKobo)/100)
+      exactTotal=Number(quote.totalKobo)/100;
+      if (input.lines.some(line=>line.quotedTotalKobo!==quote.totalKobo)||input.paid>exactTotal)
         return rejectBeforeWrite("The sale total changed. Review it before recording payment.");
     } catch(cause) {
       return rejectBeforeWrite(cause instanceof Error?cause.message:"Check the sale prices and stock.");
@@ -217,7 +221,7 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
     return rejectBeforeWrite(cause instanceof Error?cause.message:"Check the returned empty containers.");
   }
 
-  if (walkIn && (input.paid <= 0 || input.paid !== reviewedTotal(draftLines) ||
+  if (walkIn && (input.paid <= 0 || input.paid !== (exactTotal??reviewedTotal(draftLines)) ||
       input.previous || input.deposit || split || empties.hasShortage || empties.decisions.length > 0))
     return rejectBeforeWrite(walkInPaymentMessage);
   const required=customer.empties_deposit_required;
@@ -293,6 +297,8 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
         p_deposit_revision:quote.revision,p_deposit_received:quote.amount,p_deposit_method:input.deposit.method})
       : await supabase.rpc("save_business_sale_v2",saleArgs);
   if (error) {
+    if (error.code==="22023" && error.message==="Checkout pricing changed. Refresh and review the sale again.")
+      return rejectBeforeWrite(error.message);
     if (process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY === "I_VERIFY_DISPOSABLE_LOOPBACK_ONLY") {
       console.error("[business-sale-e2e] RPC rejected", { code: error.code, message: error.message });
     }

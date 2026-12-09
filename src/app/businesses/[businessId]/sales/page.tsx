@@ -1,3 +1,4 @@
+import { readExactDepotCheckout } from "@/lib/businesses/sales-availability";
 import { getDepotPageSession, readDepotPageMemberships, readPageOriginalPilotAccess, readPageSalesReadiness } from "@/lib/businesses/depot-page-session";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -66,7 +67,10 @@ export default async function BusinessSalesPage({params,searchParams}:{
     </section>;
   }
 
-  const checkout = await loadDepotCheckoutCatalogue(supabase,businessId);
+  const [checkout,liveExact]=await Promise.all([
+    loadDepotCheckoutCatalogue(supabase,businessId),
+    pilot==="ready" ? readExactDepotCheckout(supabase,businessId) : false,
+  ]);
   if(checkout.kind==="unavailable") return checkoutUnavailable(checkout.message);
   const {catalog,depositRates}=checkout;
 
@@ -74,7 +78,7 @@ export default async function BusinessSalesPage({params,searchParams}:{
     return checkoutUnavailable("Add available drinks and a customer before recording a sale.");
   if(rehearse||pilot==="ready") return <OriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId}
     businessName={business.business_name} catalog={catalog} depositRates={depositRates}
-    allowSyntheticWrite={allowSyntheticWrite} exactPricing={allowSyntheticWrite&&search.exactPricing==="1"&&process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true"} pilot={pilot==="ready"}/>;
+    allowSyntheticWrite={allowSyntheticWrite} exactPricing={liveExact||(allowSyntheticWrite&&search.exactPricing==="1"&&process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true")} pilot={pilot==="ready"}/>;
 
   return <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
     <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>

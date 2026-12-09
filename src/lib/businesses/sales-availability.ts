@@ -52,3 +52,10 @@ export async function readDepotOriginalPilotAccess(
   return !recovery.error && result && typeof result==="object" && !Array.isArray(result) && result.status==="unknown"
     ? "ready" : "paused";
 }
+
+/** Missing on older deployments. The writer independently fences pricing
+ * changes; a stale tab cannot write using a quote from a different version. */
+export async function readExactDepotCheckout(client:SupabaseClient,businessId:string) {
+  const {data,error} = await client.rpc("can_use_exact_depot_checkout",{p_business_id:businessId});
+  return !error && data === true;
+}

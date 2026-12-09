@@ -2470,6 +2470,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                     response = saveUncertain
                       ? await recoverSale(requestId,draft)
                       : await saveSale(requestId,draft,{
+                        ...(exactPricing?{exactPricing:true}:{}),
                         ...(typeof oldDebtAmount==="number"?{previousBalance:oldDebtAmount}:{}),
                         ...(confirmedDeposit?{deposit:confirmedDeposit}:{}),
                       });

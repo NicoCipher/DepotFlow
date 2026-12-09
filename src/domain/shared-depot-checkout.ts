@@ -10,6 +10,7 @@ import type { ReviewedDeposit } from "./checkout-deposit.ts";
 export type ConfirmedDepotPayment = {
   /** Checked against the current ledger again at save. Required only when paying earlier debt. */
   previousBalance?: number;
+  exactPricing?: boolean;
   /** Only provided after the operator confirms collecting this exact quote. */
   deposit?: ReviewedDeposit & { method: DrinkMethod };
 };

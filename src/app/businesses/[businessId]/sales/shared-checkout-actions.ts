@@ -51,7 +51,7 @@ function canWriteRehearsal(businessId:unknown) {
 
 export async function saveOriginalCheckoutRehearsal(scope:SharedScope,requestId:string,draft:SaleDraft,confirmed:ConfirmedDepotPayment) {
   if(!canWriteRehearsal(scope?.businessId)) throw new Error("This checkout rehearsal cannot record sales outside the disposable test.");
-  return runOriginalSale(scope,requestId,draft,confirmed,process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true"&&draft?.lines?.some?.(line=>line?.priceMode!==undefined));
+  return runOriginalSale(scope,requestId,draft,confirmed,process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true"&&confirmed?.exactPricing===true);
 }
 
 async function runOriginalSale(scope:SharedScope,requestId:string,draft:SaleDraft,confirmed:ConfirmedDepotPayment,exactPricing=false) {
@@ -79,7 +79,8 @@ async function originalPilotAccess(scope:SharedScope) {
 export async function saveOriginalDepotPilotSale(scope:SharedScope,requestId:string,draft:SaleDraft,confirmed:ConfirmedDepotPayment) {
   if(await originalPilotAccess(scope)!=="ready")
     return {error:"New sales are paused. If you already submitted this sale, check it before trying again.",code:"save_uncertain"} as const;
-  return runOriginalSale(scope,requestId,draft,confirmed);
+  // Keep the browser's reviewed price version; never silently reprice on save.
+  return runOriginalSale(scope,requestId,draft,confirmed,confirmed?.exactPricing===true);
 }
 
 export async function recoverOriginalDepotPilotSale(scope:SharedScope,requestId:string) {

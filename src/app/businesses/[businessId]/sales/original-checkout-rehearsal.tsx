@@ -24,7 +24,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
     return {
       kind:"depot",
       readOnly:!canWrite,
-      exactPricing:allowSyntheticWrite&&!pilot&&exactPricing,
+      exactPricing:canWrite&&exactPricing,
       initialDepositRates:depositRates,
       refreshSaleCatalog:async()=>({catalog:(await requestSharedDepotReview(scope,null)).catalog}),
       readBalance:async(customerId,signal)=>{

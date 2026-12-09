@@ -1053,7 +1053,7 @@ try{
  // Finish the existing coverage before enabling exact pricing in this local
  // database only. A fresh PostgreSQL connection handles the line type change.
  if(process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true"){
-   for(const name of ["exact-checkout-kobo-quote","exact-sale-line-precision","exact-receipt-rounding","tenant-exact-sale-writer"])
+   for(const name of ["exact-checkout-kobo-quote","exact-sale-line-precision","exact-receipt-rounding","tenant-exact-sale-writer","exact-checkout-pilot-capability"])
      execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","docs/release-evidence/candidate-"+name+".sql"],{stdio:"inherit"});
    const product="a7300000-0000-4000-9000-000000000042";
    const client="a7300000-0000-4000-9000-000000000051";
@@ -1067,7 +1067,7 @@ try{
        update public.customers set empties_deposit_required=true where id='${client}';
        alter table public.customers enable trigger legacy_scope_business_write;
        update private.full_checkout_pilot set enabled=true where singleton and business_id='${depot}';
-       update private.exact_checkout_gate set enabled=true where singleton;
+       update private.exact_checkout_gate set business_id='${depot}' where singleton;
        notify pgrst, 'reload schema'; commit;`);
    // The scoped pilot is the release authority even on the synthetic route.
    // Opening either broad gate would make the scoped checkout fail closed.
@@ -1086,6 +1086,15 @@ try{
    assert.equal(recovery.data?.status,"unknown","Original checkout must be able to look up an unused request");
    assert.equal(foreignAccess.data,false,"Other owner must not be able to sell in the selected depot");
    const exact=await signIn("rehearsal-owner-a@example.test");
+   const checkExact=async (client,expected)=>{
+     const access=await client.rpc("can_use_exact_depot_checkout",{p_business_id:depot});
+     assert.ifError(access.error);
+     assert.equal(access.data,expected);
+   };
+   await checkExact(own,false);
+   sql("update private.exact_checkout_gate set enabled=true where singleton");
+   await checkExact(own,true);
+   await checkExact(foreign,false);
    const stats=()=>Number(sql(`select total_bottles from public.stock where product_id='${product}'`));
    const startingStock=stats();
    const {data:rates,error:rateError}=await clients.get(depot).rpc("owner_checkout_deposit_rates",{p_business_id:depot});
@@ -1093,8 +1102,8 @@ try{
    const deposit=rates.bottleAmount*4;
    assert.ok(deposit>0);
    const currency=value=>"₦"+value.toLocaleString("en-NG");
-   assert.equal((await exact.goto(app+route+"?rehearseOriginal=1&exactPricing=1")).status(),200);
-   const form=exact.getByRole("region",{name:"Original checkout rehearsal"});
+   assert.equal((await exact.goto(app+route)).status(),200);
+   const form=exact.getByRole("region",{name:"Original depot checkout"});
    try {
      await form.waitFor({timeout:10000});
      await form.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor({timeout:10000});
@@ -1156,7 +1165,7 @@ try{
    assert.match((await download).suggestedFilename(),/\.png$/);
    const drawn=await exact.evaluate(()=>window.receiptDrawnText);
    for(const value of ["₦13,733.33","+₦6.67","₦13,740"]) assert.ok(drawn.includes(value),value+" missing from receipt PNG");
-   console.log("PASS: Android-sized shared checkout charged ₦13,740 from ₦13,733.33; owner, public and PNG receipt matched.");
+   console.log("PASS: standard Android depot checkout charged ₦13,740 from ₦13,733.33; owner, public and PNG receipt matched.");
  }
 
 
