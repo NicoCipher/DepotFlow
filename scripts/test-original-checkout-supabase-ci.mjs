@@ -959,8 +959,9 @@ try{
  await halfScreen.getByRole("button",{name:/No Opening Balance/}).click();
  await halfScreen.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:ordinaryName}).click();
  const halfOption=halfScreen.getByRole("group",{name:"Part of a crate"}).getByRole("button",{name:`1/2 crate, ${halfBottles} bottles, ${halfAmount}`,exact:true});
- assert.equal((await halfOption.innerText()).trim(),"½");
+ assert.match((await halfOption.innerText()).trim(), new RegExp("^½\\s+"+halfBottles+" bottles$"));
  await halfOption.click();
+ await halfScreen.getByText(halfBottles+" bottles total",{exact:true}).waitFor();
  await halfScreen.getByRole("button",{name:"Add to sale",exact:true}).click();
  const thisSale=halfScreen.locator("summary").filter({hasText:"This sale"});
  await thisSale.waitFor();

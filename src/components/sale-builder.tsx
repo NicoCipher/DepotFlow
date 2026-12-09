@@ -1593,12 +1593,14 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                       ? ({1:"⅛",3:"⅜",5:"⅝",7:"⅞"} as const)[eighths]
                       : ["None", "¼", "½", "¾"][fraction];
                     const bottles = eighths ? eighths * 3 : product.bottles_per_crate * fraction / 4;
+                    const bottleLabel = Number.isSafeInteger(bottles) && bottles > 0 ? `${bottles} ${bottles === 1 ? "bottle" : "bottles"}` : "Not available";
                     const partPrice = amount === null ? "Price unavailable" : formatNaira(amount);
                     return <button type="button" key={part} aria-pressed={chosen}
-                      aria-label={part === 0 ? "None" : `${fractionText} crate, ${bottles} bottles, ${partPrice}`}
+                      aria-label={part === 0 ? "None" : `${fractionText} crate, ${bottleLabel}, ${partPrice}`}
                       className={(chosen ? "primary" : "secondary") + " !min-h-11 !px-0.5 !py-1 text-xs leading-tight"} disabled={disabled} onClick={() => update({ fraction, eighths })}>
                       <span>
-                        <span className={part > 0 ? "block text-lg leading-none" : undefined}>{fractionDisplay}</span>
+                        <span className={part > 0 ? "block text-base leading-none" : undefined}>{fractionDisplay}</span>
+                        {part > 0 && <span className="mt-0.5 block text-[11px] leading-none">{bottleLabel}</span>}
                       </span>
                     </button>;
                   })}
@@ -1683,9 +1685,14 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               </div>
               {preview ? (
                 <div role="status" className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2" aria-live="polite">
-                  <p className="text-sm font-semibold text-stone-900">
-                    {pricingMode === "retail" ? quantity().bottles + " bottles at retail price" : saleQuantityLabel(quantity())}
-                  </p>
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold tabular-nums text-stone-950">
+                      {preview.totalBottles} {preview.totalBottles === 1 ? "bottle" : "bottles"} {pricingMode === "retail" ? "at retail price" : "total"}
+                    </p>
+                    {pricingMode === "wholesale" && quantity().crates > 0 && (
+                      <p className="text-xs text-stone-600">{saleQuantityLabel(quantity())}</p>
+                    )}
+                  </div>
                   <p className="shrink-0 text-base font-bold tabular-nums text-emerald-950">{formatNaira(preview.lineTotal)}</p>
                 </div>
               ) : quantityError ? (
