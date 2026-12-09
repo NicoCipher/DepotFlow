@@ -14,6 +14,9 @@ assert.equal(process.env.NEXT_PUBLIC_SUPABASE_URL,api);
 assert.match(process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,/^sb_publishable_/);
 const depot="a7300000-0000-4000-9000-000000000001", second="a7300000-0000-4000-9000-000000000002";
 const owner="a7300000-0000-4000-8000-000000000002", other="a7300000-0000-4000-8000-000000000003";
+const depotTimezone="Africa/Lagos";
+const dateFormatter=new Intl.DateTimeFormat("sv-SE",{timeZone:depotTimezone,year:"numeric",month:"2-digit",day:"2-digit"});
+const reportDay=(offset=0)=>dateFormatter.format(Date.now()+offset*86400000);
 const sql=(cmd)=>execFileSync("psql",[db,"-X","-At","-v","ON_ERROR_STOP=1","-c",cmd],{encoding:"utf8"}).trim();
 const admin=createClient(api,process.env.SECRET_KEY??process.env.SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
 const password=randomUUID()+"!aB1";
@@ -56,7 +59,7 @@ try{
  assert.ok(ready,"App did not start");
  b=await chromium.launch();
  async function signIn(email, initialPath="/sign-in"){
-  const ctx=await b.newContext({viewport:{width:393,height:852},isMobile:true,hasTouch:true});
+  const ctx=await b.newContext({viewport:{width:393,height:852},isMobile:true,hasTouch:true,timezoneId:depotTimezone});
   const p=await ctx.newPage();
   await p.goto(app+initialPath);
   if (initialPath !== "/sign-in") {
@@ -74,6 +77,14 @@ try{
   return p;
  }
  const p=await signIn("rehearsal-owner-a@example.test");
+ const openHomeForReport=async url=>{
+   for(let attempt=0;attempt<2;attempt++){
+     const day=reportDay();
+     assert.equal((await p.goto(url)).status(),200);
+     if(day===reportDay())return day;
+   }
+   throw new Error("Could not load Depot Home on a stable Lagos date");
+ };
  // Existing replay proved an audited handoff stays paused. Enable only on synthetic fixture.
  sql("update private.full_checkout_pilot set enabled=true where singleton and business_id='"+depot+"'");
  const customer="a7300000-0000-4000-9000-000000000051";
@@ -439,6 +450,7 @@ try{
  for(const [label,suffix] of [["Customers","customers"],["Stock","stock"],["Records","records"]]) {
    assert.equal(await shopPages.getByRole("link",{name:label,exact:true}).getAttribute("href"),"/businesses/"+depot+"/"+suffix);
  }
+ const firstReportDay=await openHomeForReport(appHome);
  const todayMetrics=p.getByRole("region",{name:"Today’s sales",exact:true});
  for (const label of ["Total sales","Paid for drinks"]) {
    await todayMetrics.getByText(label,{exact:true}).waitFor();
@@ -453,7 +465,7 @@ try{
  assert.equal(await todayMetrics.getByRole("link",{name:/^View sales, /}).getAttribute("href"),"/businesses/"+depot+"/records?range=today");
  const observedDay=sql("select business_date from public.sales where id='"+ordinarySale+"' and business_id='"+depot+"'");
  assert.match(observedDay,/^\d{4}-\d{2}-\d{2}$/);
- const expectedTotal=Number(sql("select coalesce(sum(total_amount),0) from public.sales where business_id='"+depot+"' and business_date='"+observedDay+"' and receipt_status='valid'"));
+ const expectedTotal=Number(sql("select coalesce(sum(total_amount),0) from public.sales where business_id='"+depot+"' and business_date='"+firstReportDay+"' and receipt_status='valid'"));
  await p.getByRole("region",{name:"Today’s sales",exact:true}).getByText("₦"+expectedTotal.toLocaleString("en-NG"),{exact:true}).first().waitFor();
  await shopPages.getByRole("link",{name:"Records",exact:true}).click();
  await ownerRecords.waitFor();
@@ -471,12 +483,18 @@ try{
  await p.waitForURL(url=>url.searchParams.get("range")==="yesterday");
  await ownerRecords.waitFor();
  await summary.getByText(/Yesterday/).waitFor();
- assert.equal(await row.count(),0,"Yesterday must not show a sale dated today");
+ assert.equal(await row.count(),observedDay===reportDay(-1)?1:0,"Yesterday must select only sales dated yesterday in Lagos");
  await recordFilters.click();
  await p.getByLabel("When",{exact:true}).selectOption("today");
  await filterSubmit.click();
  await p.waitForURL(url=>url.searchParams.get("range")==="today");
- await row.waitFor();
+ await summary.getByText("Today",{exact:true}).waitFor();
+ if(observedDay===reportDay())await row.waitFor();
+ else {
+   assert.equal(await row.count(),0,"Today must exclude the earlier Lagos date");
+   await p.goto(app+recordsPath+"?from="+observedDay+"&to="+observedDay);
+   await row.waitFor();
+ }
  assert.equal(await row.getAttribute("href"),ordinaryReceipt);
  await row.click();
  await p.getByRole("heading",{name:"Sale receipt",exact:true}).waitFor();
@@ -583,9 +601,9 @@ try{
  assert.match(combined.debt_ref,/^[A-Za-z0-9_-]{1,40}$/);
  const debt=sql("select id from public.customer_payments where business_id='"+depot+"' and customer_id='"+customer+"' and receipt_number='"+combined.debt_ref+"' and amount=1000 and receipt_status='valid'");
  assert.match(debt,/^[0-9a-f-]{36}$/);
- const [exactPaid,exactValue]=sql("select coalesce(sum(paid_amount),0)::text||'|'||coalesce(sum(total_amount),0)::text from public.sales where business_id='"+depot+"' and business_date='"+combined.business_date+"' and receipt_status='valid'").split("|").map(Number);
+ const secondReportDay=await openHomeForReport(appHome);
+ const [exactPaid,exactValue]=sql("select coalesce(sum(paid_amount),0)::text||'|'||coalesce(sum(total_amount),0)::text from public.sales where business_id='"+depot+"' and business_date='"+secondReportDay+"' and receipt_status='valid'").split("|").map(Number);
  const naira=n=>"₦"+n.toLocaleString("en-NG");
- await p.goto(appHome);
  const today=p.getByRole("region",{name:"Today’s sales",exact:true});
  await today.getByText("Paid for drinks",{exact:true}).locator("xpath=../..").getByText(naira(exactPaid),{exact:true}).waitFor();
  await today.getByText("Total sales",{exact:true}).locator("xpath=../..").getByText(naira(exactValue),{exact:true}).waitFor();
