@@ -466,6 +466,8 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   } catch {
     /* Each affected line is explained below. */
   }
+  const latestSaleLine = draft.lines.at(-1);
+  const latestSaleDrink = latestSaleLine && catalog.products.find((item) => item.id === latestSaleLine.productId);
   let reviewTotal: number | undefined;
   try {
     reviewTotal = reviewedTotal(draft.lines);
@@ -1253,6 +1255,68 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
         )}
         {step === "drinks" && (
           <div className="space-y-2">
+              {latestSaleLine && (
+                <details className="group overflow-hidden rounded-xl border border-emerald-700/35 bg-[var(--surface)]">
+                  <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-2.5 py-1.5 marker:hidden [&::-webkit-details-marker]:hidden">
+                    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-emerald-100 text-emerald-900">
+                      <SaleIcon name="receipt" className="size-4" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <strong className="block text-sm leading-tight text-emerald-950">This sale</strong>
+                      <span className="flex items-center gap-1 text-xs leading-tight text-stone-600">
+                        <span className="min-w-0 truncate">{latestSaleDrink?.name ?? "Unavailable drink"}</span>
+                        <span className="shrink-0">·</span>
+                        <span className="min-w-0 truncate">{saleQuantityLabel(latestSaleLine.quantity)}</span>
+                      </span>
+                    </span>
+                    {draft.lines.length > 1 && <span className="shrink-0 rounded-full bg-[var(--surface-soft)] px-2 py-0.5 text-xs font-bold tabular-nums text-emerald-950">+{draft.lines.length - 1}<span className="sr-only"> more drinks</span></span>}
+                    <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4 shrink-0 text-emerald-900 transition-transform group-open:rotate-180 motion-reduce:transition-none" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="m4 6 4 4 4-4" />
+                    </svg>
+                  </summary>
+                <ul className="divide-y divide-[var(--rule)] border-t border-[var(--rule)] px-2.5">
+                  {draft.lines.map((line) => {
+                    const item = catalog.products.find((p) => p.id === line.productId);
+                    return (
+                      <li key={line.productId} className="flex min-w-0 items-start gap-2 py-2">
+                        <div className="size-10 shrink-0 overflow-hidden rounded-lg border border-emerald-100 bg-white">
+                          {item ? <ProductImage src={item.image_url} name={item.name} /> : <span className="block p-2 text-xs">Drink unavailable</span>}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="break-words text-sm font-bold text-stone-950">
+                            {item?.name ?? "Unavailable drink"} {item?.size}
+                          </p>
+                          <p className="mt-0.5 text-xs text-stone-700">{saleQuantityLabel(line.quantity)}</p>
+                          <p className="mt-1 font-bold tabular-nums text-stone-950">{item ? linePriceLabel(item, line.quantity) : "Check drink"}</p>
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {item && (
+                              <button type="button" className="secondary !min-h-11 gap-1.5 !px-2 !py-1 text-xs" onClick={() => edit(item)}>
+                                <SaleIcon name="edit" className="h-4 w-4" /> Change quantity
+                              </button>
+                            )}
+                            <button type="button" className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-stone-200 bg-white px-2 py-1 text-xs font-semibold text-red-800 hover:border-red-300 hover:bg-red-50"
+                              aria-expanded={removeLineId === line.productId}
+                              onClick={() => setRemoveLineId(removeLineId === line.productId ? null : line.productId)}>
+                              <SaleIcon name="trash" className="h-4 w-4" /> Remove
+                            </button>
+                          </div>
+                          {removeLineId === line.productId && (
+                            <div role="group" aria-label="Confirm removing drink" className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3">
+                              <p className="text-sm font-bold text-red-950">Remove {item?.name ?? "this drink"} from the sale?</p>
+                              <p className="mt-1 text-xs text-red-900">Only this unsaved drink will be removed. The total and expected empty returns will update.</p>
+                              <div className="mt-2 grid grid-cols-2 gap-2">
+                                <button type="button" className="secondary min-h-11" onClick={() => setRemoveLineId(null)}>Keep drink</button>
+                                <button type="button" className="min-h-11 rounded-lg bg-red-800 px-3 text-sm font-bold text-white" onClick={() => update({ lines: removeSaleLine(draft.lines, line.productId) })}>Yes, remove</button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+                </details>
+              )}
             <section aria-label="Pricing for the next drink">
               <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--surface-soft)] p-1" role="group" aria-label="Pricing for the next drink">
                 {(["wholesale", "retail"] as const).map((mode) => (
@@ -1308,60 +1372,6 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   {visibleProducts.length} {visibleProducts.length === 1 ? "drink" : "drinks"} found
                 </p>
               </div>
-              {draft.lines.length > 0 && (
-                <details className="mb-3 overflow-hidden rounded-xl border border-emerald-200 bg-emerald-50/70">
-                  <summary className="flex min-h-12 cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-3 py-2 [&::-webkit-details-marker]:hidden">
-                    <span className="flex min-w-0 items-center gap-2 font-bold text-emerald-950">
-                      <SaleIcon name="bag" className="h-4 w-4 shrink-0" />
-                      In this sale · {draft.lines.length} {draft.lines.length === 1 ? "drink" : "drinks"}
-                    </span>
-                    <span className="flex shrink-0 items-center gap-2 text-sm text-emerald-900">
-                      <span className="font-semibold">View / edit</span>
-                    </span>
-                  </summary>
-                <ul className="divide-y divide-emerald-200 px-4">
-                  {draft.lines.map((line) => {
-                    const item = catalog.products.find((p) => p.id === line.productId);
-                    return (
-                      <li key={line.productId} className="flex min-w-0 items-start gap-3 py-3">
-                        <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-emerald-100 bg-white">
-                          {item ? <ProductImage src={item.image_url} name={item.name} /> : <span className="block p-2 text-xs">Drink unavailable</span>}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <p className="break-words font-bold text-stone-950">
-                            {item?.name ?? "Unavailable drink"} {item?.size}
-                          </p>
-                          <p className="mt-0.5 text-sm text-stone-700">{saleQuantityLabel(line.quantity)}</p>
-                          <p className="mt-1 font-bold tabular-nums text-stone-950">{item ? linePriceLabel(item, line.quantity) : "Check drink"}</p>
-                          <div className="mt-3 flex flex-wrap gap-2">
-                            {item && (
-                              <button type="button" className="secondary min-h-12 gap-1.5 px-3 py-2 text-sm" onClick={() => edit(item)}>
-                                <SaleIcon name="edit" className="h-4 w-4" /> Change quantity
-                              </button>
-                            )}
-                            <button type="button" className="inline-flex min-h-12 items-center justify-center gap-1.5 rounded-lg border border-stone-200 bg-white px-3 py-2 text-sm font-semibold text-red-800 hover:border-red-300 hover:bg-red-50"
-                              aria-expanded={removeLineId === line.productId}
-                              onClick={() => setRemoveLineId(removeLineId === line.productId ? null : line.productId)}>
-                              <SaleIcon name="trash" className="h-4 w-4" /> Remove
-                            </button>
-                          </div>
-                          {removeLineId === line.productId && (
-                            <div role="group" aria-label="Confirm removing drink" className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3">
-                              <p className="text-sm font-bold text-red-950">Remove {item?.name ?? "this drink"} from the sale?</p>
-                              <p className="mt-1 text-xs text-red-900">Only this unsaved drink will be removed. The total and expected empty returns will update.</p>
-                              <div className="mt-2 grid grid-cols-2 gap-2">
-                                <button type="button" className="secondary min-h-11" onClick={() => setRemoveLineId(null)}>Keep drink</button>
-                                <button type="button" className="min-h-11 rounded-lg bg-red-800 px-3 text-sm font-bold text-white" onClick={() => update({ lines: removeSaleLine(draft.lines, line.productId) })}>Yes, remove</button>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-                </details>
-              )}
               <ul className="grid min-w-0 gap-2 sm:grid-cols-2" aria-label="Available drinks to choose">
                 {visibleProducts.map((p) => {
                   const line = draft.lines.find((item) => item.productId === p.id);

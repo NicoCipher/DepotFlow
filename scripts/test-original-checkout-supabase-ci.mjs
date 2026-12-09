@@ -962,6 +962,12 @@ try{
  assert.equal((await halfOption.innerText()).trim(),"½");
  await halfOption.click();
  await halfScreen.getByRole("button",{name:"Add to sale",exact:true}).click();
+ const thisSale=halfScreen.locator("summary").filter({hasText:"This sale"});
+ await thisSale.waitFor();
+ assert.match(await thisSale.innerText(),/½ crate/);
+ await thisSale.click();
+ await halfScreen.getByRole("button",{name:"Change quantity",exact:true}).waitFor({state:"visible"});
+ await thisSale.click();
  await halfScreen.getByRole("button",{name:"Next: Empty returns"}).click();
  await halfScreen.getByRole("button",{name:/Yes, all empty returns received/}).click();
  await halfScreen.getByRole("button",{name:"Next: Enter payment"}).click();
