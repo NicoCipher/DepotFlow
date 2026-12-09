@@ -503,7 +503,7 @@ try{
  await screen.getByRole("heading",{name:"Empties",exact:true}).waitFor();
  await assertActionInView(screen.getByRole("button",{name:"Next: Enter payment",exact:true}));
  await screen.getByRole("button",{name:/Yes, all empty returns received/}).click();
- assert.equal(await screen.getByRole("region",{name:"What came back?"}).count(),0);
+ assert.equal(await screen.getByRole("region",{name:"Count what came back"}).count(),0);
  assert.equal(await screen.getByRole("region",{name:"Complete crate swap"}).count(),0);
  await screen.getByRole("button",{name:"Next: Enter payment"}).click();
  await assertActionInView(screen.getByRole("button",{name:/^Review · Collect/}));
@@ -1256,7 +1256,7 @@ try{
    await form.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Goldberg 60 cl/}).getByText("₦13740",{exact:true}).waitFor();
    await form.getByRole("button",{name:"Next: Empty returns"}).click();
    await form.getByRole("button",{name:/Something is different/}).click();
-   const returned=form.getByRole("region",{name:"What came back?"});
+   const returned=form.getByRole("region",{name:"Count what came back"});
    await returned.getByRole("heading",{name:"Empty crates",exact:true}).waitFor();
    await returned.getByRole("heading",{name:"Empty bottles",exact:true}).waitFor();
    const otherType=returned.getByText("Add a different type",{exact:true});

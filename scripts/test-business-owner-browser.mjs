@@ -1562,7 +1562,7 @@ try {
   await page.getByRole("button", { name: /Something is different/ }).click();
   await page.getByRole("textbox", { name: "E2E return crate empty crates" }).fill("0");
   await page.getByRole("textbox", { name: "Empty bottles · E2E return bottle" }).fill("10");
-  await page.locator("details").filter({ hasText: "Different type brought back? Add it here" }).locator("summary").click();
+  await page.locator("details").filter({ hasText: "Add a different type" }).locator("summary").click();
   await page.getByLabel("Different empty crate type").selectOption(swapCrateId);
   await page.getByRole("textbox", { name: "E2E swap crate empty crates" }).fill("1");
   await page.getByRole("button", { name: /Accepted as replacement/ }).click();
