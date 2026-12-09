@@ -61,6 +61,7 @@ declare
   sum_d numeric := 1;
   floor_sum numeric := 0;
   total numeric;
+  subtotal numeric;
   lines jsonb;
 begin
   if jsonb_typeof(p_ratios) is distinct from 'array' then
@@ -83,7 +84,8 @@ begin
     sum_d := sum_d * d;
     floor_sum := floor_sum + div(n,d);
   end loop;
-  total := div(2 * sum_n + sum_d, 2 * sum_d);
+  subtotal := div(2 * sum_n + sum_d, 2 * sum_d);
+  total := div(2 * sum_n + 1000 * sum_d, 2000 * sum_d) * 1000;
   if total > 214748364700 then
     raise exception using errcode = '22023', message = 'Sale total is too large.';
   end if;
@@ -98,9 +100,9 @@ begin
       row_number() over (order by div(mod(parts.n,parts.d) * 1000000000000000000000000,parts.d) desc, ord) as remainder_rank
     from parts
   )
-  select jsonb_agg(whole_kobo + case when remainder_rank <= total - floor_sum then 1 else 0 end order by ord)
+  select jsonb_agg(whole_kobo + case when remainder_rank <= subtotal - floor_sum then 1 else 0 end order by ord)
     into lines from ranks;
-  return jsonb_build_object('totalKobo', total, 'lineKobo', lines);
+  return jsonb_build_object('totalKobo', total, 'subtotalKobo', subtotal, 'roundingKobo', total - subtotal, 'lineKobo', lines);
 end;
 $$;
 

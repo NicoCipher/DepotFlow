@@ -14,7 +14,9 @@ const line = { productId: product.id, mode: "wholesale" as const, quantity: {cra
 
 test("versioned review quotes scoped catalogue prices and preserves physical crates", () => {
   const q = reviewExactCheckout([line], [product]);
-  assert.equal(q.totalKobo, "1373333");
+  assert.equal(q.totalKobo, "1373000");
+  assert.equal(q.subtotalKobo, "1373333");
+  assert.equal(q.roundingKobo, "-333");
   assert.equal(q.lines[0].totalBottles, 16);
   assert.equal(q.lines[0].quantity.crates, 1);
   assert.equal(q.lines[0].expected.bottle, 1100);
@@ -30,11 +32,11 @@ test("exact reviewed total ties to split payment, old debt, and deposit without 
     totalKobo: q.totalKobo, confirmedPriorDebtKobo: "30025", depositKobo: "20000", walkIn: false,
     tenders: [
       {method: "cash", saleKobo: "1000000", priorDebtKobo: "30025"},
-      {method: "transfer", saleKobo: "373333", priorDebtKobo: "0"},
+      {method: "transfer", saleKobo: "373000", priorDebtKobo: "0"},
     ],
   });
-  assert.deepEqual(p, {salePaidKobo: "1373333", saleDueKobo: "0", priorDebtPaidKobo: "30025",
-    moneyDueKobo: "0", collectKobo: "1423358"});
+  assert.deepEqual(p, {salePaidKobo: "1373000", saleDueKobo: "0", priorDebtPaidKobo: "30025",
+    moneyDueKobo: "0", collectKobo: "1423025"});
 });
 
 test("exact walk-in charge rejects one-kobo shortfall, duplicate method and extra collections", () => {

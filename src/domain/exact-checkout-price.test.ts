@@ -7,14 +7,14 @@ const one = { crates: 0, fraction: 0, bottles: 1 } as const;
 const wholesale = (product: Parameters<typeof quoteExactCheckoutLine>[0], bottles: number) =>
   quoteExactCheckoutLine(product, { ...one, bottles }, "wholesale");
 
-test("Malta charges ₦625 for an extra wholesale bottle and ₦800 at retail", () => {
-  assert.equal(settleExactCheckoutQuote([wholesale(malta, 1)]).totalKobo, BigInt(62500));
+test("Malta prices an extra wholesale bottle at ₦625 before final rounding and ₦800 at retail", () => {
+  assert.equal(settleExactCheckoutQuote([wholesale(malta, 1)]).totalKobo, BigInt(63000));
   assert.equal(settleExactCheckoutQuote([quoteExactCheckoutLine(malta, one, "retail")]).totalKobo, BigInt(80000));
 });
 
 test("an eighth of a Malta crate is ₦1,875, with no ₦50 uplift", () => {
   const quote = quoteExactCheckoutLine(malta, { crates: 1, fraction: 0, eighths: 1, bottles: 0 }, "wholesale");
-  assert.equal(settleExactCheckoutQuote([quote]).totalKobo, BigInt(1687500));
+  assert.equal(settleExactCheckoutQuote([quote]).totalKobo, BigInt(1688000));
 });
 
 test("recurring bottle rates round once at the order total, not per drink or bottle", () => {
@@ -22,20 +22,37 @@ test("recurring bottle rates round once at the order total, not per drink or bot
   const quote = wholesale(product, 1);
   assert.deepEqual(quote, { numerator: BigInt(257500), denominator: BigInt(3) });
   assert.deepEqual(settleExactCheckoutQuote([quote, quote, quote]),
-    { totalKobo: BigInt(257500), lineKobo: [BigInt(85834), BigInt(85833), BigInt(85833)] });
-  assert.equal(settleExactCheckoutQuote([wholesale(product, 3)]).totalKobo, BigInt(257500));
+    { totalKobo: BigInt(258000), subtotalKobo: BigInt(257500), roundingKobo: BigInt(500), lineKobo: [BigInt(85834), BigInt(85833), BigInt(85833)] });
+  assert.equal(settleExactCheckoutQuote([wholesale(product, 3)]).totalKobo, BigInt(258000));
 });
 
 test("a missing retail price does not prevent a correctly priced wholesale bottle", () => {
   const product = { ...malta, bottle_price: null };
-  assert.equal(settleExactCheckoutQuote([wholesale(product, 1)]).totalKobo, BigInt(62500));
+  assert.equal(settleExactCheckoutQuote([wholesale(product, 1)]).totalKobo, BigInt(63000));
   assert.throws(() => quoteExactCheckoutLine(product, one, "retail"), /Retail bottle price/);
 });
 
 test("33 at ₦10,300 per crate is ₦12,875 for one and a quarter without a special quarter price", () => {
   const product = { ...malta, bottles_per_crate: 12, full_crate_price: 10300, bottle_price: 1100 };
   const line = quoteExactCheckoutLine(product, { crates: 1, fraction: 1, bottles: 0 }, "wholesale");
-  assert.equal(settleExactCheckoutQuote([line]).totalKobo, BigInt(1287500));
+  assert.equal(settleExactCheckoutQuote([line]).totalKobo, BigInt(1288000));
   const override = quoteExactCheckoutLine({ ...product, quarter_crate_price: 2600 }, { crates: 1, fraction: 1, bottles: 0 }, "wholesale");
   assert.equal(settleExactCheckoutQuote([override]).totalKobo, BigInt(1290000));
+});
+
+test("rounds the exact basket to nearest ten without rounding a displayed subtotal twice", () => {
+  // ₦4.999 displays as ₦5.00 but is still below the exact ₦5 threshold.
+  const justBelow = settleExactCheckoutQuote([{numerator: BigInt(4999), denominator: BigInt(10)}]);
+  assert.equal(justBelow.subtotalKobo, BigInt(500));
+  assert.equal(justBelow.totalKobo, BigInt(0));
+  assert.equal(justBelow.roundingKobo, BigInt(-500));
+  const down = settleExactCheckoutQuote([{numerator: BigInt(1373333), denominator: BigInt(1)}]);
+  assert.equal(down.totalKobo, BigInt(1373000));
+  assert.equal(down.roundingKobo, BigInt(-333));
+  const up = settleExactCheckoutQuote([{numerator: BigInt(3347500), denominator: BigInt(3)}]);
+  assert.equal(up.totalKobo, BigInt(1116000));
+  assert.equal(up.roundingKobo, BigInt(167));
+  for (const quote of [justBelow, down, up]) {
+    assert.equal(quote.lineKobo.reduce((sum, item) => sum + item, BigInt(0)) + quote.roundingKobo, quote.totalKobo);
+  }
 });

@@ -68,11 +68,15 @@ export function quoteExactCheckoutLine(
   return result;
 }
 
-/** Round the whole order once. Allocate leftover kobo to receipt rows by
- * largest fractional remainder; equal remainders follow the sale line order. */
+/** Keep receipt item prices in kobo, and show the difference to the actual
+ * nearest-₦10 charge as a separate adjustment, never hidden in the items. */
 export function settleExactCheckoutQuote(lines: readonly ExactKobo[]) {
   const exact = lines.reduce(add, rational(BigInt(0)));
-  const totalKobo = (exact.numerator * BigInt(2) + exact.denominator) / (exact.denominator * BigInt(2));
+  const two = BigInt(2);
+  const tenNaira = BigInt(1000);
+  const subtotalKobo = (exact.numerator * two + exact.denominator) / (exact.denominator * two);
+  const totalKobo = ((exact.numerator * two + exact.denominator * tenNaira) /
+    (exact.denominator * tenNaira * two)) * tenNaira;
   const lineKobo = lines.map(q => q.numerator / q.denominator);
   const floorSum = lineKobo.reduce((a, b) => a + b, BigInt(0));
   const remainderOrder = lines.map((q, index) => ({
@@ -81,6 +85,6 @@ export function settleExactCheckoutQuote(lines: readonly ExactKobo[]) {
     const diff = b.numerator * a.denominator - a.numerator * b.denominator;
     return diff > BigInt(0) ? 1 : diff < BigInt(0) ? -1 : a.index - b.index;
   });
-  for (let n = 0; n < Number(totalKobo - floorSum); n++) lineKobo[remainderOrder[n].index]++;
-  return { totalKobo, lineKobo };
+  for (let n = 0; n < Number(subtotalKobo - floorSum); n++) lineKobo[remainderOrder[n].index]++;
+  return { totalKobo, subtotalKobo, roundingKobo: totalKobo - subtotalKobo, lineKobo };
 }

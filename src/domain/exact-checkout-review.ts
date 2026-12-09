@@ -4,7 +4,7 @@ import { MAX_CHECKOUT_KOBO, readCheckoutKobo } from "./checkout-kobo.ts";
 import { saleProductSetupIssue, type SaleProduct, type SaleQuantity } from "./sale-builder.ts";
 import { toBottles, validateStock } from "./quantity.ts";
 
-export const EXACT_CHECKOUT_PRICE_VERSION = "exact-kobo-v1";
+export const EXACT_CHECKOUT_PRICE_VERSION = "exact-naira10-v2";
 export type ExactReviewSelection = {
   productId: string;
   mode: "retail" | "wholesale";
@@ -50,6 +50,8 @@ export function reviewExactCheckout(
   return {
     priceVersion: EXACT_CHECKOUT_PRICE_VERSION,
     totalKobo: quote.totalKobo.toString(),
+    subtotalKobo: quote.subtotalKobo.toString(),
+    roundingKobo: quote.roundingKobo.toString(),
     lines: q.map(({line}, i) => ({ ...line, lineKobo: quote.lineKobo[i].toString() })),
   };
 }

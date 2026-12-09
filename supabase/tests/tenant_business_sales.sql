@@ -417,7 +417,7 @@ select public.save_business_sale_v2(
  '89e00000-0000-4000-9000-000000000021', p_request,
  '89e00000-0000-4000-9000-000000000053',
  (now() at time zone 'Africa/Lagos')::date,p_paid,'transfer',
- '[{"productId":"89e00000-0000-4000-9000-000000000044","priceVersion":"exact-kobo-v1","mode":"wholesale","quantity":{"crates":1,"fraction":0,"bottles":1},"expected":{"full":10300,"half":null,"quarter":null,"bottle":1100,"size":12,"crate":"89e00000-0000-4000-9000-000000000034","returnable":true,"bottleType":"A 33 bottle","stock":24},"returnedCrates":1,"returnedBottles":13}]'::jsonb,
+ '[{"productId":"89e00000-0000-4000-9000-000000000044","priceVersion":"exact-naira10-v2","mode":"wholesale","quantity":{"crates":1,"fraction":0,"bottles":1},"expected":{"full":10300,"half":null,"quarter":null,"bottle":1100,"size":12,"crate":"89e00000-0000-4000-9000-000000000034","returnable":true,"bottleType":"A 33 bottle","stock":24},"returnedCrates":1,"returnedBottles":13}]'::jsonb,
  '[{"crateTypeId":"89e00000-0000-4000-9000-000000000034","quantity":1}]'::jsonb,
  '[{"bottleType":"A 33 bottle","quantity":13}]'::jsonb
 );
@@ -445,16 +445,16 @@ begin
  sale := (result->>'id')::uuid;
  retry := pg_temp.save_exact_fixture('89e00000-0000-4000-9000-000000000097',10000);
  if (retry->>'id')::uuid is distinct from sale
-    or (result->>'total')::numeric is distinct from 11158.33
+    or (result->>'total')::numeric is distinct from 11160
     or (result->>'paid')::numeric is distinct from 10000
-    or (result->>'owing')::numeric is distinct from 1158.33 then
+    or (result->>'owing')::numeric is distinct from 1160 then
    raise exception 'Exact sale or retry lost money or duplicated the sale: %', result;
  end if;
- if not exists (select 1 from public.sales where id=sale and total_amount=11158.33
+ if not exists (select 1 from public.sales where id=sale and total_amount=11160
          and paid_amount=10000 and receipt_customer_name='A Returns Customer')
     or not exists (select 1 from public.sale_items where sale_id=sale and line_total=11158.33
          and total_bottles=13 and whole_crates=1 and crates_returned=1 and bottles_returned=13)
-    or (select amount from public.money_owed where customer_id='89e00000-0000-4000-9000-000000000053') is distinct from 1158.33
+    or (select amount from public.money_owed where customer_id='89e00000-0000-4000-9000-000000000053') is distinct from 1160
     or (select total_bottles from public.stock where product_id='89e00000-0000-4000-9000-000000000044') is distinct from 11
     or (select count(*) from public.stock_movements where sale_id=sale) is distinct from 1::bigint then
    raise exception 'Exact sale did not preserve receipt, stock, empties and debt together.';
@@ -471,7 +471,7 @@ set local role authenticated;
 select set_config('request.jwt.claim.sub','89e00000-0000-4000-8000-000000000002',true);
 do $replay$
 begin
- if (pg_temp.save_exact_fixture('89e00000-0000-4000-9000-000000000097',10000)->>'total')::numeric is distinct from 11158.33 then
+ if (pg_temp.save_exact_fixture('89e00000-0000-4000-9000-000000000097',10000)->>'total')::numeric is distinct from 11160 then
    raise exception 'A paused gate must still allow exact idempotent replay.';
  end if;
 end;
@@ -479,7 +479,7 @@ $replay$;
 reset role;
 
 -- The existing customer-payment gate still controls writes. Pausing new
--- exact-priced sales must not strand a customer with an existing kobo debt.
+-- exact-priced sales must not strand a customer with an existing balance.
 update private.business_customer_payment_gate set enabled=true where singleton;
 set local role authenticated;
 select set_config('request.jwt.claim.sub','89e00000-0000-4000-8000-000000000002',true);
@@ -492,11 +492,11 @@ declare
   c constant uuid := '89e00000-0000-4000-9000-000000000053';
   business_date date := (now() at time zone 'Africa/Lagos')::date;
 begin
- v:=public.record_business_customer_payment(b,r,c,1158.33,business_date,'transfer');
- again:=public.record_business_customer_payment(b,r,c,1158.33,business_date,'transfer');
+ v:=public.record_business_customer_payment(b,r,c,1160,business_date,'transfer');
+ again:=public.record_business_customer_payment(b,r,c,1160,business_date,'transfer');
  if (v - 'savedReplay') is distinct from (again - 'savedReplay') or again->>'savedReplay' is distinct from 'true'
     or (select amount from public.money_owed where business_id=b and customer_id=c) is distinct from 0::numeric
-    or (select count(*) from public.customer_payments where business_id=b and request_id=r and amount=1158.33 and owed_after=0) is distinct from 1::bigint then
+    or (select count(*) from public.customer_payments where business_id=b and request_id=r and amount=1160 and owed_after=0) is distinct from 1::bigint then
    raise exception 'Later kobo payment did not settle exactly once: %',v;
  end if;
 end;
