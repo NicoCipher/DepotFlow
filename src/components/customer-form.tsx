@@ -99,7 +99,7 @@ export function CustomerForm({
   return (
     <form
       action={action}
-      className={quickCheckout ? "mx-auto w-full space-y-2.5 pb-[calc(0.75rem_+_var(--customer-keyboard-space,0px))]" : editing ? "mt-7 space-y-5" : "mt-4 space-y-3.5 pb-[var(--customer-keyboard-space,0px)]"}
+      className={quickCheckout ? "mx-auto w-full space-y-2.5 pb-3" : editing ? "mt-7 space-y-5" : "mt-4 space-y-3.5 pb-[var(--customer-keyboard-space,0px)]"}
       onSubmit={(event) => {
         if (pending || selecting) {
           event.preventDefault();

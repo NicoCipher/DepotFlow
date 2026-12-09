@@ -308,6 +308,30 @@ try{
  await p.waitForFunction(()=>document.activeElement?.textContent?.trim()==="Add customer");
  await checkoutAdd.click();
  await quickAdd.getByLabel("Customer name",{exact:true}).waitFor();
+ // The real Android keyboard can take hundreds of pixels. The extra room
+ // belongs beneath checkout, not between Save customer and the card edge.
+ await p.waitForFunction(() => {
+   const panel=document.getElementById("sale-add-customer");
+   return panel && panel.getBoundingClientRect().height > 100 &&
+     panel.getAnimations().every(animation => animation.playState !== "running");
+ });
+ const initialPanelHeight=(await quickAdd.boundingBox()).height;
+ await quickAdd.getByLabel("Customer name",{exact:true}).focus();
+ await p.evaluate(() => {
+   const viewport=window.visualViewport;
+   Object.defineProperty(viewport,"height",{value:window.innerHeight-270,configurable:true});
+   viewport.dispatchEvent(new Event("resize"));
+ });
+ await p.waitForFunction(() => document.querySelector("[data-sale-draft]").style.getPropertyValue("--customer-keyboard-space")==="270px");
+ assert.equal((await quickAdd.boundingBox()).height,initialPanelHeight,"the keyboard must not stretch the Add customer card");
+ assert.equal(await quickAdd.getByLabel("Customer name",{exact:true}).evaluate(input=>input===document.activeElement),true);
+ await p.evaluate(() => {
+   const viewport=window.visualViewport;
+   Reflect.deleteProperty(viewport,"height");
+   viewport.dispatchEvent(new Event("resize"));
+ });
+ await p.waitForFunction(() => document.querySelector("[data-sale-draft]").style.getPropertyValue("--customer-keyboard-space")==="0px");
+
  assert.equal(await quickAdd.getByRole("heading",{name:"Add customer",exact:true}).count(),0);
  assert.equal(await screen.getByLabel("Customer business name",{exact:true}).count(),0);
  assert.equal(await screen.getByLabel("Address",{exact:true}).count(),0);

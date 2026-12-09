@@ -17,13 +17,16 @@ export function CustomerIdentityFields({
     const customerForm = fields.current?.closest("form");
     if (!visualViewport || !customerForm) return;
     const viewport = visualViewport;
-    const form = customerForm;
+    // Reserve scroll room after the sale, not inside the outlined editor.
+    // Standalone customer forms still reserve their own room.
+    const checkout = customerForm.closest("#sale-add-customer")?.closest("[data-sale-draft]");
+    const paddingHost = checkout instanceof HTMLElement ? checkout : customerForm;
     let frame = 0;
     function keepFeedbackVisible() {
       window.cancelAnimationFrame(frame);
       frame = window.requestAnimationFrame(() => {
         const keyboard = Math.max(0, window.innerHeight - viewport.height);
-        form.style.setProperty("--customer-keyboard-space", keyboard >= 100 ? `${keyboard}px` : "0px");
+        paddingHost.style.setProperty("--customer-keyboard-space", keyboard >= 100 ? `${keyboard}px` : "0px");
         const input = document.getElementById(inputId);
         if (keyboard < 100 || !input || document.activeElement !== input) return;
         const bounds = input.getBoundingClientRect();
@@ -44,7 +47,7 @@ export function CustomerIdentityFields({
     return () => {
       window.cancelAnimationFrame(frame);
       viewport.removeEventListener("resize", keepFeedbackVisible);
-      form.style.removeProperty("--customer-keyboard-space");
+      paddingHost.style.removeProperty("--customer-keyboard-space");
     };
   }, [hasFeedback, feedback, inputId]);
   // Only visual ordering changes; moving the focused input can dismiss mobile keyboards.
