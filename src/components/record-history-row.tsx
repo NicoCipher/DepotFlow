@@ -29,7 +29,7 @@ function Amount({ amount, label, voided }: { amount: number; label: string; void
       <p className={`whitespace-nowrap text-[18px] font-extrabold leading-6 tracking-tight tabular-nums sm:text-xl ${voided ? "text-red-800" : "text-stone-950"}`}>
         {formatNaira(amount)}
       </p>
-      <p className="mt-1 text-[10px] font-semibold leading-4 text-stone-500">{label}</p>
+      <p className="text-[10px] font-semibold leading-4 text-stone-500">{label}</p>
     </div>
   );
 }
@@ -124,7 +124,7 @@ export function RecordHistoryRow({ item, navigable = true, combinedAmountLabel, 
                 {recordTime(item.created_at)}
               </time>
             </div>
-            <div className="mt-1.5 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
+            <div className="mt-0.5 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
               <div className="min-w-0">
                 <p className="break-words text-[15px] font-extrabold leading-5 text-stone-950 sm:text-base">
                   {linkedCustomerName || item.customer_name}
@@ -136,11 +136,11 @@ export function RecordHistoryRow({ item, navigable = true, combinedAmountLabel, 
               {view.money !== null &&
                 <Amount amount={view.money} label={view.combined && combinedAmountLabel ? combinedAmountLabel : view.moneyLabel} voided={view.voided}/>}
             </div>
-            <div className="mt-2">
+            <div className="mt-0.5">
               <RecordSummary item={item} note={recordNote}/>
             </div>
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-              <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-bold leading-4 ${badge}`}>
+            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+              <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-bold leading-4 ${badge}`}>
                 {view.combined && item.checkout_balance !== null && item.checkout_balance > 0
                   ? `Balance after ${formatNaira(item.checkout_balance)}`
                   : view.status}
@@ -157,6 +157,6 @@ export function RecordHistoryRow({ item, navigable = true, combinedAmountLabel, 
           </div>
         </div>
   </>);
-  return <li>{navigable ? <Link href={href} className="group block px-3 py-3.5 transition-colors hover:bg-emerald-50/40 focus-visible:bg-emerald-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-emerald-700 sm:px-5 sm:py-4">{content}</Link> :
-    <div className="px-3 py-3.5 sm:px-5 sm:py-4">{content}</div>}</li>;
+  return <li data-record-card className="overflow-hidden rounded-xl border border-[var(--rule)] bg-[var(--surface)]">{navigable ? <Link href={href} className="group block px-3 py-2.5 transition-colors hover:bg-emerald-50/40 focus-visible:bg-emerald-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-emerald-700 sm:px-5 sm:py-4">{content}</Link> :
+    <div className="px-3 py-2.5 sm:px-5 sm:py-4">{content}</div>}</li>;
 }

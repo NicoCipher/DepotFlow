@@ -179,8 +179,8 @@ export default async function DepotRecordsPage({ params, searchParams }: {
   const period=customDates?(dates.valid?`${from} to ${to}`:"Custom dates"):ranges[range];
 
   return <div className="mx-auto w-full max-w-3xl min-w-0 space-y-4 pb-10">
-    <RecordsHeader eyebrow={null} description={indexUnavailable?"Find saved sales and debt payments for this depot.":"Find sales, debt payments, empties returns and opening balances."} saleHref={canSell?base+"/sales":null}/>
-    <RecordsSearch path={path} query={search} fields={{kind,range,...(customDates?{from,to}:{})}}>
+    <RecordsHeader eyebrow={null} description={indexUnavailable?"Find saved sales and debt payments for this depot.":"Find sales, debt payments, empties returns and opening balances."}/>
+    <RecordsSearch path={path} saleHref={canSell?base+"/sales":null} query={search} fields={{kind,range,...(customDates?{from,to}:{})}}>
       <RecordsFilterPanel key={JSON.stringify({kind,range,from,to,search,customDates})} kind={shownKind} method="all"
         range={range} from={from} to={to} query={search} customDates={customDates} path={path}
         allowedKinds={indexUnavailable?["sale","payment"]:kinds} showPaymentMethod={false} showYesterday/>

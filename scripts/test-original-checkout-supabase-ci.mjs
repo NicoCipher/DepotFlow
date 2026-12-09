@@ -472,6 +472,20 @@ try{
  const row=p.getByRole("link").filter({hasText:receiptNumber});
  await row.waitFor();
  const recordFilters=p.locator('summary[aria-label^="Filter records"]');
+ const recordsViewport=p.viewportSize();
+ const toolbar=p.locator("[data-records-toolbar]");
+ const lookup=toolbar.getByRole("searchbox",{name:"Search customer or receipt"});
+ const saleAction=toolbar.getByRole("link",{name:"Record sale",exact:true});
+ assert.equal(await saleAction.getAttribute("href"),"/businesses/"+depot+"/sales");
+ for(const width of [320,390,1280]){
+   await p.setViewportSize({width,height:800});
+   const [saleBox,searchBox,filterBox]=await Promise.all([saleAction.boundingBox(),lookup.boundingBox(),recordFilters.boundingBox()]);
+   assert.ok(saleBox && searchBox && filterBox);
+   assert.ok(Math.abs(saleBox.y-searchBox.y)<4 && Math.abs(filterBox.y-searchBox.y)<4,"Records actions must share a row");
+   assert.ok(searchBox.width>=74 && filterBox.x+filterBox.width<=width,"Search and filters must fit on small screens");
+ }
+ if(recordsViewport)await p.setViewportSize(recordsViewport);
+ assert.equal(await row.locator("xpath=..").getAttribute("data-record-card"),"");
  const filterSubmit=p.getByRole("button",{name:/^Show matching records/});
  const summary=p.getByRole("group",{name:"Active record filters",exact:true});
  assert.equal(await p.getByRole("navigation",{name:"Record date range"}).count(),0);

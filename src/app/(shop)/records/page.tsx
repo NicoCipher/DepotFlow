@@ -58,9 +58,9 @@ export default async function RecordsPage({
 
   return (
     <div className="space-y-5 pb-10">
-      <RecordsHeader description="Every sale, payment and empties return, easy to find." saleHref="/record-sale"/>
+      <RecordsHeader description="Every sale, payment and empties return, easy to find."/>
 
-      <RecordsSearch path="/records" query={query} fields={{...(kind!=="all"?{kind}:{}),...(method!=="all"?{method}:{}),range,
+      <RecordsSearch path="/records" saleHref="/record-sale" query={query} fields={{...(kind!=="all"?{kind}:{}),...(method!=="all"?{method}:{}),range,
         ...(customDates?{from:dates.from,to:dates.to}:{})}}>
         <RecordsFilterPanel key={JSON.stringify({kind,method,range,from:dates.from,to:dates.to,query})} kind={kind} method={method} range={range} query={query}
           from={dates.from} to={dates.to} customDates={customDates}/>

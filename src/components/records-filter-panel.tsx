@@ -56,7 +56,7 @@ export function RecordsFilterPanel({
     <details ref={root} className="group relative shrink-0">
       <summary aria-label={advancedCount ? `Filter records, ${advancedCount} active filters` : "Filter records"}
         title="Filter records"
-        className="flex min-h-12 cursor-pointer list-none items-center justify-center gap-1 rounded-xl border border-stone-200 bg-white px-3 text-sm font-bold text-emerald-950 shadow-sm transition hover:border-emerald-700 hover:bg-emerald-50 [&::-webkit-details-marker]:hidden">
+        className="flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-center gap-1 rounded-xl border border-stone-200 bg-white px-2 text-sm font-bold sm:px-3 text-emerald-950 shadow-sm transition hover:border-emerald-700 hover:bg-emerald-50 [&::-webkit-details-marker]:hidden">
         <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none"
           stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
           <path d="M4 7h16M7 12h10M10 17h4" />
@@ -66,7 +66,7 @@ export function RecordsFilterPanel({
           <span className="grid size-5 place-items-center rounded-full bg-emerald-800 text-[11px] text-white" aria-hidden="true">{advancedCount}</span>
         )}
       </summary>
-      <div className="absolute right-0 top-full z-50 mt-2 w-[min(22rem,calc(100vw-2rem))] rounded-2xl border border-stone-200 bg-white p-4 shadow-[0_18px_60px_rgba(12,46,32,.20)] sm:p-5">
+      <div className="absolute right-0 top-full z-50 mt-2 w-[min(22rem,calc(100vw-2.5rem))] rounded-2xl border border-stone-200 bg-white p-4 shadow-[0_18px_60px_rgba(12,46,32,.20)] sm:p-5">
         <div className="mb-4 flex items-center justify-between gap-3">
           <div>
             <h2 className="text-lg font-bold">Filter records</h2>
