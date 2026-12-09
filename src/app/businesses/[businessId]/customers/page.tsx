@@ -1,7 +1,7 @@
-import { PageIntro } from "@/components/page-intro";
+import { CustomerDirectory } from "@/components/customer-directory";
 import { CustomerDirectorySearch } from "@/components/customer-directory-search";
 import { getDepotPageSession, readDepotPageMemberships, depotPageSalesAvailable, readDepotPageReturnAccess } from "@/lib/businesses/depot-page-session";
-import { CustomerDirectoryCard, CustomerDirectoryCards } from "@/components/customer-account-ui";
+import { CustomerDirectoryCard } from "@/components/customer-account-ui";
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -69,13 +69,14 @@ export default async function BusinessCustomersPage({
     .eq("business_id", businessId)
     .is("archived_at", null);
   if (search) request = request.or(customerSearchFilter(search));
-  const [result, canSell, customerLinkSchema, taskAccess] = await Promise.all([
+  const [result, canSell, customerLinkSchema, taskAccess, paymentAccess] = await Promise.all([
     request.order("name", { ascending: true })
       .order("id", { ascending: true }).range(offset, offset + pageSize - 1),
     !isSetup && depotPageSalesAvailable(supabase, businessId),
     supabase.from("walk_in_sale_customers").select("sale_id", { head: true }).eq("business_id", businessId).limit(1),
     task === "returns" ? readDepotPageReturnAccess(supabase, businessId)
       : task === "payment" ? supabase.rpc("can_record_business_customer_payment", { p_business_id: businessId }) : null,
+    !isSetup && !task ? supabase.rpc("can_record_business_customer_payment", { p_business_id: businessId }) : null,
   ]);
   const activeTask = taskAccess?.data === true && !taskAccess.error ? task : null;
   if (result.error || !result.data || result.count === null ||
@@ -106,23 +107,7 @@ export default async function BusinessCustomersPage({
   const balances=isSetup&&result.data.length>0 ? await supabase.from("customer_opening_balances")
     .select("customer_id").eq("business_id",businessId).in("customer_id",result.data.map(c=>c.id)) : null;
   const recorded=balances&&!balances.error ? new Set(balances.data?.map(b=>b.customer_id)??[]) : null;
-  return (
-    <section className={isSetup?"mx-auto w-full max-w-3xl space-y-5 pb-8":"w-full space-y-5 pb-8"}>
-      <Link href={isSetup?base+"/drinks":base} className="depot-flow-control -ml-3">
-        <CustomerIcon name="chevron" className="size-4 rotate-180"/>{isSetup?"Setup checklist":"Depot Home"}
-      </Link>
-      {isSetup ? <header className="depot-identity-card flex items-start gap-3 rounded-2xl border p-4 sm:p-5">
-        <span aria-hidden="true" className="depot-identity-icon grid size-11 shrink-0 place-items-center rounded-xl"><CustomerIcon name="person" className="size-5"/></span>
-        <div className="min-w-0 flex-1">
-          <p className="depot-identity-eyebrow text-xs font-extrabold uppercase tracking-wide">{business.business_name} · {isSetup?"Setup":"Accounts"}</p>
-          <h1 className="mt-1 break-words text-2xl font-extrabold tracking-tight">Customers</h1>
-          <p className="mt-1 text-sm text-[var(--review-muted)]">{isSetup?
-            "Add customers, then record what was outstanding before DepotFlow. You can do one customer at a time."
-            :activeTask === "payment" ? "Choose a customer to record a debt payment." : activeTask === "returns" ? "Choose a customer to see returns from deposit sales." : "Manage customer accounts for this depot."}</p>
-        </div>
-      </header> : <PageIntro eyebrow="Customer accounts" title="Customers"
-        description={activeTask==="payment"?"Choose a customer to record a debt payment.":activeTask==="returns"?"Choose a customer to see returns from deposit sales.":"Find someone, see what they owe and choose what to do next."}
-        action={<a href="#add-customer" className="primary inline-flex w-full items-center justify-center gap-2 sm:w-auto"><CustomerIcon name="person" className="size-5"/> Add customer</a>}/>}
+  const notices = <>
       {task && !activeTask && <p role="status" className="rounded-xl bg-stone-100 p-3 text-sm text-stone-700">This action isn’t available right now. You can still view customer accounts.</p>}
       {openingConfirmation?.data?.customer_id===openedId && !!openedId && <p role="status" className="flex items-center gap-2 rounded-xl border border-[var(--rule)] bg-[var(--surface-soft)] p-3 text-sm font-semibold"><CustomerIcon name="check" className="size-5"/> Opening balances saved.</p>}
       {addedId && !created?.data && <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Couldn’t find that saved customer in this depot. Check the list before trying again.</p>}
@@ -138,17 +123,52 @@ export default async function BusinessCustomersPage({
           </Link>}
         </div>
       )}
+  </>;
+  if(!isSetup){
+    const canReadMoney=task==="payment" ? taskAccess?.data===true && !taskAccess.error
+      : !!(paymentAccess && paymentAccess.data===true && !paymentAccess.error);
+    const ids=result.data.map(customer=>customer.id);
+    const amounts=canReadMoney&&ids.length>0 ? await supabase.from("money_owed")
+      .select("amount,business_id,customer_id").eq("business_id",businessId).in("customer_id",ids) : null;
+    const verified=amounts && !amounts.error && amounts.data.every(row=>row.business_id===businessId && ids.includes(row.customer_id));
+    const moneyByCustomer = new Map(verified ? amounts.data?.map(row=>[row.customer_id,row.amount]) : []);
+    return <div className="space-y-5 pb-8">
+      <CustomerDirectory path={list} query={search} total={total} page={page}
+        hasNext={page<totalPages} previousHref={customerListUrl(page-1)} nextHref={customerListUrl(page+1)}
+        addHref="#add-customer" task={task} notices={notices}
+        description={activeTask==="payment"?"Choose a customer to record a debt payment.":activeTask==="returns"?"Choose a customer to see returns from deposit sales.":undefined}>
+        {result.data.length ? result.data.map(customer => <CustomerDirectoryCard key={customer.id} name={customer.name}
+          phone={customer.phone} href={`${list}/${customer.id}/${activeTask==="returns" ? "returns" : "pay"}`}
+          balances={verified && !activeTask ? {money:moneyByCustomer.get(customer.id)??null} : undefined}
+          actionLabel={activeTask==="returns"?"View returns":activeTask==="payment"?"View payment account":undefined}/>) : null}
+      </CustomerDirectory>
+      <SetupNewCustomerForm key={newCustomerRequestId} businessId={businessId} requestId={newCustomerRequestId} phoneOptional={!customerLinkSchema.error} knownCustomers={result.data}/>
+      {canSell && <Link href={base+"/sales"} className="primary inline-flex min-h-12 items-center justify-center gap-2">
+        Record a sale <CustomerIcon name="arrow" className="size-4"/>
+      </Link>}
+    </div>;
+  }
+  return (
+    <section className="mx-auto w-full max-w-3xl space-y-5 pb-8">
+      <Link href={base+"/drinks"} className="depot-flow-control -ml-3">
+        <CustomerIcon name="chevron" className="size-4 rotate-180"/>Setup checklist
+      </Link>
+      <header className="depot-identity-card flex items-start gap-3 rounded-2xl border p-4 sm:p-5">
+        <span aria-hidden="true" className="depot-identity-icon grid size-11 shrink-0 place-items-center rounded-xl"><CustomerIcon name="person" className="size-5"/></span>
+        <div className="min-w-0 flex-1">
+          <p className="depot-identity-eyebrow text-xs font-extrabold uppercase tracking-wide">{business.business_name} · Setup</p>
+          <h1 className="mt-1 break-words text-2xl font-extrabold tracking-tight">Customers</h1>
+          <p className="mt-1 text-sm text-[var(--review-muted)]">Add customers, then record what was outstanding before DepotFlow. You can do one customer at a time.</p>
+        </div>
+      </header>
+      {notices}
       <section aria-label="Customer list" className="space-y-3 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4 sm:p-5">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-extrabold">{search?"Search results":"Customer list"} <span className="ml-1 text-xs tabular-nums text-[var(--review-muted)]">{total}</span></h2>
           {isSetup&&total>0&&<a href="#add-customer" className="depot-flow-control text-sm">+ Add customer</a>}
         </div>
         <CustomerDirectorySearch path={list} query={search} clearPath={clearSearch} task={task}/>
-        {result.data.length>0 ? !isSetup ? <CustomerDirectoryCards>
-          {result.data.map(customer => <CustomerDirectoryCard key={customer.id} name={customer.name}
-            phone={customer.phone} href={`${list}/${customer.id}/${activeTask === "returns" ? "returns" : "pay"}`}
-            actionLabel={activeTask === "returns" ? "View returns" : activeTask === "payment" ? "View payment account" : undefined}/>)}
-        </CustomerDirectoryCards> : <ul className="space-y-2">
+        {result.data.length>0 ? <ul className="space-y-2">
             {result.data.map(customer=>{
               const saved=recorded?.has(customer.id);
               return <li key={customer.id} className="grid gap-2 rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-3 sm:grid-cols-[1fr_auto] sm:items-center">
@@ -178,11 +198,9 @@ export default async function BusinessCustomersPage({
         </nav>}
       </section>
       <SetupNewCustomerForm key={newCustomerRequestId} businessId={businessId} requestId={newCustomerRequestId} phoneOptional={!customerLinkSchema.error} knownCustomers={result.data}/>
-      {isSetup?<Link href={base+"/opening"} className="depot-flow-control gap-2">
+      <Link href={base+"/opening"} className="depot-flow-control gap-2">
         <CustomerIcon name="clipboard" className="size-4"/> Review opening balances <CustomerIcon name="chevron" className="size-4"/>
-      </Link>:canSell?<Link href={base+"/sales"} className="primary inline-flex min-h-12 items-center justify-center gap-2">
-        Record a sale <CustomerIcon name="arrow" className="size-4"/>
-      </Link>:null}
+      </Link>
     </section>
   );
 }

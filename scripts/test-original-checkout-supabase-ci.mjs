@@ -271,6 +271,9 @@ try{
  await p.getByRole("searchbox",{name:"Find a customer"}).fill(enteredName);
  await p.getByRole("button",{name:"Search",exact:true}).click();
  await p.getByRole("region",{name:"Customer list"}).getByText(enteredName,{exact:true}).waitFor();
+ await p.getByRole("heading",{name:"Search results",exact:true}).waitFor();
+ assert.equal(await p.getByRole("link",{name:"Depot Home",exact:true}).count(),0);
+ assert.equal(await p.getByRole("link",{name:`View account for ${enteredName}`,exact:true}).getAttribute("href"),customerListPath+"/"+savedCustomerId+"/pay");
  assert.equal((await bPage.goto(app+customerListPath+"?added=1&customer="+savedCustomerId)).status(),404);
  await p.getByRole("link",{name:"Record a sale",exact:true}).click();
  await p.waitForURL(rehearsal);
