@@ -474,12 +474,15 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
     selectedCrates > 0 ? `${selectedCrates} ${selectedCrates === 1 ? "crate" : "crates"}` : "",
     selectedRemainder > 0 ? `${selectedRemainder} ${selectedRemainder === 1 ? "bottle" : "bottles"}` : "",
   ].filter(Boolean).join(" + ");
+  const quietQuantitySummary = exactPricing && pricingMode === "wholesale";
   const quantitySummary = preview && (
-    <div role="status" aria-label="Selected quantity" className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 rounded-lg bg-emerald-50 px-3 py-2.5">
-      <p className="min-w-0 break-words text-base font-bold leading-tight tabular-nums text-emerald-950">
+    <div role="status" aria-label="Selected quantity"
+      className={"flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 rounded-lg px-3 py-2.5 " +
+        (quietQuantitySummary ? "bg-[var(--surface-soft)] text-foreground" : "bg-emerald-50 text-emerald-950")}>
+      <p className="min-w-0 break-words text-base font-bold leading-tight tabular-nums">
         {pricingMode === "retail" ? `${preview.totalBottles} ${preview.totalBottles === 1 ? "bottle" : "bottles"} at retail price` : selectedQuantityText}
       </p>
-      <p className="text-base font-bold tabular-nums text-emerald-950">{formatNaira(preview.lineTotal)}</p>
+      <p className="text-base font-bold tabular-nums">{formatNaira(preview.lineTotal)}</p>
     </div>
   );
   let total: number | undefined;
