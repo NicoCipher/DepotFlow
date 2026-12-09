@@ -759,7 +759,7 @@ try{
  assert.equal(sql("select total_bottles from public.stock where product_id='a7300000-0000-4000-9000-000000000041'"),"0");
  assert.equal(sql("select amount from public.money_owed where business_id='"+depot+"' and customer_id='a7300000-0000-4000-9000-000000000051'"),String(storedOpening-500));
  await p.goto(app+route+"/"+info.id+"/receipt");
- await p.getByRole("region",{name:"Payment breakdown"}).getByText("₦14,500",{exact:true}).waitFor();
+ await p.getByRole("region",{name:"Payment breakdown"}).getByText("₦14500",{exact:true}).waitFor();
 
  // The owner can reconcile the combined checkout from their own workspace.
  // Derive the exact payment from the immutable scoped receipt, not time or amount alone.
@@ -816,11 +816,11 @@ try{
  assert.ifError(hiddenPayment.error);
  assert.deepEqual(hiddenPayment.data,[]);
  await paymentRow.getByRole("link").click();
- await p.getByRole("region",{name:"Payment breakdown"}).getByText("₦14,500",{exact:true}).waitFor();
+ await p.getByRole("region",{name:"Payment breakdown"}).getByText("₦14500",{exact:true}).waitFor();
  await p.getByRole("navigation",{name:"Receipt navigation"}).getByRole("link",{name:/Records/}).click();
  await ownerRecords.waitFor();
  await combinedRow.click();
- await p.getByRole("region",{name:"Payment breakdown"}).getByText("₦14,500",{exact:true}).waitFor();
+ await p.getByRole("region",{name:"Payment breakdown"}).getByText("₦14500",{exact:true}).waitFor();
  console.log("PASS: depot sales totals exclude deposits and debt; the payment and sale lead back to the same receipt without leaking to another owner.");
 
  const namedAccount = customerListPath+"/"+customer+"/pay";
@@ -844,7 +844,7 @@ try{
 
  const signedOut=await b.newPage();
  await signedOut.goto(app+"/verify/"+info.verification_token);
- await signedOut.getByRole("region",{name:"Payment breakdown"}).getByText("₦14,500",{exact:true}).waitFor();
+ await signedOut.getByRole("region",{name:"Payment breakdown"}).getByText("₦14500",{exact:true}).waitFor();
  console.log("PASS: original Android-size checkout, full collection, one write after response loss, original receipt recovery and read after pause.");
 
  // A fresh, signed-in walk-in sale uses the same checkout without a customer row.
@@ -1195,11 +1195,13 @@ try{
    const id=new URL(exact.url()).pathname.match(/\/sales\/([0-9a-f-]{36})\/receipt$/)?.[1];
    assert.ok(id);
    assert.equal(stats(),startingStock-16);
+   assert.equal(Number(sql(`select total_amount from public.sales where id='${id}'`)),13740);
+   assert.equal(Number(sql(`select sum(line_total) from public.sale_items where sale_id='${id}'`)),13733.33);
    const number=sql(`select verification_token from public.sales where id='${id}'`);
-   for(const value of ["₦13,733.33","+₦6.67","₦13,740"]) await exact.getByText(value,{exact:true}).first().waitFor();
+   for(const value of ["₦13733","+₦7","₦13740","Shown in whole naira; saved amounts are unchanged."]) await exact.getByText(value,{exact:true}).first().waitFor();
    const publicPage=await (await b.newContext({viewport:{width:393,height:852},isMobile:true,hasTouch:true})).newPage();
    assert.equal((await publicPage.goto(app+"/verify/"+number)).status(),200);
-   for(const value of ["₦13,733.33","+₦6.67","₦13,740"]) await publicPage.getByText(value,{exact:true}).first().waitFor();
+   for(const value of ["₦13733","+₦7","₦13740","Shown in whole naira; saved amounts are unchanged."]) await publicPage.getByText(value,{exact:true}).first().waitFor();
    await exact.evaluate(()=>{
      window.receiptDrawnText=[];
      const original=CanvasRenderingContext2D.prototype.fillText;
@@ -1212,8 +1214,12 @@ try{
    await exact.getByRole("button",{name:/Save PNG|Save image/}).click();
    assert.match((await download).suggestedFilename(),/\.png$/);
    const drawn=await exact.evaluate(()=>window.receiptDrawnText);
-   for(const value of ["₦13,733.33","+₦6.67","₦13,740"]) assert.ok(drawn.includes(value),value+" missing from receipt PNG");
-   console.log("PASS: standard Android depot checkout charged ₦13,740 from ₦13,733.33; owner, public and PNG receipt matched.");
+   for(const value of ["₦13733","+₦7","₦13740","Shown in whole naira; saved amounts are unchanged."]) assert.ok(drawn.includes(value),value+" missing from receipt PNG");
+   for (const page of [exact, publicPage]) {
+     assert.doesNotMatch(await page.locator("body").innerText(), /₦-?\d+[.,]\d/);
+   }
+   assert.ok(!drawn.some(value => /₦-?\d+[.,]\d/.test(value)), "PNG must not draw grouped or decimal money");
+   console.log("PASS: exact saved amounts stayed unchanged; owner, public and PNG sale tickets use whole naira.");
  }
 
 

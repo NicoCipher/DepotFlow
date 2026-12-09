@@ -1,4 +1,4 @@
-import { formatCheckoutKobo, nairaInputToKobo, readCheckoutKobo } from "./checkout-kobo.ts";
+import { nairaInputToKobo, readCheckoutKobo } from "./checkout-kobo.ts";
 import { EXACT_CHECKOUT_PRICE_VERSION } from "./exact-checkout-review.ts";
 
 /** Accept only server-issued versioned evidence that reconciles all item rows.
@@ -21,7 +21,7 @@ export function readReceiptRounding(raw: unknown, values: readonly unknown[], to
       sum += nairaInputToKobo(String(value));
     }
     if (sum !== subtotal) return null;
-    return {subtotal: formatCheckoutKobo(subtotal), adjustment: rounding ? formatCheckoutKobo(rounding) : null};
+    return { adjustmentKobo: Number(rounding) };
   } catch {
     return null;
   }

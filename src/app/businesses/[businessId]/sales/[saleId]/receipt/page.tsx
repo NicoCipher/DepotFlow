@@ -3,7 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import QRCode from "qrcode";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/domain/ids";
-import { formatNaira } from "@/domain/products";
+import { formatSaleTicketNaira, saleTicketRoundingNote } from "@/domain/sale-ticket-money";
 import { formatBusinessDate, formatStoredQuantity } from "@/domain/sales";
 import { methodLabel, receiptUrl } from "@/lib/receipts";
 import { AccountReceiptSummary } from "@/components/account-receipt-summary";
@@ -116,6 +116,9 @@ export default async function BusinessSaleReceiptPage({
     .eq("business_id", businessId).eq("sale_id", saleId).maybeSingle() : null;
   const linkedCustomer = linked?.data ? await supabase.from("customers").select("name")
     .eq("business_id", businessId).eq("id", linked.data.customer_id).is("archived_at", null).maybeSingle() : null;
+  const showWholeNairaNote = items.some(item => !Number.isInteger(item.line_total)) ||
+    (rounding != null && !Number.isInteger(rounding.adjustmentKobo / 100));
+  const adjustment = rounding?.adjustmentKobo ? formatSaleTicketNaira(rounding.adjustmentKobo / 100) : null;
   const date = formatBusinessDate(sale.business_date ?? sale.created_at.slice(0, 10));
   const paymentStatus = voided ? "Voided"
     : account ? account.cd > 0 ? "Customer balance outstanding" : "Paid in full"
@@ -147,25 +150,26 @@ export default async function BusinessSaleReceiptPage({
         {linkedCustomer?.data && <Link className="depot-flow-control" href={`/businesses/${businessId}/customers/${linked.data.customer_id}/pay`}>View customer</Link>}
       </section>}
       {linked && !linked.error && !linked.data && <Link className="secondary inline-flex min-h-12 items-center" href={`/businesses/${businessId}/sales/${saleId}/receipt/customer`}>Add customer</Link>}
-      <ReceiptDrinksTable items={items.map(item => ({ ...item, name: item.product_name, amount: item.line_total }))} />
-      {rounding?.adjustment && <dl className="flex justify-between gap-3 px-4 text-sm">
-        <dt>Rounding</dt><dd className="font-semibold tabular-nums">+{rounding.adjustment}</dd>
+      <ReceiptDrinksTable formatAmount={formatSaleTicketNaira} items={items.map(item => ({ ...item, name: item.product_name, amount: item.line_total }))} />
+      {adjustment && <dl className="flex justify-between gap-3 px-4 text-sm">
+        <dt>Rounding</dt><dd className="font-semibold tabular-nums">+{adjustment}</dd>
       </dl>}
+      {showWholeNairaNote && <p className="px-4 text-xs text-[var(--review-muted)]">{saleTicketRoundingNote}</p>}
       {!account && <section aria-label="Sale totals" className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] px-4 py-3 sm:px-5">
         <h2 className="text-sm font-extrabold">Sale totals</h2>
         <dl className="mt-2 divide-y divide-[var(--rule)] text-sm">
           {[
-            ["Sale total", formatNaira(sale.total_amount)],
-            [deposit ? "Paid for drinks" : "Amount paid", formatNaira(collected)],
-            ["Unpaid on this sale", formatNaira(sale.total_amount - collected)],
+            ["Sale total", formatSaleTicketNaira(sale.total_amount)],
+            [deposit ? "Paid for drinks" : "Amount paid", formatSaleTicketNaira(collected)],
+            ["Unpaid on this sale", formatSaleTicketNaira(sale.total_amount - collected)],
             ...(collected > 0 && !mixed && !deposit ? [["Paid by", methodLabel(sale.payment_method)]] : []),
           ].map(([label, value]) => <div key={label} className="flex justify-between gap-3 py-2">
             <dt>{label}</dt><dd className="text-right font-bold tabular-nums">{value}</dd>
           </div>)}
         </dl>
       </section>}
-      {deposit && <DepositReceiptSummary payment={deposit} voided={sale.receipt_status==="voided"} empties={empties} />}
-      {account&&<AccountReceiptSummary account={account} voided={sale.receipt_status==="voided"} />}
+      {deposit && <DepositReceiptSummary formatAmount={formatSaleTicketNaira} payment={deposit} voided={sale.receipt_status==="voided"} empties={empties} />}
+      {account&&<AccountReceiptSummary formatAmount={formatSaleTicketNaira} account={account} voided={sale.receipt_status==="voided"} />}
       {!shareAllowed && <p role="status" className="rounded-xl border border-[var(--rule)] p-4 text-sm">Sharing is unavailable until the payment can be verified on the customer’s copy.</p>}
       {shareAllowed && <section aria-label="Receipt sharing" className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] p-3 sm:p-4"><ShareReceipt
         url={url}
@@ -179,22 +183,23 @@ export default async function BusinessSaleReceiptPage({
           customer: sale.receipt_customer_name,
           date,
           method: methodLabel(sale.payment_method),
-          tenders: shareTenders?.map(tender=>({method:methodLabel(tender.method),amount:formatNaira(tender.amount)}))??[],
-          amount: formatNaira(collected),
-          ...(deposit?{deposit:{amount:formatNaira(deposit.deposit.amount),method:methodLabel(deposit.deposit.method),
-            totalReceived:formatNaira(deposit.totalReceived),empties:details}}:{}),
-          ...(account?{account:{bd:formatNaira(account.bd),saleTotal:formatNaira(account.saleTotal),
-            collected:formatNaira(account.collected),cd:formatNaira(account.cd),priorPaid:formatNaira(account.paidOld),
+          tenders: shareTenders?.map(tender=>({method:methodLabel(tender.method),amount:formatSaleTicketNaira(tender.amount)}))??[],
+          amount: formatSaleTicketNaira(collected),
+          ...(deposit?{deposit:{amount:formatSaleTicketNaira(deposit.deposit.amount),method:methodLabel(deposit.deposit.method),
+            totalReceived:formatSaleTicketNaira(deposit.totalReceived),empties:details}}:{}),
+          ...(account?{account:{bd:formatSaleTicketNaira(account.bd),saleTotal:formatSaleTicketNaira(account.saleTotal),
+            collected:formatSaleTicketNaira(account.collected),cd:formatSaleTicketNaira(account.cd),priorPaid:formatSaleTicketNaira(account.paidOld),
             priorMethod:methodLabel(account.oldDebtMethod ?? "not_recorded")}}:{}),
-          total: formatNaira(sale.total_amount),
-          ...(rounding?.adjustment ? {rounding:rounding.adjustment} : {}),
+          total: formatSaleTicketNaira(sale.total_amount),
+          ...(adjustment ? { rounding: adjustment } : {}),
+          ...(showWholeNairaNote ? { wholeNairaNote: saleTicketRoundingNote } : {}),
           balanceLabel: "Balance on this sale",
-          balance: formatNaira(sale.total_amount - sale.paid_amount),
+          balance: formatSaleTicketNaira(sale.total_amount - sale.paid_amount),
           status: sale.receipt_status === "voided" ? "voided" : (account?.collected ?? collected) === 0 && !deposit ? "unpaid" : (account ? account.cd>0 : unpaid) ? "partial" : "paid",
           items: items.map((item) => ({
             name: item.product_name,
             quantity: formatStoredQuantity(item, { compact: true }),
-            amount: formatNaira(item.line_total),
+            amount: formatSaleTicketNaira(item.line_total),
           })),
         }}
       /></section>}
