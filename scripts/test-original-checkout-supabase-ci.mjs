@@ -465,6 +465,28 @@ try{
  const ordinaryPrice=Number(sql("select full_crate_price from public.products where id='"+ordinaryProduct+"'"));
  const pack=Number(sql("select bottles_per_crate from public.products where id='"+ordinaryProduct+"'"));
  assert.ok(ordinaryPrice>0 && pack>0 && ordinaryBefore>=pack);
+ const retailLayout=await signIn("rehearsal-owner-a@example.test");
+ try {
+   await retailLayout.goto(rehearsal);
+   const retailForm=retailLayout.getByRole("region",{name:"Original depot checkout"});
+   await retailForm.getByRole("button",{name:/No Opening Balance/}).click();
+   await retailForm.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Goldberg 60 cl/}).click();
+   await retailForm.getByText("Change pricing",{exact:true}).click();
+   await retailForm.getByRole("group",{name:"Pricing for this drink"}).getByRole("button",{name:"Retail",exact:true}).click();
+   const presets=retailForm.getByRole("group",{name:"Quick quantities",exact:true});
+   const bottleInput=retailForm.locator("#sale-bottles");
+   await presets.getByRole("button",{name:"12 bottles",exact:true}).click();
+   const price=retailForm.getByRole("status",{name:"Selected quantity"});
+   await price.getByText("12 bottles at retail price",{exact:true}).waitFor();
+   assert.equal(await bottleInput.inputValue(),"12");
+   const [priceBox,presetsBox,counterBox]=await Promise.all([price.boundingBox(),presets.boundingBox(),bottleInput.boundingBox()]);
+   assert.ok(priceBox&&presetsBox&&counterBox&&priceBox.y+priceBox.height<=presetsBox.y&&presetsBox.y+presetsBox.height<=counterBox.y,
+     "Retail total must sit above Quick quantities, with the bottle counter below the presets");
+   await retailForm.getByRole("button",{name:"Remove one bottle",exact:true}).click();
+   await price.getByText("11 bottles at retail price",{exact:true}).waitFor();
+   assert.equal(await bottleInput.inputValue(),"11");
+   console.log("PASS: retail total sits above presets; the counter stays below and updates the total.");
+ } finally { await retailLayout.context().close(); }
  await ordinaryCustomer.click();
  const ordinaryPicker=screen.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:ordinaryName});
  const sharedPhoto=ordinaryPicker.locator("img");

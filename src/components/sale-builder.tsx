@@ -1569,7 +1569,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 )}
                 {product.bottle_price === null && <p className="pb-2 text-xs font-medium text-amber-900">Bottle price not set. Retail is unavailable.</p>}
               </details>
-              {pricingMode === "wholesale" && quantitySummary}
+              {quantitySummary}
               {pricingMode === "wholesale" && (
                 <>
               <div>
@@ -1731,7 +1731,6 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   </button>
                 )}
               </div>}
-              {pricingMode === "retail" && quantitySummary}
               {!preview && quantityError && <p role="alert" className="text-red-800">{quantityError}</p>}
               <div className="sale-sticky-actions sticky z-10 -mx-4 flex items-center gap-2 border-t border-stone-200 bg-background px-4 py-2 sm:mx-0 sm:px-0">
                 <button
