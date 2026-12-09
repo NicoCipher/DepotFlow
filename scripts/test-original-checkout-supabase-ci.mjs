@@ -465,6 +465,25 @@ try{
  const ordinaryPrice=Number(sql("select full_crate_price from public.products where id='"+ordinaryProduct+"'"));
  const pack=Number(sql("select bottles_per_crate from public.products where id='"+ordinaryProduct+"'"));
  assert.ok(ordinaryPrice>0 && pack>0 && ordinaryBefore>=pack);
+ const retailLayout=await signIn("rehearsal-owner-a@example.test");
+ try {
+   await retailLayout.goto(rehearsal);
+   const retailForm=retailLayout.getByRole("region",{name:"Original depot checkout"});
+   await retailForm.getByRole("button",{name:/No Opening Balance/}).click();
+   await retailForm.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Goldberg 60 cl/}).click();
+   await retailForm.getByText("Change pricing",{exact:true}).click();
+   await retailForm.getByRole("group",{name:"Pricing for this drink"}).getByRole("button",{name:"Retail",exact:true}).click();
+   const presets=retailForm.getByRole("group",{name:"Quick quantities",exact:true});
+   const bottleInput=retailForm.locator("#sale-bottles");
+   await presets.getByRole("button",{name:"12 bottles",exact:true}).click();
+   assert.equal(await bottleInput.inputValue(),"12");
+   const [counterBox,presetsBox]=await Promise.all([bottleInput.boundingBox(),presets.boundingBox()]);
+   assert.ok(counterBox&&presetsBox&&counterBox.y+counterBox.height<=presetsBox.y,
+     "Retail bottle counter must sit above Quick quantities");
+   await retailForm.getByRole("button",{name:"Remove one bottle",exact:true}).click();
+   assert.equal(await bottleInput.inputValue(),"11");
+   console.log("PASS: retail bottle counter sits above presets and both controls stay in sync.");
+ } finally { await retailLayout.context().close(); }
  await ordinaryCustomer.click();
  const ordinaryPicker=screen.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:ordinaryName});
  const sharedPhoto=ordinaryPicker.locator("img");
