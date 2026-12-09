@@ -11,7 +11,7 @@ import { checkoutDraftStorage, type CheckoutDraftScope } from "@/domain/checkout
 import { CustomerForm } from "./customer-form";
 import { emptyCustomer } from "@/domain/customers";
 import { ProductImage } from "@/components/product-image";
-import { SaleCustomerSearch, SaleWalkInButton } from "./sale-customer-controls";
+import { SaleAddCustomerToggle, SaleCustomerSearch, SaleWalkInButton } from "./sale-customer-controls";
 import { SaleIcon } from "@/components/sale-icon";
 import { SalePriceCheck } from "@/components/sale-price-check";
 import { salePaymentTotals, debtPaymentInputError, paymentReviewIssue, needsClearHiddenOldDebtPayment, splitPaymentFromReceived, oneMethodAmountsFromReceived } from "@/domain/sale-payment";
@@ -752,14 +752,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   const offerWalkIn = scope.kind === "depot" && catalog.customers.some(c => c.id === WALK_IN);
   const canAddFromCheckout = scope.kind === "shop" || !runtime.readOnly;
   const customerEditorOpen = step === "customer" && !!newCustomer && canAddFromCheckout;
-  const addCustomerTrigger = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (customerEditorOpen) document.getElementById("sale-add-customer-title")?.focus();
-  }, [customerEditorOpen]);
-  function closeCustomerEditor() {
-    setNewCustomer(null);
-    window.requestAnimationFrame(() => addCustomerTrigger.current?.focus());
-  }
+  const [customerEditorBusy, setCustomerEditorBusy] = useState(false);
   function chooseSaleCustomer(customerId: string) {
     if (draft.customerId && draft.customerId !== customerId && hasCustomerBoundSaleWork(draft)) {
       setRequestedCustomerId(customerId);
@@ -769,7 +762,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   }
   function beginNewCustomer() {
     if (customerEditorOpen) {
-      document.getElementById("sale-add-customer-title")?.focus();
+      if (!customerEditorBusy) setNewCustomer(null);
       return;
     }
     setCancelDraftId(null);
@@ -1079,55 +1072,61 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               <h2 id="sale-customer-heading" className="text-xl font-bold text-stone-950">Find a customer</h2>
               <p className="mt-1 text-sm leading-6 text-stone-600">Select a customer to continue with their sale.</p>
             </div>
-            <SaleCustomerSearch query={customerQuery} onSearch={setCustomerQuery}
-              onAdd={canAddFromCheckout ? beginNewCustomer : undefined}
-              editing={customerEditorOpen} addButtonRef={addCustomerTrigger}/>
-            <section id="sale-add-customer" aria-labelledby={customerEditorOpen ? "sale-add-customer-title" : undefined}
-              hidden={!customerEditorOpen} className="rounded-xl border border-emerald-200 bg-[var(--surface)] px-3 pt-1.5 sm:px-4">
-              {customerEditorOpen && newCustomer && (scope.kind === "depot" ? (
-                  <SetupNewCustomerForm key={newCustomer.id} businessId={scope.businessId} requestId={newCustomer.id} phoneOptional
-                    knownCustomers={namedCustomers}
-                    onCancel={closeCustomerEditor}
-                    onCheckoutPick={async (id) => {
-                      const response = await refreshSaleCatalog();
-                      if ("error" in response || !response.catalog.customers.some(customer => customer.id === id))
-                        throw new Error("Customer could not be loaded.");
-                      if (!(await sales.selectCustomer(newCustomer.draftId, id)))
-                        throw new Error("Could not select customer.");
-                      setCatalog(response.catalog);
-                      setCustomerQuery("");
-                      setMessage("");
-                      setNewCustomer(null);
-                    }}
-                  />
-                ) : (
-                  <CustomerForm
-                    id={newCustomer.id}
-                    initialValues={emptyCustomer}
-                    knownCustomers={namedCustomers}
-                    onCancel={closeCustomerEditor}
-                    onCreated={async (id) => {
-                      const response = await refreshSaleCatalog();
-                      if ("error" in response) {
-                        if (response.code === "session_expired") {
-                          setSessionExpired(true);
-                          throw new Error(saleSessionExpiredMessage);
+            <SaleCustomerSearch query={customerQuery} onSearch={setCustomerQuery}/>
+            {canAddFromCheckout && (
+              <div className="rounded-xl border border-emerald-200 bg-[var(--surface)]">
+                <SaleAddCustomerToggle open={customerEditorOpen} busy={customerEditorOpen && customerEditorBusy}
+                  onToggle={beginNewCustomer}/>
+                <section id="sale-add-customer" aria-label="Add customer"
+                  hidden={!customerEditorOpen} className="px-3 pt-1 sm:px-4">
+                {customerEditorOpen && newCustomer && (scope.kind === "depot" ? (
+                    <SetupNewCustomerForm key={newCustomer.id} businessId={scope.businessId} requestId={newCustomer.id} phoneOptional
+                      knownCustomers={namedCustomers}
+                      onCheckoutBusyChange={setCustomerEditorBusy}
+                      onCheckoutPick={async (id) => {
+                        const response = await refreshSaleCatalog();
+                        if ("error" in response || !response.catalog.customers.some(customer => customer.id === id))
+                          throw new Error("Customer could not be loaded.");
+                        if (!(await sales.selectCustomer(newCustomer.draftId, id)))
+                          throw new Error("Could not select customer.");
+                        setCatalog(response.catalog);
+                        setCustomerQuery("");
+                        setMessage("");
+                        setCustomerEditorBusy(false);
+                        setNewCustomer(null);
+                      }}
+                    />
+                  ) : (
+                    <CustomerForm
+                      id={newCustomer.id}
+                      initialValues={emptyCustomer}
+                      knownCustomers={namedCustomers}
+                      onCheckoutBusyChange={setCustomerEditorBusy}
+                      onCreated={async (id) => {
+                        const response = await refreshSaleCatalog();
+                        if ("error" in response) {
+                          if (response.code === "session_expired") {
+                            setSessionExpired(true);
+                            throw new Error(saleSessionExpiredMessage);
+                          }
+                          throw new Error(response.error ?? saleNetworkMessage);
                         }
-                        throw new Error(response.error ?? saleNetworkMessage);
-                      }
-                      const fresh = response.catalog;
-                      if (!fresh.customers.some((customer) => customer.id === id))
-                        throw new Error("Customer could not be loaded.");
-                      if (!(await sales.selectCustomer(newCustomer.draftId, id)))
-                        throw new Error("Could not select customer.");
-                      setCatalog(fresh);
-                      setCustomerQuery("");
-                      setMessage("");
-                      setNewCustomer(null);
-                    }}
-                  />
-                ))}
-            </section>
+                        const fresh = response.catalog;
+                        if (!fresh.customers.some((customer) => customer.id === id))
+                          throw new Error("Customer could not be loaded.");
+                        if (!(await sales.selectCustomer(newCustomer.draftId, id)))
+                          throw new Error("Could not select customer.");
+                        setCatalog(fresh);
+                        setCustomerQuery("");
+                        setMessage("");
+                        setCustomerEditorBusy(false);
+                        setNewCustomer(null);
+                      }}
+                    />
+                  ))}
+                </section>
+              </div>
+            )}
             {/* Keep the list in place while preventing the draft's buyer from
                 changing underneath an in-flight customer save. */}
             <div inert={customerEditorOpen} className="space-y-3 sm:space-y-4">

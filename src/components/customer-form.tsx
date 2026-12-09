@@ -1,11 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { CheckoutCustomerField, CheckoutCustomerHeading, quickCustomerInput } from "@/components/checkout-customer-fields";
+import { CheckoutCustomerField, quickCustomerInput } from "@/components/checkout-customer-fields";
 import { CustomerIdentityFields } from "@/components/customer-identity-fields";
 import { CustomerMatchPanel } from "@/components/customer-match-panel";
 import { useCustomerMatchSuggestions } from "@/components/use-customer-match-suggestions";
-import { useActionState, useCallback, useState } from "react";
+import { useActionState, useCallback, useEffect, useState } from "react";
 import {
   addCustomer,
   addCustomerForSale,
@@ -25,6 +25,7 @@ export function CustomerForm({
   editing = false,
   onCreated,
   onCancel,
+  onCheckoutBusyChange,
   knownCustomers,
 }: {
   id: string;
@@ -32,6 +33,7 @@ export function CustomerForm({
   editing?: boolean;
   onCreated?: (id: string) => Promise<void>;
   onCancel?: () => void;
+  onCheckoutBusyChange?: (busy: boolean) => void;
   knownCustomers?: readonly CustomerMatch[];
 }) {
   const quickCheckout = !!onCreated && !editing;
@@ -90,6 +92,10 @@ export function CustomerForm({
     catch { setSelectionError("Couldn’t open this customer. Try again without creating another record."); }
     finally { setSelecting(false); }
   }
+  useEffect(() => {
+    onCheckoutBusyChange?.(pending || selecting || !!state.createdId);
+  }, [onCheckoutBusyChange, pending, selecting, state.createdId]);
+
   return (
     <form
       action={action}
@@ -105,7 +111,6 @@ export function CustomerForm({
         if (!checked.valid) event.preventDefault();
       }}
     >
-      {quickCheckout && <CheckoutCustomerHeading onClose={state.createdId ? undefined : onCancel} disabled={pending || selecting}/>}
       {state.message && (
         <p role="alert" className="text-red-800">
           {state.message}

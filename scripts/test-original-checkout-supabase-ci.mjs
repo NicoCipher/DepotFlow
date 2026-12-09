@@ -279,7 +279,7 @@ try{
  await p.waitForURL(rehearsal);
  const picker=screen.getByRole("button",{name:new RegExp(enteredName)});
  await picker.waitFor();
- const checkoutAdd=screen.getByRole("button",{name:/Add customer/});
+ const checkoutAdd=screen.getByRole("button",{name:/^(Add customer|Close add customer)$/i});
  const buyerSearch=screen.getByRole("searchbox",{name:"Search by name or phone"});
  await buyerSearch.fill("Android");
  const beforeAdding=p.url();
@@ -297,12 +297,13 @@ try{
  assert.equal(p.url(),beforeAdding);
  assert.equal(await screen.getByRole("heading",{name:"Who is buying?",exact:true}).isVisible(),true);
  assert.equal(await screen.getByRole("button",{name:"Check prices",exact:true}).isVisible(),true);
- await quickAdd.getByRole("button",{name:"Close add customer",exact:true}).click();
+ await screen.getByRole("button",{name:"Close add customer",exact:true}).click();
  await quickAdd.waitFor({state:"hidden"});
  assert.equal(await buyerSearch.inputValue(),"Android");
  await p.waitForFunction(()=>document.activeElement?.textContent?.trim()==="Add customer");
  await checkoutAdd.click();
- await quickAdd.getByRole("heading",{name:"Add customer",exact:true}).waitFor();
+ await quickAdd.getByLabel("Customer name",{exact:true}).waitFor();
+ assert.equal(await quickAdd.getByRole("heading",{name:"Add customer",exact:true}).count(),0);
  assert.equal(await screen.getByLabel("Customer business name",{exact:true}).count(),0);
  assert.equal(await screen.getByLabel("Address",{exact:true}).count(),0);
  assert.equal(await screen.getByLabel("Phone number",{exact:true}).getAttribute("required"),null);
@@ -363,7 +364,7 @@ try{
  const phoneBeforeMatches = await p.getByLabel("Phone number",{exact:true}).boundingBox();
  assert.ok(phoneBeforeMatches.y + phoneBeforeMatches.height <= (await matches.boundingBox()).y);
  assert.equal(sql("select count(*) from public.customers where business_id='"+depot+"' and phone='+2348031234619'"),"1");
- await quickAdd.getByRole("button",{name:"Close add customer",exact:true}).click();
+ await screen.getByRole("button",{name:"Close add customer",exact:true}).click();
  // Clear the synthetic draft to keep the later checkout fixtures independent.
  const cancelDraft=screen.getByRole("button",{name:"Cancel",exact:true});
  const confirmation=screen.getByRole("group",{name:"Discard this sale?",exact:true});

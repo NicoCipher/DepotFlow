@@ -1,10 +1,10 @@
 "use client";
 
-import { CheckoutCustomerField, CheckoutCustomerHeading, quickCustomerInput } from "@/components/checkout-customer-fields";
+import { CheckoutCustomerField, quickCustomerInput } from "@/components/checkout-customer-fields";
 import { CustomerIdentityFields } from "@/components/customer-identity-fields";
 import { CustomerMatchPanel } from "@/components/customer-match-panel";
 import { useCustomerMatchSuggestions } from "@/components/use-customer-match-suggestions";
-import { useActionState, useCallback, useState, type ChangeEvent } from "react";
+import { useActionState, useCallback, useEffect, useState, type ChangeEvent } from "react";
 import {
   addBusinessCustomer,
   addCheckoutCustomer,
@@ -20,13 +20,14 @@ const initial: NewBusinessCustomerState = { message: "", saved: false };
  * those are separate audited steps after the identity is created.
  */
 export function SetupNewCustomerForm({
-  businessId, requestId, phoneOptional = false, onCheckoutPick, onCancel, knownCustomers,
+  businessId, requestId, phoneOptional = false, onCheckoutPick, onCancel, knownCustomers, onCheckoutBusyChange,
 }: {
   businessId: string;
   requestId: string;
   phoneOptional?: boolean;
   onCheckoutPick?: (id: string) => Promise<void>;
   onCancel?: () => void;
+  onCheckoutBusyChange?: (busy: boolean) => void;
   knownCustomers?: readonly CustomerMatch[];
 }) {
   const [state, action, pending] = useActionState(onCheckoutPick ? addCheckoutCustomer : addBusinessCustomer, initial);
@@ -37,6 +38,9 @@ export function SetupNewCustomerForm({
   const [selectionError, setSelectionError] = useState("");
   const savedId = state.saved ? state.customerId : undefined;
   const quickCheckout = !!onCheckoutPick;
+  useEffect(() => {
+    onCheckoutBusyChange?.(pending || selecting);
+  }, [onCheckoutBusyChange, pending, selecting]);
   async function pickCustomer(id: string) {
     if (!onCheckoutPick || selecting || pending) return;
     setSelecting(true);
@@ -80,7 +84,7 @@ export function SetupNewCustomerForm({
     <form id="add-customer" action={action} onSubmit={() => setChangedSinceSubmit(false)} noValidate className={`mx-auto w-full scroll-mt-5 ${quickCheckout ? "space-y-2.5 pb-[calc(0.75rem_+_var(--customer-keyboard-space,0px))]" : "max-w-2xl space-y-3.5 pb-[calc(1rem_+_var(--customer-keyboard-space,0px))]"}`}>
       <input type="hidden" name="business_id" value={businessId} />
       <input type="hidden" name="request_id" value={requestId} />
-      {quickCheckout ? <CheckoutCustomerHeading onClose={onCancel} disabled={pending || selecting}/> : <div className="flex flex-wrap items-center justify-between gap-x-2">
+      {!quickCheckout && <div className="flex flex-wrap items-center justify-between gap-x-2">
         <h2 className="text-xl font-extrabold tracking-tight">Add a customer</h2>
         {onCancel && <button type="button" disabled={pending || selecting}
           className="depot-flow-control" onClick={onCancel}><span aria-hidden="true">←</span> Back to sale</button>}
