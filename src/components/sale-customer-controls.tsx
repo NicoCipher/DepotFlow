@@ -2,16 +2,13 @@ import { SaleIcon } from "./sale-icon";
 
 export function SaleWalkInButton({ onChoose }: { onChoose: () => void }) {
   return <button type="button"
-    className="flex min-h-14 w-full items-center gap-2.5 rounded-xl border border-emerald-600 bg-emerald-50 px-3 py-2 text-left hover:bg-emerald-100"
+    className="flex min-h-14 w-full items-center gap-2 rounded-xl border border-[var(--rule)] bg-[var(--surface)] px-3 py-2 text-left hover:border-emerald-700"
     onClick={onChoose}>
-    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-emerald-100 text-emerald-950">
-      <SaleIcon name="bag" className="size-4"/>
-    </span>
     <span className="min-w-0 flex-1">
-      <strong className="block text-base leading-5 text-emerald-950">Continue as walk-in</strong>
-      <span className="mt-0.5 block text-xs leading-4 text-[var(--review-muted)]">No name or phone needed · Pay in full</span>
+      <strong className="block text-sm font-bold leading-5">Continue as walk-in</strong>
+      <span className="block text-xs leading-4 text-[var(--review-muted)]">No name or phone needed · Pay in full</span>
     </span>
-    <SaleIcon name="arrow" className="size-5 shrink-0 text-emerald-800"/>
+    <SaleIcon name="arrow" className="size-4 shrink-0 text-emerald-800"/>
   </button>;
 }
 
@@ -24,8 +21,14 @@ export function SaleCustomerSearch({query, onSearch, onAdd}: {
     <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2">
       <label htmlFor="sale-customer-search" className="!mb-0 text-sm font-bold">Search by name or phone</label>
       {onAdd && <button type="button"
-        className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg border border-emerald-600 bg-emerald-50 px-2.5 text-sm font-bold text-emerald-950 hover:bg-emerald-100"
-        onClick={onAdd}><SaleIcon name="plus" className="size-4"/> Add customer</button>}
+        className="depot-flow-control min-h-11 shrink-0 gap-1.5 px-1.5 text-sm font-semibold no-underline"
+        onClick={onAdd}>
+        <svg aria-hidden="true" className="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+          strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="9" cy="7" r="3.5"/><path d="M2.5 20v-1a6.5 6.5 0 0 1 12.8-1.5M19 8v7m-3.5-3.5h7"/>
+        </svg>
+        Add customer
+      </button>}
     </div>
     <div className="relative">
       <SaleIcon name="search" className="pointer-events-none absolute top-1/2 left-3 size-5 -translate-y-1/2 text-[var(--review-muted)]"/>
