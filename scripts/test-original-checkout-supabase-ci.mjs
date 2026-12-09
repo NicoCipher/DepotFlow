@@ -531,10 +531,7 @@ try{
  assert.equal(await p.getByRole("navigation",{name:"Record type"}).count(),0);
  assert.equal(await p.getByRole("link",{name:"Depot Home",exact:true}).count(),0);
  await recordFilters.click();
- const yesterdayShortcut=p.getByRole("group",{name:"Quick dates",exact:true}).getByRole("button",{name:"Yesterday",exact:true});
- await yesterdayShortcut.click();
- assert.equal(await yesterdayShortcut.getAttribute("aria-pressed"),"true");
- assert.equal(await p.getByLabel("When",{exact:true}).inputValue(),"yesterday");
+ await p.getByLabel("When",{exact:true}).selectOption("yesterday");
  assert.notEqual(new URL(p.url()).searchParams.get("range"),"yesterday");
  await filterSubmit.click();
  await p.waitForURL(url=>url.searchParams.get("range")==="yesterday");
@@ -684,7 +681,7 @@ try{
  await p.getByRole("link",{name:"Clear search",exact:true}).click();
  await p.waitForURL(u=>!u.searchParams.has("q"));
  await recordFilters.click();
- await p.getByLabel("Record type",{exact:true}).selectOption("payment");
+ await p.getByLabel("Type",{exact:true}).selectOption("payment");
  await filterSubmit.click();
  const paymentRow=p.getByRole("listitem").filter({hasText:combined.debt_ref});
  await paymentRow.getByText("₦1,000",{exact:true}).waitFor();
