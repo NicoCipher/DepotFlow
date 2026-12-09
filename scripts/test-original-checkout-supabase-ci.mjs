@@ -966,7 +966,7 @@ try{
  await thisSale.waitFor();
  assert.match(await thisSale.innerText(),/½ crate/);
  await thisSale.click();
- await halfScreen.getByRole("button",{name:"Change quantity",exact:true}).waitFor({state:"visible"});
+ await halfScreen.getByRole("button",{name:/^Change quantity for /}).waitFor({state:"visible"});
  await thisSale.click();
  await halfScreen.getByRole("button",{name:"Next: Empty returns"}).click();
  await halfScreen.getByRole("button",{name:/Yes, all empty returns received/}).click();
