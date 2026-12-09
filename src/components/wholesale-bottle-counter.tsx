@@ -13,9 +13,9 @@ export function WholesaleBottleCounter({
   const add = useRef<HTMLButtonElement>(null);
   const control = "grid min-h-11 min-w-11 place-items-center rounded-lg text-emerald-950 hover:bg-[var(--secondary-hover)] disabled:opacity-40";
   return (
-    <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-2 border-t border-[var(--rule)] pt-0.5"
+    <div className={`flex min-h-11 flex-wrap items-center gap-x-2 ${count > 0 ? "justify-between" : "justify-start"}`}
       role="group" aria-label="Bottles added at wholesale price">
-      <span className="text-xs font-medium text-stone-600">At wholesale price</span>
+      {count > 0 && <span className="text-sm font-semibold text-stone-700">Extra bottles</span>}
       <div className="flex items-center">
         {count > 0 && (
           <>
@@ -30,7 +30,7 @@ export function WholesaleBottleCounter({
           </>
         )}
         <button type="button" ref={add} aria-label="Add one wholesale bottle" disabled={!canAdd}
-          className={count > 0 ? control : "flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-sm font-bold text-emerald-950 hover:bg-[var(--secondary-hover)] disabled:opacity-40"}
+          className={count > 0 ? control : "flex min-h-11 items-center gap-1.5 rounded-lg px-1 text-sm font-semibold text-emerald-800 hover:bg-[var(--secondary-hover)] disabled:opacity-40"}
           onClick={() => onChange(1)}>
           <SaleIcon name="plus" className="size-4" />
           {count === 0 && <span>Add bottle</span>}
