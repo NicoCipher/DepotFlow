@@ -1,5 +1,6 @@
 "use client";
 
+import { CheckoutCustomerField, CheckoutCustomerHeading, quickCustomerInput } from "@/components/checkout-customer-fields";
 import { CustomerIdentityFields } from "@/components/customer-identity-fields";
 import { CustomerMatchPanel } from "@/components/customer-match-panel";
 import { useCustomerMatchSuggestions } from "@/components/use-customer-match-suggestions";
@@ -35,6 +36,7 @@ export function SetupNewCustomerForm({
   const [selecting, setSelecting] = useState(false);
   const [selectionError, setSelectionError] = useState("");
   const savedId = state.saved ? state.customerId : undefined;
+  const quickCheckout = !!onCheckoutPick;
   async function pickCustomer(id: string) {
     if (!onCheckoutPick || selecting || pending) return;
     setSelecting(true);
@@ -68,15 +70,21 @@ export function SetupNewCustomerForm({
   });
   const error = (name: keyof CustomerValues) => state.errors?.[name] &&
     <p id={`setup-customer-${name}-error`} className="mt-1 text-sm font-semibold text-red-700">{state.errors[name]}</p>;
+  const nameInput = <input id="setup-customer-name" {...field("name")} type="text" required
+    maxLength={120} autoComplete="name" disabled={pending} onFocus={()=>setActiveField("name")}
+    className={quickCheckout ? quickCustomerInput : undefined} placeholder={quickCheckout ? "Full name" : "Customer's full name"}/>;
+  const phoneInput = <input id="setup-customer-phone" {...field("phone")} type="tel" required={!phoneOptional}
+    maxLength={40} autoComplete="tel" disabled={pending} onFocus={()=>setActiveField("phone")}
+    className={quickCheckout ? quickCustomerInput : undefined} placeholder="080..."/>;
   return (
-    <form id="add-customer" action={action} onSubmit={() => setChangedSinceSubmit(false)} noValidate className="mx-auto w-full max-w-2xl scroll-mt-5 space-y-3.5 pb-[calc(1rem_+_var(--customer-keyboard-space,0px))]">
+    <form id="add-customer" action={action} onSubmit={() => setChangedSinceSubmit(false)} noValidate className={`mx-auto w-full scroll-mt-5 pb-[calc(1rem_+_var(--customer-keyboard-space,0px))] ${quickCheckout ? "max-w-md space-y-2.5" : "max-w-2xl space-y-3.5"}`}>
       <input type="hidden" name="business_id" value={businessId} />
       <input type="hidden" name="request_id" value={requestId} />
-      <div className="flex flex-wrap items-center justify-between gap-x-2">
+      {quickCheckout ? <CheckoutCustomerHeading onBack={onCancel} disabled={pending || selecting}/> : <div className="flex flex-wrap items-center justify-between gap-x-2">
         <h2 className="text-xl font-extrabold tracking-tight">Add a customer</h2>
         {onCancel && <button type="button" disabled={pending || selecting}
           className="depot-flow-control" onClick={onCancel}><span aria-hidden="true">←</span> Back to sale</button>}
-      </div>
+      </div>}
       {savedId ? (
         <>
           <p role="status" className="text-sm font-semibold">Customer saved.</p>
@@ -85,26 +93,18 @@ export function SetupNewCustomerForm({
         </>
       ) : <>
       <CustomerIdentityFields active={activeField} inputId={`setup-customer-${activeField}`}
-        nameField={<>
-          <label className="block text-sm font-semibold" htmlFor="setup-customer-name">Customer name</label>
-          <input id="setup-customer-name" {...field("name")} type="text" required
-            maxLength={120} autoComplete="name" disabled={pending}
-            onFocus={() => setActiveField("name")} placeholder="Customer's full name"/>
-          {error("name")}
-        </>}
-        phoneField={<>
-          <label className="block text-sm font-semibold" htmlFor="setup-customer-phone">Phone number</label>
-          <input id="setup-customer-phone" {...field("phone")} type="tel" required={!phoneOptional}
-            maxLength={40} autoComplete="tel" disabled={pending}
-            onFocus={() => setActiveField("phone")} placeholder="080..."/>
-          {error("phone")}
-        </>}
+        nameField={quickCheckout
+          ? <CheckoutCustomerField id="setup-customer-name" label="Customer name" icon="person" feedback={error("name")}>{nameInput}</CheckoutCustomerField>
+          : <><label className="block text-sm font-semibold" htmlFor="setup-customer-name">Customer name</label>{nameInput}{error("name")}</>}
+        phoneField={quickCheckout
+          ? <CheckoutCustomerField id="setup-customer-phone" label="Phone number" icon="phone" feedback={error("phone")}>{phoneInput}</CheckoutCustomerField>
+          : <><label className="block text-sm font-semibold" htmlFor="setup-customer-phone">Phone number</label>{phoneInput}{error("phone")}</>}
         feedback={matches?.length ? <CustomerMatchPanel matches={matches} disabled={pending || selecting}
           acknowledged={differentCustomer} onAcknowledge={setDifferentCustomer}
           onPick={onCheckoutPick ? id => void pickCustomer(id) : undefined}
           hrefFor={id => `/businesses/${businessId}/customers/${id}/pay`}/> :
           checking ? <p role="status" className="text-xs text-[var(--review-muted)]">Checking existing customers…</p> : null}/>
-      <details>
+      {!quickCheckout && <details>
         <summary className="customer-extra-summary">
           More details (optional)
         </summary>
@@ -127,13 +127,13 @@ export function SetupNewCustomerForm({
         {error("address")}
           </div>
         </div>
-      </details>
+      </details>}
       {state.message && !matches && !changedSinceSubmit && (
         <p className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-3 text-sm" role="alert">
           {state.message}
         </p>
       )}
-      <button className={hasExactMatch && !differentCustomer ? "customer-save-waiting w-full" : "primary min-h-12 w-full gap-2"} type="submit"
+      <button className={hasExactMatch && !differentCustomer ? "customer-save-waiting w-full" : quickCheckout ? "primary w-full gap-2 !min-h-11 !py-1.5 text-sm" : "primary min-h-12 w-full gap-2"} type="submit"
         disabled={pending || selecting || (!!hasExactMatch && !differentCustomer)}>
         {pending ? "Saving customer…" : hasExactMatch ? "Save as a different customer" : "Save customer"} <CustomerIcon name="arrow" className="size-4"/>
       </button>

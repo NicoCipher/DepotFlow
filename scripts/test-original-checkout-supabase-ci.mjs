@@ -281,6 +281,11 @@ try{
  await picker.waitFor();
  const checkoutAdd=screen.getByRole("button",{name:/Add customer/});
  await checkoutAdd.click();
+ await screen.getByRole("heading",{name:"Add customer",exact:true}).waitFor();
+ assert.equal(await screen.getByLabel("Customer business name",{exact:true}).count(),0);
+ assert.equal(await screen.getByLabel("Address",{exact:true}).count(),0);
+ assert.equal(await screen.getByLabel("Phone number",{exact:true}).getAttribute("required"),null);
+
  const matches=screen.getByRole("region",{name:"Possible matches"});
  await p.getByLabel("Customer name",{exact:true}).fill("Android");
  await matches.getByRole("button",{name:new RegExp(enteredName+" .*Select")}).waitFor();

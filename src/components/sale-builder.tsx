@@ -888,7 +888,6 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   if (scope.kind==="shop" && newCustomer)
     return (
       <>
-        <h1>New Customer</h1>
         <CustomerForm
           id={newCustomer.id}
           initialValues={emptyCustomer}

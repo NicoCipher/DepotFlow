@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { CheckoutCustomerField, CheckoutCustomerHeading, quickCustomerInput } from "@/components/checkout-customer-fields";
 import { CustomerIdentityFields } from "@/components/customer-identity-fields";
 import { CustomerMatchPanel } from "@/components/customer-match-panel";
 import { useCustomerMatchSuggestions } from "@/components/use-customer-match-suggestions";
@@ -33,6 +34,7 @@ export function CustomerForm({
   onCancel?: () => void;
   knownCustomers?: readonly CustomerMatch[];
 }) {
+  const quickCheckout = !!onCreated && !editing;
   const [values, setValues] = useState(initialValues);
   const [activeField, setActiveField] = useState<"name" | "phone">("name");
   const [changedSinceSubmit, setChangedSinceSubmit] = useState(false);
@@ -91,7 +93,7 @@ export function CustomerForm({
   return (
     <form
       action={action}
-      className={editing ? "mt-7 space-y-5" : "mt-4 space-y-3.5 pb-[var(--customer-keyboard-space,0px)]"}
+      className={quickCheckout ? "mx-auto w-full max-w-md space-y-2.5 pb-[calc(1rem_+_var(--customer-keyboard-space,0px))]" : editing ? "mt-7 space-y-5" : "mt-4 space-y-3.5 pb-[var(--customer-keyboard-space,0px)]"}
       onSubmit={(event) => {
         if (pending || selecting) {
           event.preventDefault();
@@ -103,6 +105,7 @@ export function CustomerForm({
         if (!checked.valid) event.preventDefault();
       }}
     >
+      {quickCheckout && <CheckoutCustomerHeading onBack={state.createdId ? undefined : onCancel} disabled={pending || selecting}/>}
       {state.message && (
         <p role="alert" className="text-red-800">
           {state.message}
@@ -121,10 +124,8 @@ export function CustomerForm({
           ],
           ["address", "Address (optional)", 500, false, "street-address"],
         ] as const;
-        const renderField = ([field, label, maxLength, required, autoComplete]: typeof fields[number]) => (
-        <div key={field}>
-          <label htmlFor={field}>{label}</label>
-          {field === "address" ? (
+        const renderField = ([field, label, maxLength, required, autoComplete]: typeof fields[number]) => {
+          const input = field === "address" ? (
             <textarea
               id={field}
               name={field}
@@ -147,6 +148,8 @@ export function CustomerForm({
               onFocus={() => { if (field === "name" || field === "phone") setActiveField(field); }}
               autoComplete={autoComplete}
               required={required}
+              className={quickCheckout ? quickCustomerInput : undefined}
+              placeholder={quickCheckout ? (field==="phone" ? "080..." : "Full name") : undefined}
               maxLength={maxLength}
               value={values[field]}
               readOnly={pending || Boolean(state.createdId)}
@@ -157,8 +160,8 @@ export function CustomerForm({
                 setClientErrors({ ...clientErrors, [field]: undefined });
               }}
             />
-          )}
-          {errors[field] && (
+          );
+          const feedback = errors[field] && (
             <p
               id={`${field}-error`}
               role="alert"
@@ -166,9 +169,11 @@ export function CustomerForm({
             >
               {errors[field]}
             </p>
-          )}
-        </div>
-        );
+          );
+          return quickCheckout
+            ? <CheckoutCustomerField key={field} id={field} label={field==="phone" ? "Phone number" : "Customer name"} icon={field==="phone"?"phone":"person"} feedback={feedback}>{input}</CheckoutCustomerField>
+            : <div key={field}><label htmlFor={field}>{label}</label>{input}{feedback}</div>;
+        };
         if (editing) return fields.map(renderField);
         return <>
           <CustomerIdentityFields active={activeField} inputId={activeField}
@@ -178,23 +183,23 @@ export function CustomerForm({
               onPick={onCreated ? id => void pick(id) : undefined}
               hrefFor={id => `/customers/${id}`}/> :
               checking ? <p role="status" className="text-xs text-[var(--review-muted)]">Checking existing customers…</p> : null}/>
-          <details>
+          {!quickCheckout && <details>
             <summary className="customer-extra-summary">More details (optional)</summary>
             <div className="mt-2 space-y-3">{fields.slice(2).map(renderField)}</div>
-          </details>
+          </details>}
         </>;
       })()}
       {selectionError && <p role="alert" className="text-sm text-red-800">{selectionError}</p>}
-      <button className={hasExactMatch && !acknowledged ? "customer-save-waiting w-full" : "primary w-full"} disabled={pending || selecting || (hasExactMatch && !acknowledged)}>
+      <button className={hasExactMatch && !acknowledged ? "customer-save-waiting w-full" : quickCheckout ? "primary w-full !min-h-11 !py-1.5 text-sm" : "primary w-full"} disabled={pending || selecting || (hasExactMatch && !acknowledged)}>
         {pending
           ? "Saving…"
           : state.createdId
             ? "Continue to sale"
             : editing
               ? "Save changes"
-              : hasExactMatch ? "Save as a different customer" : "Save Customer"}
+              : hasExactMatch ? "Save as a different customer" : quickCheckout ? "Save customer" : "Save Customer"}
       </button>
-      {onCancel ? (
+      {!quickCheckout && (onCancel ? (
         !state.createdId && (
           <button
             type="button"
@@ -212,7 +217,7 @@ export function CustomerForm({
         >
           Cancel
         </Link>
-      )}
+      ))}
     </form>
   );
 }
