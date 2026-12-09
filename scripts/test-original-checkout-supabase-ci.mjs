@@ -1066,9 +1066,25 @@ try{
        alter table public.customers disable trigger legacy_scope_business_write;
        update public.customers set empties_deposit_required=true where id='${client}';
        alter table public.customers enable trigger legacy_scope_business_write;
-       update private.business_sales_gate set enabled=true where singleton;
+       update private.full_checkout_pilot set enabled=true where singleton and business_id='${depot}';
        update private.exact_checkout_gate set enabled=true where singleton;
        notify pgrst, 'reload schema'; commit;`);
+   // The scoped pilot is the release authority even on the synthetic route.
+   // Opening either broad gate would make the scoped checkout fail closed.
+   assert.equal(sql("select enabled from private.business_sales_gate where singleton"),"f");
+   assert.equal(sql("select enabled from private.business_customer_payment_gate where singleton"),"f");
+   const own=clients.get(depot), foreign=clients.get(second);
+   const [writeAccess,recovery,foreignAccess]=await Promise.all([
+     own.rpc("can_record_business_sale",{p_business_id:depot}),
+     own.rpc("check_business_sale_request",{p_business_id:depot,p_request_id:randomUUID(),p_close:false}),
+     foreign.rpc("can_record_business_sale",{p_business_id:depot}),
+   ]);
+   assert.ifError(writeAccess.error);
+   assert.ifError(recovery.error);
+   assert.ifError(foreignAccess.error);
+   assert.equal(writeAccess.data,true,"Selected synthetic depot must be sales ready");
+   assert.equal(recovery.data?.status,"unknown","Original checkout must be able to look up an unused request");
+   assert.equal(foreignAccess.data,false,"Other owner must not be able to sell in the selected depot");
    const exact=await signIn("rehearsal-owner-a@example.test");
    const stats=()=>Number(sql(`select total_bottles from public.stock where product_id='${product}'`));
    const startingStock=stats();
@@ -1077,8 +1093,16 @@ try{
    const deposit=rates.bottleAmount*4;
    assert.ok(deposit>0);
    const currency=value=>"₦"+value.toLocaleString("en-NG");
-   await exact.goto(app+route+"?rehearseOriginal=1&exactPricing=1");
+   assert.equal((await exact.goto(app+route+"?rehearseOriginal=1&exactPricing=1")).status(),200);
    const form=exact.getByRole("region",{name:"Original checkout rehearsal"});
+   try {
+     await form.waitFor({timeout:10000});
+     await form.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor({timeout:10000});
+   } catch (cause) {
+     const headings=await exact.getByRole("heading").allTextContents();
+     const alerts=await exact.getByRole("alert").allTextContents();
+     throw new Error("Exact mobile checkout did not open: "+[...headings,...alerts].join(" | "),{cause});
+   }
    await form.getByRole("button",{name:/Demo Customer/}).click();
    await form.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Goldberg 60 cl/}).click();
    await form.getByLabel(/Whole crates/).fill("1");
