@@ -1,6 +1,6 @@
 import type { DraftLine, SaleProduct, SaleQuantity } from "./sale-builder.ts";
 import { reviewExactCheckout } from "./exact-checkout-review.ts";
-import { quoteExactCheckoutLine, settleExactCheckoutQuote } from "./exact-checkout-price.ts";
+import { quoteExactCheckoutLine, settlePerLineCheckoutQuote } from "./exact-checkout-price.ts";
 import { toBottles, validateStock } from "./quantity.ts";
 
 export type CheckoutPriceMode = "wholesale" | "retail";
@@ -24,11 +24,11 @@ export function exactDraftQuote(lines: readonly DraftLine[], catalogue?: readonl
 }
 
 export function exactQuantityPreview(product: SaleProduct, quantity: SaleQuantity, mode: CheckoutPriceMode) {
-  const quote=settleExactCheckoutQuote([quoteExactCheckoutLine(product,quantity,mode)]);
+  const quote=settlePerLineCheckoutQuote([quoteExactCheckoutLine(product,quantity,mode)]);
   const size=product.bottles_per_crate;
   const totalBottles=toBottles(quantity.crates+(quantity.eighths?quantity.eighths/8:quantity.fraction/4),size,quantity.bottles);
   if(product.available===null) throw new Error("Stock has not been counted for this drink yet.");
   const result=validateStock(totalBottles,product.available);
   if(!result.valid) throw new Error(result.message);
-  return {totalBottles,lineTotal:Number(quote.subtotalKobo)/100};
+  return {totalBottles,lineTotal:Number(quote.totalKobo)/100};
 }

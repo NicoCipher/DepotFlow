@@ -125,7 +125,7 @@ test("the original depot adapter keeps the rounded quote and wholesale mode in t
   const exact=prepareSharedDepotSale(scope,request,snapshot,{},true);
   assert.equal(exact.lines[0].quotedTotalKobo,"1374000");
   assert.equal(exact.lines[0].mode,"wholesale");
-  assert.equal(exact.lines[0].priceVersion,"exact-naira10-up-v3");
+  assert.equal(exact.lines[0].priceVersion,"exact-naira10-per-line-v4");
   assert.equal(prepareSharedDepotSale(scope,request,snapshot,{}).lines[0].quotedTotalKobo,undefined);
   assert.throws(()=>prepareSharedDepotSale(scope,request,{...snapshot,lines:[{...rounded,priceMode:undefined}]},{},true),/reopen each drink/i);
 });

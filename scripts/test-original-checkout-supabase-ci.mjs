@@ -1053,8 +1053,11 @@ try{
  // Finish the existing coverage before enabling exact pricing in this local
  // database only. A fresh PostgreSQL connection handles the line type change.
  if(process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true"){
-   for(const name of ["exact-checkout-kobo-quote","exact-sale-line-precision","exact-receipt-rounding","tenant-exact-sale-writer","exact-checkout-pilot-capability"])
+   for(const name of ["exact-checkout-kobo-quote","exact-sale-line-precision","exact-receipt-rounding","tenant-exact-sale-writer","exact-checkout-pilot-capability","exact-per-line-cutover"])
      execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","docs/release-evidence/candidate-"+name+".sql"],{stdio:"inherit"});
+   const sample = JSON.parse(sql("select private.exact_checkout_per_line_charge('[[10100,1],[10100,1],[11000,1],[30001,3]]'::jsonb)"));
+   assert.deepEqual(sample, {totalKobo:44000,subtotalKobo:44000,roundingKobo:0,lineKobo:[11000,11000,11000,11000]});
+   assert.equal(sql("select price_version from private.exact_checkout_gate where singleton"),"exact-naira10-up-v3");
    const product="a7300000-0000-4000-9000-000000000042";
    const client="a7300000-0000-4000-9000-000000000051";
    sql(`begin;
@@ -1117,7 +1120,7 @@ try{
    const tenderCount=()=>sql(`select count(*) from public.sale_tender_legs l join public.sales s on s.id=l.sale_id where s.business_id='${depot}'`);
    const beforeTenders=tenderCount();
    const beforeStock=ordinaryStock();
-   sql("update private.exact_checkout_gate set enabled=true where singleton");
+   sql("update private.exact_checkout_gate set enabled=true,price_version='exact-naira10-per-line-v4' where singleton");
    await oldForm.getByRole("button",{name:"Confirm & save sale",exact:true}).click();
    await oldForm.getByText("Checkout pricing changed. Refresh and review the sale again.",{exact:true}).waitFor();
    const repaired=await readDraft();
@@ -1168,8 +1171,11 @@ try{
      await bottleCount.filter({hasText:new RegExp("^"+i+"$")}).waitFor();
    }
    assert.equal((await plusBottle.boundingBox())?.x,startButton.x,"Extra bottle plus must not jump when quantity changes");
-   await form.getByRole("status",{name:"Selected quantity"}).getByText("1 crate + 4 bottles",{exact:true}).waitFor();
+   const quantitySummary=form.getByRole("status",{name:"Selected quantity"});
+   await quantitySummary.getByText("1 crate + 4 bottles",{exact:true}).waitFor();
+   await quantitySummary.getByText("₦13740",{exact:true}).waitFor();
    await form.getByRole("button",{name:"Add to sale",exact:true}).click();
+   await form.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Goldberg 60 cl/}).getByText("₦13740",{exact:true}).waitFor();
    await form.getByRole("button",{name:"Next: Empty returns"}).click();
    await form.getByRole("button",{name:/Something is different/}).click();
    await form.getByRole("textbox",{name:"B return crate empty crates"}).fill("1");
@@ -1183,7 +1189,7 @@ try{
      await form.getByLabel(method+" received (₦)",{exact:true}).fill(value);
    }
    await form.getByRole("button",{name:"Review · Collect "+currency(13740+deposit),exact:true}).click();
-   await form.getByText("+₦6.67",{exact:true}).waitFor();
+   assert.equal(await form.getByText("Rounding",{exact:true}).count(),0);
    const collect=form.getByRole("region",{name:"Collection breakdown"});
    await collect.getByLabel("How was the deposit paid?").selectOption("transfer");
    await collect.getByRole("checkbox",{name:new RegExp("I collected the "+currency(deposit)+" deposit")}).check();
@@ -1196,12 +1202,12 @@ try{
    assert.ok(id);
    assert.equal(stats(),startingStock-16);
    assert.equal(Number(sql(`select total_amount from public.sales where id='${id}'`)),13740);
-   assert.equal(Number(sql(`select sum(line_total) from public.sale_items where sale_id='${id}'`)),13733.33);
+   assert.equal(Number(sql(`select sum(line_total) from public.sale_items where sale_id='${id}'`)),13740);
    const number=sql(`select verification_token from public.sales where id='${id}'`);
-   for(const value of ["₦13733","+₦7","₦13740","Shown in whole naira; saved amounts are unchanged."]) await exact.getByText(value,{exact:true}).first().waitFor();
+   for(const value of ["₦13740"]) await exact.getByText(value,{exact:true}).first().waitFor();
    const publicPage=await (await b.newContext({viewport:{width:393,height:852},isMobile:true,hasTouch:true})).newPage();
    assert.equal((await publicPage.goto(app+"/verify/"+number)).status(),200);
-   for(const value of ["₦13733","+₦7","₦13740","Shown in whole naira; saved amounts are unchanged."]) await publicPage.getByText(value,{exact:true}).first().waitFor();
+   for(const value of ["₦13740"]) await publicPage.getByText(value,{exact:true}).first().waitFor();
    await exact.evaluate(()=>{
      window.receiptDrawnText=[];
      const original=CanvasRenderingContext2D.prototype.fillText;
@@ -1214,12 +1220,12 @@ try{
    await exact.getByRole("button",{name:/Save PNG|Save image/}).click();
    assert.match((await download).suggestedFilename(),/\.png$/);
    const drawn=await exact.evaluate(()=>window.receiptDrawnText);
-   for(const value of ["₦13733","+₦7","₦13740","Shown in whole naira; saved amounts are unchanged."]) assert.ok(drawn.includes(value),value+" missing from receipt PNG");
+   for(const value of ["₦13740"]) assert.ok(drawn.includes(value),value+" missing from receipt PNG");
    for (const page of [exact, publicPage]) {
      assert.doesNotMatch(await page.locator("body").innerText(), /₦-?\d+[.,]\d/);
    }
    assert.ok(!drawn.some(value => /₦-?\d+[.,]\d/.test(value)), "PNG must not draw grouped or decimal money");
-   console.log("PASS: exact saved amounts stayed unchanged; owner, public and PNG sale tickets use whole naira.");
+   console.log("PASS: rounded line amount saved and shown on Quantity, Pick drinks, owner/public receipt and PNG. Separate deposit and split payment reconcile.");
  }
 
 

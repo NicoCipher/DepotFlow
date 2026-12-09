@@ -1,10 +1,11 @@
 import { isUuid } from "./ids.ts";
-import { quoteExactCheckoutLine, settleExactCheckoutQuote } from "./exact-checkout-price.ts";
+import { quoteExactCheckoutLine, settlePerLineCheckoutQuote } from "./exact-checkout-price.ts";
 import { MAX_CHECKOUT_KOBO, readCheckoutKobo } from "./checkout-kobo.ts";
 import { saleProductSetupIssue, type SaleProduct, type SaleQuantity } from "./sale-builder.ts";
 import { toBottles, validateStock } from "./quantity.ts";
 
-export const EXACT_CHECKOUT_PRICE_VERSION = "exact-naira10-up-v3";
+export const LEGACY_BASKET_PRICE_VERSION = "exact-naira10-up-v3";
+export const EXACT_CHECKOUT_PRICE_VERSION = "exact-naira10-per-line-v4";
 export type ExactReviewSelection = {
   productId: string;
   mode: "retail" | "wholesale";
@@ -45,7 +46,7 @@ export function reviewExactCheckout(
       },
     };
   });
-  const quote = settleExactCheckoutQuote(q.map(line => line.ratio));
+  const quote = settlePerLineCheckoutQuote(q.map(line => line.ratio));
   if (quote.totalKobo > MAX_CHECKOUT_KOBO) throw new Error("Sale total is too large.");
   return {
     priceVersion: EXACT_CHECKOUT_PRICE_VERSION,

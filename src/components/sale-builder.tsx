@@ -43,6 +43,7 @@ import {
   saleSessionExpiredMessage,
 } from "@/domain/sale-errors";
 import { formatNaira } from "@/domain/products";
+import { formatSaleTicketNaira as formatWholeNaira } from "@/domain/sale-ticket-money";
 import { saleCardPrice } from "@/domain/sale-card-price";
 import { formatQuantity } from "@/domain/quantity";
 import {
@@ -482,7 +483,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
       <p className="min-w-0 break-words text-base font-bold leading-tight tabular-nums">
         {pricingMode === "retail" ? `${preview.totalBottles} ${preview.totalBottles === 1 ? "bottle" : "bottles"} at retail price` : selectedQuantityText}
       </p>
-      <p className="text-base font-bold tabular-nums">{formatNaira(preview.lineTotal)}</p>
+      <p className="text-base font-bold tabular-nums">{(exactPricing ? formatWholeNaira : formatNaira)(preview.lineTotal)}</p>
     </div>
   );
   let total: number | undefined;
@@ -787,7 +788,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   function linePriceLabel(p: SaleProduct, q: SaleQuantity, mode?: "retail" | "wholesale") {
     try {
       if (exactPricing && !mode) return "Confirm selling mode";
-      return formatNaira((exactPricing && mode ? exactQuantityPreview(p,q,mode) : priceQuantity(p,q)).lineTotal);
+      return (exactPricing ? formatWholeNaira : formatNaira)((exactPricing && mode ? exactQuantityPreview(p,q,mode) : priceQuantity(p,q)).lineTotal);
     } catch {
       return "Check price or stock";
     }
@@ -1528,7 +1529,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                     product, priceSelection,
                   );
                   const editing = draft.lines.some((line) => line.productId === product.id);
-                  const amount = formatNaira(priceSelection(product, selected).lineTotal);
+                  const amount = (exactPricing ? formatWholeNaira : formatNaira)(priceSelection(product, selected).lineTotal);
                   startTransition(async () => {
                     if (await sales.update({ lines, step: "drinks" })) {
                       setMessage("");
@@ -2276,7 +2277,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                     (item) => item.productId === line.productId,
                   );
                   try {
-                    const amount = formatNaira(reviewedExact
+                    const amount = (reviewedExact ? formatWholeNaira : formatNaira)(reviewedExact
                       ? Number(reviewedExact.lines.find(item=>item.productId===line.productId)!.lineKobo)/100
                       : reviewedLineTotal(line));
                     return (

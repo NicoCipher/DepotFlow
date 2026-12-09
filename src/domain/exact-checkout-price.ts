@@ -89,3 +89,15 @@ export function settleExactCheckoutQuote(lines: readonly ExactKobo[]) {
   for (let n = 0; n < Number(subtotalKobo - floorSum); n++) lineKobo[remainderOrder[n].index]++;
   return { totalKobo, subtotalKobo, roundingKobo: totalKobo - subtotalKobo, lineKobo };
 }
+
+/** Round the exact price of each complete drink line once, not its unit rate.
+ * The charged line amounts reconcile directly, without a basket adjustment. */
+export function settlePerLineCheckoutQuote(lines: readonly ExactKobo[]) {
+  const tenNaira = BigInt(1000);
+  const lineKobo = lines.map(({ numerator, denominator }) => {
+    const step = denominator * tenNaira;
+    return ((numerator + step - BigInt(1)) / step) * tenNaira;
+  });
+  const totalKobo = lineKobo.reduce((sum, amount) => sum + amount, BigInt(0));
+  return { totalKobo, subtotalKobo: totalKobo, roundingKobo: BigInt(0), lineKobo };
+}

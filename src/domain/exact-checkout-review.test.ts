@@ -15,8 +15,8 @@ const line = { productId: product.id, mode: "wholesale" as const, quantity: {cra
 test("versioned review quotes scoped catalogue prices and preserves physical crates", () => {
   const q = reviewExactCheckout([line], [product]);
   assert.equal(q.totalKobo, "1374000");
-  assert.equal(q.subtotalKobo, "1373333");
-  assert.equal(q.roundingKobo, "667");
+  assert.equal(q.subtotalKobo, "1374000");
+  assert.equal(q.roundingKobo, "0");
   assert.equal(q.lines[0].totalBottles, 16);
   assert.equal(q.lines[0].quantity.crates, 1);
   assert.equal(q.lines[0].expected.bottle, 1100);
@@ -47,4 +47,19 @@ test("exact walk-in charge rejects one-kobo shortfall, duplicate method and extr
   assert.throws(() => settleExactCheckoutPayment({...common, tenders:[{...transfer, saleKobo: "85834"}]}), /Check what was paid/);
   assert.throws(() => settleExactCheckoutPayment({...common, depositKobo: "1", tenders:[transfer]}), /walk-in/);
   assert.throws(() => settleExactCheckoutPayment({...common, tenders:[transfer, transfer]}), /payment methods/);
+});
+
+test("separate ₦101 retail lines cost ₦110 each, not a ₦210 basket", () => {
+  const a = { ...product, bottle_price: 101 };
+  const b = { ...a, id: "a7300000-0000-4000-9000-000000000052" };
+  const selected = [a,b].map(({ id }) => ({
+    productId: id, mode: "retail" as const, quantity: { crates: 0, fraction: 0 as const, bottles: 1 },
+  }));
+  const quote = reviewExactCheckout(selected, [a,b]);
+  assert.equal(quote.priceVersion, "exact-naira10-per-line-v4");
+  assert.equal(quote.totalKobo, "22000");
+  assert.equal(quote.roundingKobo, "0");
+  assert.deepEqual(quote.lines.map(line => line.lineKobo), ["11000", "11000"]);
+  const sameLine = reviewExactCheckout([{ ...selected[0], quantity: { ...selected[0].quantity, bottles: 2 } }], [a,b]);
+  assert.equal(sameLine.totalKobo, "21000");
 });
