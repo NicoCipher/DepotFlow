@@ -1154,10 +1154,20 @@ try{
    await form.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Goldberg 60 cl/}).click();
    await form.getByLabel(/Whole crates/).fill("1");
    const extraBottles=form.getByRole("group",{name:"Bottles added at wholesale price"});
+   const plusBottle=extraBottles.getByRole("button",{name:"Add one wholesale bottle",exact:true});
+   const minusBottle=extraBottles.getByRole("button",{name:"Remove one wholesale bottle",exact:true});
+   const bottleCount=extraBottles.getByLabel("Extra bottles",{exact:true});
+   await bottleCount.filter({hasText:/^0$/}).waitFor();
+   await extraBottles.getByText("Wholesale price",{exact:true}).waitFor();
+   assert.equal(await minusBottle.isDisabled(),true);
+   await plusBottle.scrollIntoViewIfNeeded();
+   const startButton=await plusBottle.boundingBox();
+   assert.ok(startButton && startButton.height>=44 && startButton.width>=44);
    for(let i=1;i<=4;i++){
-     await extraBottles.getByRole("button",{name:"Add one wholesale bottle",exact:true}).click();
-     await extraBottles.getByLabel("Extra bottles",{exact:true}).filter({hasText:new RegExp("^"+i+"$")}).waitFor();
+     await plusBottle.click();
+     await bottleCount.filter({hasText:new RegExp("^"+i+"$")}).waitFor();
    }
+   assert.equal((await plusBottle.boundingBox())?.x,startButton.x,"Extra bottle plus must not jump when quantity changes");
    await form.getByRole("status",{name:"Selected quantity"}).getByText("1 crate + 4 bottles",{exact:true}).waitFor();
    await form.getByRole("button",{name:"Add to sale",exact:true}).click();
    await form.getByRole("button",{name:"Next: Empty returns"}).click();
