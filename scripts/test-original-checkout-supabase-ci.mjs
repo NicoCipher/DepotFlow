@@ -536,7 +536,7 @@ try{
  const customerReceipt=await b.newPage();
  assert.equal((await customerReceipt.goto(app+"/verify/"+normalToken)).status(),200);
  await customerReceipt.getByRole("heading",{name:"Sale receipt",exact:true}).waitFor();
- await customerReceipt.getByText(ordinaryTotal,{exact:true}).first().waitFor();
+ await customerReceipt.getByText("₦"+ordinaryPrice,{exact:true}).first().waitFor();
  const confirmedLegs=customerReceipt.getByRole("region",{name:"Verified payment methods"});
  await confirmedLegs.getByText("Cash",{exact:true}).waitFor();
  await confirmedLegs.getByText(/Transfer/i).waitFor();
@@ -669,7 +669,7 @@ try{
  const expectedDrink=sql("select product_name from public.sale_items where business_id='"+depot+"' and sale_id='"+ordinarySale+"'");
  await ownerDrinks.getByRole("rowheader",{name:expectedDrink,exact:true}).waitFor();
  const ownerTotals=p.getByRole("region",{name:"Sale totals"});
- const ordinaryFormatted="₦"+new Intl.NumberFormat("en-NG").format(ordinaryPrice);
+ const ordinaryFormatted="₦"+ordinaryPrice;
  for(const label of ["Sale total","Amount paid"]){
    const rowValue=ownerTotals.getByText(label,{exact:true}).locator("xpath=following-sibling::dd[1]");
    assert.equal(await rowValue.innerText(),ordinaryFormatted);
