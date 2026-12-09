@@ -6,14 +6,14 @@ import {
   OPEN_BAY_IVORY,
   OPEN_BAY_PATH,
   OPEN_BAY_SIZE,
-  OPEN_BAY_TERRACOTTA,
+  OPEN_BAY_GREEN,
 } from "../src/domain/depotflow-brand.ts";
 
 function tile(width, maskable) {
   // Keep all foreground pixels within Android's central 80%-diameter mask.
   const inset = maskable ? ' transform="translate(6.4 6.4) scale(.8)"' : "";
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${width}" viewBox="0 0 ${OPEN_BAY_SIZE} ${OPEN_BAY_SIZE}">
-  <rect width="64" height="64" ${maskable ? "" : 'rx="14" '}fill="${OPEN_BAY_TERRACOTTA}"/>
+  <rect width="64" height="64" ${maskable ? "" : 'rx="14" '}fill="${OPEN_BAY_GREEN}"/>
   <path d="${OPEN_BAY_PATH}" fill="${OPEN_BAY_IVORY}"${inset}/>
 </svg>\n`;
 }

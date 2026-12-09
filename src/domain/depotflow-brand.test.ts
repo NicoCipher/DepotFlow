@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import sharp from "sharp";
-import { OPEN_BAY_IVORY, OPEN_BAY_PATH, OPEN_BAY_TERRACOTTA } from "./depotflow-brand.ts";
+import { OPEN_BAY_IVORY, OPEN_BAY_PATH, OPEN_BAY_GREEN } from "./depotflow-brand.ts";
 
 const root = new URL("../../", import.meta.url);
 
@@ -30,7 +30,7 @@ test("Open Bay launcher preserves installed app identity and has a separate mask
     assert.equal(info.height, size);
     const byte = (colour: string) => Buffer.from(colour.slice(1), "hex");
     const foreground = byte(OPEN_BAY_IVORY);
-    const background = byte(OPEN_BAY_TERRACOTTA);
+    const background = byte(OPEN_BAY_GREEN);
     let solidForeground = 0;
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
