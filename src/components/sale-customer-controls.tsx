@@ -30,7 +30,7 @@ export function SaleAddCustomerToggle({open,busy,onToggle}:{
 }) {
   return <button type="button" aria-expanded={open} aria-controls="sale-add-customer"
     aria-label={open ? "Close add customer" : "Add customer"} disabled={busy}
-    className="flex min-h-11 w-full items-center gap-2.5 rounded-xl py-1.5 pr-2.5 pl-3 text-sm font-semibold text-[var(--foreground)] hover:bg-[var(--surface-soft)] focus-visible:-outline-offset-2 sm:pl-4"
+    className={"flex min-h-11 w-full items-center gap-2.5 rounded-xl py-1.5 pr-2.5 pl-3 text-sm font-semibold text-[var(--foreground)] focus-visible:-outline-offset-2 sm:pl-4" + (open ? "" : " hover:bg-[var(--surface-soft)]")}
     onClick={onToggle}>
     <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-soft)] text-emerald-800 dark:text-emerald-200">
       <svg aria-hidden="true" className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
