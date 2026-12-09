@@ -1,7 +1,10 @@
+import { DepotMasthead } from "@/components/depot-masthead";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { PausedSalesLink } from "@/components/paused-sales-link";
 import { formatNaira } from "@/domain/products";
+import { SalePriceCheck } from "@/components/sale-price-check";
+import { loadHomeSellingPrices } from "@/lib/actions/home-selling-prices";
 
 export type HomeSnapshot = {
   sales_count: number;
@@ -45,29 +48,40 @@ function HomeIcon({ name, size = 22 }: { name: IconName; size?: number }) {
   );
 }
 
-const quickActions: { href: string; icon: IconName; title: string; description: string; colour: string }[] = [
-  { href: "/stock/receive", icon: "receive", title: "Receive stock", description: "Add a delivery", colour: "bg-emerald-50 text-emerald-800" },
-  { href: "/customers", icon: "payment", title: "Record payment", description: "Choose a customer", colour: "bg-blue-50 text-blue-800" },
-  { href: "/stock/count", icon: "count", title: "Count stock", description: "Check what is here", colour: "bg-amber-50 text-amber-800" },
-  { href: "/empties", icon: "empties", title: "Customer empties", description: "Crates & bottles owed", colour: "bg-violet-50 text-violet-800" },
-];
+const homeActions = [
+  { id: "receive", icon: "receive", title: "Receive stock", description: "Add a delivery", colour: "bg-emerald-50 text-emerald-800" },
+  { id: "payment", icon: "payment", title: "Record payment", description: "Choose a customer", colour: "bg-blue-50 text-blue-800" },
+  { id: "count", icon: "count", title: "Count stock", description: "Check what is here", colour: "bg-amber-50 text-amber-800" },
+  { id: "empties", icon: "empties", title: "Customer empties", description: "Crates & bottles owed", colour: "bg-violet-50 text-violet-800" },
+] as const;
+type HomeAction = (typeof homeActions)[number];
+type ActionTarget = { href: string; note?: string } | { reason: string };
+type HomeTargets = Record<HomeAction["id"], ActionTarget>;
+const originalTargets: HomeTargets = {
+  receive: { href: "/stock/receive" }, payment: { href: "/customers" },
+  count: { href: "/stock/count" }, empties: { href: "/empties" },
+};
+const homeLinks = ["Customers", "Stock", "Records", "Deposit prices"] as const;
+type HomeLinks = Record<(typeof homeLinks)[number], string>;
 
-function QuickAction({ action }: { action: (typeof quickActions)[number] }) {
-  return (
-    <Link href={action.href}
-      className="group flex min-h-36 min-w-0 flex-col justify-between rounded-2xl border border-stone-200/90 bg-white p-4 shadow-[0_2px_8px_rgba(22,40,30,0.025)] transition-[border-color,box-shadow,transform] motion-safe:hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow-md focus-visible:outline-emerald-700 sm:min-h-40 sm:p-5">
-      <span className={`inline-grid size-11 place-items-center rounded-xl ${action.colour}`}>
-        <HomeIcon name={action.icon} size={23} />
+function QuickAction({ action, target }: { action: HomeAction; target: ActionTarget }) {
+  const available = "href" in target;
+  const style = "group flex min-h-[4.25rem] min-w-0 items-center gap-2.5 rounded-xl border p-3 text-left no-underline sm:min-h-32 sm:flex-col sm:items-start sm:justify-between sm:gap-3 sm:rounded-2xl sm:p-4";
+  const content = <>
+    <span className={`inline-grid size-9 shrink-0 place-items-center rounded-lg sm:size-11 sm:rounded-xl ${available ? action.colour : "bg-stone-200 text-stone-600"}`}>
+      <HomeIcon name={action.icon} size={20}/>
+    </span>
+    <span className="min-w-0 flex-1 sm:w-full sm:flex-initial">
+      <strong className={`block text-[13px] font-bold leading-4 sm:text-base sm:leading-5 ${available ? "text-stone-950" : "text-stone-700"}`}>{action.title}</strong>
+      <span className={`mt-1 block text-xs leading-4 text-stone-600 ${available ? "sr-only sm:not-sr-only" : ""}`}>
+        {available ? target.note ?? action.description : target.reason}
       </span>
-      <span className="mt-4 flex min-w-0 items-end justify-between gap-1">
-        <span className="min-w-0">
-          <strong className="block text-[15px] font-bold leading-5 text-stone-950 sm:text-base">{action.title}</strong>
-          <span className="mt-1 block text-xs leading-4 text-stone-600 sm:text-sm">{action.description}</span>
-        </span>
-        <span className="shrink-0 text-emerald-800 motion-safe:transition-transform motion-safe:group-hover:translate-x-1"><HomeIcon name="arrow" size={18}/></span>
-      </span>
-    </Link>
-  );
+    </span>
+    {available && <span className="hidden shrink-0 self-end text-emerald-800 sm:block"><HomeIcon name="arrow" size={17}/></span>}
+  </>;
+  return available
+    ? <Link href={target.href} className={`${style} border-stone-200 bg-white hover:border-emerald-300 focus-visible:outline-emerald-700`}>{content}</Link>
+    : <button type="button" disabled className={`${style} cursor-not-allowed border-stone-200 bg-stone-100`}>{content}</button>;
 }
 
 function AttentionRow({
@@ -92,113 +106,155 @@ function AttentionRow({
   );
 }
 
-function SaleHero({ href, scoped = false }: { href: string; scoped?: boolean }) {
+function SaleHero({ href, priceBusinessId }: { href: string | null; priceBusinessId?: string }) {
+  const frame = "relative isolate flex min-h-[164px] flex-1 flex-col justify-between overflow-hidden rounded-[1.5rem] p-5 text-left sm:min-h-[310px] sm:p-7 md:min-h-[340px] xl:p-8";
+  const callToAction = "inline-flex min-h-12 items-center gap-3 rounded-xl bg-white px-5 py-3 text-sm font-extrabold text-emerald-950 transition-colors sm:text-base";
   return (
-    <Link href={href} aria-label={scoped ? "Record a sale" : undefined}
-            className="group relative isolate flex min-h-[280px] flex-1 flex-col justify-between overflow-hidden rounded-[1.5rem] bg-[#084b39] p-5 text-white shadow-[0_12px_28px_rgba(5,54,40,0.14)] transition-[box-shadow,transform] motion-safe:hover:-translate-y-0.5 hover:shadow-[0_16px_34px_rgba(5,54,40,0.2)] sm:min-h-[310px] sm:p-7 md:min-h-[340px] xl:p-8">
-            <span aria-hidden="true" className="pointer-events-none absolute -right-24 -top-24 -z-10 size-72 rounded-full border-[46px] border-white/[0.045] sm:size-96" />
-            <span aria-hidden="true" className="pointer-events-none absolute -bottom-44 right-2 -z-10 size-80 rounded-full bg-emerald-300/[0.075] blur-2xl" />
-            <span className="relative">
-              <span className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.13em] text-emerald-100">
-                <HomeIcon name="cart" size={16}/> Daily work
-              </span>
-              <span className="mt-5 block max-w-[20ch] text-[clamp(1.95rem,4.2vw,3.1rem)] font-extrabold leading-[1.07] tracking-[-0.04em] text-white">
-                Ready for your next sale?
-              </span>
-              <span className="mt-3 block max-w-md text-sm leading-6 text-emerald-100/90 sm:text-base">
-                Choose a customer, add their drinks and take payment.
-              </span>
-            </span>
-            <span className="relative mt-7 flex flex-wrap items-center justify-between gap-4">
-              <span className="inline-flex min-h-12 items-center gap-3 rounded-xl bg-white px-5 py-3 text-sm font-extrabold text-emerald-950 transition-colors group-hover:bg-emerald-50 sm:text-base">
-                Record a sale <HomeIcon name="arrow" size={19}/>
-              </span>
-              <span className="hidden text-right text-xs font-medium text-emerald-100/75 sm:block">Customer → Drinks → Payment</span>
-            </span>
-          </Link>
+    <div className={`${frame} ${href
+      ? "bg-[#084b39] text-white shadow-[0_12px_28px_rgba(5,54,40,0.14)] hover:shadow-[0_16px_34px_rgba(5,54,40,0.2)]"
+      : "border border-stone-200 bg-stone-100 text-stone-700"}`}>
+      <span aria-hidden="true" className="pointer-events-none absolute -right-24 -top-24 -z-10 size-72 rounded-full border-[46px] border-white/[0.045] sm:size-96" />
+      <span aria-hidden="true" className="pointer-events-none absolute -bottom-44 right-2 -z-10 size-80 rounded-full bg-emerald-300/[0.075] blur-2xl" />
+      <div>
+        <span className="hidden items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.13em] sm:inline-flex">
+          <HomeIcon name="cart" size={16}/> Daily work
+        </span>
+        <span className="block max-w-[24ch] text-2xl font-extrabold leading-[1.1] tracking-[-0.035em] sm:mt-5 sm:text-[clamp(1.95rem,4.2vw,3.1rem)]">
+          {href ? "Ready for your next sale?" : "Sales aren’t available yet"}
+        </span>
+        <span className={`mt-2 block max-w-md text-sm leading-5 sm:mt-3 sm:text-base sm:leading-6 ${href ? "text-emerald-100/90" : "text-stone-600"}`}>
+          {href ? "Add drinks and take payment. Walk-ins welcome." : "You can still view this depot’s records, customers and stock."}
+        </span>
+      </div>
+      <div className="mt-4 flex items-center justify-between gap-2.5 sm:mt-7 sm:gap-3">
+        {href
+          ? <Link href={href} className={`${callToAction} no-underline after:absolute after:inset-0 hover:bg-emerald-50 focus-visible:outline-white`}>
+              Record a sale <HomeIcon name="arrow" size={19}/>
+            </Link>
+          : <button type="button" disabled aria-label="Sales aren’t available yet. Record a sale"
+              className={`${callToAction} cursor-not-allowed opacity-70`}>
+              Record a sale <HomeIcon name="arrow" size={19}/>
+            </button>}
+        <span className="ml-auto hidden text-right text-xs font-medium xl:block">Customer → Drinks → Payment</span>
+        <SalePriceCheck source="home" saleAvailable={href !== null}
+          loadPrices={loadHomeSellingPrices.bind(null, priceBusinessId ?? null)} />
+      </div>
+    </div>
   );
 }
 
 type TodaySales = { paid: number; value: number; count: number };
 
 function MoneyHighlights({ recordsHref, snapshot, recordsLabel = "View sales", title = "Today’s money",
-  paidLabel = "Money received", paidDescription = "Payments collected today, including old debts",
+  paidLabel = "Money received", paidDescription = "Payments collected today, including old debts", compact = false,
 }: {
   recordsHref: string; snapshot: TodaySales | null; recordsLabel?: string; title?: string;
-  paidLabel?: string; paidDescription?: string;
+  paidLabel?: string; paidDescription?: string; compact?: boolean;
+}) {
+  const metrics = snapshot && [
+    { label: compact ? "Total sales" : "Sales value", detail: "Includes unpaid sales", value: snapshot.value, icon: "sales" },
+    { label: paidLabel, detail: paidDescription, value: snapshot.paid, icon: "wallet" },
+  ] as const;
+  const linkLabel = snapshot
+    ? `${snapshot.count.toLocaleString("en-NG")} ${snapshot.count === 1 ? "sale" : "sales"}`
+    : recordsLabel;
+  return <section aria-labelledby="money-heading" className="min-w-0">
+    <div className="mb-2 flex flex-wrap items-center justify-between gap-x-2">
+      <h2 id="money-heading" className="text-lg font-extrabold tracking-tight text-stone-950">{title}</h2>
+      <Link href={recordsHref} aria-label={snapshot ? `${recordsLabel}, ${linkLabel}` : recordsLabel}
+        className="group inline-flex min-h-11 items-center rounded-xl px-1 text-xs font-bold text-emerald-900 no-underline focus-visible:outline-2 focus-visible:outline-emerald-700">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-white px-3 py-1.5 group-hover:bg-emerald-50">
+          {linkLabel}<HomeIcon name="arrow" size={15}/>
+        </span>
+      </Link>
+    </div>
+    {metrics === null ? <p role="status" className="rounded-2xl border border-stone-200 bg-white p-4 text-sm text-stone-700">
+      Couldn’t load today’s totals. You can still open Records.
+    </p> : <dl className="grid grid-cols-2 gap-2.5">
+      {metrics.map(({ label, detail, value, icon }) => <div key={icon}
+        className={`flex min-w-0 flex-col rounded-2xl border px-3 pb-3.5 pt-3 sm:p-3.5 ${icon === "wallet" ? "border-emerald-200 bg-emerald-50" : "border-stone-200 bg-white"}`}>
+        <dt className="flex min-h-8 items-center justify-between gap-1.5 text-xs font-semibold leading-4 text-stone-700 sm:text-sm">
+          <span>{label}</span>
+          <span aria-hidden="true" className={`grid size-7 shrink-0 place-items-center rounded-lg text-emerald-900 ${icon === "wallet" ? "bg-white" : "bg-emerald-50"}`}>
+            <HomeIcon name={icon} size={17}/>
+          </span>
+        </dt>
+        <dd className="mt-auto pt-2.5 text-[clamp(1.25rem,6.25vw,1.625rem)] font-extrabold leading-tight tabular-nums tracking-tight text-emerald-950 [overflow-wrap:anywhere] sm:text-xl">
+          {formatNaira(value)}
+        </dd>
+        <dd className={compact ? "sr-only" : "mt-1 text-xs leading-4 text-stone-600"}>{detail}</dd>
+      </div>)}
+    </dl>}
+  </section>;
+}
+
+/** Both active-home routes render this layout; their data and actions are supplied by their own route. */
+function ShopHomeLayout({ dayLabel, shopName, headerAction, sale, money,
+  targets, navigation, attention, footer,
+}: {
+  dayLabel: string; shopName?: string; headerAction?: ReactNode;
+  sale: ReactNode; money: Parameters<typeof MoneyHighlights>[0]; targets: HomeTargets; navigation: HomeLinks;
+  attention?: ReactNode; footer?: ReactNode;
 }) {
   return (
-    <section aria-labelledby="money-heading" className="min-w-0">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 lg:mb-4">
-            <h2 id="money-heading" className="text-lg font-extrabold tracking-tight text-stone-950">{title}</h2>
-            <Link href={recordsHref} className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm font-bold text-emerald-800 hover:bg-emerald-50">
-              {recordsLabel} <HomeIcon name="arrow" size={17}/>
-            </Link>
-          </div>
-          {snapshot === null ? <p role="status" className="rounded-2xl border border-stone-200 bg-white p-5 text-sm text-stone-700">Couldn’t load today’s totals. You can still open Records.</p> : <div className="grid min-w-0 gap-3 sm:grid-cols-2 md:grid-cols-1">
-            <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-emerald-200 bg-[#E7F3E9] p-5 sm:p-6">
-              <span className="flex items-center justify-between gap-3">
-                <span className="text-sm font-semibold text-emerald-950">{paidLabel}</span>
-                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/65 text-emerald-800"><HomeIcon name="wallet" size={21}/></span>
-              </span>
-              <span className="mt-3 block min-w-0 break-words text-[clamp(1.65rem,3.15vw,2.45rem)] font-extrabold leading-tight tracking-[-0.045em] text-[#0C4B37] [overflow-wrap:anywhere]">{formatNaira(snapshot.paid)}</span>
-              <span className="mt-2 text-xs leading-5 text-emerald-900/90 sm:text-sm">{paidDescription}</span>
-            </div>
-            <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-stone-200 bg-white p-5 shadow-[0_2px_8px_rgba(22,40,30,0.025)] sm:p-6">
-              <span className="flex items-center justify-between gap-3">
-                <span className="text-sm font-semibold text-stone-800">Sales value</span>
-                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#F6F2E9] text-stone-700"><HomeIcon name="sales" size={21}/></span>
-              </span>
-              <span className="mt-3 block min-w-0 break-words text-[clamp(1.65rem,3.15vw,2.45rem)] font-extrabold leading-tight tracking-[-0.045em] text-stone-950 [overflow-wrap:anywhere]">{formatNaira(snapshot.value)}</span>
-              <span className="mt-2 text-xs leading-5 text-stone-600 sm:text-sm">
-                {snapshot.count} {snapshot.count === 1 ? "sale" : "sales"} recorded today · Includes unpaid sales
-              </span>
-            </div>
-          </div>}
+    <div data-shop-home className="mx-auto min-w-0 max-w-6xl space-y-7 pb-8 sm:space-y-8 lg:space-y-10">
+      <header className="flex flex-wrap items-end justify-between gap-3 pb-1">
+        <div className="min-w-0">
+          <DepotMasthead name={shopName ?? "Your shop"}/>
+          <h1 className="mt-4 break-words text-[clamp(1.9rem,4vw,2.75rem)] font-extrabold tracking-[-0.035em] text-stone-950">Your shop today</h1>
+          <p className="mt-1 text-sm leading-6 text-stone-600">{dayLabel}</p>
+        </div>
+        {headerAction}
+      </header>
+      <div className="grid min-w-0 gap-5 md:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] md:items-start md:gap-5">
+        <section aria-label="Start a sale" className="flex min-w-0 flex-col gap-3 md:col-start-1 md:row-start-1">
+          {sale}
         </section>
+        <section aria-labelledby="quick-heading" className="min-w-0 md:col-start-1 md:row-start-2">
+          <div className="mb-4">
+            <h2 id="quick-heading" className="text-lg font-extrabold tracking-tight text-stone-950 sm:text-xl">Quick actions</h2>
+          </div>
+          <div className="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-4 md:grid-cols-2 xl:grid-cols-4">
+            {homeActions.map(action => <QuickAction key={action.id} action={action} target={targets[action.id]}/>)}
+          </div>
+        </section>
+        <div className="min-w-0 md:col-start-2 md:row-start-1"><MoneyHighlights {...money}/></div>
+        <div className="min-w-0 md:col-start-2 md:row-start-2">
+          {attention ?? <section aria-labelledby="attention-heading">
+          <h2 id="attention-heading" className="mb-4 text-lg font-extrabold tracking-tight sm:text-xl">Things to check</h2>
+          <p className="rounded-2xl border border-stone-200 bg-stone-100 p-5 text-sm text-stone-600">
+            This depot’s summary isn’t available yet. Open Stock or Customers to check the details.
+          </p>
+        </section>}
+        </div>
+      </div>
+      <nav aria-label="Shop pages" className="flex flex-wrap gap-2">
+        {homeLinks.map(label => <Link key={label} href={navigation[label]} className="depot-flow-control no-underline">{label}</Link>)}
+      </nav>
+      {footer}
+    </div>
   );
 }
 
-export function DepotDashboard({ businessId, businessName, dayLabel, canSell, canSwitch, today }: {
+export function DepotDashboard({ businessId, businessName, dayLabel, canSell, canSwitch, today, canReceive, canPay, canReturn }: {
   businessId: string; businessName: string; dayLabel: string; canSell: boolean; canSwitch: boolean; today: TodaySales | null;
+  canReceive: boolean; canPay: boolean; canReturn: boolean;
 }) {
   const base = `/businesses/${businessId}`;
-  const actions: typeof quickActions = [
-    { href: `${base}/customers`, icon: "people", title: "Customers", description: "View customers and balances", colour: "bg-blue-50 text-blue-800" },
-    { href: `${base}/stock`, icon: "box", title: "Stock", description: "View drinks and empties", colour: "bg-amber-50 text-amber-800" },
-    { href: `${base}/records`, icon: "sales", title: "Records", description: "See saved sales and debt payments", colour: "bg-emerald-50 text-emerald-800" },
-    { href: `${base}/deposit-prices`, icon: "settings", title: "Deposit prices", description: "Set prices for missing empties", colour: "bg-violet-50 text-violet-800" },
-  ];
-  return (
-    <div className="mx-auto min-w-0 max-w-6xl space-y-7 pb-8 sm:space-y-8">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-800">{dayLabel}</p>
-          <h1 className="mt-2 break-words text-[clamp(1.9rem,4vw,2.75rem)] font-extrabold tracking-[-0.035em]">{businessName}</h1>
-          <h2 className="mt-1 text-sm font-semibold text-[var(--review-muted)]">Your shop today</h2>
-        </div>
-        {canSwitch && <Link href="/businesses" className="depot-flow-control">Switch depot <HomeIcon name="arrow" size={17}/></Link>}
-      </header>
-      <div className="grid min-w-0 gap-4 md:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] md:gap-5">
-        <section aria-label="Start a sale" className="flex min-w-0 flex-col">
-          {canSell ? <SaleHero href={`${base}/sales`} scoped /> :
-            <div className="rounded-3xl border border-amber-200 bg-amber-50 p-5 text-amber-950">
-              <h2 className="text-lg font-extrabold">Sales aren’t available yet</h2>
-              <p className="mt-2 text-sm leading-6">You can still view this depot’s records, customers and stock.</p>
-            </div>}
-        </section>
-        <MoneyHighlights recordsHref={`${base}/records?range=today`} recordsLabel="View today’s sales"
-          title="Today’s sales" paidLabel="Paid on today’s sales" paidDescription="Drink payments only. Excludes deposits and old debt."
-          snapshot={today} />
-      </div>
-      <section aria-labelledby="depot-quick-actions">
-        <h2 id="depot-quick-actions" className="mb-3 text-lg font-extrabold sm:text-xl">Quick actions</h2>
-        <div className="grid min-w-0 grid-cols-2 gap-3 md:grid-cols-4">
-          {actions.map(action => <QuickAction key={action.href} action={action} />)}
-        </div>
-      </section>
-    </div>
-  );
+  const targets: HomeTargets = {
+    receive: canReceive ? { href: `${base}/stock#receive-stock`, note: "Choose a drink to receive" } : { reason: "Not available yet" },
+    payment: canPay ? { href: `${base}/customers?task=payment` } : { reason: "Not available yet" },
+    count: { reason: "Not ready yet" },
+    empties: canReturn ? { href: `${base}/customers?task=returns`, note: "Find returns from deposit sales" } : { reason: "Not available yet" },
+  };
+  return <ShopHomeLayout dayLabel={dayLabel} shopName={businessName}
+    headerAction={canSwitch && <Link href="/businesses" className="depot-flow-control">Switch depot <HomeIcon name="arrow" size={17}/></Link>}
+    sale={<SaleHero href={canSell ? `${base}/sales` : null} priceBusinessId={businessId}/>}
+    money={{ recordsHref: `${base}/records?range=today`, recordsLabel: "View sales",
+      title: "Today’s sales", paidLabel: "Paid for drinks", compact: true,
+      paidDescription: "Drink payments only. Excludes deposits and old debt.", snapshot: today }}
+    targets={targets} navigation={{ Customers: `${base}/customers`, Stock: `${base}/stock`,
+      Records: `${base}/records`, "Deposit prices": `${base}/deposit-prices` }}/>;
 }
 
 export function HomeDashboard({
@@ -222,43 +278,11 @@ export function HomeDashboard({
     Number(snapshot.missing_counts > 0) +
     Number(drinksNeedingSetup > 0);
 
-  return (
-    <div className="min-w-0 space-y-7 pb-5 sm:space-y-8 lg:space-y-10">
-      <header className="flex flex-wrap items-end justify-between gap-3 pb-1">
-        <div className="min-w-0">
-          <p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-800">{dayLabel}</p>
-          <h1 className="mt-2 text-[clamp(1.9rem,4vw,2.75rem)] font-extrabold tracking-[-0.035em] text-stone-950">
-            Your shop today
-          </h1>
-          <p className="mt-1 max-w-xl text-sm leading-6 text-stone-600 sm:text-base">
-            Start your next job, see your money, and follow up on what matters.
-          </p>
-        </div>
-        <Link href="/activity" className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-stone-200 bg-white px-4 py-2 text-sm font-bold text-emerald-900 hover:border-emerald-300 hover:bg-emerald-50">
-          <HomeIcon name="activity" size={18}/> View activity
-        </Link>
-      </header>
-
-      <div className="grid min-w-0 gap-4 md:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] md:items-stretch md:gap-5">
-        <section aria-label="Start a sale" className="flex min-w-0 flex-col gap-3">
-          <SaleHero href="/record-sale" />
-          <PausedSalesLink ownerId={ownerId} prominent />
-        </section>
-
-        <MoneyHighlights recordsHref="/sales" snapshot={{paid:snapshot.received,value:snapshot.sales_value,count:snapshot.sales_count}} />
-      </div>
-
-      <div className="grid min-w-0 gap-7 md:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] md:items-start md:gap-5">
-        <section aria-labelledby="quick-heading" className="min-w-0">
-          <div className="mb-4">
-            <h2 id="quick-heading" className="text-lg font-extrabold tracking-tight text-stone-950 sm:text-xl">What would you like to do?</h2>
-            <p className="mt-1 text-sm text-stone-600">The most common jobs, one tap away.</p>
-          </div>
-          <div className="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-4 md:grid-cols-2 xl:grid-cols-4">
-            {quickActions.map((action) => <QuickAction key={action.href} action={action}/>)}
-          </div>
-        </section>
-
+  return <ShopHomeLayout dayLabel={dayLabel}
+    sale={<><SaleHero href="/record-sale"/><PausedSalesLink ownerId={ownerId} prominent/></>}
+    money={{ recordsHref: "/sales", snapshot: { paid: snapshot.received, value: snapshot.sales_value, count: snapshot.sales_count } }}
+    targets={originalTargets} navigation={{ Customers: "/customers", Stock: "/stock", Records: "/sales", "Deposit prices": "/empties-rules" }}
+    attention={
         <section aria-labelledby="attention-heading" className="min-w-0">
           <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
             <div>
@@ -311,14 +335,13 @@ export function HomeDashboard({
             </div>
           )}
         </section>
-      </div>
-
+    }
+    footer={
       <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-200 pt-5 text-sm text-stone-600">
         <p>Every sale, payment and stock change stays in your records.</p>
         <Link href="/activity" className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 font-bold text-emerald-900 hover:bg-emerald-50">
           View store activity <HomeIcon name="arrow" size={17}/>
         </Link>
       </footer>
-    </div>
-  );
+    }/>;
 }

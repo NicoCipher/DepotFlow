@@ -298,7 +298,7 @@ export type Database = {
           empties_deposit_required: boolean
           id: string
           name: string
-          phone: string
+          phone: string | null
         }
         Insert: {
           business_id?: string | null
@@ -309,7 +309,7 @@ export type Database = {
           empties_deposit_required?: boolean
           id?: string
           name: string
-          phone: string
+          phone: string | null
         }
         Update: {
           business_id?: string | null
@@ -320,8 +320,14 @@ export type Database = {
           empties_deposit_required?: boolean
           id?: string
           name?: string
-          phone?: string
+          phone?: string | null
         }
+        Relationships: []
+      }
+      walk_in_sale_customers: {
+        Row: { business_id: string; sale_id: string; customer_id: string; linked_by: string; linked_at: string }
+        Insert: never
+        Update: never
         Relationships: []
       }
       deposits: {
@@ -1053,6 +1059,20 @@ export type Database = {
       }
     }
     Functions: {
+      owner_depot_crate_selling_prices: {
+        Args: { p_business_id: string }
+        Returns: Json
+      }
+      save_depot_crate_selling_price: {
+        Args: {
+          p_business_id: string
+          p_product_id: string
+          p_expected_price: number | null
+          p_expected_revision: string | null
+          p_price: number
+        }
+        Returns: Json
+      }
       record_business_customer_payment: {
         Args: {
           p_business_id: string
@@ -1112,16 +1132,25 @@ export type Database = {
         }
         Returns: Json
       }
+      attach_walk_in_sale_customer: {
+        Args: { p_business_id: string; p_sale_id: string; p_customer_id: string | null; p_request_id: string; p_name: string | null; p_phone: string | null }
+        Returns: string
+      }
       register_business_customer: {
         Args: {
           p_business_id: string
           p_request_id: string
           p_name: string
-          p_phone: string
+          p_phone: string | null
           p_customer_business_name: string | null
           p_address: string | null
         }
         Returns: Json
+      }
+      can_view_pilot_brought_forward: { Args: { p_business_id: string }; Returns: boolean }
+      record_pilot_brought_forward: {
+        Args: { p_business_id: string; p_customer_id: string; p_request_id: string; p_amount: number; p_business_date: string; p_note: string }
+        Returns: string
       }
       record_business_customer_opening: {
         Args: {
@@ -1197,6 +1226,10 @@ export type Database = {
       }
       save_depot_bulk_drink_counts: {
         Args: { p_business_id: string; p_lines: Json }
+        Returns: Json
+      }
+      read_depot_crate_reference: {
+        Args: { p_business_id: string }
         Returns: Json
       }
       read_depot_preprice_opening: {
@@ -1360,6 +1393,15 @@ export type Database = {
       }
       check_business_sale_request: {
         Args: { p_business_id: string; p_request_id: string; p_close?: boolean }
+        Returns: Json
+      }
+      can_record_walk_in_sale: {
+        Args: { p_business_id: string }
+        Returns: boolean
+      }
+      save_walk_in_sale: {
+        Args: { p_business_id: string; p_request_id: string; p_business_date: string; p_paid: number;
+          p_payment_method: string; p_lines: Json; p_returned_crates: Json; p_returned_bottles: Json }
         Returns: Json
       }
       save_business_sale_v2: {

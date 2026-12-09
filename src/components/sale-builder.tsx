@@ -1,4 +1,6 @@
 "use client";
+import { SetupNewCustomerForm } from "@/components/setup-new-customer-form";
+import { WALK_IN, walkInPaymentMessage } from "@/domain/walk-in-sale";
 import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { originalCheckout, type CheckoutRuntime } from "./checkout-runtime";
@@ -9,7 +11,9 @@ import { checkoutDraftStorage, type CheckoutDraftScope } from "@/domain/checkout
 import { CustomerForm } from "./customer-form";
 import { emptyCustomer } from "@/domain/customers";
 import { ProductImage } from "@/components/product-image";
+import { SaleAddCustomerToggle, SaleCustomerSearch, SaleWalkInButton } from "./sale-customer-controls";
 import { SaleIcon } from "@/components/sale-icon";
+import { SalePriceCheck } from "@/components/sale-price-check";
 import { salePaymentTotals, debtPaymentInputError, paymentReviewIssue, needsClearHiddenOldDebtPayment, splitPaymentFromReceived, oneMethodAmountsFromReceived } from "@/domain/sale-payment";
 import { allocateSplitTender } from "@/domain/sale-tenders";
 import { allocateMultiTender, emptyMultiAmounts, multiPaymentFromReceived } from "@/domain/multi-tenders";
@@ -19,6 +23,7 @@ import { shouldFocusSaleStep } from "@/domain/sale-step-focus";
 import { saleSaveBlocker, visibleSaleStep } from "@/domain/sale-save-action";
 import { useSaleDrafts } from "./sale-draft-session";
 import { hasSaleWork } from "@/domain/sale-drafts";
+import { PausedSales } from "./paused-sales";
 import { PausedSalesLink } from "./paused-sales-link";
 import { SaleEmptiesStep } from "./sale-empties-step";
 import {
@@ -52,8 +57,6 @@ import {
   removeSaleLine,
   saleQuantityLabel,
   saleTotal,
-  effectivePartialPrice,
-  roundPartialPrice,
   reviewedLine,
   reviewedLineTotal,
   reviewedTotal,
@@ -62,6 +65,15 @@ import {
   type SaleProduct,
   type SaleQuantity,
 } from "@/domain/sale-builder";
+function SaleDrinkImage({product}:{product:Pick<SaleProduct,"name"|"image_url">}) {
+  return <ProductImage src={product.image_url} name={product.name} fallback={
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"
+      strokeLinecap="round" strokeLinejoin="round" className="size-5 text-stone-500">
+      <path d="M10 3h4M10.5 3v4l-2 3v9a2 2 0 0 0 2 2h3a2 2 0 0 0 2-2v-9l-2-3V3M8.5 12h7M8.5 16h7"/>
+    </svg>
+  }/>;
+}
+
 function selectDefaultZero(event: { currentTarget: HTMLInputElement }) {
   if (event.currentTarget.value === "0") event.currentTarget.select();
 }
@@ -95,6 +107,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   const [newCustomer, setNewCustomer] = useState<{
     id: string;
     draftId: string | null;
+    closing?: true;
   } | null>(null);
   const [customerQuery, setCustomerQuery] = useState("");
   const [removeLineId, setRemoveLineId] = useState<string | null>(null);
@@ -106,11 +119,14 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   const [confirmedSaveKey, setConfirmedSaveKey] = useState<string | null>(null);
   const pricingMode = draft.sellingMode === "retail" ? "retail" : "wholesale";
   const browsingMode = draft.preferredSellingMode === "retail" ? "retail" : "wholesale";
-  const {splitEnabled,multiEnabled}=runtime;
+  const walkIn = scope.kind === "depot" && draft.customerId === WALK_IN;
+  const splitEnabled = runtime.splitEnabled && !walkIn;
+  const multiEnabled = runtime.multiEnabled && !walkIn;
   const [catalog, setCatalog] = useState(initialCatalog);
   const [depositRates,setDepositRates]=useState<CheckoutDepositRates|null>(runtime.initialDepositRates??null);
   const [message, setMessage] = useState("");
   const [notice, setNotice] = useState("");
+  const [showPausedSales, setShowPausedSales] = useState(false);
   const [oldDebt, setOldDebt] = useState<{ key: string; amount: number } | null>(null);
   const [debtError, setDebtError] = useState<{ key: string; message: string } | null>(null);
   const [debtRefresh, setDebtRefresh] = useState(0);
@@ -147,6 +163,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   const [reviewBusy, setReviewBusy] = useState(false);
   const reviewBusyRef = useRef(false);
   const stepHeading = useRef<HTMLHeadingElement>(null);
+  const drinkSearch = useRef<HTMLInputElement>(null);
   const previousStep = useRef<{ step: string; activeId: string | null } | null>(null);
   const activeId = sales.state.active
     ? `${sales.state.active.id}:${sales.state.active.resumedAt ?? ""}`
@@ -443,12 +460,30 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
     } catch (error) {
       quantityError = (error as Error).message;
     }
+  const selectedCrates = quantity().crates;
+  const selectedRemainder = preview && product
+    ? preview.totalBottles - selectedCrates * product.bottles_per_crate
+    : 0;
+  const selectedQuantityText = [
+    selectedCrates > 0 ? `${selectedCrates} ${selectedCrates === 1 ? "crate" : "crates"}` : "",
+    selectedRemainder > 0 ? `${selectedRemainder} ${selectedRemainder === 1 ? "bottle" : "bottles"}` : "",
+  ].filter(Boolean).join(" + ");
+  const quantitySummary = preview && (
+    <div role="status" aria-label="Selected quantity" className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 rounded-lg bg-emerald-50 px-3 py-2.5">
+      <p className="min-w-0 break-words text-base font-bold leading-tight tabular-nums text-emerald-950">
+        {pricingMode === "retail" ? `${preview.totalBottles} ${preview.totalBottles === 1 ? "bottle" : "bottles"} at retail price` : selectedQuantityText}
+      </p>
+      <p className="text-base font-bold tabular-nums text-emerald-950">{formatNaira(preview.lineTotal)}</p>
+    </div>
+  );
   let total: number | undefined;
   try {
     total = saleTotal(draft.lines, catalog.products);
   } catch {
     /* Each affected line is explained below. */
   }
+  const latestSaleLine = draft.lines.at(-1);
+  const latestSaleDrink = latestSaleLine && catalog.products.find((item) => item.id === latestSaleLine.productId);
   let reviewTotal: number | undefined;
   try {
     reviewTotal = reviewedTotal(draft.lines);
@@ -506,6 +541,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
       return;
     }
     setMessage("");
+    setNotice("");
   }
   function available(p: SaleProduct) {
     return p.available === null
@@ -658,7 +694,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   });
   const paymentIssue = draft.paymentMode === "multi"
     ? !multiEnabled
-      ? { message: "Multiple payment methods are temporarily unavailable. Keep this sale parked until they return.", target: "sale-method" as const }
+      ? { message: "Multiple payment methods are temporarily unavailable. Pause this sale until they return.", target: "sale-method" as const }
       : multiEntry?.issue
         ? { message: multiEntry.issue, target: "sale-split-payment" as const }
         : multiEntryNeedsSync
@@ -698,7 +734,10 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
       (paymentBreakdown.collectNow === 0 || draft.paymentMode !== "single" ||
         ["cash", "transfer", "pos"].includes(draft.paymentMethod))),
   });
-  const reviewSaveBlocked = runtime.readOnly || reviewSaveBlocker !== null ||
+  const walkInBlocked = walkIn && !saveUncertain && (reviewTotal === undefined || reviewTotal <= 0 ||
+    Number(draft.paid) !== reviewTotal || Number(draft.oldDebtPaid) !== 0 || draft.paymentMode !== "single" ||
+    Boolean(emptiesReview?.hasShortage || emptiesReview?.decisions.length));
+  const reviewSaveBlocked = runtime.readOnly || reviewSaveBlocker !== null || walkInBlocked ||
     (!saveUncertain && scope.kind==="depot" && (collectTotal===null || depotDeposit.state==="blocked" ||
       (depotDeposit.state==="ready"&&!confirmedDeposit)));
   const reviewSaveGuidance = {
@@ -730,14 +769,48 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
       return "Check price or stock";
     }
   }
+  const compactSaleStep = step !== "customer";
   const progressLabels = ["Customer", "Drinks", "Empties", "Payment", "Review"] as const;
   const backStep = step === "drinks" ? "customer" :
     step === "quantity" || step === "empties" ? "drinks" :
     step === "payment" ? (emptiesReview && hasNoExpectedSaleEmpties(emptiesReview) ? "drinks" : "empties") :
     step === "review" ? "payment" : null;
-  const backLabel = backStep === "customer" ? "Customer" :
-    backStep === "drinks" ? "Drinks" : backStep === "empties" ? "Empty returns" : "Payment";
-  const matchedCustomers = catalog.customers.filter((c) => matchesSaleCustomer(c, customerQuery));
+  const namedCustomers = catalog.customers.filter((c) => c.id !== WALK_IN);
+  const matchedCustomers = namedCustomers.filter((c) => matchesSaleCustomer(c, customerQuery));
+  const offerWalkIn = scope.kind === "depot" && catalog.customers.some(c => c.id === WALK_IN);
+  const canAddFromCheckout = scope.kind === "shop" || !runtime.readOnly;
+  const customerEditorOpen = step === "customer" && !!newCustomer && !newCustomer.closing && canAddFromCheckout;
+  // Keep the form mounted for the slide-out, but remove it from focus and
+  // prevent submission as soon as the owner closes it.
+  const closingCustomerId = newCustomer?.closing ? newCustomer.id : null;
+  useEffect(() => {
+    if (!closingCustomerId) return;
+    const timer = window.setTimeout(() => {
+      setNewCustomer(current => current?.id === closingCustomerId && current.closing ? null : current);
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [closingCustomerId]);
+  const [customerEditorBusy, setCustomerEditorBusy] = useState(false);
+  function chooseSaleCustomer(customerId: string) {
+    if (draft.customerId && draft.customerId !== customerId && hasCustomerBoundSaleWork(draft)) {
+      setRequestedCustomerId(customerId);
+      return;
+    }
+    update(changeSaleCustomer(draft, customerId));
+  }
+  function beginNewCustomer() {
+    if (customerEditorOpen) {
+      if (!customerEditorBusy) {
+        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) setNewCustomer(null);
+        else setNewCustomer(current => current ? {...current, closing:true} : current);
+      }
+      return;
+    }
+    setCancelDraftId(null);
+    setRequestedCustomerId(null);
+    if (draft.customerId && hasCustomerBoundSaleWork(draft)) setConfirmNewCustomer(true);
+    else setNewCustomer({ id: crypto.randomUUID(), draftId: sales.state.active?.id ?? null });
+  }
   useEffect(() => {
     const previous = previousStep.current;
     // Rehydrating a locally saved draft switches the initial empty "customer"
@@ -813,9 +886,9 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
             </a>
           </details>
         )}
-        <a className="secondary flex w-full gap-2" href={links.customer(saved.customer)}>
+        {saved.customer && saved.customer !== WALK_IN && <a className="secondary flex w-full gap-2" href={links.customer(saved.customer)}>
           <SaleIcon name="user" /> View customer
-        </a>
+        </a>}
         <details className="text-sm text-stone-600">
           <summary className="cursor-pointer py-2">Sale reference</summary>
           <p className="break-all">{saved.id}</p>
@@ -843,41 +916,22 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
         </Link>
       </div>
     );
-  if (scope.kind==="shop" && newCustomer)
-    return (
-      <>
-        <h1>New Customer</h1>
-        <CustomerForm
-          id={newCustomer.id}
-          initialValues={emptyCustomer}
-          onCancel={() => setNewCustomer(null)}
-          onCreated={async (id) => {
-            const response = await refreshSaleCatalog();
-            if ("error" in response) {
-              if (response.code === "session_expired") {
-                setSessionExpired(true);
-                throw new Error(saleSessionExpiredMessage);
-              }
-              throw new Error(response.error ?? saleNetworkMessage);
-            }
-            const fresh = response.catalog;
-            if (!fresh.customers.some((customer) => customer.id === id))
-              throw new Error("Customer could not be loaded.");
-            if (!(await sales.selectCustomer(newCustomer.draftId, id)))
-              throw new Error("Could not select customer.");
-            setCatalog(fresh);
-            setCustomerQuery("");
-            setMessage("");
-            setNewCustomer(null);
-          }}
-        />
-        {sales.error && (
-          <p role="alert" className="text-red-800">
-            {sales.error}
-          </p>
-        )}
-      </>
-    );
+
+  if (scope.kind === "depot" && !runtime.readOnly && showPausedSales) {
+    return <PausedSales ownerId={ownerId} initialCatalog={catalog} inline={{
+      scope,
+      refresh: refreshSaleCatalog,
+      signInHref: links.signIn,
+      onBack: () => setShowPausedSales(false),
+      onResume: fresh => {
+        setCatalog(fresh);
+        setCustomerQuery("");
+        setMessage("");
+        setNotice("");
+        setShowPausedSales(false);
+      },
+    }}/>;
+  }
 
   return (
     <>
@@ -898,115 +952,119 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
         disabled={shouldDisableSaleDraftControls(step, pending, reviewBusy)}
         aria-busy={reviewBusy || pending}
         aria-label="Sale draft"
-        className="space-y-3 pb-4"
+        data-sale-draft
+        className="space-y-3 pb-[calc(1rem_+_var(--customer-keyboard-space,0px))]"
       >
-        <header className={step === "payment" ? "space-y-2 border-b border-stone-200 pb-2" : "space-y-3 border-b border-stone-200 pb-3"}>
-          <div className="flex min-w-0 items-center justify-between gap-2">
-            <p className="shrink-0 text-xs font-bold uppercase tracking-wide text-emerald-800">
-              Step {progressStep + 1} of 5
+        <header className={compactSaleStep ? "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 border-b border-[var(--rule)] pb-2 sm:block sm:space-y-2" : "space-y-3 border-b border-stone-200 pb-3"}>
+          <div className={"flex min-w-0 items-center justify-between gap-2 " + (compactSaleStep ? "col-start-2 row-start-1" : "")}>
+            <p className={"shrink-0 text-xs font-bold tracking-wide text-emerald-800 " + (compactSaleStep ? "hidden sm:block" : "uppercase")}>
+              <span className="sr-only">Step </span>{progressStep + 1} of {progressLabels.length}
             </p>
             {saleHasWork && (
-              <div role="group" aria-label="Unfinished sale actions" className="flex shrink-0 gap-2">
+              <div role="group" aria-label="Unfinished sale actions" className={"flex shrink-0 " + (compactSaleStep ? "gap-1 sm:gap-2" : "gap-2")}>
                 <button
                   type="button"
-                  className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-sm font-semibold text-emerald-950 hover:border-emerald-700 hover:bg-emerald-100"
-                  disabled={saveUncertain || navigationBusy}
-                  title="Park this unfinished sale on this device"
+                  className={(compactSaleStep ? "px-2 sm:px-3 " : "px-3 ") + "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-sm font-semibold text-emerald-950 hover:border-emerald-700 hover:bg-emerald-100"}
+                  disabled={saveUncertain || navigationBusy || customerEditorOpen}
+                  title="Pause this unfinished sale on this device"
                   onClick={() => {
                     setCancelDraftId(null);
                     startTransition(async () => {
                       if (await sales.park()) {
                         setCustomerQuery("");
                         setMessage("");
-                        setNotice("Sale parked on this device. Open Paused sales to continue later.");
+                        setNotice("Sale paused on this device. Open Paused sales to continue later.");
                       }
                     });
                   }}
                 >
-                  <SaleIcon name="pause" className="h-4 w-4 shrink-0" /> Park
+                  <SaleIcon name="pause" className={"h-4 w-4 shrink-0 " + (compactSaleStep ? "hidden min-[360px]:block" : "")} /> Pause
                 </button>
                 <button
                   ref={cancelSaleButton}
                   type="button"
-                  className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 text-sm font-semibold text-stone-800 hover:border-red-300 hover:bg-red-50"
-                  disabled={saveUncertain || navigationBusy}
+                  className={(compactSaleStep ? "px-2 sm:px-3 " : "px-3 ") + "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-stone-300 bg-white text-sm font-semibold text-stone-800 hover:border-red-300 hover:bg-red-50"}
+                  disabled={saveUncertain || navigationBusy || customerEditorOpen}
                   title="Cancel and discard this unfinished sale"
                   aria-expanded={confirmCancel}
                   aria-controls="cancel-sale-panel"
                   onClick={() => setCancelDraftId(sales.state.active?.id ?? null)}
                 >
-                  <SaleIcon name="trash" className="h-4 w-4 shrink-0 text-red-700" /> Cancel
+                  <SaleIcon name="trash" className={"h-4 w-4 shrink-0 text-red-700 " + (compactSaleStep ? "hidden min-[360px]:block" : "")} /> Cancel
                 </button>
               </div>
             )}
           </div>
-          {backStep && !saveUncertain && step !== "payment" && (
-            <button type="button" className="inline-flex min-h-11 w-fit items-center gap-2 rounded-lg border border-stone-200 bg-white px-3 py-2 text-sm font-semibold text-emerald-900"
-              disabled={navigationBusy}
-              onClick={() => update({ step: backStep })}>
-              <span aria-hidden="true">←</span> Back to {backLabel}
-            </button>
-          )}
-          <h1 ref={stepHeading} tabIndex={-1} className={step === "payment" ? "text-2xl font-bold tracking-tight text-emerald-950 outline-none" : "outline-none"}>
-            {step === "customer" ? "Who is buying?" : step === "drinks" ? "Choose drinks" : step === "quantity" ? "Set the quantity" : step === "empties" ? "Check the empties" : step === "payment" ? "Record payment" : "Review and save"}
-          </h1>
-          {step !== "drinks" && step !== "payment" && (
-            <p className="text-sm leading-5 text-stone-600">
-              {step === "customer" ? "Find the customer to begin." : step === "quantity" ? "Enter the quantity, then add it to the sale." : step === "empties" ? "Check the empty crates and empty bottles returned." : "Check the sale details before saving."}
+          {step === "customer" ? (
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2">
+              <h1 ref={stepHeading} tabIndex={-1} className="outline-none">Who is buying?</h1>
+              <SalePriceCheck products={catalog.products} />
+            </div>
+          ) : <h1 ref={stepHeading} tabIndex={-1} className="col-start-1 row-start-1 text-3xl! font-bold tracking-tight text-emerald-950 outline-none">
+            {step === "drinks" ? "Pick drinks" : step === "quantity" ? "Quantity" : step === "empties" ? "Empties" : step === "payment" ? "Payment" : "Review"}
+          </h1>}
+          {step === "customer" && (
+            <p className={scope.kind === "depot" ? "hidden text-sm leading-5 text-stone-600 sm:block" : "text-sm leading-5 text-stone-600"}>
+              Find the customer to begin.
             </p>
           )}
-          <nav aria-label="Sale progress">
-            <ol className="grid grid-cols-5 gap-1.5 sm:gap-2">
+          <nav aria-label="Sale progress" className={compactSaleStep ? "col-span-2 row-start-2 flex items-center gap-3 sm:block" : undefined}>
+            <ol className="grid flex-1 grid-cols-5 gap-1.5 sm:gap-2">
               {progressLabels.map((label, index) => (
                 <li key={label} aria-current={index === progressStep ? "step" : undefined} className="min-w-0">
-                  <span aria-hidden="true" className={"block h-1.5 rounded-full " + (index < progressStep ? "bg-emerald-800" : index === progressStep ? "bg-emerald-600 ring-2 ring-emerald-100" : "bg-stone-200")} />
+                  <span aria-hidden="true" className={"block h-1.5 rounded-full " + (index < progressStep ? "bg-emerald-800" : index === progressStep ? "bg-emerald-600" : "bg-stone-200")} />
                   <span className="sr-only">{label}{index === progressStep ? ", current step" : index < progressStep ? ", completed" : ""}</span>
                 </li>
               ))}
             </ol>
+            {compactSaleStep && (
+              <span className="shrink-0 text-xs font-semibold tabular-nums text-emerald-800 sm:hidden">
+                <span className="sr-only">Step </span>{progressStep + 1} of {progressLabels.length}
+              </span>
+            )}
           </nav>
         </header>
         {customer && step !== "customer" && (
-          <section aria-label="Current customer" className={step === "payment" ? "flex min-w-0 items-center gap-2 rounded-xl border border-emerald-100 bg-emerald-50/60 px-3 py-2" : "flex min-w-0 items-center gap-2 rounded-lg border border-stone-200 bg-white px-3 py-2"}>
-            <span className={step === "payment" ? "flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-900" : "flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-900"}>
+          <section aria-label="Current customer" className="flex min-w-0 items-center gap-2 border-b border-[var(--rule)] px-0.5">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-900">
               <SaleIcon name="user" className="h-4 w-4" />
             </span>
             <div className="min-w-0 flex-1">
-              <span className="block text-xs text-stone-500">Customer</span>
+              <span className="sr-only">Customer</span>
               <strong className="block truncate text-sm text-stone-950 sm:text-base" title={customer.name}>{customer.name}</strong>
             </div>
-            <button type="button" className={step === "payment" ? "min-h-11 shrink-0 rounded-lg px-2 text-sm font-semibold text-emerald-900 underline underline-offset-2" : "secondary min-h-11 shrink-0 gap-1 px-3 py-2 text-sm"} onClick={() => update({ step: "customer" })}>
+            <button type="button" className="depot-flow-control shrink-0" onClick={() => update({ step: "customer" })}>
               <SaleIcon name="edit" className="h-4 w-4" /> Change
             </button>
           </section>
         )}
         {saveUncertain && saleHasWork && (
           <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-            The save may have completed. Use Check Sale before parking or cancelling.
+            The save may have completed. Use Check Sale before pausing or cancelling.
           </p>
         )}
         {confirmCancel && !saveUncertain && (
-              <div id="cancel-sale-panel" role="group" aria-labelledby="cancel-sale-question" className="mt-3 rounded-lg border border-red-200 bg-red-50 p-4">
-                <h3 id="cancel-sale-question" className="font-bold text-red-950">Discard this unfinished sale?</h3>
-                <p className="mt-1 text-sm leading-5 text-red-900">
-                  The selected customer, drinks and payment details will be lost. Nothing will be deducted from stock.
+              <div id="cancel-sale-panel" role="group" aria-labelledby="cancel-sale-question" className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-3">
+                <h3 id="cancel-sale-question" className="text-sm font-bold">Discard this sale?</h3>
+                <p className="mt-1 text-sm leading-5 text-[var(--review-muted)]">
+                  This sale won’t be saved. Stock won’t change.
                 </p>
-                <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                <div className="mt-2 grid grid-cols-2 gap-2">
                   <button
                     ref={keepSaleButton}
                     type="button"
-                    className="secondary w-full"
+                    className="secondary w-full !min-h-11 !px-2 !py-1.5 text-sm"
                     disabled={navigationBusy}
                     onClick={() => {
                       setCancelDraftId(null);
                       cancelSaleButton.current?.focus();
                     }}
                   >
-                    Keep recording
+                    Keep sale
                   </button>
                   <button
                     type="button"
-                    className="flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-red-800 px-4 py-3 font-semibold text-white hover:bg-red-900"
+                    className="flex min-h-11 w-full items-center justify-center rounded-lg bg-red-800 px-2 py-1.5 text-sm font-semibold text-white hover:bg-red-900"
                     disabled={navigationBusy}
                     onClick={() => {
                       const id = cancelDraftId;
@@ -1021,17 +1079,29 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                       });
                     }}
                   >
-                    <SaleIcon name="trash" className="h-4 w-4" /> Yes, cancel sale
+                    Discard sale
                   </button>
                 </div>
               </div>
             )}
         {scope.kind==="shop" && step === "customer" && <PausedSalesLink ownerId={ownerId} prominent />}
+        {scope.kind === "depot" && !runtime.readOnly && sales.state.paused.length > 0 && (
+          <button type="button"
+            className="secondary flex w-full !justify-between gap-2 text-sm"
+            disabled={navigationBusy || saveUncertain || customerEditorOpen}
+            onClick={() => { setNotice(""); setShowPausedSales(true); }}>
+            <span className="flex items-center gap-2">
+              <SaleIcon name="pause" className="size-4 text-emerald-800"/>
+              Paused sales <span className="rounded-md bg-[var(--surface-soft)] px-1.5 tabular-nums">{sales.state.paused.length}</span>
+            </span>
+            <SaleIcon name="arrow" className="size-4 text-emerald-800"/>
+          </button>
+        )}
         {notice && (
           <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-3 top-3 z-50 mx-auto flex max-w-lg items-start gap-3 rounded-xl bg-emerald-950 px-4 py-3 text-sm font-semibold text-white shadow-xl sm:top-5">
             <SaleIcon name="check" className="h-5 w-5 shrink-0" />
             <p className="min-w-0 flex-1 leading-5">{notice}</p>
-            <button type="button" className="pointer-events-auto min-h-11 shrink-0 rounded-md px-2 font-semibold text-white underline underline-offset-4" onClick={() => setNotice("")}>
+            <button type="button" className="pointer-events-auto min-h-11 shrink-0 rounded-md px-2 font-semibold text-white hover:bg-white/10" onClick={() => setNotice("")}>
               Dismiss
             </button>
           </div>
@@ -1059,247 +1129,320 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
           </p>
         )}
         {step === "customer" && (
-          <section aria-labelledby="sale-customer-heading" className="space-y-4">
-            <div>
+          <section aria-labelledby="sale-customer-heading" className="space-y-3 sm:space-y-4">
+            {offerWalkIn && <SaleWalkInButton disabled={customerEditorOpen} onChoose={() => chooseSaleCustomer(WALK_IN)}/>}
+            <div className={scope.kind === "depot" ? "sr-only sm:not-sr-only" : ""}>
               <h2 id="sale-customer-heading" className="text-xl font-bold text-stone-950">Find a customer</h2>
               <p className="mt-1 text-sm leading-6 text-stone-600">Select a customer to continue with their sale.</p>
             </div>
-            <div>
-              <label htmlFor="sale-customer-search">Search by name or phone</label>
-              <input
-                id="sale-customer-search"
-                type="search"
-                placeholder="Start typing a name or number"
-                maxLength={120}
-                value={customerQuery}
-                onChange={(e) => setCustomerQuery(e.target.value)}
-              />
+            <SaleCustomerSearch query={customerQuery} onSearch={setCustomerQuery}/>
+            {canAddFromCheckout && (
+              <div className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] focus-within:border-emerald-600/45">
+                <SaleAddCustomerToggle open={customerEditorOpen} busy={customerEditorOpen && customerEditorBusy}
+                  onToggle={beginNewCustomer}/>
+                <section id="sale-add-customer" aria-label="Add customer" inert={!customerEditorOpen}
+                  className={"grid transition-[grid-template-rows] duration-[180ms] ease-out motion-reduce:transition-none " +
+                    (customerEditorOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]")}>
+                  <div className="min-h-0 overflow-clip px-3 sm:px-4">
+                    {newCustomer && (customerEditorOpen || newCustomer.closing) && <div className="pt-1.5">
+                      {scope.kind === "depot" ? (
+                        <SetupNewCustomerForm key={newCustomer.id} businessId={scope.businessId} requestId={newCustomer.id} phoneOptional
+                          knownCustomers={namedCustomers}
+                          onCheckoutBusyChange={setCustomerEditorBusy}
+                          onCheckoutPick={async (id) => {
+                            const response = await refreshSaleCatalog();
+                            if ("error" in response || !response.catalog.customers.some(customer => customer.id === id))
+                              throw new Error("Customer could not be loaded.");
+                            if (!(await sales.selectCustomer(newCustomer.draftId, id)))
+                              throw new Error("Could not select customer.");
+                            setCatalog(response.catalog);
+                            setCustomerQuery("");
+                            setMessage("");
+                            setCustomerEditorBusy(false);
+                            setNewCustomer(null);
+                          }}
+                        />
+                      ) : (
+                        <CustomerForm
+                          key={newCustomer.id}
+                          id={newCustomer.id}
+                          initialValues={emptyCustomer}
+                          knownCustomers={namedCustomers}
+                          onCheckoutBusyChange={setCustomerEditorBusy}
+                          onCreated={async (id) => {
+                            const response = await refreshSaleCatalog();
+                            if ("error" in response) {
+                              if (response.code === "session_expired") {
+                                setSessionExpired(true);
+                                throw new Error(saleSessionExpiredMessage);
+                              }
+                              throw new Error(response.error ?? saleNetworkMessage);
+                            }
+                            const fresh = response.catalog;
+                            if (!fresh.customers.some((customer) => customer.id === id))
+                              throw new Error("Customer could not be loaded.");
+                            if (!(await sales.selectCustomer(newCustomer.draftId, id)))
+                              throw new Error("Could not select customer.");
+                            setCatalog(fresh);
+                            setCustomerQuery("");
+                            setMessage("");
+                            setCustomerEditorBusy(false);
+                            setNewCustomer(null);
+                          }}
+                        />
+                      )}
+                    </div>}
+                  </div>
+                </section>
+              </div>
+            )}
+            {/* Keep the list in place while preventing the draft's buyer from
+                changing underneath an in-flight customer save. */}
+            <div inert={customerEditorOpen} className="space-y-3 sm:space-y-4">
+              {!customerEditorOpen && canAddFromCheckout && confirmNewCustomer && (
+                <div role="group" aria-label="Confirm creating a new customer for this sale" className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+                  <p className="font-bold text-amber-950">Create a different customer for this sale?</p>
+                  <p className="mt-1 text-sm text-amber-950">Your drinks will stay, but payments and empty-return choices for the current customer will be cleared after the new customer is created.</p>
+                  <div className="mt-3 grid grid-cols-2 gap-2">
+                    <button type="button" className="secondary min-h-11" onClick={() => setConfirmNewCustomer(false)}>Keep customer</button>
+                    <button type="button" className="primary min-h-11" onClick={() => {
+                      setConfirmNewCustomer(false);
+                      setNewCustomer({ id: crypto.randomUUID(), draftId: sales.state.active?.id ?? null });
+                    }}>Continue</button>
+                  </div>
+                </div>
+              )}
+              {!namedCustomers.length && (
+                <div className="rounded-xl border border-dashed border-stone-300 bg-white p-5">
+                  <p className="font-bold">No customers yet</p>
+                  <p className="mt-1 text-sm text-stone-600">{offerWalkIn ? "You can still continue as a walk-in." : "Add a customer to start recording sales."}</p>
+                </div>
+              )}
+              {requestedCustomerId && requestedCustomerId !== draft.customerId && (
+                <div role="group" aria-label="Confirm changing customer" className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+                  <p className="font-bold text-amber-950">
+                    Change this sale to {catalog.customers.find((c) => c.id === requestedCustomerId)?.name ?? "another customer"}?
+                  </p>
+                  <p className="mt-1 text-sm text-amber-950">The drinks will stay. The amounts paid and empty-return choices will be cleared so they cannot be put on the wrong customer&apos;s account.</p>
+                  <div className="mt-3 grid grid-cols-2 gap-2">
+                    <button type="button" className="secondary min-h-11" onClick={() => setRequestedCustomerId(null)}>Keep customer</button>
+                    <button type="button" className="primary min-h-11" onClick={() => {
+                      update(changeSaleCustomer(draft, requestedCustomerId));
+                    }}>Yes, change customer</button>
+                  </div>
+                </div>
+              )}
+              <ul className="grid gap-2" aria-label="Choose a customer">
+                {matchedCustomers.map((c) => (
+                  <li key={c.id}>
+                    <button
+                      type="button"
+                      className={draft.customerId === c.id
+                        ? "flex min-h-20 w-full items-center gap-3 rounded-xl border-2 border-emerald-700 bg-emerald-50 px-4 py-3 text-left"
+                        : "flex min-h-20 w-full items-center gap-3 rounded-xl border border-stone-200 bg-white px-4 py-3 text-left hover:border-emerald-500 hover:bg-emerald-50"}
+                      aria-pressed={draft.customerId === c.id}
+                      onClick={() => chooseSaleCustomer(c.id)}
+                    >
+                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-stone-100 text-stone-700">
+                        <SaleIcon name="user" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block break-words font-bold text-stone-950">{c.name}</span>
+                        <span className="block text-sm text-stone-600">{c.phone || "No phone number"}</span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1 text-sm font-bold text-emerald-800">
+                        {draft.customerId === c.id
+                          ? <><SaleIcon name="check" className="h-4 w-4" /> Selected</>
+                          : <>Choose <SaleIcon name="arrow" className="h-4 w-4" /></>}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {namedCustomers.length > 0 && !matchedCustomers.length && (
+                <div className="rounded-xl border border-stone-200 bg-white p-4">
+                  <p className="font-semibold">No matching customers</p>
+                  <p className="mt-1 text-sm text-stone-600">Try a different name or phone number.</p>
+                  <button type="button" className="secondary mt-3" onClick={() => setCustomerQuery("")}>Clear search</button>
+                </div>
+              )}
             </div>
-            {scope.kind==="shop" && <button
-              type="button"
-              className="secondary w-full gap-2 border-emerald-200 text-emerald-900"
-              onClick={() => {
-                if (draft.customerId && hasCustomerBoundSaleWork(draft)) setConfirmNewCustomer(true);
-                else setNewCustomer({ id: crypto.randomUUID(), draftId: sales.state.active?.id ?? null });
-              }}
-            >
-              <SaleIcon name="plus" className="h-5 w-5" /> Add new customer
-            </button>}
-            {scope.kind==="depot" && links.customers && <Link href={links.customers} className="secondary w-full">Go to depot customers</Link>}
-            {scope.kind==="shop" && confirmNewCustomer && (
-              <div role="group" aria-label="Confirm creating a new customer for this sale" className="rounded-xl border border-amber-200 bg-amber-50 p-4">
-                <p className="font-bold text-amber-950">Create a different customer for this sale?</p>
-                <p className="mt-1 text-sm text-amber-950">Your drinks will stay, but payments and empty-return choices for the current customer will be cleared after the new customer is created.</p>
-                <div className="mt-3 grid grid-cols-2 gap-2">
-                  <button type="button" className="secondary min-h-11" onClick={() => setConfirmNewCustomer(false)}>Keep customer</button>
-                  <button type="button" className="primary min-h-11" onClick={() => {
-                    setConfirmNewCustomer(false);
-                    setNewCustomer({ id: crypto.randomUUID(), draftId: sales.state.active?.id ?? null });
-                  }}>Continue</button>
-                </div>
-              </div>
-            )}
-            {catalog.customers.length > 0 && (
-              <p className="text-sm font-medium text-stone-600">
-                {matchedCustomers.length} {matchedCustomers.length === 1 ? "customer" : "customers"} found
-              </p>
-            )}
-            {!catalog.customers.length && (
-              <div className="rounded-xl border border-dashed border-stone-300 bg-white p-5">
-                <p className="font-bold">No customers yet</p>
-                <p className="mt-1 text-sm text-stone-600">Add your first customer to start recording sales.</p>
-              </div>
-            )}
-            {requestedCustomerId && requestedCustomerId !== draft.customerId && (
-              <div role="group" aria-label="Confirm changing customer" className="rounded-xl border border-amber-200 bg-amber-50 p-4">
-                <p className="font-bold text-amber-950">
-                  Change this sale to {catalog.customers.find((c) => c.id === requestedCustomerId)?.name ?? "another customer"}?
-                </p>
-                <p className="mt-1 text-sm text-amber-950">The drinks will stay. The amounts paid and empty-return choices will be cleared so they cannot be put on the wrong customer&apos;s account.</p>
-                <div className="mt-3 grid grid-cols-2 gap-2">
-                  <button type="button" className="secondary min-h-11" onClick={() => setRequestedCustomerId(null)}>Keep customer</button>
-                  <button type="button" className="primary min-h-11" onClick={() => {
-                    update(changeSaleCustomer(draft, requestedCustomerId));
-                  }}>Yes, change customer</button>
-                </div>
-              </div>
-            )}
-            <ul className="grid gap-2" aria-label="Choose a customer">
-              {matchedCustomers.map((c) => (
-                <li key={c.id}>
-                  <button
-                    type="button"
-                    className={draft.customerId === c.id
-                      ? "flex min-h-20 w-full items-center gap-3 rounded-xl border-2 border-emerald-700 bg-emerald-50 px-4 py-3 text-left"
-                      : "flex min-h-20 w-full items-center gap-3 rounded-xl border border-stone-200 bg-white px-4 py-3 text-left hover:border-emerald-500 hover:bg-emerald-50"}
-                    aria-pressed={draft.customerId === c.id}
-                    onClick={() => {
-                      if (draft.customerId && draft.customerId !== c.id && hasCustomerBoundSaleWork(draft)) {
-                        setRequestedCustomerId(c.id);
-                        return;
-                      }
-                      update(changeSaleCustomer(draft, c.id));
-                    }}
-                  >
-                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-stone-100 text-stone-700">
-                      <SaleIcon name="user" />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block break-words font-bold text-stone-950">{c.name}</span>
-                      <span className="block text-sm text-stone-600">{c.phone || "No phone number"}</span>
-                    </span>
-                    <span className="flex shrink-0 items-center gap-1 text-sm font-bold text-emerald-800">
-                      {draft.customerId === c.id
-                        ? <><SaleIcon name="check" className="h-4 w-4" /> Selected</>
-                        : <>Choose <SaleIcon name="arrow" className="h-4 w-4" /></>}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-            {catalog.customers.length > 0 && !matchedCustomers.length && (
-              <div className="rounded-xl border border-stone-200 bg-white p-4">
-                <p className="font-semibold">No matching customers</p>
-                <p className="mt-1 text-sm text-stone-600">Try a different name or phone number.</p>
-                <button type="button" className="secondary mt-3" onClick={() => setCustomerQuery("")}>Clear search</button>
-              </div>
-            )}
           </section>
         )}
         {step === "drinks" && (
-          <div className="space-y-6">
-            <section aria-labelledby="sale-price-preference" className="rounded-xl border border-stone-200 bg-white p-3 sm:p-4">
-              <h2 id="sale-price-preference" className="text-base font-bold text-stone-950">How is the customer buying?</h2>
-              <p className="mt-1 text-sm text-stone-600">Choose how to price the next drink. You can change it for each drink.</p>
-              <div className="mt-3 grid grid-cols-2 gap-2" role="group" aria-label="Pricing for the next drink">
-                {(["wholesale", "retail"] as const).map((mode) => (
-                  <button key={mode} type="button"
-                    aria-pressed={browsingMode === mode}
-                    className={(browsingMode === mode
-                      ? "border-emerald-800 bg-emerald-50 text-emerald-950"
-                      : "border-stone-200 bg-white text-stone-800") + " min-h-16 rounded-xl border-2 px-3 py-3 text-left"}
-                    onClick={() => update({ preferredSellingMode: mode })}>
-                    <span className="block font-bold">{mode === "retail" ? "Retail" : "Wholesale"}</span>
-                    <span className="mt-1 block text-xs">{mode === "retail" ? "Bottles at bottle price" : "Crates and parts of crates"}</span>
-                  </button>
-                ))}
-              </div>
-              <p className="mt-2 text-xs text-emerald-900" role="status">
-                Showing {browsingMode === "retail" ? "retail bottle" : "wholesale crate"} prices below.
-              </p>
-              {draft.lines.length > 0 && <p className="mt-1 text-xs text-stone-600">Already added drinks keep their prices. This choice only affects the next new drink.</p>}
-            </section>
-            <section aria-labelledby="sale-choose-drink">
-              <div className="mb-3">
-                <label id="sale-choose-drink" className="text-lg font-bold text-stone-950" htmlFor="sale-drink-search">
-                  Find a drink
-                </label>
-                <input
-                  id="sale-drink-search"
-                  type="search"
-                  placeholder="Search drinks by name or size"
-                  maxLength={120}
-                  value={draft.productQuery}
-                  onChange={(e) => update({ productQuery: e.target.value })}
-                />
-                <p className="mt-1.5 text-xs text-stone-600">
-                  {visibleProducts.length} {visibleProducts.length === 1 ? "drink" : "drinks"} found
-                </p>
-              </div>
-              {draft.lines.length > 0 && (
-                <details className="mb-3 overflow-hidden rounded-xl border border-emerald-200 bg-emerald-50/70">
-                  <summary className="flex min-h-12 cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-3 py-2 [&::-webkit-details-marker]:hidden">
-                    <span className="flex min-w-0 items-center gap-2 font-bold text-emerald-950">
-                      <SaleIcon name="bag" className="h-4 w-4 shrink-0" />
-                      In this sale · {draft.lines.length} {draft.lines.length === 1 ? "drink" : "drinks"}
+          <div className="space-y-2">
+              {latestSaleLine && (
+                <details className="group overflow-hidden rounded-xl border border-emerald-700/35 bg-[var(--surface)]">
+                  <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-2.5 py-1.5 marker:hidden [&::-webkit-details-marker]:hidden">
+                    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-emerald-100 text-emerald-900">
+                      <SaleIcon name="receipt" className="size-4" />
                     </span>
-                    <span className="flex shrink-0 items-center gap-2 text-sm text-emerald-900">
-                      <strong className="tabular-nums">{total === undefined ? "Check prices" : formatNaira(total)}</strong>
-                      <span className="font-semibold underline underline-offset-4">View / edit</span>
+                    <span className="min-w-0 flex-1">
+                      <strong className="block text-sm leading-tight text-emerald-950">This sale</strong>
+                      <span className="flex items-center gap-1 text-xs leading-tight text-stone-600">
+                        <span className="min-w-0 truncate">{latestSaleDrink?.name ?? "Unavailable drink"}</span>
+                        <span className="shrink-0">·</span>
+                        <span className="min-w-0 truncate">{saleQuantityLabel(latestSaleLine.quantity)}</span>
+                      </span>
                     </span>
+                    {draft.lines.length > 1 && <span className="shrink-0 rounded-full bg-[var(--surface-soft)] px-2 py-0.5 text-xs font-bold tabular-nums text-emerald-950">+{draft.lines.length - 1}<span className="sr-only"> more drinks</span></span>}
+                    <svg aria-hidden="true" viewBox="0 0 16 16" className="size-4 shrink-0 text-emerald-900 transition-transform group-open:rotate-180 motion-reduce:transition-none" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="m4 6 4 4 4-4" />
+                    </svg>
                   </summary>
-                <ul className="divide-y divide-emerald-200 px-4">
+                <ul className="divide-y divide-[var(--rule)] border-t border-[var(--rule)] px-2.5">
                   {draft.lines.map((line) => {
                     const item = catalog.products.find((p) => p.id === line.productId);
-                    return (
-                      <li key={line.productId} className="flex min-w-0 items-start gap-3 py-3">
-                        <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-emerald-100 bg-white">
-                          {item ? <ProductImage src={item.image_url} name={item.name} /> : <span className="block p-2 text-xs">Drink unavailable</span>}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <p className="break-words font-bold text-stone-950">
+                    const removeOpen = removeLineId === line.productId;
+                    const drinkDetails = (
+                      <>
+                        <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-md bg-[var(--surface-soft)]">
+                          {item ? <SaleDrinkImage product={item} /> : <SaleIcon name="receipt" className="size-4" />}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <strong className="block break-words text-sm leading-tight text-stone-950">
                             {item?.name ?? "Unavailable drink"} {item?.size}
-                          </p>
-                          <p className="mt-0.5 text-sm text-stone-700">{saleQuantityLabel(line.quantity)}</p>
-                          <p className="mt-1 font-bold tabular-nums text-stone-950">{item ? linePriceLabel(item, line.quantity) : "Check drink"}</p>
-                          <div className="mt-3 flex flex-wrap gap-2">
-                            {item && (
-                              <button type="button" className="secondary min-h-12 gap-1.5 px-3 py-2 text-sm" onClick={() => edit(item)}>
-                                <SaleIcon name="edit" className="h-4 w-4" /> Change quantity
-                              </button>
-                            )}
-                            <button type="button" className="inline-flex min-h-12 items-center justify-center gap-1.5 rounded-lg border border-stone-200 bg-white px-3 py-2 text-sm font-semibold text-red-800 hover:border-red-300 hover:bg-red-50"
-                              aria-expanded={removeLineId === line.productId}
-                              onClick={() => setRemoveLineId(removeLineId === line.productId ? null : line.productId)}>
-                              <SaleIcon name="trash" className="h-4 w-4" /> Remove
+                          </strong>
+                          <span className="mt-0.5 block text-xs leading-tight text-stone-600">{saleQuantityLabel(line.quantity)}</span>
+                        </span>
+                        <strong className="max-w-[38%] shrink-0 break-words text-right text-sm leading-tight tabular-nums text-stone-950">
+                          {item ? linePriceLabel(item, line.quantity) : "Check drink"}
+                        </strong>
+                      </>
+                    );
+                    return (
+                      <li key={line.productId} className="min-w-0 py-1">
+                        <div className="flex min-w-0 items-center gap-1">
+                          {item ? (
+                            <button type="button" aria-label={`Change quantity for ${[item.name, item.size].filter(Boolean).join(" ")}: ${saleQuantityLabel(line.quantity)}, ${linePriceLabel(item, line.quantity)}`}
+                              className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-left hover:bg-[var(--surface-soft)]"
+                              onClick={() => edit(item)}>
+                              {drinkDetails}
+                              <SaleIcon name="edit" className="size-4 shrink-0 text-emerald-800" />
                             </button>
-                          </div>
-                          {removeLineId === line.productId && (
-                            <div role="group" aria-label="Confirm removing drink" className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3">
-                              <p className="text-sm font-bold text-red-950">Remove {item?.name ?? "this drink"} from the sale?</p>
-                              <p className="mt-1 text-xs text-red-900">Only this unsaved drink will be removed. The total and expected empty returns will update.</p>
-                              <div className="mt-2 grid grid-cols-2 gap-2">
-                                <button type="button" className="secondary min-h-11" onClick={() => setRemoveLineId(null)}>Keep drink</button>
-                                <button type="button" className="min-h-11 rounded-lg bg-red-800 px-3 text-sm font-bold text-white" onClick={() => update({ lines: removeSaleLine(draft.lines, line.productId) })}>Yes, remove</button>
-                              </div>
-                            </div>
-                          )}
+                          ) : <div className="flex min-h-11 min-w-0 flex-1 items-center gap-2 px-1.5 py-1">{drinkDetails}</div>}
+                          <button type="button" aria-label={`Remove ${item ? [item.name, item.size].filter(Boolean).join(" ") : "unavailable drink"}`} aria-expanded={removeOpen}
+                            className="grid size-11 shrink-0 place-items-center rounded-lg text-red-800 hover:bg-red-50 aria-expanded:bg-red-50"
+                            onClick={() => setRemoveLineId(removeOpen ? null : line.productId)}>
+                            <SaleIcon name="trash" className="size-4" />
+                          </button>
                         </div>
+                        {removeOpen && (
+                          <div role="group" aria-label="Confirm removing drink" className="mb-1 mt-1 rounded-lg border border-red-200 bg-red-50 p-3">
+                            <p className="text-sm font-bold text-red-950">Remove {item?.name ?? "this drink"} from the sale?</p>
+                            <div className="mt-2 grid grid-cols-2 gap-2">
+                              <button type="button" className="secondary !min-h-11 !px-2 !py-1 text-sm" onClick={() => setRemoveLineId(null)}>Keep drink</button>
+                              <button type="button" className="min-h-11 rounded-lg bg-red-800 px-2 text-sm font-bold text-white" onClick={() => {
+                                setRemoveLineId(null);
+                                update({ lines: removeSaleLine(draft.lines, line.productId) });
+                              }}>Yes, remove</button>
+                            </div>
+                          </div>
+                        )}
                       </li>
                     );
                   })}
                 </ul>
                 </details>
               )}
-              <ul className="grid min-w-0 gap-3 sm:grid-cols-2" aria-label="Available drinks to choose">
+            <section aria-label="Pricing for the next drink">
+              <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--surface-soft)] p-1" role="group" aria-label="Pricing for the next drink">
+                {(["wholesale", "retail"] as const).map((mode) => (
+                  <button key={mode} type="button"
+                    aria-pressed={browsingMode === mode}
+                    className={(browsingMode === mode
+                      ? "border-emerald-700 bg-emerald-50 text-emerald-950"
+                      : "border-transparent text-stone-700") + " flex min-h-11 min-w-0 flex-wrap items-center justify-center gap-x-1.5 rounded-lg border px-1.5 py-1.5 text-sm"}
+                    onClick={() => update({ preferredSellingMode: mode })}>
+                    <span className="block font-bold">{mode === "retail" ? "Retail" : "Wholesale"}</span>
+                    <span className="text-xs text-stone-600">{mode === "retail" ? "Bottles" : "Crates"}</span>
+                  </button>
+                ))}
+              </div>
+              <p className="sr-only" role="status">
+                Showing {browsingMode === "retail" ? "retail bottle" : "wholesale crate"} prices. Drinks already added keep their prices.
+              </p>
+            </section>
+            <section aria-labelledby="sale-choose-drink">
+              <div className="mb-2.5">
+                <label id="sale-choose-drink" className="sr-only" htmlFor="sale-drink-search">
+                  Find a drink
+                </label>
+                <div className="relative">
+                  <SaleIcon name="search" className="pointer-events-none absolute left-3 top-1/2 size-5 -translate-y-1/2 text-stone-600" />
+                  <input
+                    ref={drinkSearch}
+                    id="sale-drink-search"
+                    type="search"
+                    placeholder="Search drinks"
+                    autoComplete="off"
+                    maxLength={120}
+                    className="h-10 min-h-0! rounded-xl! py-0! pr-12! pl-10! [appearance:none] [&::-webkit-search-cancel-button]:appearance-none"
+                    value={draft.productQuery}
+                    onChange={(e) => update({ productQuery: e.target.value })}
+                  />
+                  {draft.productQuery && (
+                    <button
+                      type="button"
+                      aria-label="Clear drink search"
+                      className="absolute right-0.5 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-lg text-stone-600 hover:bg-[var(--surface-soft)]"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        drinkSearch.current?.focus({ preventScroll: true });
+                        update({ productQuery: "" });
+                      }}
+                    >
+                      <SaleIcon name="close" className="size-4" />
+                    </button>
+                  )}
+                </div>
+                <p className="sr-only" role="status">
+                  {visibleProducts.length} {visibleProducts.length === 1 ? "drink" : "drinks"} found
+                </p>
+              </div>
+              <ul className="grid min-w-0 gap-2 sm:grid-cols-2" aria-label="Available drinks to choose">
                 {visibleProducts.map((p) => {
                   const line = draft.lines.find((item) => item.productId === p.id);
                   const setupIssue = saleProductSetupIssue(p);
-                  const shownPrice = saleCardPrice(p, browsingMode);
+                  const cardMode = line ? modeForSaleDrink(draft, line.quantity) : browsingMode;
+                  const shownPrice = saleCardPrice(p, cardMode);
                   const selectable = Boolean(p.available) && !setupIssue && shownPrice.available;
+                  const [unitPrice, unit] = shownPrice.available ? shownPrice.primary.split(" / ") : [];
+                  const amount = line ? linePriceLabel(p, line.quantity) : unitPrice;
+                  const qtyInSale = line ? saleQuantityLabel(line.quantity) : null;
                   return (
                     <li key={p.id} className="min-w-0">
                       <div className={line
-                        ? "h-full rounded-xl border-2 border-emerald-700 bg-emerald-50"
+                        ? "h-full rounded-xl border border-emerald-700 bg-emerald-50"
                         : "h-full rounded-xl border border-stone-200 bg-white"}>
                         <button
                           type="button"
-                          className="flex min-h-32 w-full items-center gap-3 rounded-xl p-3 text-left disabled:opacity-70"
+                          className="flex min-h-[3.75rem] w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left disabled:opacity-70 sm:gap-3 sm:px-3"
                           disabled={!selectable}
                           onClick={() => edit(p)}
                         >
-                          <span className="h-24 w-24 shrink-0 overflow-hidden rounded-lg bg-stone-50">
-                            <ProductImage src={p.image_url} name={p.name} />
+                          <span data-drink-picker-photo="" aria-hidden="true" className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-lg bg-stone-50 sm:size-11">
+                            <SaleDrinkImage product={p}/>
                           </span>
                           <span className="min-w-0 flex-1">
-                            <span className="block break-words text-base font-bold text-stone-950">{p.name} {p.size}</span>
-                            <span className={p.available === 0 ? "mt-1 block text-sm font-semibold text-red-800" : "mt-1 block text-sm text-stone-600"}>
-                              {available(p)}
+                            <span className="block break-words text-sm font-bold leading-tight text-stone-950 sm:text-base">{p.name} {p.size}</span>
+                            <span className={p.available === 0 ? "mt-0.5 block text-xs font-semibold text-red-800" : "mt-0.5 block text-xs text-stone-600"}>
+                              {p.available && p.available > 0 ? formatQuantity(p.available, p.bottles_per_crate) + " in stock" : available(p)}
                             </span>
-                            <span className="mt-1 block text-sm font-bold text-emerald-950" aria-label={browsingMode + " price: " + shownPrice.primary}>
-                              {shownPrice.primary}
-                            </span>
-                            <span className="block text-xs text-stone-600">{shownPrice.secondary}</span>
-                            <span className={line ? "mt-2 flex items-center gap-1 text-sm font-bold text-emerald-900" : "mt-2 flex items-center gap-1 text-sm font-bold text-emerald-800"}>
-                              {setupIssue ? "Setup needed" : !p.available ? "Cannot add" : !shownPrice.available ? "Set price for " + browsingMode : line
-                                ? <><SaleIcon name="check" className="h-4 w-4" /> In this sale · Change</>
-                                : <><SaleIcon name="plus" className="h-4 w-4" /> Add this drink</>}
-                            </span>
+                            {qtyInSale && <span className="mt-0.5 block text-xs font-semibold text-emerald-900">{qtyInSale} in sale</span>}
                           </span>
+                          {amount && <span className="max-w-[42%] shrink-0 text-right" aria-label={line ? "Line total: " + amount : cardMode + " price: " + shownPrice.primary}>
+                            <span className="block break-words text-sm font-bold leading-tight tabular-nums text-emerald-950">{amount}</span>
+                            <span className="block text-xs text-stone-600">{line ? "Line total" : `per ${unit}`}</span>
+                          </span>}
+                          {selectable && <span className="ml-2 grid size-8 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-900">
+                            <SaleIcon name={line ? "edit" : "plus"} className="size-4"/>
+                            <span className="sr-only">{line ? "Change quantity" : "Add this drink"}</span>
+                          </span>}
                         </button>
                         {(setupIssue || !shownPrice.available) && (
                           <Link className="quiet-link mx-3 mb-2 inline-block text-sm" href={links.product(p.id)}>
-                            {setupIssue ? "Finish drink setup" : browsingMode === "retail" ? "Set retail bottle price" : "Set wholesale crate price"}
+                            {setupIssue ? "Finish drink setup" : cardMode === "retail" ? "Set retail bottle price" : "Set wholesale crate price"}
                           </Link>
                         )}
                       </div>
@@ -1310,12 +1453,11 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               {visibleProducts.length === 0 && (
                 <div className="rounded-xl border border-stone-200 bg-white p-5">
                   <p className="font-semibold">No drinks found</p>
-                  <p className="mt-1 text-sm text-stone-600">Try another name or clear your search.</p>
-                  {draft.productQuery && <button type="button" className="secondary mt-3" onClick={() => update({ productQuery: "" })}>Clear search</button>}
+                  <p className="mt-1 text-sm text-stone-600">Try a different name or size.</p>
                 </div>
               )}
             </section>
-            <div className="sale-sticky-actions sticky z-10 flex min-w-0 items-center gap-3 border-t border-stone-300 bg-background py-3">
+            {draft.lines.length > 0 && <div className="sale-sticky-actions sticky z-10 flex min-w-0 items-center gap-3 border-t border-stone-300 bg-background py-2">
               <div className="min-w-0 flex-1">
                 <p className="truncate text-xs font-semibold text-stone-600">
                   {draft.lines.length} {draft.lines.length === 1 ? "drink" : "drinks"} in sale
@@ -1327,31 +1469,28 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               <button
                 type="button"
                 className="primary min-h-12 shrink-0 gap-1.5 px-4"
-                disabled={!draft.lines.length || pending || revalidateSaleDraft(draft, catalog).warnings.length > 0}
+                disabled={pending || revalidateSaleDraft(draft, catalog).warnings.length > 0}
                 onClick={quickCheck}
               >
-                {pending ? "Working…" : draft.lines.length ? "Next: Empty returns" : "Add a drink"}
-                {draft.lines.length > 0 && !pending && <SaleIcon name="arrow" className="h-4 w-4" />}
+                {pending ? "Working…" : "Next: Empty returns"}
+                {!pending && <SaleIcon name="arrow" className="h-4 w-4" />}
               </button>
-            </div>
+            </div>}
           </div>
         )}
         {step === "quantity" && product && (
           <>
-            <div className="flex items-center gap-4 rounded-xl border border-stone-200 bg-white p-3 sm:p-4">
-              <div className="h-24 w-24 shrink-0 overflow-hidden rounded-lg bg-stone-50 sm:h-28 sm:w-28">
-                <ProductImage src={product.image_url} name={product.name} />
-              </div>
+            <div className="flex items-center gap-2.5 px-0.5 py-0.5">
+              <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-lg bg-[var(--surface-soft)] sm:size-12">
+                <SaleDrinkImage product={product}/>
+              </span>
               <div className="min-w-0 flex-1">
-                <h2 className="break-words text-xl font-bold text-stone-950">{product.name} {product.size}</h2>
-                <p className="mt-2 font-medium text-stone-700">{available(product)}</p>
-                {draft.lines.some((line) => line.productId === product.id) && (
-                  <p className="mt-1 text-sm font-semibold text-emerald-800">Editing a drink already in this sale</p>
-                )}
+                <h2 className="break-words text-base font-bold text-stone-950 sm:text-lg">{product.name} {product.size}</h2>
+                <p className="text-xs leading-5 text-stone-600">{available(product)}</p>
               </div>
             </div>
             <form
-              className="space-y-5"
+              className="sale-quantity-form space-y-2.5"
               onSubmit={(e) => {
                 e.preventDefault();
                 if (sessionExpired || saveUncertain) {
@@ -1379,20 +1518,20 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 }
               }}
             >
-              <fieldset className="rounded-xl border border-stone-200 bg-white p-3 sm:p-4">
-                <legend className="px-1 text-lg font-bold">How are they buying?</legend>
-                <div className="grid grid-cols-2 gap-2">
-                  <button type="button" aria-pressed={pricingMode === "wholesale"} className={(pricingMode === "wholesale" ? "border-emerald-800 bg-emerald-50 text-emerald-950" : "border-stone-200 bg-white text-stone-800") + " min-h-24 rounded-lg border-2 px-3 py-3 text-left"} onClick={() => requestQuantityMode("wholesale")}>
-                    <span className="block font-bold">Wholesale</span>
-                    <span className="mt-1 block text-xs leading-5">Crates and parts of a crate</span>
-                  </button>
-                  <button type="button" aria-pressed={pricingMode === "retail"} className={(pricingMode === "retail" ? "border-emerald-800 bg-emerald-50 text-emerald-950" : "border-stone-200 bg-white text-stone-800") + " min-h-24 rounded-lg border-2 px-3 py-3 text-left"} disabled={product.bottle_price === null} onClick={() => requestQuantityMode("retail")}>
-                    <span className="block font-bold">Retail</span>
-                    <span className="mt-1 block text-xs leading-5">Every bottle at bottle price</span>
-                  </button>
+              <details className="group border-b border-[var(--rule)] px-0.5 text-sm">
+                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-lg font-semibold marker:hidden [&::-webkit-details-marker]:hidden">
+                  <span>{pricingMode === "retail" ? "Retail · Bottles" : "Wholesale · Crates"}</span>
+                  <span className="flex shrink-0 items-center gap-1 text-xs text-emerald-800">
+                    Change pricing
+                    <svg aria-hidden="true" viewBox="0 0 16 16" className="size-3.5 shrink-0 transition-transform group-open:rotate-180 motion-reduce:transition-none" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="m4 6 4 4 4-4" /></svg>
+                  </span>
+                </summary>
+                <div role="group" aria-label="Pricing for this drink" className="grid grid-cols-2 gap-2 pb-2">
+                  <button type="button" aria-pressed={pricingMode === "wholesale"} className={pricingMode === "wholesale" ? "primary !min-h-11 !py-1.5" : "secondary !min-h-11 !py-1.5"} onClick={() => requestQuantityMode("wholesale")}>Wholesale</button>
+                  <button type="button" aria-pressed={pricingMode === "retail"} className={pricingMode === "retail" ? "primary !min-h-11 !py-1.5" : "secondary !min-h-11 !py-1.5"} disabled={product.bottle_price === null} onClick={() => requestQuantityMode("retail")}>Retail</button>
                 </div>
                 {requestedMode && requestedMode !== pricingMode && (
-                  <div role="group" aria-label="Confirm price mode change" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                  <div role="group" aria-label="Confirm price mode change" className="mb-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
                     <p className="font-bold text-amber-950">Switch this drink to {requestedMode === "retail" ? "Retail" : "Wholesale"}?</p>
                     <p className="mt-1 text-sm text-amber-950">The quantity entered on this screen will be cleared. Any drink already saved in this sale remains unchanged until you save a new quantity.</p>
                     <div className="mt-3 grid grid-cols-2 gap-2">
@@ -1401,22 +1540,22 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                     </div>
                   </div>
                 )}
-                {!requestedMode && <p className="mt-2 text-xs leading-5 text-stone-600">Changing the pricing mode clears the quantity on this screen, after you confirm.</p>}
-                {product.bottle_price === null && <p className="mt-2 text-sm font-medium text-amber-900">Bottle price not set. Retail is unavailable.</p>}
-              </fieldset>
+                {product.bottle_price === null && <p className="pb-2 text-xs font-medium text-amber-900">Bottle price not set. Retail is unavailable.</p>}
+              </details>
+              {pricingMode === "wholesale" && quantitySummary}
               {pricingMode === "wholesale" && (
                 <>
               <div>
-                <label htmlFor="sale-crates">
-                  Whole crates ·{" "}
-                  {product.full_crate_price === null
+                <label htmlFor="sale-crates" className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                  <span>Whole crates</span>{" "}
+                  <span className="text-xs font-medium text-stone-600">{product.full_crate_price === null
                     ? "Price not set"
-                    : `${formatNaira(product.full_crate_price)} each`}
+                    : `${formatNaira(product.full_crate_price)} each`}</span>
                 </label>
                 <div className="flex items-stretch gap-2">
-                  <button type="button" className="secondary w-12 shrink-0 px-0 text-2xl" aria-label="Remove one whole crate" disabled={Boolean(cratesInputError) || Number(draft.crates) === 0} onClick={() => changeNumber("crates", -1)}>−</button>
+                  <button type="button" className="secondary !min-h-11 w-11 shrink-0 !px-0 !py-0 text-xl" aria-label="Remove one whole crate" disabled={Boolean(cratesInputError) || Number(draft.crates) === 0} onClick={() => changeNumber("crates", -1)}>−</button>
                 <input
-                  className="min-w-0 flex-1 text-center text-xl font-bold tabular-nums"
+                  className="h-11 !min-h-11 min-w-0 flex-1 !py-0 text-center text-2xl! font-bold tabular-nums"
                   id="sale-crates"
                   onFocus={selectDefaultZero}
                   onClick={selectDefaultZero}
@@ -1432,7 +1571,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   }
                   onChange={(e) => update({ crates: e.target.value })}
                 />
-                  <button type="button" className="secondary w-12 shrink-0 px-0 text-2xl" aria-label="Add one whole crate" disabled={!canIncreaseQuantity("crates")} onClick={() => changeNumber("crates", 1)}>+</button>
+                  <button type="button" className="secondary !min-h-11 w-11 shrink-0 !px-0 !py-0 text-xl" aria-label="Add one whole crate" disabled={!canIncreaseQuantity("crates")} onClick={() => changeNumber("crates", 1)}>+</button>
                 </div>
                 {cratesInputError && (
                   <p
@@ -1458,7 +1597,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 <legend className="mb-2 font-semibold">
                   Part of a crate
                 </legend>
-                <div className="grid grid-cols-2 gap-2 min-[360px]:grid-cols-4">
+                <div className="grid grid-cols-4 gap-1.5">
                   {(product.bottles_per_crate === 24 ? [0, 1, 2, 3, 4, 5, 6, 7] : [0, 1, 2, 3]).map((part) => {
                     const eighths = (product.bottles_per_crate === 24 && part % 2 ? part : 0) as 0 | 1 | 3 | 5 | 7;
                     const fraction = (product.bottles_per_crate === 24 ? (part % 2 ? 0 : part / 2) : part) as 0 | 1 | 2 | 3;
@@ -1469,53 +1608,26 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                       try { amount = priceQuantity({ ...product, available: Number.MAX_SAFE_INTEGER }, { crates: 0, fraction, eighths, bottles: 0 }).lineTotal; } catch { disabled = true; }
                       try { priceQuantity(product, { ...quantity(), fraction, eighths }); } catch { disabled = true; }
                     }
-                    return <button type="button" key={part} aria-pressed={chosen} className={chosen ? "primary" : "secondary"} disabled={disabled} onClick={() => update({ fraction, eighths })}>
-                      <span>{part === 0 ? "None" : `${eighths ? eighths * 3 : product.bottles_per_crate * fraction / 4} bottles`}
-                        {part > 0 && <span className="block text-xs">{amount === null ? "Price unavailable" : formatNaira(amount)}</span>}
+                    const fractionText = eighths ? eighths + "/8" : ["", "1/4", "1/2", "3/4"][fraction];
+                    const fractionDisplay = eighths
+                      ? ({1:"⅛",3:"⅜",5:"⅝",7:"⅞"} as const)[eighths]
+                      : ["None", "¼", "½", "¾"][fraction];
+                    const bottles = eighths ? eighths * 3 : product.bottles_per_crate * fraction / 4;
+                    const partPrice = amount === null ? "Price unavailable" : formatNaira(amount);
+                    return <button type="button" key={part} aria-pressed={chosen}
+                      aria-label={part === 0 ? "None" : `${fractionText} crate, ${bottles} bottles, ${partPrice}`}
+                      className={(chosen ? "primary" : "secondary") + " !min-h-11 !px-0.5 !py-1 text-xs leading-tight"} disabled={disabled} onClick={() => update({ fraction, eighths })}>
+                      <span>
+                        <span className={part > 0 ? "block text-lg leading-none" : undefined}>{fractionDisplay}</span>
                       </span>
                     </button>;
                   })}
                 </div>
-                <details className="mt-2 text-sm text-stone-600">
-                  <summary className="cursor-pointer py-2 text-emerald-900 underline underline-offset-4">Part-crate prices</summary>
-                  <p className="mt-1">¼:{" "}
-                  {(() => {
-                    try {
-                      return formatNaira(
-                        roundPartialPrice(effectivePartialPrice(product, "quarter")),
-                      );
-                    } catch {
-                      return "Price not set";
-                    }
-                  })()} {" "}
-                  · ½:{" "}
-                  {(() => {
-                    try {
-                      return formatNaira(roundPartialPrice(effectivePartialPrice(product, "half")));
-                    } catch {
-                      return "Price not set";
-                    }
-                  })()}
-                  {" "}· ¾:{" "}
-                  {(() => {
-                    try {
-                      return formatNaira(roundPartialPrice(
-                        effectivePartialPrice(product, "half") +
-                        effectivePartialPrice(product, "quarter"),
-                      ));
-                    } catch {
-                      return "Price not set";
-                    }
-                  })()}</p>
-                </details>
               </fieldset>
                 </>
               )}
               {pricingMode === "retail" && (
                 <div className="space-y-3">
-                  <p className="text-sm text-stone-700">
-                    {product.bottle_price === null ? "Bottle price not set." : formatNaira(product.bottle_price) + " per bottle."} Even half a crate is charged by the bottle, not at the wholesale half-crate price.
-                  </p>
                   <fieldset>
                     <legend className="mb-2 text-sm font-bold">Quick quantities</legend>
                     <div className="grid grid-cols-3 gap-2">
@@ -1543,16 +1655,16 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 </div>
               )}
               <div>
-                <label htmlFor="sale-bottles">
-                  {pricingMode === "retail" ? "Bottles" : "Extra loose bottles"}
-                  {product.bottle_price === null
-                    ? " · Price not set"
-                    : ` · ${formatNaira(product.bottle_price)} each`}
+                <label htmlFor="sale-bottles" className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                  <span>{pricingMode === "retail" ? "Bottles" : "Extra loose bottles"}</span>{" "}
+                  <span className="text-xs font-medium text-stone-600">{product.bottle_price === null
+                    ? "Price not set"
+                    : `${formatNaira(product.bottle_price)} each`}</span>
                 </label>
                 <div className="flex items-stretch gap-2">
-                  <button type="button" className="secondary w-12 shrink-0 px-0 text-2xl" aria-label="Remove one bottle" disabled={Boolean(bottlesInputError) || Number(draft.bottles) === 0} onClick={() => changeNumber("bottles", -1)}>−</button>
+                  <button type="button" className="secondary !min-h-11 w-11 shrink-0 !px-0 !py-0 text-xl" aria-label="Remove one bottle" disabled={Boolean(bottlesInputError) || Number(draft.bottles) === 0} onClick={() => changeNumber("bottles", -1)}>−</button>
                 <input
-                  className="min-w-0 flex-1 text-center text-xl font-bold tabular-nums"
+                  className="h-11 !min-h-11 min-w-0 flex-1 !py-0 text-center text-2xl! font-bold tabular-nums"
                   id="sale-bottles"
                   onFocus={selectDefaultZero}
                   onClick={selectDefaultZero}
@@ -1568,7 +1680,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   }
                   onChange={(e) => update({ bottles: e.target.value })}
                 />
-                  <button type="button" className="secondary w-12 shrink-0 px-0 text-2xl" aria-label="Add one bottle" disabled={!canIncreaseQuantity("bottles")} onClick={() => changeNumber("bottles", 1)}>+</button>
+                  <button type="button" className="secondary !min-h-11 w-11 shrink-0 !px-0 !py-0 text-xl" aria-label="Add one bottle" disabled={!canIncreaseQuantity("bottles")} onClick={() => changeNumber("bottles", 1)}>+</button>
                 </div>
                 {bottlesInputError && (
                   <p
@@ -1589,26 +1701,17 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   </button>
                 )}
               </div>
-              {preview ? (
-                <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-4" aria-live="polite">
-                  <p className="text-sm font-semibold text-emerald-950">This drink will be added as</p>
-                  <p className="mt-1 text-base font-semibold text-stone-900">
-                    {pricingMode === "retail" ? quantity().bottles + " bottles at retail price" : saleQuantityLabel(quantity())}
-                  </p>
-                  <p className="mt-2 text-2xl font-bold tabular-nums text-emerald-950">{formatNaira(preview.lineTotal)}</p>
-                </div>
-              ) : quantityError ? (
-                <p role="alert" className="text-red-800">{quantityError}</p>
-              ) : null}
-              <div className="sale-sticky-actions sticky z-10 -mx-4 flex items-center gap-3 border-t border-stone-200 bg-background px-4 pb-4 pt-3 sm:mx-0 sm:px-0">
+              {pricingMode === "retail" && quantitySummary}
+              {!preview && quantityError && <p role="alert" className="text-red-800">{quantityError}</p>}
+              <div className="sale-sticky-actions sticky z-10 -mx-4 flex items-center gap-2 border-t border-stone-200 bg-background px-4 py-2 sm:mx-0 sm:px-0">
                 <button
                   type="button"
-                  className="secondary min-h-12 shrink-0 px-4"
+                  className="secondary !min-h-11 shrink-0 !px-3 !py-2"
                   onClick={() => update({ step: "drinks" })}
                 >
                   Back
                 </button>
-                <button type="submit" className="primary min-w-0 flex-1" disabled={!preview}>
+                <button type="submit" className="primary !min-h-11 min-w-0 flex-1 !py-2" disabled={!preview}>
                   {draft.lines.some((l) => l.productId === product.id)
                     ? "Save quantity"
                     : "Add to sale"}
@@ -1651,7 +1754,6 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 bg-gradient-to-r from-emerald-950 via-emerald-900 to-emerald-800 px-4 py-3.5 text-white">
                   <div className="min-w-0">
                     <h2 className="text-sm font-medium text-emerald-100">Today&apos;s sale</h2>
-                    <p className="mt-0.5 text-xs text-emerald-200">Amount to settle</p>
                   </div>
                   <strong className="min-w-0 break-words text-2xl font-bold tracking-tight tabular-nums text-white [overflow-wrap:anywhere]">
                     {total === undefined ? "Check drinks" : formatNaira(total)}
@@ -1666,7 +1768,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   ) : (
                     <div id="sale-split-payment" role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
                       Multiple payment methods are temporarily unavailable. Your amounts are preserved;
-                      park this sale until the feature returns. Do not record them under one method.
+                      pause this sale until the feature returns. Do not record them under one method.
                     </div>
                   )
                 ) : (
@@ -1674,7 +1776,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 <div>
                   <p className="mb-2 text-sm font-semibold tracking-tight text-stone-900">How was it paid?</p>
                   <div role="group" aria-label="How the customer paid"
-                    className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    className="grid grid-cols-3 gap-1.5 sm:grid-cols-4">
                     {(["cash", "transfer", "pos"] as const).map((method) => (
                       <button key={method} type="button"
                         className={draft.paymentMode !== "split" && draft.paymentMethod === method
@@ -1682,15 +1784,15 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                           : "flex min-h-12 items-center justify-center gap-2 rounded-xl border border-stone-200 bg-stone-50/70 px-2 py-2.5 text-sm font-semibold text-stone-800 transition-colors hover:border-emerald-300 hover:bg-emerald-50"}
                         aria-pressed={draft.paymentMode !== "split" && draft.paymentMethod === method}
                         onClick={() => chooseSingleMethod(method)}>
-                        <SaleIcon name={method} className="h-[18px] w-[18px] shrink-0" />
+                        <SaleIcon name={method} className="hidden size-4 shrink-0 min-[360px]:block" />
                         {method === "cash" ? "Cash" : method === "transfer" ? "Transfer" : "POS"}
                       </button>
                     ))}
                     {(splitEnabled || multiEnabled) && (
                       <button type="button"
                         className={draft.paymentMode === "split"
-                          ? "flex min-h-12 items-center justify-center gap-2 rounded-xl border border-emerald-800 bg-emerald-900 px-2 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors"
-                          : "flex min-h-12 items-center justify-center gap-2 rounded-xl border border-stone-200 bg-stone-50/70 px-2 py-2.5 text-sm font-semibold text-stone-800 transition-colors hover:border-emerald-300 hover:bg-emerald-50"}
+                          ? "col-span-full flex min-h-11 items-center justify-center gap-2 rounded-xl border border-emerald-800 bg-emerald-900 px-2 text-sm font-semibold text-white sm:col-span-1"
+                          : "col-span-full flex min-h-11 items-center justify-center gap-2 rounded-xl border border-stone-200 bg-stone-50/70 px-2 text-sm font-semibold text-stone-800 sm:col-span-1"}
                         aria-pressed={draft.paymentMode === "split"}
                         onClick={() => setPaymentModeSafely(multiEnabled ? "multi" : "split")}>
                         <SaleIcon name="split" className="h-[18px] w-[18px] shrink-0" />
@@ -1727,7 +1829,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   )}
                   {draft.paymentMode === "split" && !splitEnabled && (
                     <div id="sale-split-payment" role="alert" className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
-                      <p>Cash + Transfer is temporarily unavailable. Keep both real payment methods recorded. If both have money entered, park this sale until split payments return; do not record them as one method.</p>
+                      <p>Cash + Transfer is temporarily unavailable. Keep both real payment methods recorded. If both have money entered, pause this sale until split payments return; do not record them as one method.</p>
                       <p className="mt-1 font-semibold">Cash {draft.splitCash ? formatNaira(Number(draft.splitCash)) : "—"} · Transfer {draft.splitTransfer ? formatNaira(Number(draft.splitTransfer)) : "—"}</p>
                       {!(Number(draft.splitCash) > 0 && Number(draft.splitTransfer) > 0) && (
                         <button type="button" className="secondary mt-2 w-full min-h-11"
@@ -1753,7 +1855,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                       </button>
                     </div>
                     {paymentInputError && <p id="sale-paid-error" role="alert" className="mt-1 text-sm text-red-800">{paymentInputError}</p>}
-                    {Number(draft.paid) === 0 && <p className="mt-1 text-xs text-stone-500">₦0 means the customer will pay later.</p>}
+                    {Number(draft.paid) === 0 && <p className="mt-1 text-xs text-stone-500">{walkIn ? "A walk-in sale must be paid in full." : "₦0 means the customer will pay later."}</p>}
                   </div>
                 )}
 
@@ -1820,7 +1922,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   </div>
                 )}
 
-                <div id="sale-previous-debt" tabIndex={-1} className="mt-4 border-t border-stone-100 pt-3">
+                {(!walkIn || Number(draft.oldDebtPaid) !== 0) && <div id="sale-previous-debt" tabIndex={-1} className="mt-4 border-t border-stone-100 pt-3">
                   <div className="flex items-center justify-between gap-2 text-sm">
                     <span className="font-semibold text-stone-800">Previous debt</span>
                     <strong className="tabular-nums text-stone-900">
@@ -1882,7 +1984,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                       )}
                     </details>
                   )}
-                </div>
+                </div>}
                 </>
                 )}
                 <dl className="mt-4 rounded-xl border border-emerald-100 bg-gradient-to-b from-emerald-50/80 to-white dark:from-emerald-950/60 dark:to-[#192821] px-3 py-3 text-sm sm:px-4" aria-live="polite">
@@ -1908,6 +2010,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   {depotDeposit.state==="ready"&&<div className="mt-3 flex justify-between gap-3">
                     <dt>Refundable deposit</dt><dd className="font-semibold">{formatNaira(depotDeposit.amount)}</dd>
                   </div>}
+                  {!walkIn && <>
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-emerald-100 pt-2.5">
                     <dt className="text-stone-600">Old debt left</dt>
                     <dd className="min-w-0 break-words text-right font-semibold tabular-nums [overflow-wrap:anywhere]">
@@ -1924,11 +2027,12 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                         : "Confirm on Review"}
                     </dd>
                   </div>
+                  </>}
                 </dl>
                 </div>
               </section>
             </fieldset>
-            <div className="sale-sticky-actions sticky z-10 -mx-4 space-y-2 border-t border-stone-200 bg-background px-4 pb-4 pt-3 sm:mx-0 sm:px-0">
+            <div className="sale-sticky-actions sticky z-10 -mx-4 space-y-2 border-t border-stone-200 bg-background px-4 py-2 sm:mx-0 sm:px-0">
             {paymentIssue && (
               <p id="payment-review-help" role="alert" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-950">
                 {paymentIssue.message}
@@ -2284,6 +2388,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
             )}
             {debtErrorMessage && <p role="alert" className="text-sm text-amber-900">{debtErrorMessage}</p>}
             <div className="sale-sticky-actions sticky z-10 -mx-4 border-t border-stone-200 bg-background/95 px-4 pb-3 pt-3 shadow-[0_-6px_18px_rgba(0,0,0,0.04)] backdrop-blur-sm sm:mx-0 sm:px-0 sm:shadow-none">
+              {walkInBlocked && <p role="status" className="text-sm text-amber-900">{walkInPaymentMessage}</p>}
               {reviewSaveBlocker && reviewSaveBlocker !== "pending" && (
                 <p role="status" id="sale-save-blocker" className="mb-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
                   {reviewSaveGuidance[reviewSaveBlocker]}
@@ -2451,7 +2556,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   >
                     {finalSaveConfirmed ? "Check again" : "Continue to save"}
                   </button>}
-                  <button type="button" className="quiet-link mt-1 w-full text-sm font-semibold" onClick={() => update({ step: "payment" })}>
+                  <button type="button" className="depot-flow-control mt-1 flex w-full justify-center" onClick={() => update({ step: "payment" })}>
                     ← Edit payment
                   </button>
                 </>

@@ -1,0 +1,40 @@
+"use server";
+
+import { notFound, redirect } from "next/navigation";
+import { isUuid } from "@/domain/ids";
+import { parseDepotPriceInput, parseExpectedDepotPrice } from "@/domain/depot-crate-selling-prices";
+import { createClient } from "@/lib/supabase/server";
+
+export async function saveCrateSellingPrice(businessId: string, productId: string, form: FormData) {
+  if (!isUuid(businessId) || !isUuid(productId)) notFound();
+  const path = "/businesses/" + businessId + "/prices/manage";
+  const queryValue = form.get("q");
+  const query = typeof queryValue === "string" ? queryValue.trim().slice(0, 80) : "";
+  const finish = (status: string): never => {
+    const params = new URLSearchParams({ status });
+    if (query) params.set("q", query);
+    redirect(path + "?" + params.toString());
+  };
+  const nextPrice = parseDepotPriceInput(form.get("price"));
+  const oldPrice = parseExpectedDepotPrice(form.get("expectedPrice"));
+  const revision = form.get("revision");
+  if (nextPrice === null || oldPrice === undefined ||
+      typeof revision !== "string" || (revision !== "" && !isUuid(revision))) {
+    return finish("invalid");
+  }
+  const supabase = await createClient();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) redirect("/sign-in?next=%2Fbusinesses");
+
+  // Rechecks the active owner and depot and compares both price and revision
+  // inside the same transaction that changes the selling price.
+  const { error } = await supabase.rpc("save_depot_crate_selling_price", {
+    p_business_id: businessId, p_product_id: productId, p_expected_price: oldPrice,
+    p_expected_revision: revision || null, p_price: nextPrice,
+  });
+  if (error?.code === "42501") notFound();
+  if (error?.code === "40001") return finish("stale");
+  if (error?.code === "22023") return finish("invalid");
+  if (error) return finish("unknown");
+  return finish("saved");
+}

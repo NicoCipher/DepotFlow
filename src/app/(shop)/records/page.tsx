@@ -1,9 +1,8 @@
 import Link from "next/link";
 import { requireOwner } from "@/lib/auth/owner";
 import { RecordsFilterPanel } from "@/components/records-filter-panel";
-import { formatBusinessDate } from "@/domain/sales";
 import { methodLabel } from "@/lib/receipts";
-import { RecordHistoryRow } from "@/components/record-history-row";
+import { RecordDayGroups, RecordsHeader, RecordsSearch } from "@/components/records-page-ui";
 import {
   recordKinds, recordMethods, recordRanges, recordFilter, recordDates,
   recordPage, recordCursor, writeRecordCursor, recordTypeName,
@@ -56,42 +55,16 @@ export default async function RecordsPage({
   const periodLabel = customDates ? `${dates.from || "From?"} – ${dates.to || "To?"}`
     : ({today:"Today","7d":"Last 7 days","30d":"Last 30 days",all:"All time"} as const)[range];
   const filterActive = Boolean(kind !== "all" || method !== "all" || customDates || range !== "30d");
-  const groups = dates.valid && feed ? Array.from(Map.groupBy(feed.items, item => item.day)) : [];
 
   return (
     <div className="space-y-5 pb-10">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="text-[11px] font-bold uppercase tracking-[.15em] text-emerald-800">Business history</p>
-          <h1 className="mt-1 text-3xl font-extrabold tracking-tight sm:text-4xl">Records</h1>
-          <p className="mt-1.5 text-sm leading-6 text-stone-600">Every sale, payment and empties return, easy to find.</p>
-        </div>
-        <Link href="/record-sale" className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-emerald-900 px-4 text-sm font-bold text-white shadow-sm transition hover:bg-emerald-800">
-          <span aria-hidden="true" className="text-lg">+</span> Record sale
-        </Link>
-      </header>
+      <RecordsHeader description="Every sale, payment and empties return, easy to find." saleHref="/record-sale"/>
 
-      <div className="flex items-stretch gap-2" role="search" aria-label="Search saved records">
-        <form action="/records" method="get" className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-stone-200 bg-white px-3 shadow-sm transition focus-within:border-emerald-700 focus-within:ring-1 focus-within:ring-emerald-700">
-          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="shrink-0 text-stone-500">
-            <circle cx="10.7" cy="10.7" r="6.7"/><path d="m16 16 5 5"/>
-          </svg>
-          <label htmlFor="records-search" className="sr-only">Search customer, business, phone or receipt number</label>
-          <input id="records-search" name="q" type="search" maxLength={120} defaultValue={query}
-            placeholder="Search customer or receipt"
-            className="min-h-12 min-w-0 flex-1 !rounded-none !border-0 !bg-transparent !px-0 !py-2 !text-sm !shadow-none !outline-none focus:!outline-none focus-visible:!outline-none"
-          />
-          {kind !== "all" && <input type="hidden" name="kind" value={kind} />}
-          {method !== "all" && <input type="hidden" name="method" value={method} />}
-          <input type="hidden" name="range" value={range}/>
-          {customDates && <><input type="hidden" name="from" value={dates.from}/><input type="hidden" name="to" value={dates.to}/></>}
-          <button type="submit" aria-label="Search records" className="grid size-10 shrink-0 place-items-center rounded-lg bg-emerald-900 text-white transition hover:bg-emerald-800 focus-visible:outline-offset-2">
-            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 12h15m-6-6 6 6-6 6"/></svg>
-          </button>
-        </form>
+      <RecordsSearch path="/records" saleHref="/record-sale" query={query} fields={{...(kind!=="all"?{kind}:{}),...(method!=="all"?{method}:{}),range,
+        ...(customDates?{from:dates.from,to:dates.to}:{})}}>
         <RecordsFilterPanel key={JSON.stringify({kind,method,range,from:dates.from,to:dates.to,query})} kind={kind} method={method} range={range} query={query}
           from={dates.from} to={dates.to} customDates={customDates}/>
-      </div>
+      </RecordsSearch>
 
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <span className="inline-flex min-h-8 items-center rounded-full bg-stone-200/70 px-3 font-semibold text-stone-700">{periodLabel}</span>
@@ -125,19 +98,7 @@ export default async function RecordsPage({
               <Link href="/records" className="secondary mt-5">Show recent records</Link>
             </div>
           ) : (
-            <div className="space-y-4">
-              {groups.map(([day, items]) => (
-                <section key={day} aria-label={day === today ? "Today" : formatBusinessDate(day)}>
-                  <div className="mb-2 flex items-center gap-2.5">
-                    <h3 className="text-xs font-extrabold uppercase tracking-[.11em] text-stone-600">{day === today ? "Today" : formatBusinessDate(day)}</h3>
-                    <div className="h-px flex-1 bg-stone-200"/>
-                  </div>
-                  <ul className="divide-y divide-stone-100 overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-[0_4px_18px_rgba(15,46,30,.035)]">
-                    {items.map(item => <RecordHistoryRow key={item.kind+"-"+item.id} item={item}/>)}
-                  </ul>
-                </section>
-              ))}
-            </div>
+            <RecordDayGroups items={feed!.items} today={today}/>
           )}
           {(page > 1 || feed!.has_more) && feed!.items.length > 0 && (
             <nav aria-label="Record pages" className="flex items-center justify-between gap-3 pt-2">

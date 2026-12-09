@@ -1,3 +1,4 @@
+import { CustomerAccountActivity, CustomerAccountBalances, CustomerAccountHeader, CustomerActivityRow } from "@/components/customer-account-ui";
 import Link from "next/link";
 import { releaseHeldEmpties } from "./held-actions";
 import { SuccessToast } from "@/components/success-toast";
@@ -88,7 +89,6 @@ export default async function CustomerPage({
 
   const { saved } = await searchParams;
   const success = saved ? successMessages[saved] : undefined;
-  const contactPhone = customer.phone.replace(/[^+0-9]/g, "");
   const activityLink = "/activity?customer=" + encodeURIComponent(id);
 
   return (
@@ -98,71 +98,10 @@ export default async function CustomerPage({
         ← All customers
       </Link>
 
-      <header className="mt-2 flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0 flex-1">
-          <p className="mb-2 text-xs font-bold uppercase tracking-[0.12em] text-emerald-800">
-            Customer account
-          </p>
-          <h1 className="break-words text-3xl font-bold tracking-tight sm:text-4xl">{customer.name}</h1>
-          {customer.business_name && (
-            <p className="mt-1 break-words text-stone-600">{customer.business_name}</p>
-          )}
-          <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-stone-700">
-            <CustomerIcon name="phone" className="h-4 w-4 text-stone-500" />
-            {customer.phone}
-            {archived && (
-              <span className="rounded-full bg-stone-200 px-2 py-1 text-xs font-semibold text-stone-800">Archived</span>
-            )}
-          </p>
-        </div>
-        <div className="flex w-full flex-wrap gap-2 sm:w-auto">
-          <a href={"tel:" + contactPhone}
-            className="secondary inline-flex min-h-11 flex-1 items-center justify-center gap-2 sm:flex-none">
-            <CustomerIcon name="phone" className="h-4 w-4" /> Call
-          </a>
-          <Link href={"/customers/" + id + "/edit"}
-            className="secondary inline-flex min-h-11 flex-1 items-center justify-center sm:flex-none">
-            Manage
-          </Link>
-        </div>
-      </header>
-
-      <section aria-labelledby="customer-balances" className="mt-6">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h2 id="customer-balances" className="text-xl font-semibold">Current balances</h2>
-          <span className={"rounded-full px-3 py-1 text-xs font-semibold " +
-            (attentionNeeded ? "bg-amber-100 text-amber-950" : "bg-emerald-100 text-emerald-900")}>
-            {attentionNeeded ? "Needs attention" : "Nothing owed"}
-          </span>
-        </div>
-        <div className="grid gap-3 sm:grid-cols-3">
-          <div className={"rounded-2xl border p-5 " + (moneyOwed > 0 ? "border-amber-200 bg-amber-50" : "border-stone-200 bg-white")}>
-            <div className="flex items-center gap-2 text-sm font-semibold text-stone-700">
-              <CustomerIcon name="money" className="h-5 w-5 text-amber-900" />
-              Money owed
-            </div>
-            <p className="mt-2 break-words text-3xl font-bold tracking-tight tabular-nums text-stone-950">{formatNaira(moneyOwed)}</p>
-          </div>
-          <div className="rounded-2xl border border-stone-200 bg-white p-5">
-            <div className="flex items-center gap-2 text-sm font-semibold text-stone-700">
-              <CustomerIcon name="crate" className="h-5 w-5 text-emerald-800" />
-              Empty crates owed
-            </div>
-            <p className="mt-2 text-3xl font-bold tabular-nums">{crateCount}</p>
-          </div>
-          <div className="rounded-2xl border border-stone-200 bg-white p-5">
-            <div className="flex items-center gap-2 text-sm font-semibold text-stone-700">
-              <CustomerIcon name="bottle" className="h-5 w-5 text-emerald-800" />
-              Empty bottles owed
-            </div>
-            <p className="mt-2 text-3xl font-bold tabular-nums">{bottleCount}</p>
-          </div>
-        </div>
-        <p className="mt-2 px-1 text-sm text-stone-600">
-          Deposit held: <strong className="text-stone-900">{formatNaira(depositHeld)}</strong>
-          <span className="ml-1">· Kept separate from money owed.</span>
-        </p>
-      </section>
+      <CustomerAccountHeader name={customer.name} phone={customer.phone} subtitle={customer.business_name}
+        archived={archived} manageHref={"/customers/" + id + "/edit"}/>
+      <CustomerAccountBalances money={moneyOwed} crates={crateCount} bottles={bottleCount}
+        deposit={depositHeld} attention={attentionNeeded}/>
 
       <section aria-labelledby="customer-next-steps" className="mt-7 rounded-2xl border border-stone-200 bg-white p-4 sm:p-5">
         <h2 id="customer-next-steps" className="text-xl font-semibold">
@@ -217,68 +156,24 @@ export default async function CustomerPage({
       </section>
 
       <div className="mt-8 grid items-start gap-7 lg:grid-cols-[minmax(0,1.35fr)_minmax(18rem,0.85fr)]">
-        <section aria-labelledby="customer-activity" className="min-w-0">
-          <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <h2 id="customer-activity" className="text-xl font-semibold">Recent activity</h2>
-              <p className="mt-1 text-sm text-stone-600">Sales, payments and returned empties, newest first.</p>
-            </div>
-            <Link href={activityLink} className="quiet-link text-sm">
-              View full history →
-            </Link>
-          </div>
-          {feed.items.length === 0 ? (
-            <div className="rounded-2xl border border-stone-200 bg-white p-6">
-              <CustomerIcon name="history" className="h-7 w-7 text-stone-400" />
-              <p className="mt-3 font-semibold">No activity recorded yet</p>
-              <p className="mt-1 text-sm text-stone-600">Saved sales, payments and empties returns will appear here.</p>
-            </div>
-          ) : (
-            <ol className="divide-y divide-stone-100 overflow-hidden rounded-2xl border border-stone-200 bg-white">
-              {feed.items.map((item) => (
-                <li key={item.kind + "-" + item.id}>
-                  <Link href={item.detail}
-                    className="group flex min-h-20 items-start gap-3 px-4 py-4 hover:bg-stone-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-emerald-800">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-900">
-                      <CustomerIcon
-                        name={item.kind === "payment" ? "money" : item.kind === "empties" ? "return" : "history"}
-                        className="h-5 w-5"
-                      />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-xs font-semibold text-emerald-900">
-                        {activityEventLabel(item.kind, item.description)}
-                      </span>
-                      <strong className="mt-1 block break-words text-sm text-stone-950">
-                        {item.title?.trim() || activityEventLabel(item.kind, item.description)}
-                      </strong>
-                      <span className="mt-1 block text-xs text-stone-500">
-                        <time dateTime={item.day}>{item.day === today ? "Today" : formatBusinessDate(item.day)}</time>
-                        {" · "}
-                        <time dateTime={item.created_at}>{activityTime(item.created_at)}</time>
-                      </span>
-                      {item.kind === "sale" && item.sale_value > 0 && (
-                        <span className="mt-1 block text-xs text-stone-600">Sale total {formatNaira(item.sale_value)}</span>
-                      )}
-                      {item.received > 0 && (
-                        <span className="mt-1 block text-sm font-semibold text-emerald-900">
-                          Received {formatNaira(item.received)}
-                        </span>
-                      )}
-                    </span>
-                    <CustomerIcon name="arrow" className="mt-2 h-5 w-5 shrink-0 text-emerald-900" />
-                  </Link>
-                </li>
-              ))}
-            </ol>
-          )}
-          {feed.items.length > 0 && (
-            <Link href={activityLink} className="secondary mt-4 inline-flex min-h-11 w-full items-center justify-center gap-2">
-              <CustomerIcon name="history" className="h-4 w-4" />
-              See all customer activity
-            </Link>
-          )}
-        </section>
+        <CustomerAccountActivity description="Sales, payments and returned empties, newest first."
+          emptyTitle="No activity recorded yet" emptyDetail="Saved sales, payments and empties returns will appear here."
+          moreHref={feed.items.length ? activityLink : undefined}>
+          {feed.items.length ? feed.items.map(item => {
+            const label = activityEventLabel(item.kind, item.description);
+            return <CustomerActivityRow key={item.kind + "-" + item.id} kind={item.kind} label={label}
+              title={item.title?.trim() || label} href={item.detail}
+              metadata={<>
+                <time dateTime={item.day}>{item.day === today ? "Today" : formatBusinessDate(item.day)}</time>
+                {" · "}<time dateTime={item.created_at}>{activityTime(item.created_at)}</time>
+              </>}
+              amount={<>
+                {item.kind === "sale" && item.sale_value > 0 &&
+                  <span className="block text-xs font-normal text-stone-600">Sale total {formatNaira(item.sale_value)}</span>}
+                {item.received > 0 && <span className="block">Received {formatNaira(item.received)}</span>}
+              </>}/>;
+          }) : null}
+        </CustomerAccountActivity>
 
         <div className="min-w-0 space-y-4">
           <section aria-labelledby="empties-detail" className="rounded-2xl border border-stone-200 bg-white p-4 sm:p-5">

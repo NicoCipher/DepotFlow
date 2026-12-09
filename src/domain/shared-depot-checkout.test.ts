@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { prepareSharedDepotSale, sharedDepotReceiptPath } from "./shared-depot-checkout.ts";
+import { prepareSharedDepotSale, readDepotSaleQuantity, sharedDepotReceiptPath } from "./shared-depot-checkout.ts";
 import { emptySaleDraft, type SaleDraft } from "./sale-builder.ts";
 
 const id=(suffix:number)=>"a7300000-0000-4000-9000-"+String(suffix).padStart(12,"0");
@@ -61,11 +61,11 @@ test("previous balance paid using multiple methods is not relabelled or silently
   assert.throws(()=>prepareSharedDepotSale(scope,request,d,{previousBalance:1900}),/split a previous-balance/);
 });
 
-test("unreviewed, output-overpaid, partial and duplicate drink lines fail before submitting",()=>{
+test("unreviewed, overpaid, malformed and duplicate drink lines fail before submitting",()=>{
   assert.throws(()=>prepareSharedDepotSale(scope,request,draft({step:"payment"}),{}),/Review the sale/);
   assert.throws(()=>prepareSharedDepotSale(scope,request,draft({paid:"8001"}),{}),/exceeds/);
-  assert.throws(()=>prepareSharedDepotSale(scope,request,draft({lines:[{...recipe,quantity:{crates:0,bottles:0,fraction:2}}]}),{}),/quantities|partial crate/);
-  assert.throws(()=>prepareSharedDepotSale(scope,request,draft({lines:[{...recipe,quantity:{crates:1,bottles:0,fraction:2}}]}),{}),/partial crate/);
+  assert.throws(()=>prepareSharedDepotSale(scope,request,draft({lines:[{...recipe,quantity:{crates:0,bottles:0,fraction:0}}]}),{}),/quantities/);
+  assert.throws(()=>prepareSharedDepotSale(scope,request,draft({lines:[{...recipe,quantity:{crates:1,bottles:0,fraction:2,eighths:3}}]}),{}),/quantities/);
   assert.throws(()=>prepareSharedDepotSale(scope,request,draft({lines:[recipe,recipe]}),{}),/Review the drinks/);
   assert.throws(()=>prepareSharedDepotSale(scope,request,draft({lines:[{...recipe,reviewExpected:undefined}]}),{}),/current prices and stock/);
 });
@@ -81,4 +81,35 @@ test("receipt path is always scoped to the depot and a verified sale id",()=>{
   assert.equal(sharedDepotReceiptPath(id(1),id(7)),`/businesses/${id(1)}/sales/${id(7)}/receipt`);
   assert.throws(()=>sharedDepotReceiptPath("../receipts",id(7)),/could not be verified/);
   assert.throws(()=>sharedDepotReceiptPath(id(1),"bad"),/could not be verified/);
+});
+
+test("walk-in selection requires full payment and no account or deposit payment",()=>{
+  const guest=draft({customerId:"walk-in",paymentMethod:"transfer"});
+  assert.equal(prepareSharedDepotSale(scope,request,guest,{}).paymentMethod,"transfer");
+  assert.throws(()=>prepareSharedDepotSale(scope,request,{...guest,paid:"7000"},{}),/full payment/);
+  assert.throws(()=>prepareSharedDepotSale(scope,request,guest,{deposit:{amount:1000,revision:1,method:"cash"}}),/full payment/);
+  assert.throws(()=>prepareSharedDepotSale(scope,request,{...guest,oldDebtPaid:"500"},{previousBalance:2000}),/full payment/);
+});
+
+test("half crate keeps its wholesale price and full bottle count without a whole crate", () => {
+  const line: SaleDraft["lines"][number] = { ...recipe, quantity: { crates: 0, fraction: 2, bottles: 0 },
+    reviewExpected: { ...recipe.reviewExpected!, size: 12, half: 3350, bottle: 700 } };
+  const out=prepareSharedDepotSale(scope,request,draft({lines:[line],paid:"3350"}),{});
+  assert.deepEqual(readDepotSaleQuantity(out.lines[0]),line.quantity);
+  assert.equal(out.lines[0].reviewed.half,3350);
+  assert.equal(out.paid,3350);
+  assert.throws(()=>prepareSharedDepotSale(scope,request,draft({lines:[line],paid:"4200"}),{}),/exceeds/);
+  assert.throws(()=>prepareSharedDepotSale(scope,request,draft({
+    lines:[{...line,reviewExpected:{...line.reviewExpected!,size:15}}],paid:"3350",
+  }),{}),/whole number of bottles/);
+});
+
+test("legacy whole/bottle inputs and exact 24-pocket eighths remain distinct", () => {
+  assert.deepEqual(readDepotSaleQuantity({crates:0,bottles:3}),{crates:0,bottles:3,fraction:0});
+  assert.equal(readDepotSaleQuantity({crates:0,bottles:0,fraction:2,eighths:1}),null);
+  assert.equal(readDepotSaleQuantity({crates:0,bottles:0,fraction:0,eighths:2}),null);
+  const line: SaleDraft["lines"][number] = { ...recipe, quantity: { crates: 0, fraction: 0, eighths: 3, bottles: 0 },
+    reviewExpected: { ...recipe.reviewExpected!, size: 24 } };
+  const out=prepareSharedDepotSale(scope,request,draft({lines:[line],paid:"3000"}),{});
+  assert.deepEqual(readDepotSaleQuantity(out.lines[0]),line.quantity);
 });

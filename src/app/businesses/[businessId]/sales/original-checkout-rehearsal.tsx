@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useMemo,useState,useTransition } from "react";
 import { useSaleDrafts } from "@/components/sale-draft-session";
+import { WALK_IN } from "@/domain/walk-in-sale";
 import { isUuid } from "@/domain/ids";
 import { CheckoutScreen } from "@/components/sale-builder";
 import type { CheckoutRuntime } from "@/components/checkout-runtime";
@@ -26,6 +27,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
       initialDepositRates:depositRates,
       refreshSaleCatalog:async()=>({catalog:(await requestSharedDepotReview(scope,null)).catalog}),
       readBalance:async(customerId,signal)=>{
+        if (customerId === WALK_IN) return Response.json({amount:0});
         const snapshot=await requestSharedDepotReview(scope,customerId,signal);
         if(!snapshot.previousBalance)
           return Response.json({error:"Could not check the recorded previous balance."},{status:503});
@@ -33,6 +35,12 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
         return Response.json({amount:snapshot.previousBalance.state==="recorded"?snapshot.previousBalance.amount:0});
       },
       requestSaleReview:async(customerId,signal)=>{
+        if (customerId === WALK_IN) {
+          const snapshot = await requestSharedDepotReview(scope,null,signal);
+          return snapshot.catalog.customers.some(c=>c.id===WALK_IN)
+            ? {catalog:snapshot.catalog,amount:0,depositRates:snapshot.depositRates}
+            : {error:"Walk-in checkout isn’t available for this depot.",code:"access_denied"};
+        }
         const snapshot=await requestSharedDepotReview(scope,customerId,signal);
         if(!snapshot.previousBalance)
           return {error:"Could not check the recorded previous balance.",code:"debt_unavailable"};
@@ -53,11 +61,11 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
   },[businessId,sessionOwnerId,depositRates,allowSyntheticWrite,pilot]);
   return <section aria-label={pilot?"Original depot checkout":"Original checkout rehearsal"}>
     {pilot ? <>
-      <nav aria-label="Depot shortcuts" className="mb-2 flex flex-wrap gap-x-2 gap-y-1">
-        {[["", "Depot Home"], ["/customers", "Customers"], ["/records", "Records"], ["/stock", "Stock"]].map(([suffix, label]) =>
+      <nav aria-label="Depot shortcuts" className="mb-2 hidden flex-wrap gap-x-2 gap-y-1 sm:flex">
+        {[["", "Depot Home"], ["/customers", "Customers"], ["/records?range=today", "Records"], ["/stock", "Stock"]].map(([suffix, label]) =>
           <Link key={label} href={`/businesses/${businessId}${suffix}`} className="depot-flow-control">{label}</Link>)}
       </nav>
-      <p className="mb-3 text-sm font-semibold">{businessName} · Sales</p>
+      <p className="mb-3 hidden text-sm font-semibold sm:block">{businessName} · Sales</p>
     </> :
       <p className="rounded-xl bg-amber-50 p-3 text-sm font-semibold">Test only: {businessName}. {allowSyntheticWrite?"Synthetic sales only.":"Sales cannot be recorded here."}</p>}
     <CheckoutScreen scope={{kind:"depot",businessId,ownerId:sessionOwnerId}} runtime={runtime} initialCatalog={catalog}/>

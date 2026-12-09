@@ -1,54 +1,113 @@
+import { RecordsFilterPanel } from "@/components/records-filter-panel";
+import { RecordDayGroups, RecordsHeader, RecordsSearch } from "@/components/records-page-ui";
+import { getDepotPageSession, readDepotPageMemberships, depotPageSalesAvailable } from "@/lib/businesses/depot-page-session";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { CustomerIcon } from "@/components/customer-icon";
 import { RecordHistoryRow } from "@/components/record-history-row";
 import { readCheckoutAccountReceipt } from "@/domain/account-receipt";
 import { isUuid } from "@/domain/ids";
 import { businessDateInLagos } from "@/domain/opening-business-date";
-import { recordDate, recordDates, recordFilter, recordRanges, type CustomerRecord } from "@/domain/records";
-import { formatBusinessDate } from "@/domain/sales";
-import { createClient } from "@/lib/supabase/server";
+import { recordDate, recordDates, recordFilter, recordRanges, shiftRecordDay, type CustomerRecord } from "@/domain/records";
 
 const pageSize = 30;
 const safeReceipt = (n: unknown): n is string => typeof n === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(n);
-const kinds = ["sale", "payment"] as const;
-const ranges = { today: "Today", "7d": "7 days", "30d": "30 days", all: "All time" } as const;
+const kinds = ["all", "sale", "payment", "empties", "opening"] as const;
+type IndexedRow = {
+  id:string; kind:"sale"|"payment"|"empties"|"opening"; source:"sale"|"payment"|"pickup"|"deposit"|"opening"; day:string; created_at:string;
+  customer_id:string|null; customer_name:string|null; reference:string|null; amount:number; sets:number; crates:number; bottles:number; archived:boolean;
+};
+function readRecordIndex(value:unknown):IndexedRow[]|null {
+  if(!Array.isArray(value)||value.length>31)return null;
+  const sources={sale:"sale",payment:"payment",pickup:"empties",deposit:"empties",opening:"opening"} as const;
+  const keys=new Set<string>();
+  for(const x of value){
+    if(!x||typeof x!=="object"||!isUuid(x.id)||!recordDate(x.day)||typeof x.created_at!=="string"||
+      !Number.isFinite(Date.parse(x.created_at))||!Object.hasOwn(sources,x.source)||sources[x.source as keyof typeof sources]!==x.kind||
+      typeof x.archived!=="boolean"||keys.has(x.source+":"+x.id)||![x.amount,x.sets,x.crates,x.bottles].every(n=>Number.isSafeInteger(n)&&n>=0))return null;
+    if((x.kind==="empties"||x.kind==="opening")&&(!isUuid(x.customer_id)||typeof x.customer_name!=="string"||
+      (x.reference!==null&&typeof x.reference!=="string")))return null;
+    keys.add(x.source+":"+x.id);
+  }
+  return value as IndexedRow[];
+}
+
+const depotRanges = ["today", "yesterday", "7d", "30d", "all"] as const satisfies readonly (typeof recordRanges[number] | "yesterday")[];
+const ranges = { today: "Today", yesterday: "Yesterday", "7d": "Last 7 days", "30d": "Last 30 days", all: "All time" } as const;
 
 export default async function DepotRecordsPage({ params, searchParams }: {
   params: Promise<{ businessId: string }>;
-  searchParams: Promise<{ kind?: string; range?: string; page?: string }>;
+  searchParams: Promise<{ kind?: string; range?: string; page?: string; q?: string; from?: string; to?: string }>;
 }) {
   const [{ businessId }, query] = await Promise.all([params, searchParams]);
   if (!isUuid(businessId)) notFound();
   const base = `/businesses/${businessId}`;
   const path = `${base}/records`;
-  const supabase = await createClient();
-  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  const { supabase, user, authError } = await getDepotPageSession();
   if (authError || !user) redirect(`/sign-in?next=${encodeURIComponent(path)}`);
-  const { data: memberships, error: membershipError } = await supabase.rpc("list_my_businesses_for_setup");
+  const { data: memberships, error: membershipError } = await readDepotPageMemberships(supabase);
   const depot = memberships?.find(row => row.business_id === businessId &&
     row.member_kind === "owner" && row.business_status === "active");
   if (membershipError || !depot) notFound();
 
-  const kind = recordFilter(query.kind, kinds, "sale");
-  const range = recordFilter(query.range, recordRanges, "30d");
+  const kind = recordFilter(query.kind, kinds, "all");
+  const range = recordFilter(query.range, depotRanges, "30d");
   const page = typeof query.page === "string" && /^[1-9][0-9]{0,3}$/.test(query.page) ? Number(query.page) : 1;
   const offset = (page - 1) * pageSize;
-  const { from, to } = recordDates(businessDateInLagos(), range);
-  const href = (k = kind, r = range, p = 1) => `${path}?${new URLSearchParams({ kind: k, range: r, page: String(p) })}`;
+  const search=typeof query.q==="string"?query.q.trim().replace(/\s+/g," ").slice(0,120):"";
+  const pattern=search ? JSON.stringify("%"+search.replace(/[\\%_*]/g,"\\$&")+"%") : null;
+  const today = businessDateInLagos();
+  const customDates=Boolean(query.from||query.to);
+  const dates=range==="yesterday"&&!customDates?recordDates(shiftRecordDay(today,-1),"today")
+    :recordDates(today,range==="yesterday"?"today":range,query.from,query.to);
+  const {from,to}=dates;
+  const href = (k = kind, r = range, p = 1) => `${path}?${new URLSearchParams({ kind: k, range: r, page: String(p), ...(search?{q:search}:{}), ...(customDates?{from,to}:{}) })}`;
 
-  const result = kind === "sale"
-    ? await supabase.from("sales").select("id,business_id,customer_id,business_date,created_at,receipt_customer_name,receipt_number,receipt_status,total_amount,paid_amount,payment_method,account_receipt")
-      .eq("business_id", businessId).gte("business_date", from).lte("business_date", to)
-      .order("business_date", { ascending: false }).order("created_at", { ascending: false }).order("id", { ascending: false })
-      .range(offset, offset + pageSize)
-    : await supabase.from("customer_payments").select("id,business_id,customer_id,business_date,created_at,receipt_customer_name,receipt_number,receipt_status,amount,owed_after,method")
-      .eq("business_id", businessId).gte("business_date", from).lte("business_date", to)
-      .order("business_date", { ascending: false }).order("created_at", { ascending: false }).order("id", { ascending: false })
-      .range(offset, offset + pageSize);
-  const rows = result.data;
-  const failed = Boolean(result.error || !rows || rows.some(row => row.business_id !== businessId || !isUuid(row.id) || !recordDate(row.business_date)));
-  const visible = failed ? [] : (rows ?? []).slice(0, pageSize);
+  const indexRequired=kind!=="payment";
+  const indexResult=dates.valid&&indexRequired ? await (supabase.rpc.bind(supabase) as unknown as
+    (name:string,args:Record<string,unknown>)=>Promise<{data:unknown;error:{code?:string}|null}>)
+    ("owner_depot_records_index",{p_business_id:businessId,p_from:from,p_to:to,p_kind:kind,p_search:search,p_offset:offset}):null;
+  const index=indexResult&&!indexResult.error ? readRecordIndex(indexResult.data) : null;
+  const indexUnavailable=indexRequired&&indexResult?.error?.code==="PGRST202";
+  const fallback=indexUnavailable&&(kind==="all"||kind==="sale");
+  const pageRefs=index?.slice(0,pageSize)??[];
+  const saleRefs=pageRefs.filter(x=>x.kind==="sale").map(x=>x.id);
+  const paymentRefs=pageRefs.filter(x=>x.kind==="payment").map(x=>x.id);
+  const filter=pattern?`receipt_customer_name.ilike.${pattern},receipt_number.ilike.${pattern}`:null;
+  const sales=supabase.from("sales").select("id,business_id,customer_id,business_date,created_at,receipt_customer_name,receipt_number,receipt_status,total_amount,paid_amount,payment_method,account_receipt")
+      .eq("business_id",businessId);
+  const payments=supabase.from("customer_payments").select("id,business_id,customer_id,business_date,created_at,receipt_customer_name,receipt_number,receipt_status,amount,owed_after,method")
+      .eq("business_id",businessId);
+  const [saleResult,paymentResult,canSell]=await Promise.all([
+    !dates.valid ? null : saleRefs.length ? sales.in("id",saleRefs) : fallback ?
+     (filter?sales.or(filter):sales).gte("business_date",from).lte("business_date",to)
+       .order("business_date",{ascending:false}).order("created_at",{ascending:false}).order("id",{ascending:false}).range(offset,offset+pageSize):null,
+    !dates.valid ? null : paymentRefs.length ? payments.in("id",paymentRefs) : kind==="payment" ?
+      (filter?payments.or(filter):payments).gte("business_date",from).lte("business_date",to)
+       .order("business_date",{ascending:false}).order("created_at",{ascending:false}).order("id",{ascending:false}).range(offset,offset+pageSize):null,
+    depotPageSalesAvailable(supabase,businessId),
+  ]);
+  const saleRows=saleResult?.data??[];
+  const paymentRows=paymentResult?.data??[];
+  const returnedSales=new Set(saleRows.map(x=>x.id));
+  const returnedPayments=new Set(paymentRows.map(x=>x.id));
+  const rows=[...saleRows,...paymentRows];
+  const failed=Boolean((indexRequired&&!index&&!fallback)||saleResult?.error||paymentResult?.error||
+    (index&&(saleRefs.length!==saleRows.length||paymentRefs.length!==paymentRows.length||
+      saleRefs.some(id=>!returnedSales.has(id))||paymentRefs.some(id=>!returnedPayments.has(id))))||
+    rows.some(row=>row.business_id!==businessId||!isUuid(row.id)||!recordDate(row.business_date)));
+  const visible=failed?[]:rows.slice(0,pageSize);
+  // Records shows the later association separately from the name printed
+  // on the original receipt. Query only this page's walk-in sale IDs.
+  const walkInIds = visible.flatMap(row => "total_amount" in row && row.customer_id === null &&
+    row.receipt_customer_name === "Walk-in customer" ? [row.id] : []);
+  const walkInLinks = walkInIds.length
+    ? await supabase.from("walk_in_sale_customers").select("sale_id,customer_id")
+      .eq("business_id", businessId).in("sale_id", walkInIds) : null;
+  const customerIds = [...new Set(walkInLinks?.data?.map(link => link.customer_id) ?? [])];
+  const walkInCustomers = customerIds.length
+    ? await supabase.from("customers").select("id,name").eq("business_id", businessId).in("id", customerIds) : null;
+  const customerNames = new Map(walkInCustomers?.data?.map(customer => [customer.id, customer.name.trim()]));
+  const linkedNames = new Map(walkInLinks?.data?.map(link => [link.sale_id, customerNames.get(link.customer_id)]));
   // Link only immutable receipt references for this depot, never similar
   // amounts or nearby timestamps. An unverified link stays unlabelled.
   const refs = [...new Set(visible.flatMap(row => {
@@ -57,14 +116,14 @@ export default async function DepotRecordsPage({ params, searchParams }: {
       : row.receipt_number;
     return safeReceipt(value) ? [value] : [];
   }))];
-  const linkedPayments = kind === "sale" && refs.length
+  const linkedPayments = visible.some(row=>"total_amount" in row) && refs.length
     ? await supabase.from("customer_payments").select("business_id,customer_id,receipt_number,receipt_status,amount,method")
       .eq("business_id", businessId).in("receipt_number", refs).limit(2 * pageSize) : null;
-  const linkedSales = kind === "payment" && refs.length
+  const linkedSales = visible.some(row=>!("total_amount" in row)) && refs.length
     ? await supabase.from("sales").select("id,business_id,customer_id,receipt_number,account_receipt,total_amount,paid_amount")
       .eq("business_id", businessId).in("account_receipt->>debtPaymentReference", refs).limit(2 * pageSize) : null;
   const linkageUnavailable = Boolean(linkedPayments?.error || linkedSales?.error);
-  const items: CustomerRecord[] = visible.map(row => {
+  const commercial: CustomerRecord[] = visible.map(row => {
     const sale = "total_amount" in row;
     const received = sale ? row.paid_amount : row.amount;
     const amount = sale ? row.total_amount : 0;
@@ -83,7 +142,7 @@ export default async function DepotRecordsPage({ params, searchParams }: {
     const linkedSaleId = relatedSales.length === 1 ? relatedSales[0].id : null;
     const combined = linkedPayment?.receipt_status === "valid" ? account : null;
     return {
-      id: row.id, day: row.business_date ?? to, created_at: row.created_at, kind,
+      id: row.id, day: row.business_date ?? to, created_at: row.created_at, kind:sale?"sale":"payment",
       customer_id: row.customer_id ?? "", customer_name: row.receipt_customer_name?.trim() || "Customer not recorded",
       business_name: null, receipt_number: row.receipt_number, method: sale ? row.payment_method : row.method,
       sale_total: amount, received, old_debt_paid: combined?.paidOld ?? 0,
@@ -94,37 +153,60 @@ export default async function DepotRecordsPage({ params, searchParams }: {
       detail: sale && row.receipt_number ? `${base}/sales/${row.id}/receipt` : linkedSaleId ? `${base}/sales/${linkedSaleId}/receipt` : "",
     };
   });
-  const groups = new Map<string, CustomerRecord[]>();
-  for (const item of items) groups.set(item.day, [...(groups.get(item.day) ?? []), item]);
-  const chip = (selected: boolean) => `inline-flex min-h-11 items-center rounded-xl px-3.5 text-sm font-bold no-underline ${selected ? "bg-emerald-900 text-white" : "border border-stone-200 bg-white text-emerald-900 hover:bg-emerald-50"}`;
+  const notes=new Map<string,string>();
+  const completeSetCounts=new Map<string,number>();
+  const bySource=new Map(commercial.map(row=>[row.kind+":"+row.id,row]));
+  const items: CustomerRecord[]=failed ? [] : index ? pageRefs.flatMap(ref=>{
+    if(ref.kind==="sale"||ref.kind==="payment"){
+      const record=bySource.get(ref.kind+":"+ref.id);
+      return record?[record]:[];
+    }
+    const key=ref.source+":"+ref.id;
+    if(ref.source==="pickup"){
+      if(ref.sets && !ref.crates && !ref.bottles)completeSetCounts.set(key,ref.sets);
+      else notes.set(key,[ref.sets? `${ref.sets} complete sets`:null,
+        ref.crates?`${ref.crates} bare crates`:null,ref.bottles?`${ref.bottles} loose bottles`:null].filter(Boolean).join(" · ")||"Pickup recorded");
+    }
+    if(ref.source==="deposit")notes.set(key,"Deposit return recorded");
+    return [{
+      id:key,kind:ref.kind,day:ref.day,created_at:ref.created_at,customer_id:ref.customer_id!,
+      customer_name:ref.customer_name!,business_name:null,receipt_number:ref.reference,method:null,sale_total:0,
+      received:ref.amount,old_debt_paid:0,checkout_received:0,checkout_balance:null,linked_sale_id:null,
+      linked_payment_voided:false,remaining:ref.amount,crates:ref.crates,bottles:ref.bottles,
+      held_crates:0,held_bottles:0,status:"recorded",
+      detail:ref.archived?"":`${base}/customers/${ref.customer_id}/${ref.source==="pickup"?"returns/receive":ref.source==="deposit"?"returns":"pay"}`,
+    }];
+  }) : commercial;
+  const hasMore=(index?.length??rows.length)>pageSize;
+  const shownKind=fallback?"sale":kind;
+  const kindLabel={all:"All records",sale:"Sales",payment:"Debt payments",empties:"Empties returned",opening:"Opening balances"}[shownKind];
+  const period=customDates?(dates.valid?`${from} to ${to}`:"Custom dates"):ranges[range];
 
-  return <main className="mx-auto w-full max-w-3xl min-w-0 space-y-5 pb-10">
-    <header>
-      <Link href={base} className="depot-flow-control -ml-3 mb-2 w-fit"><CustomerIcon name="chevron" className="size-4 rotate-180"/> Depot Home</Link>
-      <p className="text-xs font-bold text-emerald-800">{depot.business_name}</p>
-      <h1 className="mt-1 text-3xl font-extrabold tracking-tight">Records</h1>
-      <p className="mt-1 text-sm text-[var(--review-muted)]">Saved sales, receipts and customer debt payments for this depot.</p>
-    </header>
-    <nav aria-label="Record type" className="flex flex-wrap gap-2">
-      <Link href={href("sale")} aria-current={kind === "sale" ? "page" : undefined} className={chip(kind === "sale")}>Sales</Link>
-      <Link href={href("payment")} aria-current={kind === "payment" ? "page" : undefined} className={chip(kind === "payment")}>Debt payments</Link>
-    </nav>
-    <nav aria-label="Record date range" className="flex flex-wrap gap-2">
-      {recordRanges.map(r => <Link key={r} href={href(kind, r)} className={chip(range === r)}
-        aria-current={range === r ? "page" : undefined}>{ranges[r]}</Link>)}
-    </nav>
+  const saleHref=canSell?base+"/sales":null;
+  return <div className="mx-auto w-full max-w-3xl min-w-0 space-y-4 pb-10">
+    <RecordsHeader eyebrow={null} description={indexUnavailable?"Find saved sales and debt payments for this depot.":"Find sales, debt payments, empties returns and opening balances."} saleHref={saleHref}/>
+    <RecordsSearch path={path} saleHref={saleHref} query={search} fields={{kind,range,...(customDates?{from,to}:{})}}>
+      <RecordsFilterPanel key={JSON.stringify({kind,range,from,to,search,customDates})} kind={shownKind} method="all"
+        range={range} from={from} to={to} query={search} customDates={customDates} path={path}
+        allowedKinds={indexUnavailable?["sale","payment"]:kinds} showPaymentMethod={false} showYesterday/>
+    </RecordsSearch>
+    <div role="group" aria-label="Active record filters" className="flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-xs text-[var(--review-muted)]">
+      <p className="font-semibold">{kindLabel} <span aria-hidden="true">·</span> {period}</p>
+      {search ? <Link href={path+"?"+new URLSearchParams({kind,range,...(customDates?{from,to}:{})}).toString()} className="depot-flow-control">Clear search</Link>
+        : (shownKind!=="all"||range!=="30d"||customDates)&&!fallback ? <Link href={path} className="depot-flow-control">Reset filters</Link> : null}
+    </div>
+    {(walkInLinks?.error || walkInCustomers?.error) && <p role="status" className="text-sm text-[var(--review-muted)]">Couldn’t check linked customer names. The original receipt names are shown.</p>}
     {linkageUnavailable && <p role="status" className="text-sm text-[var(--review-muted)]">Records are shown separately because checkout payment links couldn’t be checked right now.</p>}
-    {failed ? <p role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Couldn’t load this depot’s records. Refresh to try again.</p> :
-      !items.length ? <p className="rounded-2xl border border-stone-200 bg-white p-4 text-sm text-stone-700">No {kind === "sale" ? "sales" : "debt payments"} found for this page and date range.</p> :
-      Array.from(groups, ([day, entries]) => <section key={day} aria-label={formatBusinessDate(day)}>
-        <h2 className="mb-2 text-sm font-extrabold">{formatBusinessDate(day)}</h2>
-        <ul className="overflow-hidden rounded-2xl border border-stone-200 bg-white divide-y divide-stone-100">
-          {entries.map(item => <RecordHistoryRow key={item.id} item={item} navigable={Boolean(item.detail)} combinedAmountLabel="Drinks + debt paid"/>)}
-        </ul>
-      </section>)}
-    {!failed && (page > 1 || (rows?.length ?? 0) > pageSize) && <nav aria-label="Record pages" className="flex flex-wrap gap-2">
-      {page > 1 && <Link href={href(kind, range, page - 1)} className={chip(false)}>Newer records</Link>}
-      {(rows?.length ?? 0) > pageSize && page < 9999 && <Link href={href(kind, range, page + 1)} className={chip(false)}>Older records</Link>}
+    {!dates.valid ? <p role="alert" className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-4">{dates.error}</p> : failed ? <p role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Couldn’t load this depot’s records. Refresh to try again.</p> :
+      !items.length ? <p className="rounded-2xl border border-stone-200 bg-white p-4 text-sm text-stone-700">{search ? "No records match that customer or receipt." : !customDates && page === 1 && (kind==="sale"||kind==="payment") && (range === "today" || range === "yesterday")
+        ? `No ${kind === "sale" ? "sales" : "debt payments"} dated ${range}. Try another date range if you’re looking for an older record.`
+        : "No records found for this page and date range."}</p> :
+      <RecordDayGroups items={items} today={today}
+        row={item=><RecordHistoryRow key={item.kind+"-"+item.id} item={item} navigable={Boolean(item.detail)} detailHref={item.detail} recordNote={notes.get(item.id)} completeSets={completeSetCounts.get(item.id)}
+          combinedAmountLabel="Drinks + debt paid" linkedCustomerName={linkedNames.get(item.id)}/>}/>}
+    {!failed && (page > 1 || hasMore) && <nav aria-label="Record pages" className="flex flex-wrap gap-2">
+      {page > 1 && <Link href={href(kind, range, page - 1)} className="secondary">Newer records</Link>}
+      {hasMore && page < 9999 && <Link href={href(kind, range, page + 1)} className="secondary">Older records</Link>}
     </nav>}
-  </main>;
+  </div>;
 }

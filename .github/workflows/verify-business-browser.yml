@@ -4,7 +4,9 @@ on:
   pull_request:
     paths:
       - ".github/workflows/verify-business-browser.yml"
+      - "scripts/install-ci-chromium.sh"
       - "supabase/migrations/**"
+      - "docs/release-evidence/candidate-owner-depot-crate-selling-prices.sql"
       - "docs/release-evidence/candidate-confirm-saved-opening-crates.sql"
       - "docs/release-evidence/candidate-auto-link-exact-opening-crates.sql"
       - "docs/release-evidence/candidate-invited-depot-setup.sql"
@@ -16,6 +18,7 @@ on:
       - "supabase/tests/legacy_creation_pre_cutover_compat.sql"
       - "scripts/test-business-owner-browser.mjs"
       - "src/**"
+      - "public/icons/depotflow*"
       - "package.json"
       - "package-lock.json"
   workflow_dispatch: {}
@@ -105,11 +108,11 @@ jobs:
           # This candidate is intentionally outside the production migration chain.
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f docs/release-evidence/candidate-confirm-saved-opening-crates.sql
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f supabase/tests/business-browser/verify_confirm_saved_opening_crates.sql
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f docs/release-evidence/candidate-owner-depot-crate-selling-prices.sql
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f supabase/tests/business-browser/verify_owner_crate_selling_prices.sql
           echo "All repository migrations applied to disposable Supabase PostgreSQL 17."
       - name: Install browser runner
-        run: |
-          npm install --no-save --package-lock=false playwright@1.58.2
-          npx playwright install --with-deps chromium
+        run: bash scripts/install-ci-chromium.sh
       - name: Run two-owner browser acceptance
         shell: bash
         run: |

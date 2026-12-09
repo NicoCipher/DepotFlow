@@ -1,0 +1,73 @@
+-- Synthetic 24-pocket fixture only. Roll back all writes after the test.
+begin;
+alter table public.crate_types disable trigger legacy_scope_business_write;
+alter table public.products disable trigger legacy_scope_business_write;
+alter table public.stock disable trigger legacy_scope_business_write;
+alter table public.empty_crate_stock disable trigger legacy_scope_business_write;
+insert into public.crate_types(id,business_id,name,empty_family,pocket_count)
+ values ('a7300000-0000-4000-9000-000000000233','a7300000-0000-4000-9000-000000000001','Test Guinness 24','Guinness',24);
+insert into public.products(id,business_id,name,size,bottles_per_crate,full_crate_price,
+ bottle_price,bottles_returnable,empty_family,crate_type,bottle_type,crate_type_id,is_active)
+ values ('a7300000-0000-4000-9000-000000000243','a7300000-0000-4000-9000-000000000001','Test Malta','33 cl',24,15000,
+ 850,true,'Guinness','Test Guinness 24','Test Malta bottle','a7300000-0000-4000-9000-000000000233',true);
+insert into public.stock(product_id,business_id,total_bottles)
+ values ('a7300000-0000-4000-9000-000000000243','a7300000-0000-4000-9000-000000000001',9);
+insert into public.empty_crate_stock(crate_type_id,business_id,crate_type,quantity)
+ values ('a7300000-0000-4000-9000-000000000233','a7300000-0000-4000-9000-000000000001','Test Guinness 24',29);
+alter table public.crate_types enable trigger legacy_scope_business_write;
+alter table public.products enable trigger legacy_scope_business_write;
+alter table public.stock enable trigger legacy_scope_business_write;
+alter table public.empty_crate_stock enable trigger legacy_scope_business_write;
+
+do $test$
+declare
+ d constant uuid:='a7300000-0000-4000-9000-000000000001';
+ second_depot constant uuid:='a7300000-0000-4000-9000-000000000002';
+ own constant text:='a7300000-0000-4000-8000-000000000002';
+ other constant text:='a7300000-0000-4000-8000-000000000003';
+ product constant uuid:='a7300000-0000-4000-9000-000000000243';
+ crate constant uuid:='a7300000-0000-4000-9000-000000000233';
+ req constant uuid:='a7300000-0000-4000-9000-000000000244';
+ day date:=(now() at time zone 'Africa/Lagos')::date-1;
+ saved jsonb;
+ before_sales bigint;
+ before_payments bigint;
+begin
+ if (select enabled from private.business_receiving_gate where singleton) then raise exception 'Global receiving must stay off'; end if;
+ select count(*) into before_sales from public.sales where business_id=d;
+ select count(*) into before_payments from public.customer_payments where business_id=d;
+ update private.full_checkout_pilot set business_id=d,enabled=true where singleton;
+ perform set_config('request.jwt.claim.sub',other,true);
+ if public.can_receive_business_stock(d) or public.can_receive_business_stock(second_depot) then
+  raise exception 'Unselected owner has receiving access';
+ end if;
+ begin
+  perform public.receive_business_stock(d,req,product,3,9,29,24,crate,day);
+  raise exception 'Unselected owner posted stock';
+ exception when insufficient_privilege then null; end;
+ perform set_config('request.jwt.claim.sub',own,true);
+ if not public.can_receive_business_stock(d) then raise exception 'Selected owner has no receiving access'; end if;
+ begin
+  perform public.receive_business_stock(d,req,product,3,8,29,24,crate,day);
+  raise exception 'Stale stock was accepted';
+ exception when invalid_parameter_value then null; end;
+ saved:=public.receive_business_stock(d,req,product,3,9,29,24,crate,day);
+ if not saved @> '{"stock_after":81,"empties_after":26}'
+   or public.receive_business_stock(d,req,product,3,9,29,24,crate,day) is distinct from saved
+   or (select total_bottles from public.stock where business_id=d and product_id=product)<>81
+   or (select quantity from public.empty_crate_stock where business_id=d and crate_type_id=crate)<>26
+   or (select count(*) from public.stock_movements where business_id=d and request_id=req and business_date=day and quantity_change=72 and movement_type='receive')<>1
+   or (select count(*) from private.stock_receipts where business_id=d and request_id=req and business_date=day)<>1
+   or exists(select 1 from private.pilot_stock_receive_context)
+   or (select count(*) from public.sales where business_id=d)<>before_sales
+   or (select count(*) from public.customer_payments where business_id=d)<>before_payments
+ then raise exception 'Wrong stock, empties, date, unrelated records, or replay'; end if;
+ update private.full_checkout_pilot set enabled=false where singleton;
+ if public.can_receive_business_stock(d) then raise exception 'Paused pilot still exposes receiving'; end if;
+ begin
+  perform public.receive_business_stock(d,gen_random_uuid(),product,1,81,26,24,crate,day);
+  raise exception 'Paused pilot still records stock';
+ exception when insufficient_privilege then null; end;
+end;
+$test$;
+rollback;

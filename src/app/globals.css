@@ -217,6 +217,39 @@ html[data-theme="dark"] .secondary[aria-pressed="true"] {
 }
 html[data-theme="dark"] .quiet-link { color: #a7f3d0; }
 
+/* Keep the Quantity step quiet without shrinking its touch targets. */
+.sale-quantity-form {
+  --quantity-edge: #ccd9d0;
+  --quantity-focus: #2e7358;
+}
+html[data-theme="dark"] .sale-quantity-form {
+  --quantity-edge: #40594d;
+  --quantity-focus: #80bc9f;
+}
+.sale-quantity-form .primary,
+.sale-quantity-form .secondary {
+  border-radius: 0.5rem;
+}
+.sale-quantity-form .secondary {
+  background: var(--surface-soft);
+  border-color: var(--quantity-edge);
+}
+.sale-quantity-form .secondary:hover:not(:disabled) {
+  background: var(--secondary-hover);
+}
+.sale-quantity-form input:not([aria-invalid="true"]) {
+  border-color: var(--quantity-edge);
+  border-radius: 0.5rem;
+}
+.sale-quantity-form input:not([aria-invalid="true"]):focus-visible {
+  border-color: transparent;
+  outline: 2px solid var(--quantity-focus);
+}
+.sale-quantity-form button:focus-visible {
+  outline: 2px solid var(--quantity-focus);
+  outline-offset: 2px;
+}
+
 /*
  * The existing screens use Tailwind colour utilities directly. Keeping their
  * dark equivalents in one place lets checkout, balances, stock and navigation
@@ -444,3 +477,65 @@ html[data-theme="dark"] .depot-picker {
 .depot-focus-icon { color: var(--picker-ink); background: var(--picker-tile); }
 .depot-focus-action { background: var(--picker-action); color: var(--picker-action-text); }
 .depot-focus-card:hover .depot-focus-action { background: var(--picker-action-hover); }
+
+/* An active depot uses the original navigation’s own sign-out control. */
+.business-area:has(.active-depot-shop) > .business-signout { display: none; }
+
+/* Home already has a masthead. Elsewhere use the same depot identity on phones. */
+.app-shell:has([data-shop-home]) > [data-app-brand] { display: none; }
+@media (width < 40rem) {
+  .app-shell:has([data-depot-page-brand]) > [data-app-brand] { display: none; }
+}
+
+/* Keep the checkbox aligned, independent of global label styles. */
+.customer-match-confirm {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-height: 2.75rem;
+  margin: 0;
+  padding-inline: 0.25rem;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+.customer-extra-summary {
+  min-height: 2.75rem;
+  padding: 0.75rem 0.25rem;
+  color: var(--review-muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.customer-save-waiting {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 3rem;
+  border: 1px solid var(--rule);
+  border-radius: 0.625rem;
+  background: var(--surface);
+  color: var(--review-muted);
+  padding: 0.5rem 0.75rem;
+  font-weight: 600;
+}
+
+/* Balance tiles keep their text and background paired in both themes. */
+.customer-account-balance {
+  background: var(--surface);
+  color: var(--foreground);
+  border-color: var(--rule);
+}
+.customer-account-balance [data-balance-label] { color: var(--review-muted); }
+.customer-account-balance[data-balance-tone="due"] {
+  background: #fffbeb;
+  color: #451a03;
+  border-color: #f5d58d;
+}
+.customer-account-balance[data-balance-tone="due"] [data-balance-label] { color: #78350f; }
+html[data-theme="dark"] .customer-account-balance[data-balance-tone="due"] {
+  background: #30271a;
+  color: #fff1ce;
+  border-color: #775a34;
+}
+html[data-theme="dark"] .customer-account-balance[data-balance-tone="due"] [data-balance-label] { color: #f0cc82; }

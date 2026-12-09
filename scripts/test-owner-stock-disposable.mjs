@@ -153,4 +153,18 @@ begin
  then raise exception 'A separate request did not see the pause and recover the committed receipt'; end if;
 end $after_pause$;`);
 console.log("PASS: default-OFF scoped checkout, single depot only, global-switch safety, exact paid receipt recovery after pause");
+await go("docs/release-evidence/candidate-walk-in-sale.sql");
+await go("supabase/tests/business-browser/verify_walk_in_sale.sql");
+console.log("PASS: paid walk-in, no customer or liabilities, stock once, saved receipt, and depot isolation");
+await go("docs/release-evidence/candidate-walk-in-customer-link.sql");
+const walkInFixture=fs.readFileSync("supabase/tests/business-browser/verify_walk_in_sale.sql","utf8");
+const linkFixture=fs.readFileSync("supabase/tests/business-browser/verify_walk_in_customer_link.sql","utf8");
+await db.exec(walkInFixture.replace(/\nrollback;\s*$/,()=>`\n${linkFixture}\nrollback;`));
+console.log("PASS: name-only customer, linked walk-in, unchanged receipt and stock, replay and owner isolation.");
+await go("docs/release-evidence/candidate-pilot-money-brought-forward.sql");
+await go("supabase/tests/business-browser/verify_pilot_money_brought_forward.sql");
+console.log("PASS: active scoped customer opening is atomic, retry-safe and not a sale or payment.");
+await go("docs/release-evidence/candidate-scoped-pilot-stock-receiving.sql");
+await go("supabase/tests/business-browser/verify_scoped_pilot_stock_receiving.sql");
+console.log("PASS: scoped historical receiving adds 72 bottles, uses three exact empties, and replays once.");
 } finally {await db.close();}
