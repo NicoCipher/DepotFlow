@@ -1347,7 +1347,8 @@ try{
        }
        await checkout.getByRole("button",{name:"Next: Empty returns"}).click();
        await checkout.getByRole("button",{name:/Yes, all empty returns received/}).click();
-       await checkout.getByRole("button",{name:"Next: Enter payment"}).click();
+       // Confirming returns already opens Payment on a small single-drink sale.
+       if(quantities.length>1) await checkout.getByRole("button",{name:"Next: Enter payment"}).click();
        await checkout.getByRole("group",{name:"How the customer paid"}).getByRole("button",{name:"Transfer",exact:true}).click();
        await checkout.getByRole("button",{name:"Full",exact:true}).click();
        await checkout.getByRole("button",{name:"Review · Collect ₦"+total,exact:true}).click();
