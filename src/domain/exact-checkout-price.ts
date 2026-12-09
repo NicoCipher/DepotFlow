@@ -1,0 +1,86 @@
+/**
+ * Exact rational kobo for checkout quotes. Keep divisors until the sale total
+ * is known so a unit rate such as ₦10,300 / 12 never gets rounded per bottle.
+ */
+export type ExactKobo = Readonly<{ numerator: bigint; denominator: bigint }>;
+type Fraction = 0 | 1 | 2 | 3;
+type Eighths = 0 | 1 | 3 | 5 | 7;
+type ExactQuantity = { crates: number; fraction: Fraction; eighths?: Eighths; bottles: number };
+type PriceInputs = {
+  bottles_per_crate: number;
+  full_crate_price: number | null;
+  half_crate_price: number | null;
+  quarter_crate_price: number | null;
+  bottle_price: number | null;
+};
+
+function count(value: number, label: string): bigint {
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error(`Check ${label}.`);
+  return BigInt(value);
+}
+
+function price(value: number | null, label: string): bigint {
+  if (value === null) throw new Error(`${label} is not set.`);
+  return count(value, label) * 100n;
+}
+
+function gcd(a: bigint, b: bigint): bigint {
+  while (b !== 0n) [a, b] = [b, a % b];
+  return a;
+}
+
+function rational(numerator: bigint, denominator = 1n): ExactKobo {
+  const divisor = gcd(numerator, denominator);
+  return { numerator: numerator / divisor, denominator: denominator / divisor };
+}
+
+function add(a: ExactKobo, b: ExactKobo): ExactKobo {
+  const g = gcd(a.denominator, b.denominator);
+  return rational(a.numerator * (b.denominator / g) + b.numerator * (a.denominator / g),
+    (a.denominator / g) * b.denominator);
+}
+
+export function quoteExactCheckoutLine(
+  product: PriceInputs, q: ExactQuantity, mode: "wholesale" | "retail",
+): ExactKobo {
+  const crates = count(q.crates, "whole crates");
+  const bottles = count(q.bottles, "bottles");
+  const pack = count(product.bottles_per_crate, "bottles per crate");
+  const eighths = q.eighths ?? 0;
+  if (!pack || ![0, 1, 2, 3].includes(q.fraction) || ![0, 1, 3, 5, 7].includes(eighths) ||
+    (eighths !== 0 && (q.fraction !== 0 || pack !== 24n)) ||
+    (pack * BigInt(q.fraction)) % 4n !== 0n ||
+    (crates === 0n && bottles === 0n && q.fraction === 0 && eighths === 0)) {
+    throw new Error("Choose a valid drink quantity.");
+  }
+  if (mode === "retail") {
+    if (crates > 0n || q.fraction || eighths) throw new Error("Retail uses bottles only.");
+    return rational(price(product.bottle_price, "Retail bottle price") * bottles);
+  }
+  const full = () => price(product.full_crate_price, "Crate price");
+  let result = rational(crates ? crates * full() : 0n);
+  if (eighths) result = add(result, rational(BigInt(eighths) * full(), 8n));
+  if (q.fraction >= 2) result = add(result, product.half_crate_price === null
+    ? rational(full(), 2n) : rational(price(product.half_crate_price, "Half-crate price")));
+  if (q.fraction % 2) result = add(result, product.quarter_crate_price === null
+    ? rational(full(), 4n) : rational(price(product.quarter_crate_price, "Quarter-crate price")));
+  if (bottles) result = add(result, rational(bottles * full(), pack));
+  return result;
+}
+
+/** Round the whole order once. Allocate leftover kobo to receipt rows by
+ * largest fractional remainder; equal remainders follow the sale line order. */
+export function settleExactCheckoutQuote(lines: readonly ExactKobo[]) {
+  const exact = lines.reduce(add, rational(0n));
+  const totalKobo = (exact.numerator * 2n + exact.denominator) / (exact.denominator * 2n);
+  const lineKobo = lines.map(q => q.numerator / q.denominator);
+  const floorSum = lineKobo.reduce((a, b) => a + b, 0n);
+  const remainderOrder = lines.map((q, index) => ({
+    index, numerator: q.numerator % q.denominator, denominator: q.denominator,
+  })).sort((a, b) => {
+    const diff = b.numerator * a.denominator - a.numerator * b.denominator;
+    return diff > 0n ? 1 : diff < 0n ? -1 : a.index - b.index;
+  });
+  for (let n = 0; n < Number(totalKobo - floorSum); n++) lineKobo[remainderOrder[n].index]++;
+  return { totalKobo, lineKobo };
+}
