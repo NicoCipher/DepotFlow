@@ -673,10 +673,19 @@ try{
    await combinedRow.getByText("Paid on sale",{exact:true}).waitFor();
  }
  const receiptSearch=p.getByRole("searchbox",{name:"Search customer or receipt",exact:true});
+ const recordRange=new URL(p.url()).searchParams.get("range")??"30d";
+ const missingReceipt="no-fixture-receipt-404";
+ await receiptSearch.fill(missingReceipt);
+ await p.waitForURL(u=>u.searchParams.get("q")===missingReceipt);
+ await p.getByText("No records match that customer or receipt.",{exact:true}).waitFor();
+ assert.equal(await receiptSearch.evaluate(el=>el===document.activeElement),true);
  await receiptSearch.fill(combined.receipt_number);
- await p.getByRole("button",{name:"Search records",exact:true}).click();
- await p.waitForURL(u=>u.searchParams.get("q")===combined.receipt_number);
+ await p.waitForURL(u=>u.searchParams.get("q")===combined.receipt_number && u.searchParams.get("range")===recordRange);
  await p.getByRole("listitem").filter({hasText:combined.receipt_number}).first().waitFor();
+ assert.equal(await receiptSearch.evaluate(el=>el===document.activeElement),true);
+ assert.equal(await receiptSearch.inputValue(),combined.receipt_number);
+ await receiptSearch.blur();
+ await p.waitForFunction(()=>getComputedStyle(document.querySelector('[data-records-toolbar] button[aria-label="Search records"]')).backgroundColor==="rgb(6, 95, 70)");
  await p.getByRole("link",{name:"Clear search",exact:true}).click();
  await p.waitForURL(u=>!u.searchParams.has("q"));
  await recordFilters.click();
