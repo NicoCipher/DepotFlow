@@ -11,6 +11,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
+import sharp from "sharp";
 
 const API = "http://127.0.0.1:54321";
 const APP = "http://127.0.0.1:3000";
@@ -1446,6 +1447,8 @@ try {
   // Test the same launch URL and public assets used by a home-screen install.
   const start = await depotHomePage.goto(APP + "/sign-in");
   assert.equal(start?.status(), 200);
+  await depotHomePage.locator('[data-app-brand] [data-depotflow-mark="open-bay"]').waitFor();
+  assert.equal(new URL(await depotHomePage.locator('link[rel="apple-touch-icon"]').getAttribute("href"), APP).pathname, "/icons/depotflow-192.png");
   assert.match(start.headers()["cache-control"] ?? "", /no-store/);
   const manifestPath = "/manifest.webmanifest";
   assert.equal(new URL(await depotHomePage.locator('link[rel="manifest"]').getAttribute("href"), APP).pathname, manifestPath);
@@ -1490,6 +1493,7 @@ try {
   await depotHomePage.waitForURL(APP + homeA);
   await depotHomePage.getByRole("heading", { name: "Your shop today", level: 1, exact: true }).waitFor();
   await depotHomePage.getByText(owners[0].name, { exact: true }).waitFor();
+  await depotHomePage.locator('[data-depot-masthead] [data-depotflow-mark="open-bay"]').waitFor();
   const mobileNav = depotHomePage.getByRole("navigation", { name: "Mobile shop", exact: true });
   assert.equal(await mobileNav.getByRole("link", { name: "Customers", exact: true }).getAttribute("href"), homeA + "/customers");
   assert.equal(await mobileNav.getByRole("link", { name: "Stock", exact: true }).getAttribute("href"), homeA + "/stock");
@@ -1582,6 +1586,14 @@ try {
     assert.equal(await totals.getByText(label, { exact: true }).locator("xpath=following-sibling::dd[1]").innerText(), value);
   }
   await page.getByRole("button", { name: "Share receipt" }).waitFor();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Save PNG" }).click();
+  const image = await download;
+  const png = readFileSync(await image.path());
+  assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+  const header = await sharp(png).extract({ left: 91, top: 58, width: 1, height: 1 }).removeAlpha().raw().toBuffer();
+  assert.deepEqual([...header], [28, 25, 23], "Saved receipt must include the monochrome Open Bay mark");
+  await page.getByText("Receipt PNG saved.", { exact: true }).waitFor();
   const saleMatch = page.url().match(/\/businesses\/[0-9a-f-]+\/sales\/([0-9a-f-]+)\/receipt$/);
   assert.ok(saleMatch, "Successful checkout did not open its tenant receipt");
   const saleId = saleMatch[1];
