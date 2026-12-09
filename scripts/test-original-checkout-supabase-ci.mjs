@@ -288,6 +288,11 @@ try{
  await checkoutAdd.click();
  const quickAdd=screen.getByRole("region",{name:"Add customer",exact:true});
  await quickAdd.waitFor();
+ await p.waitForFunction(() => {
+   const panel=document.getElementById("sale-add-customer");
+   return panel && panel.getBoundingClientRect().height > 100 &&
+     panel.getAnimations().every(animation => animation.playState !== "running");
+ });
  const listWhileAdding=screen.locator('ul[aria-label="Choose a customer"]');
  const pickerWhileAdding=await listWhileAdding.getByText(enteredName,{exact:true}).boundingBox();
  assert.ok(pickerWhileAdding && pickerWhileAdding.y > pickerBeforeAdd.y, "customer results must stay visible and move below the inline form");
