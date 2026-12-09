@@ -472,6 +472,26 @@ try{
  const row=p.getByRole("link").filter({hasText:receiptNumber});
  await row.waitFor();
  const recordFilters=p.locator('summary[aria-label^="Filter records"]');
+ const recordsViewport=p.viewportSize();
+ const toolbar=p.locator("[data-records-toolbar]");
+ const lookup=toolbar.getByRole("searchbox",{name:"Search customer or receipt"});
+ const titleRow=p.locator("[data-records-title-row]");
+ for(const width of [320,360,390,1280]){
+   await p.setViewportSize({width,height:800});
+   const narrow=width<380;
+   const saleAction=(narrow?titleRow:toolbar).getByRole("link",{name:"Record sale",exact:true});
+   const otherAction=(narrow?toolbar:titleRow).getByRole("link",{name:"Record sale",exact:true});
+   assert.equal(await saleAction.getAttribute("href"),"/businesses/"+depot+"/sales");
+   assert.equal(await otherAction.count(),0,"Only one Record sale action should be visible");
+   const [saleBox,searchBox,filterBox,headingBox]=await Promise.all([saleAction.boundingBox(),lookup.boundingBox(),recordFilters.boundingBox(),ownerRecords.boundingBox()]);
+   assert.ok(saleBox && searchBox && filterBox && headingBox);
+   assert.ok(Math.abs(filterBox.y-searchBox.y)<4,"Search and filters must share a row");
+   assert.ok(searchBox.width>=(narrow?150:74) && filterBox.x+filterBox.width<=width,"Search and filters must fit");
+   if(narrow)assert.ok(saleBox.y+saleBox.height<searchBox.y && Math.abs(saleBox.y-headingBox.y)<10,"Record sale should sit by the Records heading");
+   else assert.ok(Math.abs(saleBox.y-searchBox.y)<4,"All three actions should share the toolbar on wider screens");
+ }
+ if(recordsViewport)await p.setViewportSize(recordsViewport);
+ assert.ok(await row.locator("xpath=..").evaluate(card=>card.hasAttribute("data-record-card")),"Record rows should have their own card");
  const filterSubmit=p.getByRole("button",{name:/^Show matching records/});
  const summary=p.getByRole("group",{name:"Active record filters",exact:true});
  assert.equal(await p.getByRole("navigation",{name:"Record date range"}).count(),0);

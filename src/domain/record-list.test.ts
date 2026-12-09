@@ -69,3 +69,20 @@ test("non-cash movements never pretend to be money", () => {
   const opening=recordListView({...base,kind:"opening",status:"recorded",remaining:900});
   assert.equal(opening.money,900);
 });
+
+test("only a straightforward fully paid sale can omit the repeated payment amount", () => {
+  const paid = { ...base, old_debt_paid: 0, checkout_received: 1000 };
+  assert.equal(recordListView(paid).compactPaidSale, true);
+  for (const item of [
+    base,
+    { ...paid, status: "partial", received: 500, remaining: 500 },
+    { ...paid, status: "voided" },
+    { ...paid, linked_payment_voided: true },
+    { ...paid, received: 900 },
+    { ...paid, remaining: 100 },
+    { ...paid, sale_total: 0, received: 0 },
+    { ...paid, kind: "payment" },
+  ] satisfies CustomerRecord[]) {
+    assert.equal(recordListView(item).compactPaidSale, false);
+  }
+});

@@ -23,13 +23,13 @@ function KindIcon({ kind }: { kind: CustomerRecord["kind"] }) {
   );
 }
 
-function Amount({ amount, label, voided }: { amount: number; label: string; voided: boolean }) {
+function Amount({ amount, label, voided, compact }: { amount: number; label: string; voided: boolean; compact: boolean }) {
   return (
     <div className="shrink-0 text-right">
       <p className={`whitespace-nowrap text-[18px] font-extrabold leading-6 tracking-tight tabular-nums sm:text-xl ${voided ? "text-red-800" : "text-stone-950"}`}>
         {formatNaira(amount)}
       </p>
-      <p className="mt-1 text-[10px] font-semibold leading-4 text-stone-500">{label}</p>
+      <p className={compact ? "sr-only" : "text-[10px] font-semibold leading-4 text-stone-500"}>{label}</p>
     </div>
   );
 }
@@ -110,6 +110,10 @@ export function RecordHistoryRow({ item, navigable = true, combinedAmountLabel, 
     : "bg-violet-50 text-violet-800";
   const href = detailHref ?? (item.kind === "opening" ? `/records/opening/${item.id}` : item.detail);
 
+  const compactMethod = item.method === "transfer" ? "Transfer" : item.method === "mixed" ? "Split payment"
+    : item.method && item.method !== "not_recorded" ? methodLabel(item.method) : null;
+  const cardPadding = view.compactPaidSale ? "px-3 py-2.5 sm:px-5 sm:py-3" : "px-3 py-2.5 sm:px-5 sm:py-4";
+
   const content = (<>
         <div className="grid grid-cols-[2.25rem_minmax(0,1fr)] items-start gap-x-3 sm:grid-cols-[2.5rem_minmax(0,1fr)]">
           <span className={`grid size-9 place-items-center rounded-xl sm:size-10 ${iconColor}`}>
@@ -124,7 +128,7 @@ export function RecordHistoryRow({ item, navigable = true, combinedAmountLabel, 
                 {recordTime(item.created_at)}
               </time>
             </div>
-            <div className="mt-1.5 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
+            <div className="mt-0.5 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
               <div className="min-w-0">
                 <p className="break-words text-[15px] font-extrabold leading-5 text-stone-950 sm:text-base">
                   {linkedCustomerName || item.customer_name}
@@ -134,14 +138,17 @@ export function RecordHistoryRow({ item, navigable = true, combinedAmountLabel, 
                   <p className="mt-0.5 truncate text-xs leading-4 text-stone-500">{item.business_name}</p>}
               </div>
               {view.money !== null &&
-                <Amount amount={view.money} label={view.combined && combinedAmountLabel ? combinedAmountLabel : view.moneyLabel} voided={view.voided}/>}
+                <Amount amount={view.money} label={view.combined && combinedAmountLabel ? combinedAmountLabel : view.moneyLabel} voided={view.voided} compact={view.compactPaidSale}/>}
             </div>
-            <div className="mt-2">
+            {!view.compactPaidSale && <div className="mt-0.5">
               <RecordSummary item={item} note={recordNote}/>
-            </div>
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-              <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-bold leading-4 ${badge}`}>
-                {view.combined && item.checkout_balance !== null && item.checkout_balance > 0
+            </div>}
+            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+              <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-bold leading-4 ${badge}`}>
+                {view.compactPaidSale ? <>
+                  <span className="sr-only">Paid in full</span><span aria-hidden="true">Paid</span>
+                  {compactMethod && <span className="ml-1">· {compactMethod}</span>}
+                </> : view.combined && item.checkout_balance !== null && item.checkout_balance > 0
                   ? `Balance after ${formatNaira(item.checkout_balance)}`
                   : view.status}
               </span>
@@ -157,6 +164,6 @@ export function RecordHistoryRow({ item, navigable = true, combinedAmountLabel, 
           </div>
         </div>
   </>);
-  return <li>{navigable ? <Link href={href} className="group block px-3 py-3.5 transition-colors hover:bg-emerald-50/40 focus-visible:bg-emerald-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-emerald-700 sm:px-5 sm:py-4">{content}</Link> :
-    <div className="px-3 py-3.5 sm:px-5 sm:py-4">{content}</div>}</li>;
+  return <li data-record-card className="overflow-hidden rounded-xl border border-[var(--rule)] bg-[var(--surface)]">{navigable ? <Link href={href} className={`group block transition-colors hover:bg-emerald-50/40 focus-visible:bg-emerald-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-emerald-700 ${cardPadding}`}>{content}</Link> :
+    <div className={cardPadding}>{content}</div>}</li>;
 }
