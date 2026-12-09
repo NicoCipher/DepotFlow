@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { SaleIcon } from "@/components/sale-icon";
@@ -7,6 +7,8 @@ import { useSaleDrafts } from "./sale-draft-session";
 import { revalidateSaleDraft, type SaleCatalog } from "@/domain/sale-builder";
 import { hasSaleWork } from "@/domain/sale-drafts";
 import { formatNaira } from "@/domain/products";
+import type { CheckoutDraftScope } from "@/domain/checkout-draft-scope";
+import type { CheckoutRuntime } from "./checkout-runtime";
 import { refreshSaleCatalog } from "@/app/(shop)/record-sale/actions";
 import {
   saleNetworkMessage,
@@ -15,11 +17,19 @@ import {
 export function PausedSales({
   ownerId,
   initialCatalog,
+  inline,
 }: {
   ownerId: string;
   initialCatalog: SaleCatalog;
+  inline?: {
+    scope: Extract<CheckoutDraftScope, {kind:"depot"}>;
+    refresh: CheckoutRuntime["refreshSaleCatalog"];
+    signInHref: string;
+    onBack: () => void;
+    onResume: (catalog: SaleCatalog) => void;
+  };
 }) {
-  const sales = useSaleDrafts(ownerId);
+  const sales = useSaleDrafts(inline?.scope ?? ownerId);
   const [catalog, setCatalog] = useState(initialCatalog);
   const [message, setMessage] = useState("");
   const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
@@ -27,6 +37,11 @@ export function PausedSales({
   const [sessionExpired, setSessionExpired] = useState(false);
   const [pending, startTransition] = useTransition();
   const router = useRouter();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const isInline = !!inline;
+  useEffect(() => {
+    if (isInline) heading.current?.focus();
+  }, [isInline]);
   if (sessionExpired)
     return (
       <div className="space-y-5">
@@ -41,7 +56,7 @@ export function PausedSales({
           </p>
         </div>
         <Link
-          href="/sign-in?next=/record-sale/paused"
+          href={inline?.signInHref ?? "/sign-in?next=/record-sale/paused"}
           className="primary block w-full text-center"
         >
           Sign in again
@@ -51,8 +66,11 @@ export function PausedSales({
   return (
     <fieldset disabled={pending} className="space-y-5">
       <div>
-        <p className="text-sm font-semibold text-emerald-800">Record sale</p>
-        <h1>Paused sales</h1>
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-sm font-semibold text-emerald-800">Record sale</p>
+          {inline && <button type="button" className="depot-flow-control" onClick={inline.onBack}>Back to sale</button>}
+        </div>
+        <h1 ref={heading} tabIndex={isInline ? -1 : undefined}>Paused sales</h1>
         <p className="mt-2 text-sm text-stone-600">Pick up where you stopped. Each sale is kept on this device.</p>
       </div>
       {sales.error && <p role="alert" className="text-red-800">{sales.error}</p>}
@@ -100,7 +118,7 @@ export function PausedSales({
                   onClick={() =>
                     startTransition(async () => {
                       try {
-                        const response = await refreshSaleCatalog();
+                        const response = await (inline?.refresh ?? refreshSaleCatalog)();
                         if ("error" in response) {
                           if (response.code === "session_expired") {
                             setSessionExpired(true);
@@ -112,8 +130,11 @@ export function PausedSales({
                         }
                         setCatalog(response.catalog);
                         if (await sales.resume(entry.id)) {
-                          router.push("/record-sale");
-                          router.refresh();
+                          if (inline) inline.onResume(response.catalog);
+                          else {
+                            router.push("/record-sale");
+                            router.refresh();
+                          }
                         }
                       } catch {
                         setMessage(saleNetworkMessage);
@@ -153,9 +174,9 @@ export function PausedSales({
           );
         })}
       </ul>
-      <Link className="secondary w-full" href="/record-sale">
-        Back to Record Sale
-      </Link>
+      {!inline && (
+        <Link className="secondary w-full" href="/record-sale">Back to Record Sale</Link>
+      )}
     </fieldset>
   );
 }

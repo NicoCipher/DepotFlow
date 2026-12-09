@@ -409,6 +409,33 @@ try{
  assert.equal(sql("select count(*) from public.sales where business_id='"+depot+"'"),salesBeforeDiscard);
  console.log("PASS: Android checkout reuses a matching customer and can add and select a new one without leaving the sale.");
 
+ // Record nothing: parked drafts must remain on the same device and depot.
+ for (let i=1;i<=3;i++) {
+   await screen.getByRole("button",{name:new RegExp(enteredName)}).click();
+   await screen.getByRole("button",{name:"Park",exact:true}).click();
+   await screen.getByRole("button",{name:"Paused sales "+i,exact:true}).waitFor();
+ }
+ await p.reload();
+ const parkedUrl=p.url();
+ await screen.getByRole("button",{name:"Paused sales 3",exact:true}).click();
+ await screen.getByRole("heading",{name:"Paused sales",exact:true}).waitFor();
+ assert.equal(await screen.getByRole("button",{name:"Resume sale",exact:true}).count(),3);
+ await screen.getByRole("button",{name:"Resume sale",exact:true}).first().click();
+ await screen.getByRole("region",{name:"Current customer"}).getByText(enteredName,{exact:true}).waitFor();
+ assert.equal(p.url(),parkedUrl);
+ await screen.getByRole("button",{name:"Paused sales 2",exact:true}).click();
+ for (let i=2;i>0;i--) {
+   await screen.getByRole("button",{name:"Cancel sale",exact:true}).first().click();
+   await screen.getByRole("button",{name:"Yes, cancel sale",exact:true}).click();
+   await p.waitForFunction(n=>[...document.querySelectorAll("button")].filter(el=>el.textContent?.trim()==="Resume sale").length===n,i-1);
+ }
+ await screen.getByRole("button",{name:"Back to sale",exact:true}).click();
+ await cancelDraft.click();
+ await confirmation.getByRole("button",{name:"Discard sale",exact:true}).click();
+ await screen.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
+ assert.equal(sql("select count(*) from public.sales where business_id='"+depot+"'"),salesBeforeDiscard);
+ console.log("PASS: three depot drafts survive reload and resume without posting a sale.");
+
  // Walnik's normal path: a full accepted return is the ordinary fast
  // checkout, with no custom swap form and no shortage/deposit.
  const noOpeningCustomer="a7300000-0000-4000-9000-000000000059";

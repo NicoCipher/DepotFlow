@@ -23,6 +23,7 @@ import { shouldFocusSaleStep } from "@/domain/sale-step-focus";
 import { saleSaveBlocker, visibleSaleStep } from "@/domain/sale-save-action";
 import { useSaleDrafts } from "./sale-draft-session";
 import { hasSaleWork } from "@/domain/sale-drafts";
+import { PausedSales } from "./paused-sales";
 import { PausedSalesLink } from "./paused-sales-link";
 import { SaleEmptiesStep } from "./sale-empties-step";
 import {
@@ -118,6 +119,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   const [depositRates,setDepositRates]=useState<CheckoutDepositRates|null>(runtime.initialDepositRates??null);
   const [message, setMessage] = useState("");
   const [notice, setNotice] = useState("");
+  const [showPausedSales, setShowPausedSales] = useState(false);
   const [oldDebt, setOldDebt] = useState<{ key: string; amount: number } | null>(null);
   const [debtError, setDebtError] = useState<{ key: string; message: string } | null>(null);
   const [debtRefresh, setDebtRefresh] = useState(0);
@@ -890,6 +892,22 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
       </div>
     );
 
+  if (scope.kind === "depot" && !runtime.readOnly && showPausedSales) {
+    return <PausedSales ownerId={ownerId} initialCatalog={catalog} inline={{
+      scope,
+      refresh: refreshSaleCatalog,
+      signInHref: links.signIn,
+      onBack: () => setShowPausedSales(false),
+      onResume: fresh => {
+        setCatalog(fresh);
+        setCustomerQuery("");
+        setMessage("");
+        setNotice("");
+        setShowPausedSales(false);
+      },
+    }}/>;
+  }
+
   return (
     <>
       {!ready && !sessionExpired && (
@@ -1049,6 +1067,18 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               </div>
             )}
         {scope.kind==="shop" && step === "customer" && <PausedSalesLink ownerId={ownerId} prominent />}
+        {scope.kind === "depot" && !runtime.readOnly && sales.state.paused.length > 0 && (
+          <button type="button"
+            className="secondary flex w-full !justify-between gap-2 text-sm"
+            disabled={navigationBusy || saveUncertain || customerEditorOpen}
+            onClick={() => { setNotice(""); setShowPausedSales(true); }}>
+            <span className="flex items-center gap-2">
+              <SaleIcon name="pause" className="size-4 text-emerald-800"/>
+              Paused sales <span className="rounded-md bg-[var(--surface-soft)] px-1.5 tabular-nums">{sales.state.paused.length}</span>
+            </span>
+            <SaleIcon name="arrow" className="size-4 text-emerald-800"/>
+          </button>
+        )}
         {notice && (
           <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-3 top-3 z-50 mx-auto flex max-w-lg items-start gap-3 rounded-xl bg-emerald-950 px-4 py-3 text-sm font-semibold text-white shadow-xl sm:top-5">
             <SaleIcon name="check" className="h-5 w-5 shrink-0" />
