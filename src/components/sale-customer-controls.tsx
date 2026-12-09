@@ -19,7 +19,7 @@ export function SaleCustomerSearch({query, onSearch, onAdd}: {
 }) {
   return <div>
     <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2">
-      <label htmlFor="sale-customer-search" className="!mb-0 text-sm font-bold">Search by name or phone</label>
+      <label htmlFor="sale-customer-search" className="!mb-0 text-sm font-bold">Search<span className="sr-only"> by name or phone</span></label>
       {onAdd && <button type="button"
         className="depot-flow-control min-h-11 shrink-0 gap-1.5 px-1.5 text-sm font-semibold no-underline"
         onClick={onAdd}>
