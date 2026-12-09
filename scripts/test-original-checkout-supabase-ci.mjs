@@ -631,6 +631,14 @@ try{
  const combinedRow=p.getByRole("link").filter({hasText:combined.receipt_number});
  await combinedRow.getByText("Sale + debt",{exact:true}).waitFor();
  await combinedRow.getByText("Drinks + debt paid",{exact:true}).waitFor();
+ const combinedDrinksState=sql("select (total_amount > 0 and total_amount = paid_amount)::text from public.sales where id='"+info.id+"' and business_id='"+depot+"'");
+ await combinedRow.getByText("Old debt paid",{exact:true}).waitFor();
+ if(combinedDrinksState==="true"){
+   await combinedRow.getByText("Drinks paid",{exact:true}).waitFor();
+   assert.equal(await combinedRow.getByText("Paid on sale",{exact:true}).count(),0);
+ } else {
+   await combinedRow.getByText("Paid on sale",{exact:true}).waitFor();
+ }
  const receiptSearch=p.getByRole("searchbox",{name:"Search customer or receipt",exact:true});
  await receiptSearch.fill(combined.receipt_number);
  await p.getByRole("button",{name:"Search records",exact:true}).click();
@@ -645,6 +653,7 @@ try{
  await paymentRow.getByText("₦1,000",{exact:true}).waitFor();
  assert.equal(await paymentRow.count(),1);
  await paymentRow.getByText(/During purchase/).waitFor();
+ assert.equal(await paymentRow.locator('p:not(.sr-only)').getByText("Received",{exact:true}).count(),0,"Payment cards should not repeat the received label");
  const paymentTabUrl=p.url();
  assert.equal((await bPage.goto(paymentTabUrl)).status(),404);
  const hiddenPayment=await clients.get(second).from("customer_payments").select("id").eq("business_id",depot).eq("id",debt);

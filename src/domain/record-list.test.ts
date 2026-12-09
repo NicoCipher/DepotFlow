@@ -86,3 +86,19 @@ test("only a straightforward fully paid sale can omit the repeated payment amoun
     assert.equal(recordListView(item).compactPaidSale, false);
   }
 });
+
+test("only fully unpaid sales with the same amount owed omit the extra line", () => {
+  const unpaid = { ...base, status: "unpaid", received: 0, remaining: base.sale_total, old_debt_paid: 0 } satisfies CustomerRecord;
+  assert.equal(recordListView(unpaid).compactUnpaidSale, true);
+  assert.equal(recordListView({ ...unpaid, remaining: 500 }).compactUnpaidSale, false);
+  assert.equal(recordListView({ ...unpaid, linked_payment_voided: true }).compactUnpaidSale, false);
+  assert.equal(recordListView({ ...unpaid, status: "voided" }).compactUnpaidSale, false);
+});
+test("only valid payments and exact combined sale totals use condensed details", () => {
+  const payment = { ...base, kind: "payment", status: "received" } satisfies CustomerRecord;
+  assert.equal(recordListView(payment).compactDebtPayment, true);
+  assert.equal(recordListView({ ...payment, status: "voided" }).compactDebtPayment, false);
+  assert.equal(recordListView(base).combinedDrinksPaid, true);
+  assert.equal(recordListView({ ...base, received: 500, status: "partial" }).combinedDrinksPaid, false);
+  assert.equal(recordListView({ ...base, linked_payment_voided: true }).combinedDrinksPaid, false);
+});
