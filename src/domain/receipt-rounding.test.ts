@@ -4,9 +4,9 @@ import {readReceiptRounding} from "./receipt-rounding.ts";
 const pricing={version:"exact-naira10-up-v3",subtotalKobo:"1115833",roundingKobo:"167"};
 
 test("verified receipt exposes the saved adjustment without touching legacy data",()=>{
-  assert.deepEqual(readReceiptRounding(pricing,[10000,1158.33],11160),{subtotal:"₦11,158.33",adjustment:"₦1.67"});
-  assert.deepEqual(readReceiptRounding({...pricing,subtotalKobo:"80000",roundingKobo:"0"},[800],800),{subtotal:"₦800",adjustment:null});
-  assert.deepEqual(readReceiptRounding({...pricing,subtotalKobo:"1000",roundingKobo:"1000"},[10],20),{subtotal:"₦10",adjustment:"₦10"});
+  assert.deepEqual(readReceiptRounding(pricing,[10000,1158.33],11160),{ adjustmentKobo: 167 });
+  assert.deepEqual(readReceiptRounding({...pricing,subtotalKobo:"80000",roundingKobo:"0"},[800],800),{ adjustmentKobo: 0 });
+  assert.deepEqual(readReceiptRounding({...pricing,subtotalKobo:"1000",roundingKobo:"1000"},[10],20),{ adjustmentKobo: 1000 });
   assert.equal(readReceiptRounding(undefined,[11158.33],11160),null);
 });
 

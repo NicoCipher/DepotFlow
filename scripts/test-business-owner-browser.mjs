@@ -1589,7 +1589,7 @@ try {
   await receiptLink.click();
   await page.getByRole("heading", { name: "Sale receipt", exact: true }).waitFor();
   const totals = page.getByRole("region", { name: "Sale totals" });
-  for (const [label, value] of [["Sale total", "₦8,000"], ["Amount paid", "₦3,000"], ["Unpaid on this sale", "₦5,000"]]) {
+  for (const [label, value] of [["Sale total", "₦8000"], ["Amount paid", "₦3000"], ["Unpaid on this sale", "₦5000"]]) {
     assert.equal(await totals.getByText(label, { exact: true }).locator("xpath=following-sibling::dd[1]").innerText(), value);
   }
   await page.getByRole("button", { name: "Share receipt" }).waitFor();

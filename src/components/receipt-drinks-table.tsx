@@ -10,14 +10,14 @@ type ReceiptDrink = {
   amount: number;
 };
 
-export function ReceiptDrinksTable({ items, total, compact = false }: { items: ReceiptDrink[]; total?: number; compact?: boolean }) {
+export function ReceiptDrinksTable({ items, total, compact = false, formatAmount = formatNaira }: { items: ReceiptDrink[]; total?: number; compact?: boolean; formatAmount?: (amount: number) => string }) {
   const showMore = compact && items.length > 4;
   function row(item: ReceiptDrink, index: number) {
     return (
       <tr key={index} className="border-t border-[var(--rule)] align-baseline text-sm">
         <th scope="row" className="py-2 pr-2 text-left font-semibold [overflow-wrap:anywhere]">{item.name}</th>
         <td className="w-[32%] px-1 py-2 text-center text-xs leading-4 text-[var(--review-muted)] tabular-nums">{formatStoredQuantity(item, { compact: true })}</td>
-        <td className="w-px whitespace-nowrap py-2 pl-2 text-right font-semibold tabular-nums">{formatNaira(item.amount)}</td>
+        <td className="w-px whitespace-nowrap py-2 pl-2 text-right font-semibold tabular-nums">{formatAmount(item.amount)}</td>
       </tr>
     );
   }
@@ -26,7 +26,7 @@ export function ReceiptDrinksTable({ items, total, compact = false }: { items: R
     <section id={compact ? "all-drinks" : undefined} className="group/drinks rounded-2xl border border-[var(--rule)] bg-[var(--surface)] px-4 py-3 sm:px-5">
       <div className="flex items-baseline justify-between gap-3">
         <h2 className="text-sm font-extrabold">Drinks purchased</h2>
-        {total !== undefined && <p className="text-sm font-extrabold tabular-nums">{formatNaira(total)}</p>}
+        {total !== undefined && <p className="text-sm font-extrabold tabular-nums">{formatAmount(total)}</p>}
       </div>
       <table className="mt-2 w-full border-collapse" aria-label="Drinks purchased">
         <thead>

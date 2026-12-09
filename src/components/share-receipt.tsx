@@ -21,6 +21,7 @@ type ReceiptImageData = {
   amount: string;
   total?: string;
   rounding?: string;
+  wholeNairaNote?: string;
   balanceLabel: string;
   balance: string;
   deposit?: { amount: string; method: string; totalReceived: string; empties?: string[] };
@@ -239,7 +240,7 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
     c.font = "400 26px Arial, sans-serif";
     return wrapReceiptLabel(c, value, end - pad - 40);
   }) : [];
-  const heightBudget = (data.deposit ? (data.account ? 1700 : 1470) + coverageLines.length * 34 : 1560) + rowsHeight + (data.rounding ? 42 : 0);
+  const heightBudget = (data.deposit ? (data.account ? 1700 : 1470) + coverageLines.length * 34 : 1560) + rowsHeight + (data.rounding ? 42 : 0) + (data.wholeNairaNote ? 36 : 0);
   if (heightBudget > 4000) throw new ReceiptTooLongError(longReceiptMessage);
   canvas.height = heightBudget;
 
@@ -363,6 +364,11 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
     text("Empties covered by deposit", pad + 20, y + 36, { size: 26, weight: 700 });
     coverageLines.forEach((part, index) => text(part, pad + 20, y + 68 + index * 34, { size: 26, color: muted, weight: 400, max: end - pad - 40 }));
     y += height + 16;
+  }
+
+  if (data.wholeNairaNote) {
+    text(data.wholeNairaNote, pad, y + 19, { size: 24, color: muted, max: end - pad });
+    y += 36;
   }
 
   // A real quiet zone and nearest-neighbour expansion keep the QR scannable.
@@ -569,6 +575,12 @@ async function createLegacyReceiptPng(number: string, qrDataUrl: string, data: R
   if (data.total) y = drawSummaryRow(context, "Sale total", data.total, y);
   y = drawSummaryRow(context, "Amount received", data.amount, y, true);
   y = drawSummaryRow(context, data.balanceLabel, data.balance, y);
+  if (data.wholeNairaNote) {
+    context.font = "400 24px Arial, sans-serif";
+    context.textAlign = "left";
+    context.fillText(data.wholeNairaNote, sidePadding, y);
+    y += 36;
+  }
   y += 14;
 
   drawDivider(context, y);

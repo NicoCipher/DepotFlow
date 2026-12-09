@@ -1,6 +1,7 @@
 import { ReceiptDrinksTable } from "@/components/receipt-drinks-table";
 import { AccountReceiptSummary } from "@/components/account-receipt-summary";
 import { createClient } from "@/lib/supabase/server";
+import { formatSaleTicketNaira, saleTicketRoundingNote } from "@/domain/sale-ticket-money";
 import { formatNaira } from "@/domain/products";
 import { formatBusinessDate, formatStoredQuantity } from "@/domain/sales";
 import { methodLabel } from "@/lib/receipts";
@@ -99,13 +100,17 @@ export default async function VerifyPage({
   }
 
   const isSale = result.kind === "sale" || result.kind === "sale payment";
+  const formatAmount = isSale ? formatSaleTicketNaira : formatNaira;
   const items = Array.isArray(result.items) ? result.items : [];
   const rounding = result.kind === "sale" ? readReceiptRounding(result.pricing, items.map(item=>item?.amount), result.total) : null;
   if (result.pricing != null && !rounding) throw new Error("Could not verify the saved sale rounding.");
-  const roundingRow = rounding?.adjustment ? (
+  const showWholeNairaNote = isSale && (items.some(item => !Number.isInteger(item.amount)) ||
+    (rounding != null && !Number.isInteger(rounding.adjustmentKobo / 100)));
+  const note = showWholeNairaNote ? <p className="px-4 text-xs text-[var(--review-muted)]">{saleTicketRoundingNote}</p> : null;
+  const roundingRow = rounding?.adjustmentKobo ? (
     <dl className="flex items-center justify-between gap-3 px-4 py-2 text-sm">
       <dt className="text-[var(--review-muted)]">Rounding</dt>
-      <dd className="font-semibold tabular-nums">+{rounding.adjustment}</dd>
+      <dd className="font-semibold tabular-nums">+{formatSaleTicketNaira(rounding.adjustmentKobo / 100)}</dd>
     </dl>
   ) : null;
   const business = result.business ?? null;
@@ -141,15 +146,16 @@ export default async function VerifyPage({
           </p>
         </header>
         {!isValid&&<p className="rounded-xl border border-red-300 bg-red-50 p-3 text-sm font-medium text-red-950">This receipt was voided. The amounts below are from the original checkout.</p>}
-        <DepositReceiptSummary payment={depositPayment} voided={!isValid} empties={readReceiptEmpties(result.refundable_deposit)} />
-        {tenantAccount&&<AccountReceiptSummary account={tenantAccount} voided={!isValid} />}
-        <ReceiptDrinksTable items={items} total={tenantAccount?undefined:depositPayment.drinksTotal} compact />
+        <DepositReceiptSummary formatAmount={formatAmount} payment={depositPayment} voided={!isValid} empties={readReceiptEmpties(result.refundable_deposit)} />
+        {tenantAccount&&<AccountReceiptSummary formatAmount={formatAmount} account={tenantAccount} voided={!isValid} />}
+        <ReceiptDrinksTable formatAmount={formatAmount} items={items} total={tenantAccount?undefined:depositPayment.drinksTotal} compact />
         {roundingRow}
+        {note}
         {drinkTenders&&<section className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] px-4 py-3 sm:px-5" aria-label="Split payment for drinks">
           <h2 className="text-sm font-extrabold">How drinks were paid</h2>
           <dl className="mt-1.5 divide-y divide-[var(--rule)] text-sm">
             {drinkTenders.map(tender=><div key={tender.method} className="flex justify-between gap-3 py-1.5">
-              <dt>{methodLabel(tender.method)}</dt><dd className="font-bold tabular-nums">{formatNaira(tender.amount)}</dd>
+              <dt>{methodLabel(tender.method)}</dt><dd className="font-bold tabular-nums">{formatAmount(tender.amount)}</dd>
             </div>)}
           </dl>
           <p className="pt-1 text-xs text-[var(--review-muted)]">Deposit paid separately by {methodLabel(depositPayment.deposit.method)}.</p>
@@ -216,24 +222,25 @@ export default async function VerifyPage({
           </p>
         </header>
         {!isValid && <p className="rounded-xl border border-red-300 bg-red-50 p-3 text-sm font-medium text-red-950">This receipt was voided. Do not treat it as a valid payment.</p>}
-        {account && <AccountReceiptSummary account={account} voided={!isValid} />}
+        {account && <AccountReceiptSummary formatAmount={formatAmount} account={account} voided={!isValid} />}
         {ordinarySale && <section aria-label="Payment breakdown" className="overflow-hidden rounded-[1.65rem] border border-[var(--rule)] bg-[var(--surface)] shadow-sm">
           <div className="bg-[#073d32] px-5 py-[1.15rem] text-white sm:px-6">
             <p className="text-[0.8125rem] font-semibold text-[#c4e7ce]">{isValid ? "Total received" : "Originally received"}</p>
-            <p className="mt-0.5 break-words text-[clamp(2.45rem,10vw,3rem)] font-extrabold leading-tight tracking-tight tabular-nums">{formatNaira(ordinarySale.paid)}</p>
+            <p className="mt-0.5 break-words text-[clamp(2.45rem,10vw,3rem)] font-extrabold leading-tight tracking-tight tabular-nums">{formatAmount(ordinarySale.paid)}</p>
           </div>
           <dl className="grid grid-cols-2 divide-x divide-[var(--rule)] px-1 py-3 sm:px-2">
-            <div className="min-w-0 px-4"><dt className="text-xs text-[var(--review-muted)]">Drinks total</dt><dd className="mt-0.5 break-words text-base font-extrabold tabular-nums">{formatNaira(ordinarySale.total)}</dd></div>
-            <div className="min-w-0 px-4"><dt className="text-xs text-[var(--review-muted)]">{isValid ? "Still owed for drinks" : "Original drinks balance"}</dt><dd className="mt-0.5 break-words text-base font-extrabold tabular-nums">{formatNaira(ordinarySale.balance)}</dd></div>
+            <div className="min-w-0 px-4"><dt className="text-xs text-[var(--review-muted)]">Drinks total</dt><dd className="mt-0.5 break-words text-base font-extrabold tabular-nums">{formatAmount(ordinarySale.total)}</dd></div>
+            <div className="min-w-0 px-4"><dt className="text-xs text-[var(--review-muted)]">{isValid ? "Still owed for drinks" : "Original drinks balance"}</dt><dd className="mt-0.5 break-words text-base font-extrabold tabular-nums">{formatAmount(ordinarySale.balance)}</dd></div>
           </dl>
         </section>}
-        {items.length > 0 && <ReceiptDrinksTable items={items} compact />}
+        {items.length > 0 && <ReceiptDrinksTable formatAmount={formatAmount} items={items} compact />}
         {roundingRow}
+        {note}
         {validTenders && <section aria-label="Verified payment methods" className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] px-4 py-3 sm:px-5">
           <h2 className="text-sm font-extrabold">{tenantAccount?"How drinks were paid":"How the customer paid"}</h2>
           <dl className="mt-1.5 divide-y divide-[var(--rule)] text-sm">
             {tenderRows.map(tender => <div key={tender.method} className="flex justify-between gap-3 py-1.5">
-              <dt>{methodLabel(tender.method)}</dt><dd className="font-bold tabular-nums">{formatNaira(tender.amount)}</dd>
+              <dt>{methodLabel(tender.method)}</dt><dd className="font-bold tabular-nums">{formatAmount(tender.amount)}</dd>
             </div>)}
           </dl>
         </section>}
@@ -316,24 +323,26 @@ export default async function VerifyPage({
                   </p>
                 </div>
                 <p className="shrink-0 font-semibold">
-                  {formatNaira(item.amount)}
+                  {formatAmount(item.amount)}
                 </p>
               </li>
             ))}
           </ul>
         )}
 
+        {roundingRow}
+        {note}
         {isSale && typeof result.total === "number" && (
           <p className="mt-5 flex justify-between font-semibold">
             <span>Sale total</span>
-            <span>{formatNaira(result.total)}</span>
+            <span>{formatAmount(result.total)}</span>
           </p>
         )}
 
           <div className="mt-5 rounded-xl bg-emerald-50 p-4">
             <p className="text-sm text-emerald-900">{result.amount === 0 ? "No payment recorded" : "Amount received"}</p>
             <p className="text-3xl font-bold text-emerald-950">
-              {formatNaira(result.amount)}
+              {formatAmount(result.amount)}
             </p>
           </div>
 
@@ -344,7 +353,7 @@ export default async function VerifyPage({
               {tenderRows.map((t) => (
                 <div key={t.method} className="flex justify-between gap-4 py-2">
                   <dt>{methodLabel(t.method)}</dt>
-                  <dd className="font-bold tabular-nums">{formatNaira(t.amount)}</dd>
+                  <dd className="font-bold tabular-nums">{formatAmount(t.amount)}</dd>
                 </div>
               ))}
             </dl>
@@ -359,7 +368,7 @@ export default async function VerifyPage({
               ? [
                   [
                     isSale ? "Balance on this sale" : "Customer balance after",
-                    formatNaira(result.balance ?? 0),
+                    formatAmount(result.balance ?? 0),
                   ],
                 ]
               : []),
