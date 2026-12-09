@@ -11,6 +11,7 @@ import { checkoutDraftStorage, type CheckoutDraftScope } from "@/domain/checkout
 import { CustomerForm } from "./customer-form";
 import { emptyCustomer } from "@/domain/customers";
 import { ProductImage } from "@/components/product-image";
+import { SaleCustomerSearch, SaleWalkInButton } from "./sale-customer-controls";
 import { SaleIcon } from "@/components/sale-icon";
 import { SalePriceCheck } from "@/components/sale-price-check";
 import { salePaymentTotals, debtPaymentInputError, paymentReviewIssue, needsClearHiddenOldDebtPayment, splitPaymentFromReceived, oneMethodAmountsFromReceived } from "@/domain/sale-payment";
@@ -1112,35 +1113,13 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
         )}
         {step === "customer" && (
           <section aria-labelledby="sale-customer-heading" className="space-y-3 sm:space-y-4">
-            {offerWalkIn && <button type="button"
-              className="flex min-h-14 w-full items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-left"
-              onClick={() => chooseSaleCustomer(WALK_IN)}>
-              <span className="min-w-0 flex-1">
-                <strong className="block text-sm text-emerald-950">Continue as walk-in</strong>
-                <span className="block text-xs text-stone-600">No name or phone needed · Pay in full</span>
-              </span>
-              <SaleIcon name="arrow" className="size-4 shrink-0 text-emerald-800"/>
-            </button>}
+            {offerWalkIn && <SaleWalkInButton onChoose={() => chooseSaleCustomer(WALK_IN)}/>}
             <div className={scope.kind === "depot" ? "sr-only sm:not-sr-only" : ""}>
               <h2 id="sale-customer-heading" className="text-xl font-bold text-stone-950">Find a customer</h2>
               <p className="mt-1 text-sm leading-6 text-stone-600">Select a customer to continue with their sale.</p>
             </div>
-            <div>
-              <div className="mb-1 flex flex-wrap items-center justify-between gap-x-3">
-                <label htmlFor="sale-customer-search" className="text-sm font-semibold">Search by name or phone</label>
-                {scope.kind === "depot" && canAddFromCheckout && <button type="button"
-                  className="depot-flow-control min-h-11 px-2 text-sm no-underline"
-                  onClick={beginNewCustomer}>+ Add customer</button>}
-              </div>
-              <input
-                id="sale-customer-search"
-                type="search"
-                placeholder="Start typing a name or number"
-                maxLength={120}
-                value={customerQuery}
-                onChange={(e) => setCustomerQuery(e.target.value)}
-              />
-            </div>
+            <SaleCustomerSearch query={customerQuery} onSearch={setCustomerQuery}
+              onAdd={scope.kind==="depot" && canAddFromCheckout ? beginNewCustomer : undefined}/>
             {scope.kind==="shop" && <button
               type="button"
               className="secondary w-full gap-2 border-emerald-200 text-emerald-900"
