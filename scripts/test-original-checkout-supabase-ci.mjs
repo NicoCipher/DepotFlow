@@ -1267,6 +1267,7 @@ try{
    await otherType.click();
    assert.equal(await otherTypes.getAttribute("open"),null);
    await returned.getByText("Expected 16",{exact:true}).waitFor();
+   await returned.getByRole("textbox",{name:"Empty bottles · B return bottle",exact:true}).fill("0");
    await returned.getByText("16 fewer than expected",{exact:true}).waitFor();
    await form.getByRole("heading",{name:"Still owed on this sale",exact:true}).waitFor();
    const fewer=returned.getByRole("button",{name:"One fewer B return crate empty crates returned",exact:true});

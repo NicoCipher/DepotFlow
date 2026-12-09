@@ -474,7 +474,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
           <div>
             <h3 id="returned-quantity-heading" className="text-lg font-bold text-stone-950">What came back?</h3>
             <p className="mt-1 text-sm leading-5 text-stone-600">
-              {expectedCrateIds.size > 0 ? "Crates start at the expected count. Adjust the counts to match what came back." : "Enter how many came back."}
+              {expectedCrateIds.size > 0 ? "Check the counts. Use 0 if none came back." : "Enter how many came back."}
             </p>
           </div>
           {visibleBulkGroups.length > 0 && (
