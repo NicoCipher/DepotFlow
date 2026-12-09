@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { formatNaira } from "@/domain/products";
 import type { HomeSellingPrices, PriceRow } from "@/lib/actions/home-selling-prices";
 import { SaleIcon } from "./sale-icon";
@@ -17,12 +17,45 @@ export function SalePriceCheck({ products, source, loadPrices, saleAvailable }: 
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
+  const backdropPress = useRef(false);
   const [query, setQuery] = useState("");
   const [opened, setOpened] = useState(false);
   const [loaded, setLoaded] = useState<HomeSellingPrices | null>(null);
   const request = useRef(0);
   const prices = products ?? (loaded?.ok ? loaded.prices : []);
   const onHome = source === "home";
+
+  useEffect(() => {
+    const sheet = dialog.current;
+    const viewport = window.visualViewport;
+    if (!opened || !viewport || !sheet) return;
+
+    function fitVisibleViewport() {
+      if (!viewport || !sheet) return;
+      const height = document.documentElement.clientHeight;
+      // The Android keyboard normally shrinks only the visual viewport.
+      // Ignore pinch zoom, which should not resize the dialog.
+      const obscured = Math.max(0, height - viewport.height - viewport.offsetTop);
+      const keyboard = viewport.scale === 1 && height - viewport.height > 100;
+      if (keyboard) {
+        sheet.style.setProperty("--price-sheet-bottom", `${Math.ceil(obscured)}px`);
+        sheet.style.setProperty("--price-sheet-height", `${Math.max(0, Math.floor(viewport.height - 8))}px`);
+      } else {
+        sheet.style.removeProperty("--price-sheet-bottom");
+        sheet.style.removeProperty("--price-sheet-height");
+      }
+    }
+
+    fitVisibleViewport();
+    viewport.addEventListener("resize", fitVisibleViewport);
+    viewport.addEventListener("scroll", fitVisibleViewport);
+    return () => {
+      viewport.removeEventListener("resize", fitVisibleViewport);
+      viewport.removeEventListener("scroll", fitVisibleViewport);
+      sheet.style.removeProperty("--price-sheet-bottom");
+      sheet.style.removeProperty("--price-sheet-height");
+    };
+  }, [opened]);
 
   async function readPrices() {
     if (!loadPrices) return;
@@ -63,6 +96,22 @@ export function SalePriceCheck({ products, source, loadPrices, saleAvailable }: 
         : <><SaleIcon name="search" className="size-4 shrink-0" /> Check prices</>}
     </button>
     <dialog ref={dialog} aria-labelledby={id + "-title"}
+      onPointerDown={(event) => {
+        const bounds = event.currentTarget.getBoundingClientRect();
+        backdropPress.current = event.target === event.currentTarget && (
+          event.clientX < bounds.left || event.clientX >= bounds.right ||
+          event.clientY < bounds.top || event.clientY >= bounds.bottom
+        );
+      }}
+      onPointerCancel={() => { backdropPress.current = false; }}
+      onClick={(event) => {
+        const pressedOutside = backdropPress.current;
+        backdropPress.current = false;
+        if (!pressedOutside || event.target !== event.currentTarget) return;
+        const bounds = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < bounds.left || event.clientX >= bounds.right ||
+            event.clientY < bounds.top || event.clientY >= bounds.bottom) event.currentTarget.close();
+      }}
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         event.preventDefault();
@@ -71,12 +120,13 @@ export function SalePriceCheck({ products, source, loadPrices, saleAvailable }: 
       }}
       onClose={() => {
         ++request.current;
+        backdropPress.current = false;
         setOpened(false);
         setLoaded(null);
         setQuery("");
         opener.current?.focus({ preventScroll: true });
       }}
-      className="fixed inset-x-0 bottom-0 top-auto m-0 max-h-[85dvh] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-2xl border border-[var(--rule)] bg-[var(--surface)] px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-[var(--foreground)] shadow-xl backdrop:bg-black/50 sm:inset-0 sm:m-auto sm:max-w-lg sm:rounded-2xl">
+      className="fixed inset-x-0 bottom-[var(--price-sheet-bottom,0px)] top-auto m-0 max-h-[var(--price-sheet-height,85dvh)] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-2xl border border-[var(--rule)] bg-[var(--surface)] px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-[var(--foreground)] shadow-xl backdrop:bg-black/50 sm:inset-0 sm:m-auto sm:max-h-[85dvh] sm:max-w-lg sm:rounded-2xl">
       <div className="sticky top-0 z-10 -mx-4 bg-[var(--surface)] px-4 pb-2 pt-3">
       <div className="flex min-w-0 items-center justify-between gap-3">
         <h2 id={id + "-title"} className="text-xl font-extrabold">Selling prices</h2>

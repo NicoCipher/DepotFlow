@@ -98,7 +98,7 @@ function RecordSummary({ item, note, view }: { item: CustomerRecord; note?: stri
   );
 }
 
-export function RecordHistoryRow({ item, navigable = true, combinedAmountLabel, linkedCustomerName, detailHref, recordNote }: { item: CustomerRecord; navigable?: boolean; combinedAmountLabel?: string; linkedCustomerName?: string; detailHref?: string; recordNote?: string }) {
+export function RecordHistoryRow({ item, navigable = true, combinedAmountLabel, linkedCustomerName, detailHref, recordNote, completeSets }: { item: CustomerRecord; navigable?: boolean; combinedAmountLabel?: string; linkedCustomerName?: string; detailHref?: string; recordNote?: string; completeSets?: number }) {
   const view = recordListView(item);
   const badge = view.tone === "danger" ? "bg-red-50 text-red-800"
     : view.tone === "warning" ? "bg-amber-50 text-amber-900"
@@ -113,7 +113,8 @@ export function RecordHistoryRow({ item, navigable = true, combinedAmountLabel, 
 
   const compactMethod = item.method === "transfer" ? "Transfer" : item.method === "mixed" ? "Split payment"
     : item.method && item.method !== "not_recorded" ? methodLabel(item.method) : null;
-  const compact = view.compactPaidSale || view.compactUnpaidSale || view.compactDebtPayment;
+  const showSets = view.empties && typeof completeSets === "number" && completeSets > 0;
+  const compact = showSets || view.compactPaidSale || view.compactUnpaidSale || view.compactDebtPayment;
   const cardPadding = compact ? "px-3 py-2.5 sm:px-5 sm:py-3" : "px-3 py-2.5 sm:px-5 sm:py-4";
 
   const content = (<>
@@ -141,6 +142,10 @@ export function RecordHistoryRow({ item, navigable = true, combinedAmountLabel, 
               </div>
               {view.money !== null &&
                 <Amount amount={view.money} label={view.combined && combinedAmountLabel ? combinedAmountLabel : view.moneyLabel} voided={view.voided} compact={compact}/>}
+              {showSets && <span className="text-right text-[13px] font-semibold leading-6 text-stone-600">
+                <b className="text-[18px] font-extrabold tracking-tight tabular-nums text-stone-950">{completeSets}</b>{" "}
+                {completeSets === 1 ? "complete set" : "complete sets"}
+              </span>}
             </div>
             {!compact && <div className="mt-0.5">
               <RecordSummary item={item} note={recordNote} view={view}/>

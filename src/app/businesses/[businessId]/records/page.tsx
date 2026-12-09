@@ -154,6 +154,7 @@ export default async function DepotRecordsPage({ params, searchParams }: {
     };
   });
   const notes=new Map<string,string>();
+  const completeSetCounts=new Map<string,number>();
   const bySource=new Map(commercial.map(row=>[row.kind+":"+row.id,row]));
   const items: CustomerRecord[]=failed ? [] : index ? pageRefs.flatMap(ref=>{
     if(ref.kind==="sale"||ref.kind==="payment"){
@@ -161,8 +162,11 @@ export default async function DepotRecordsPage({ params, searchParams }: {
       return record?[record]:[];
     }
     const key=ref.source+":"+ref.id;
-    if(ref.source==="pickup")notes.set(key,[ref.sets? `${ref.sets} complete sets`:null,
-      ref.crates?`${ref.crates} bare crates`:null,ref.bottles?`${ref.bottles} loose bottles`:null].filter(Boolean).join(" · ")||"Pickup recorded");
+    if(ref.source==="pickup"){
+      if(ref.sets && !ref.crates && !ref.bottles)completeSetCounts.set(key,ref.sets);
+      else notes.set(key,[ref.sets? `${ref.sets} complete sets`:null,
+        ref.crates?`${ref.crates} bare crates`:null,ref.bottles?`${ref.bottles} loose bottles`:null].filter(Boolean).join(" · ")||"Pickup recorded");
+    }
     if(ref.source==="deposit")notes.set(key,"Deposit return recorded");
     return [{
       id:key,kind:ref.kind,day:ref.day,created_at:ref.created_at,customer_id:ref.customer_id!,
@@ -198,7 +202,7 @@ export default async function DepotRecordsPage({ params, searchParams }: {
         ? `No ${kind === "sale" ? "sales" : "debt payments"} dated ${range}. Try another date range if you’re looking for an older record.`
         : "No records found for this page and date range."}</p> :
       <RecordDayGroups items={items} today={today}
-        row={item=><RecordHistoryRow key={item.kind+"-"+item.id} item={item} navigable={Boolean(item.detail)} detailHref={item.detail} recordNote={notes.get(item.id)}
+        row={item=><RecordHistoryRow key={item.kind+"-"+item.id} item={item} navigable={Boolean(item.detail)} detailHref={item.detail} recordNote={notes.get(item.id)} completeSets={completeSetCounts.get(item.id)}
           combinedAmountLabel="Drinks + debt paid" linkedCustomerName={linkedNames.get(item.id)}/>}/>}
     {!failed && (page > 1 || hasMore) && <nav aria-label="Record pages" className="flex flex-wrap gap-2">
       {page > 1 && <Link href={href(kind, range, page - 1)} className="secondary">Newer records</Link>}

@@ -142,8 +142,41 @@ try{
  await p.locator("html").evaluate((node,theme)=>{if(theme)node.dataset.theme=theme;else delete node.dataset.theme;},homePriorTheme);
  assert.equal(await homePrices.getByRole("columnheader",{name:"Cost",exact:true}).count(),0);
  assert.equal(new URL(p.url()).pathname,"/businesses/"+depot);
- await homePrices.getByRole("button",{name:"Close price check",exact:true}).click();
- await homePrices.waitFor({state:"hidden"});
+ const homeQuery=homePrices.getByRole("searchbox",{name:"Search drink prices",exact:true});
+ await homeQuery.fill(firstPricedDrink);
+ const match=homePrices.getByRole("rowheader").filter({hasText:firstPricedDrink}).first();
+ await match.waitFor();
+ // Android shrinks the visible viewport, not the layout viewport, with its keyboard up.
+ const keyboardEdge=await p.evaluate(()=>{
+   const viewport=window.visualViewport;
+   const visibleHeight=320;
+   Object.defineProperties(viewport,{
+     height:{configurable:true,value:visibleHeight},
+     offsetTop:{configurable:true,value:0},
+   });
+   viewport.dispatchEvent(new Event("resize"));
+   return visibleHeight;
+ });
+ try {
+   const sheetBox=await homePrices.boundingBox();
+   const matchBox=await match.boundingBox();
+   assert.ok(sheetBox && matchBox && sheetBox.y>=0 && sheetBox.y+sheetBox.height<=keyboardEdge+2,
+     "The narrowed results sheet should sit above the keyboard");
+   assert.ok(matchBox.y>=0 && matchBox.y+matchBox.height<=keyboardEdge+2,"First price match must be visible");
+   await homePrices.getByRole("heading",{name:"Selling prices"}).click();
+   assert.ok(await homePrices.isVisible(),"Tapping inside must not close the price list");
+   await p.mouse.click(6,Math.max(1,sheetBox.y-10));
+   await homePrices.waitFor({state:"hidden"});
+   assert.equal(await homePriceButton.evaluate(el=>el===document.activeElement),true);
+   assert.equal(new URL(p.url()).pathname,"/businesses/"+depot);
+ } finally {
+   await p.evaluate(()=>{
+     const viewport=window.visualViewport;
+     delete viewport.height;
+     delete viewport.offsetTop;
+     viewport.dispatchEvent(new Event("resize"));
+   });
+ }
  const startSale=p.getByRole("link",{name:"Record a sale",exact:true});
  assert.equal(await startSale.getAttribute("href"),route);
  await startSale.click();
