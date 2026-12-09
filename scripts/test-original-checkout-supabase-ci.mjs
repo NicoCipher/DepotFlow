@@ -961,6 +961,12 @@ try{
  const halfOption=halfScreen.getByRole("group",{name:"Part of a crate"}).getByRole("button",{name:`1/2 crate, ${halfBottles} bottles, ${halfAmount}`,exact:true});
  assert.equal((await halfOption.innerText()).trim(),"½");
  await halfOption.click();
+ const bottleTotal=halfScreen.getByRole("status",{name:"Selected quantity",exact:true}).getByText(halfBottles+" bottles",{exact:true});
+ await bottleTotal.waitFor();
+ assert.ok(await bottleTotal.evaluate((el) => {
+   const loose=el.ownerDocument.getElementById("sale-bottles");
+   return Boolean(loose && (el.compareDocumentPosition(loose) & Node.DOCUMENT_POSITION_FOLLOWING));
+ }));
  await halfScreen.getByRole("button",{name:"Add to sale",exact:true}).click();
  const thisSale=halfScreen.locator("summary").filter({hasText:"This sale"});
  await thisSale.waitFor();

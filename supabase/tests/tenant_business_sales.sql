@@ -2,6 +2,12 @@
 -- CI runs this against the merged M2 dependency stack on disposable PostgreSQL 17.
 begin;
 
+-- Install candidates before the first write so this session never caches a
+-- whole-naira plan before widening the schema. The exact gate defaults off.
+\ir ../../docs/release-evidence/candidate-exact-checkout-kobo-quote.sql
+\ir ../../docs/release-evidence/candidate-exact-checkout-money-storage.sql
+\ir ../../docs/release-evidence/candidate-tenant-exact-sale-writer.sql
+
 insert into auth.users(id) values
  ('89e00000-0000-4000-8000-000000000001'),
  ('89e00000-0000-4000-8000-000000000002'),
@@ -385,4 +391,89 @@ begin
 end;
 $final$;
 
+-- Rehearse a real tenant writer with kobo in the same disposable database.
+-- Leave the schema, exact capability and authenticated grants unchanged on rollback.
+
+alter table public.crate_types disable trigger legacy_scope_business_write;
+alter table public.products disable trigger legacy_scope_business_write;
+alter table public.stock disable trigger legacy_scope_business_write;
+insert into public.crate_types(id,business_id,name,empty_family,pocket_count) values
+ ('89e00000-0000-4000-9000-000000000034','89e00000-0000-4000-9000-000000000021','A 12-pack','NBL',12);
+insert into public.products(id,business_id,name,size,bottles_per_crate,full_crate_price,bottle_price,
+ bottles_returnable,empty_family,crate_type,bottle_type,crate_type_id,is_active)
+values ('89e00000-0000-4000-9000-000000000044','89e00000-0000-4000-9000-000000000021',
+ '33 fixture','60 cl',12,10300,1100,true,'NBL','A 12-pack','A 33 bottle',
+ '89e00000-0000-4000-9000-000000000034',true);
+insert into public.stock(product_id,business_id,total_bottles) values
+ ('89e00000-0000-4000-9000-000000000044','89e00000-0000-4000-9000-000000000021',24);
+alter table public.crate_types enable trigger legacy_scope_business_write;
+alter table public.products enable trigger legacy_scope_business_write;
+alter table public.stock enable trigger legacy_scope_business_write;
+
+create function pg_temp.save_exact_fixture(p_request uuid, p_paid numeric)
+returns jsonb language sql security invoker as $$
+select public.save_business_sale_v2(
+ '89e00000-0000-4000-9000-000000000021', p_request,
+ '89e00000-0000-4000-9000-000000000053',
+ (now() at time zone 'Africa/Lagos')::date,p_paid,'transfer',
+ '[{"productId":"89e00000-0000-4000-9000-000000000044","priceVersion":"exact-kobo-v1","mode":"wholesale","quantity":{"crates":1,"fraction":0,"bottles":1},"expected":{"full":10300,"half":null,"quarter":null,"bottle":1100,"size":12,"crate":"89e00000-0000-4000-9000-000000000034","returnable":true,"bottleType":"A 33 bottle","stock":24},"returnedCrates":1,"returnedBottles":13}]'::jsonb,
+ '[{"crateTypeId":"89e00000-0000-4000-9000-000000000034","quantity":1}]'::jsonb,
+ '[{"bottleType":"A 33 bottle","quantity":13}]'::jsonb
+);
+$$;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','89e00000-0000-4000-8000-000000000002',true);
+do $gate$
+begin
+ begin
+   perform pg_temp.save_exact_fixture('89e00000-0000-4000-9000-000000000097',10000);
+   raise exception 'Exact pricing must default off';
+ exception when insufficient_privilege then null; end;
+end;
+$gate$;
+reset role;
+
+-- Explicit synthetic opt-in, never a production switch.
+update private.exact_checkout_gate set enabled=true where singleton;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','89e00000-0000-4000-8000-000000000002',true);
+do $save$
+declare result jsonb; retry jsonb; sale uuid;
+begin
+ result := pg_temp.save_exact_fixture('89e00000-0000-4000-9000-000000000097',10000);
+ sale := (result->>'id')::uuid;
+ retry := pg_temp.save_exact_fixture('89e00000-0000-4000-9000-000000000097',10000);
+ if (retry->>'id')::uuid is distinct from sale
+    or (result->>'total')::numeric is distinct from 11158.33
+    or (result->>'paid')::numeric is distinct from 10000
+    or (result->>'owing')::numeric is distinct from 1158.33 then
+   raise exception 'Exact sale or retry lost money or duplicated the sale: %', result;
+ end if;
+ if not exists (select 1 from public.sales where id=sale and total_amount=11158.33
+         and paid_amount=10000 and receipt_customer_name='A Returns Customer')
+    or not exists (select 1 from public.sale_items where sale_id=sale and line_total=11158.33
+         and total_bottles=13 and whole_crates=1 and crates_returned=1 and bottles_returned=13)
+    or (select amount from public.money_owed where customer_id='89e00000-0000-4000-9000-000000000053') is distinct from 1158.33
+    or (select total_bottles from public.stock where product_id='89e00000-0000-4000-9000-000000000044') is distinct from 11
+    or (select count(*) from public.stock_movements where sale_id=sale) is distinct from 1::bigint then
+   raise exception 'Exact sale did not preserve receipt, stock, empties and debt together.';
+ end if;
+ begin
+   perform pg_temp.save_exact_fixture('89e00000-0000-4000-9000-000000000097',9999.99);
+   raise exception 'Changed retry payload must not replay';
+ exception when invalid_parameter_value then null; end;
+end;
+$save$;
+reset role;
+update private.exact_checkout_gate set enabled=false where singleton;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','89e00000-0000-4000-8000-000000000002',true);
+do $replay$
+begin
+ if (pg_temp.save_exact_fixture('89e00000-0000-4000-9000-000000000097',10000)->>'total')::numeric is distinct from 11158.33 then
+   raise exception 'A paused gate must still allow exact idempotent replay.';
+ end if;
+end;
+$replay$;
+reset role;
 rollback;
