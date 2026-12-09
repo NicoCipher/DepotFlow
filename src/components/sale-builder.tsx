@@ -57,8 +57,6 @@ import {
   removeSaleLine,
   saleQuantityLabel,
   saleTotal,
-  effectivePartialPrice,
-  roundPartialPrice,
   reviewedLine,
   reviewedLineTotal,
   reviewedTotal,
@@ -67,6 +65,15 @@ import {
   type SaleProduct,
   type SaleQuantity,
 } from "@/domain/sale-builder";
+function SaleDrinkImage({product}:{product:Pick<SaleProduct,"name"|"image_url">}) {
+  return <ProductImage src={product.image_url} name={product.name} fallback={
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"
+      strokeLinecap="round" strokeLinejoin="round" className="size-5 text-stone-500">
+      <path d="M10 3h4M10.5 3v4l-2 3v9a2 2 0 0 0 2 2h3a2 2 0 0 0 2-2v-9l-2-3V3M8.5 12h7M8.5 16h7"/>
+    </svg>
+  }/>;
+}
+
 function selectDefaultZero(event: { currentTarget: HTMLInputElement }) {
   if (event.currentTarget.value === "0") event.currentTarget.select();
 }
@@ -516,6 +523,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
       return;
     }
     setMessage("");
+    setNotice("");
   }
   function available(p: SaleProduct) {
     return p.available === null
@@ -668,7 +676,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   });
   const paymentIssue = draft.paymentMode === "multi"
     ? !multiEnabled
-      ? { message: "Multiple payment methods are temporarily unavailable. Keep this sale parked until they return.", target: "sale-method" as const }
+      ? { message: "Multiple payment methods are temporarily unavailable. Pause this sale until they return.", target: "sale-method" as const }
       : multiEntry?.issue
         ? { message: multiEntry.issue, target: "sale-split-payment" as const }
         : multiEntryNeedsSync
@@ -743,13 +751,12 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
       return "Check price or stock";
     }
   }
+  const compactSaleStep = step !== "customer";
   const progressLabels = ["Customer", "Drinks", "Empties", "Payment", "Review"] as const;
   const backStep = step === "drinks" ? "customer" :
     step === "quantity" || step === "empties" ? "drinks" :
     step === "payment" ? (emptiesReview && hasNoExpectedSaleEmpties(emptiesReview) ? "drinks" : "empties") :
     step === "review" ? "payment" : null;
-  const backLabel = backStep === "customer" ? "Customer" :
-    backStep === "drinks" ? "Drinks" : backStep === "empties" ? "Empty returns" : "Payment";
   const namedCustomers = catalog.customers.filter((c) => c.id !== WALK_IN);
   const matchedCustomers = namedCustomers.filter((c) => matchesSaleCustomer(c, customerQuery));
   const offerWalkIn = scope.kind === "depot" && catalog.customers.some(c => c.id === WALK_IN);
@@ -930,67 +937,61 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
         data-sale-draft
         className="space-y-3 pb-[calc(1rem_+_var(--customer-keyboard-space,0px))]"
       >
-        <header className={step === "drinks" ? "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 border-b border-stone-200 pb-2 sm:block sm:space-y-2" : step === "payment" ? "space-y-2 border-b border-stone-200 pb-2" : "space-y-3 border-b border-stone-200 pb-3"}>
-          <div className={"flex min-w-0 items-center justify-between gap-2 " + (step === "drinks" ? "col-start-2 row-start-1" : "")}>
-            <p className={"shrink-0 text-xs font-bold tracking-wide text-emerald-800 " + (step === "drinks" ? "hidden sm:block" : "uppercase")}>
+        <header className={compactSaleStep ? "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 border-b border-[var(--rule)] pb-2 sm:block sm:space-y-2" : "space-y-3 border-b border-stone-200 pb-3"}>
+          <div className={"flex min-w-0 items-center justify-between gap-2 " + (compactSaleStep ? "col-start-2 row-start-1" : "")}>
+            <p className={"shrink-0 text-xs font-bold tracking-wide text-emerald-800 " + (compactSaleStep ? "hidden sm:block" : "uppercase")}>
               <span className="sr-only">Step </span>{progressStep + 1} of {progressLabels.length}
             </p>
             {saleHasWork && (
-              <div role="group" aria-label="Unfinished sale actions" className={"flex shrink-0 " + (step === "drinks" ? "gap-1 sm:gap-2" : "gap-2")}>
+              <div role="group" aria-label="Unfinished sale actions" className={"flex shrink-0 " + (compactSaleStep ? "gap-1 sm:gap-2" : "gap-2")}>
                 <button
                   type="button"
-                  className={(step === "drinks" ? "px-2 sm:px-3 " : "px-3 ") + "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-sm font-semibold text-emerald-950 hover:border-emerald-700 hover:bg-emerald-100"}
+                  className={(compactSaleStep ? "px-2 sm:px-3 " : "px-3 ") + "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-sm font-semibold text-emerald-950 hover:border-emerald-700 hover:bg-emerald-100"}
                   disabled={saveUncertain || navigationBusy || customerEditorOpen}
-                  title="Park this unfinished sale on this device"
+                  title="Pause this unfinished sale on this device"
                   onClick={() => {
                     setCancelDraftId(null);
                     startTransition(async () => {
                       if (await sales.park()) {
                         setCustomerQuery("");
                         setMessage("");
-                        setNotice("Sale parked on this device. Open Paused sales to continue later.");
+                        setNotice("Sale paused on this device. Open Paused sales to continue later.");
                       }
                     });
                   }}
                 >
-                  <SaleIcon name="pause" className={"h-4 w-4 shrink-0 " + (step === "drinks" ? "hidden min-[360px]:block" : "")} /> Park
+                  <SaleIcon name="pause" className={"h-4 w-4 shrink-0 " + (compactSaleStep ? "hidden min-[360px]:block" : "")} /> Pause
                 </button>
                 <button
                   ref={cancelSaleButton}
                   type="button"
-                  className={(step === "drinks" ? "px-2 sm:px-3 " : "px-3 ") + "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-stone-300 bg-white text-sm font-semibold text-stone-800 hover:border-red-300 hover:bg-red-50"}
+                  className={(compactSaleStep ? "px-2 sm:px-3 " : "px-3 ") + "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-stone-300 bg-white text-sm font-semibold text-stone-800 hover:border-red-300 hover:bg-red-50"}
                   disabled={saveUncertain || navigationBusy || customerEditorOpen}
                   title="Cancel and discard this unfinished sale"
                   aria-expanded={confirmCancel}
                   aria-controls="cancel-sale-panel"
                   onClick={() => setCancelDraftId(sales.state.active?.id ?? null)}
                 >
-                  <SaleIcon name="trash" className={"h-4 w-4 shrink-0 text-red-700 " + (step === "drinks" ? "hidden min-[360px]:block" : "")} /> Cancel
+                  <SaleIcon name="trash" className={"h-4 w-4 shrink-0 text-red-700 " + (compactSaleStep ? "hidden min-[360px]:block" : "")} /> Cancel
                 </button>
               </div>
             )}
           </div>
-          {backStep && !saveUncertain && step !== "payment" && !(step === "drinks" && customer) && (
-            <button type="button" className="inline-flex min-h-11 w-fit items-center gap-2 rounded-lg border border-stone-200 bg-white px-3 py-2 text-sm font-semibold text-emerald-900"
-              disabled={navigationBusy}
-              onClick={() => update({ step: backStep })}>
-              <span aria-hidden="true">←</span> Back to {backLabel}
-            </button>
-          )}
           {step === "customer" ? (
             <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2">
               <h1 ref={stepHeading} tabIndex={-1} className="outline-none">Who is buying?</h1>
               <SalePriceCheck products={catalog.products} />
             </div>
-          ) : <h1 ref={stepHeading} tabIndex={-1} className={step === "drinks" ? "col-start-1 row-start-1 text-3xl! font-bold tracking-tight text-emerald-950 outline-none" : step === "payment" ? "text-2xl font-bold tracking-tight text-emerald-950 outline-none" : "outline-none"}>
+          ) : <h1 ref={stepHeading} tabIndex={-1} className={"col-start-1 row-start-1 font-bold tracking-tight text-emerald-950 outline-none " +
+            (step === "drinks" ? "text-3xl!" : "text-[clamp(1.15rem,5vw,1.875rem)]! leading-tight sm:text-3xl!")}>
             {step === "drinks" ? "Pick drinks" : step === "quantity" ? "Set the quantity" : step === "empties" ? "Check the empties" : step === "payment" ? "Record payment" : "Review and save"}
           </h1>}
-          {step !== "drinks" && step !== "payment" && (
-            <p className={step === "customer" && scope.kind === "depot" ? "hidden text-sm leading-5 text-stone-600 sm:block" : "text-sm leading-5 text-stone-600"}>
-              {step === "customer" ? "Find the customer to begin." : step === "quantity" ? "Enter the quantity, then add it to the sale." : step === "empties" ? "Check the empty crates and empty bottles returned." : "Check the sale details before saving."}
+          {step === "customer" && (
+            <p className={scope.kind === "depot" ? "hidden text-sm leading-5 text-stone-600 sm:block" : "text-sm leading-5 text-stone-600"}>
+              Find the customer to begin.
             </p>
           )}
-          <nav aria-label="Sale progress" className={step === "drinks" ? "col-span-2 row-start-2 flex items-center gap-3 sm:block" : undefined}>
+          <nav aria-label="Sale progress" className={compactSaleStep ? "col-span-2 row-start-2 flex items-center gap-3 sm:block" : undefined}>
             <ol className="grid flex-1 grid-cols-5 gap-1.5 sm:gap-2">
               {progressLabels.map((label, index) => (
                 <li key={label} aria-current={index === progressStep ? "step" : undefined} className="min-w-0">
@@ -999,7 +1000,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 </li>
               ))}
             </ol>
-            {step === "drinks" && (
+            {compactSaleStep && (
               <span className="shrink-0 text-xs font-semibold tabular-nums text-emerald-800 sm:hidden">
                 <span className="sr-only">Step </span>{progressStep + 1} of {progressLabels.length}
               </span>
@@ -1007,22 +1008,22 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
           </nav>
         </header>
         {customer && step !== "customer" && (
-          <section aria-label="Current customer" className={step === "drinks" ? "flex min-w-0 items-center gap-2 border-b border-[var(--rule)] px-0.5" : step === "payment" ? "flex min-w-0 items-center gap-2 rounded-xl border border-emerald-100 bg-emerald-50/60 px-3 py-2" : "flex min-w-0 items-center gap-2 rounded-lg border border-stone-200 bg-white px-3 py-2"}>
-            <span className={step === "payment" || step === "drinks" ? "flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-900" : "flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-900"}>
+          <section aria-label="Current customer" className="flex min-w-0 items-center gap-2 border-b border-[var(--rule)] px-0.5">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-900">
               <SaleIcon name="user" className="h-4 w-4" />
             </span>
             <div className="min-w-0 flex-1">
-              <span className={step === "drinks" ? "sr-only" : "block text-xs text-stone-500"}>Customer</span>
+              <span className="sr-only">Customer</span>
               <strong className="block truncate text-sm text-stone-950 sm:text-base" title={customer.name}>{customer.name}</strong>
             </div>
-            <button type="button" className={step === "drinks" ? "depot-flow-control shrink-0" : step === "payment" ? "min-h-11 shrink-0 rounded-lg px-2 text-sm font-semibold text-emerald-900 underline underline-offset-2" : "secondary min-h-11 shrink-0 gap-1 px-3 py-2 text-sm"} onClick={() => update({ step: "customer" })}>
+            <button type="button" className="depot-flow-control shrink-0" onClick={() => update({ step: "customer" })}>
               <SaleIcon name="edit" className="h-4 w-4" /> Change
             </button>
           </section>
         )}
         {saveUncertain && saleHasWork && (
           <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-            The save may have completed. Use Check Sale before parking or cancelling.
+            The save may have completed. Use Check Sale before pausing or cancelling.
           </p>
         )}
         {confirmCancel && !saveUncertain && (
@@ -1083,7 +1084,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
           <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-3 top-3 z-50 mx-auto flex max-w-lg items-start gap-3 rounded-xl bg-emerald-950 px-4 py-3 text-sm font-semibold text-white shadow-xl sm:top-5">
             <SaleIcon name="check" className="h-5 w-5 shrink-0" />
             <p className="min-w-0 flex-1 leading-5">{notice}</p>
-            <button type="button" className="pointer-events-auto min-h-11 shrink-0 rounded-md px-2 font-semibold text-white underline underline-offset-4" onClick={() => setNotice("")}>
+            <button type="button" className="pointer-events-auto min-h-11 shrink-0 rounded-md px-2 font-semibold text-white hover:bg-white/10" onClick={() => setNotice("")}>
               Dismiss
             </button>
           </div>
@@ -1384,11 +1385,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                           onClick={() => edit(p)}
                         >
                           <span data-drink-picker-photo="" aria-hidden="true" className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-lg bg-stone-50 sm:size-11">
-                            <ProductImage src={p.image_url} name={p.name} fallback={
-                              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="size-5 text-stone-500">
-                                <path d="M10 3h4M10.5 3v4l-2 3v9a2 2 0 0 0 2 2h3a2 2 0 0 0 2-2v-9l-2-3V3M8.5 12h7M8.5 16h7" />
-                              </svg>
-                            } />
+                            <SaleDrinkImage product={p}/>
                           </span>
                           <span className="min-w-0 flex-1">
                             <span className="block break-words text-sm font-bold leading-tight text-stone-950 sm:text-base">{p.name} {p.size}</span>
@@ -1446,20 +1443,17 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
         )}
         {step === "quantity" && product && (
           <>
-            <div className="flex items-center gap-4 rounded-xl border border-stone-200 bg-white p-3 sm:p-4">
-              <div className="h-24 w-24 shrink-0 overflow-hidden rounded-lg bg-stone-50 sm:h-28 sm:w-28">
-                <ProductImage src={product.image_url} name={product.name} />
-              </div>
+            <div className="flex items-center gap-2.5 rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-2.5 sm:p-3">
+              <span className="grid size-12 shrink-0 place-items-center overflow-hidden rounded-lg bg-[var(--surface-soft)] sm:size-16">
+                <SaleDrinkImage product={product}/>
+              </span>
               <div className="min-w-0 flex-1">
-                <h2 className="break-words text-xl font-bold text-stone-950">{product.name} {product.size}</h2>
-                <p className="mt-2 font-medium text-stone-700">{available(product)}</p>
-                {draft.lines.some((line) => line.productId === product.id) && (
-                  <p className="mt-1 text-sm font-semibold text-emerald-800">Editing a drink already in this sale</p>
-                )}
+                <h2 className="break-words text-base font-bold text-stone-950 sm:text-lg">{product.name} {product.size}</h2>
+                <p className="text-xs leading-5 text-stone-600">{available(product)}</p>
               </div>
             </div>
             <form
-              className="space-y-5"
+              className="space-y-3"
               onSubmit={(e) => {
                 e.preventDefault();
                 if (sessionExpired || saveUncertain) {
@@ -1487,20 +1481,17 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 }
               }}
             >
-              <fieldset className="rounded-xl border border-stone-200 bg-white p-3 sm:p-4">
-                <legend className="px-1 text-lg font-bold">How are they buying?</legend>
-                <div className="grid grid-cols-2 gap-2">
-                  <button type="button" aria-pressed={pricingMode === "wholesale"} className={(pricingMode === "wholesale" ? "border-emerald-800 bg-emerald-50 text-emerald-950" : "border-stone-200 bg-white text-stone-800") + " min-h-24 rounded-lg border-2 px-3 py-3 text-left"} onClick={() => requestQuantityMode("wholesale")}>
-                    <span className="block font-bold">Wholesale</span>
-                    <span className="mt-1 block text-xs leading-5">Crates and parts of a crate</span>
-                  </button>
-                  <button type="button" aria-pressed={pricingMode === "retail"} className={(pricingMode === "retail" ? "border-emerald-800 bg-emerald-50 text-emerald-950" : "border-stone-200 bg-white text-stone-800") + " min-h-24 rounded-lg border-2 px-3 py-3 text-left"} disabled={product.bottle_price === null} onClick={() => requestQuantityMode("retail")}>
-                    <span className="block font-bold">Retail</span>
-                    <span className="mt-1 block text-xs leading-5">Every bottle at bottle price</span>
-                  </button>
+              <details className="rounded-lg border border-[var(--rule)] bg-[var(--surface)] px-3 text-sm">
+                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 font-semibold [&::-webkit-details-marker]:hidden">
+                  <span>{pricingMode === "retail" ? "Retail · Bottles" : "Wholesale · Crates"}</span>
+                  <span className="flex items-center gap-1 text-xs text-emerald-800">Change pricing <span aria-hidden="true">⌄</span></span>
+                </summary>
+                <div role="group" aria-label="Pricing for this drink" className="grid grid-cols-2 gap-2 pb-2">
+                  <button type="button" aria-pressed={pricingMode === "wholesale"} className={pricingMode === "wholesale" ? "primary !min-h-11 !py-1.5" : "secondary !min-h-11 !py-1.5"} onClick={() => requestQuantityMode("wholesale")}>Wholesale</button>
+                  <button type="button" aria-pressed={pricingMode === "retail"} className={pricingMode === "retail" ? "primary !min-h-11 !py-1.5" : "secondary !min-h-11 !py-1.5"} disabled={product.bottle_price === null} onClick={() => requestQuantityMode("retail")}>Retail</button>
                 </div>
                 {requestedMode && requestedMode !== pricingMode && (
-                  <div role="group" aria-label="Confirm price mode change" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                  <div role="group" aria-label="Confirm price mode change" className="mb-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
                     <p className="font-bold text-amber-950">Switch this drink to {requestedMode === "retail" ? "Retail" : "Wholesale"}?</p>
                     <p className="mt-1 text-sm text-amber-950">The quantity entered on this screen will be cleared. Any drink already saved in this sale remains unchanged until you save a new quantity.</p>
                     <div className="mt-3 grid grid-cols-2 gap-2">
@@ -1509,9 +1500,8 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                     </div>
                   </div>
                 )}
-                {!requestedMode && <p className="mt-2 text-xs leading-5 text-stone-600">Changing the pricing mode clears the quantity on this screen, after you confirm.</p>}
-                {product.bottle_price === null && <p className="mt-2 text-sm font-medium text-amber-900">Bottle price not set. Retail is unavailable.</p>}
-              </fieldset>
+                {product.bottle_price === null && <p className="pb-2 text-xs font-medium text-amber-900">Bottle price not set. Retail is unavailable.</p>}
+              </details>
               {pricingMode === "wholesale" && (
                 <>
               <div>
@@ -1566,7 +1556,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 <legend className="mb-2 font-semibold">
                   Part of a crate
                 </legend>
-                <div className="grid grid-cols-2 gap-2 min-[360px]:grid-cols-4">
+                <div className="grid grid-cols-4 gap-1.5">
                   {(product.bottles_per_crate === 24 ? [0, 1, 2, 3, 4, 5, 6, 7] : [0, 1, 2, 3]).map((part) => {
                     const eighths = (product.bottles_per_crate === 24 && part % 2 ? part : 0) as 0 | 1 | 3 | 5 | 7;
                     const fraction = (product.bottles_per_crate === 24 ? (part % 2 ? 0 : part / 2) : part) as 0 | 1 | 2 | 3;
@@ -1577,53 +1567,18 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                       try { amount = priceQuantity({ ...product, available: Number.MAX_SAFE_INTEGER }, { crates: 0, fraction, eighths, bottles: 0 }).lineTotal; } catch { disabled = true; }
                       try { priceQuantity(product, { ...quantity(), fraction, eighths }); } catch { disabled = true; }
                     }
-                    return <button type="button" key={part} aria-pressed={chosen} className={chosen ? "primary" : "secondary"} disabled={disabled} onClick={() => update({ fraction, eighths })}>
+                    return <button type="button" key={part} aria-pressed={chosen} className={(chosen ? "primary" : "secondary") + " !min-h-11 !px-0.5 !py-1 text-xs leading-tight"} disabled={disabled} onClick={() => update({ fraction, eighths })}>
                       <span>{part === 0 ? "None" : `${eighths ? eighths * 3 : product.bottles_per_crate * fraction / 4} bottles`}
                         {part > 0 && <span className="block text-xs">{amount === null ? "Price unavailable" : formatNaira(amount)}</span>}
                       </span>
                     </button>;
                   })}
                 </div>
-                <details className="mt-2 text-sm text-stone-600">
-                  <summary className="cursor-pointer py-2 text-emerald-900 underline underline-offset-4">Part-crate prices</summary>
-                  <p className="mt-1">¼:{" "}
-                  {(() => {
-                    try {
-                      return formatNaira(
-                        roundPartialPrice(effectivePartialPrice(product, "quarter")),
-                      );
-                    } catch {
-                      return "Price not set";
-                    }
-                  })()} {" "}
-                  · ½:{" "}
-                  {(() => {
-                    try {
-                      return formatNaira(roundPartialPrice(effectivePartialPrice(product, "half")));
-                    } catch {
-                      return "Price not set";
-                    }
-                  })()}
-                  {" "}· ¾:{" "}
-                  {(() => {
-                    try {
-                      return formatNaira(roundPartialPrice(
-                        effectivePartialPrice(product, "half") +
-                        effectivePartialPrice(product, "quarter"),
-                      ));
-                    } catch {
-                      return "Price not set";
-                    }
-                  })()}</p>
-                </details>
               </fieldset>
                 </>
               )}
               {pricingMode === "retail" && (
                 <div className="space-y-3">
-                  <p className="text-sm text-stone-700">
-                    {product.bottle_price === null ? "Bottle price not set." : formatNaira(product.bottle_price) + " per bottle."} Even half a crate is charged by the bottle, not at the wholesale half-crate price.
-                  </p>
                   <fieldset>
                     <legend className="mb-2 text-sm font-bold">Quick quantities</legend>
                     <div className="grid grid-cols-3 gap-2">
@@ -1698,17 +1653,16 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 )}
               </div>
               {preview ? (
-                <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-4" aria-live="polite">
-                  <p className="text-sm font-semibold text-emerald-950">This drink will be added as</p>
-                  <p className="mt-1 text-base font-semibold text-stone-900">
+                <div role="status" className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2" aria-live="polite">
+                  <p className="text-sm font-semibold text-stone-900">
                     {pricingMode === "retail" ? quantity().bottles + " bottles at retail price" : saleQuantityLabel(quantity())}
                   </p>
-                  <p className="mt-2 text-2xl font-bold tabular-nums text-emerald-950">{formatNaira(preview.lineTotal)}</p>
+                  <p className="shrink-0 text-base font-bold tabular-nums text-emerald-950">{formatNaira(preview.lineTotal)}</p>
                 </div>
               ) : quantityError ? (
                 <p role="alert" className="text-red-800">{quantityError}</p>
               ) : null}
-              <div className="sale-sticky-actions sticky z-10 -mx-4 flex items-center gap-3 border-t border-stone-200 bg-background px-4 pb-4 pt-3 sm:mx-0 sm:px-0">
+              <div className="sale-sticky-actions sticky z-10 -mx-4 flex items-center gap-2 border-t border-stone-200 bg-background px-4 py-2 sm:mx-0 sm:px-0">
                 <button
                   type="button"
                   className="secondary min-h-12 shrink-0 px-4"
@@ -1759,7 +1713,6 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 bg-gradient-to-r from-emerald-950 via-emerald-900 to-emerald-800 px-4 py-3.5 text-white">
                   <div className="min-w-0">
                     <h2 className="text-sm font-medium text-emerald-100">Today&apos;s sale</h2>
-                    <p className="mt-0.5 text-xs text-emerald-200">Amount to settle</p>
                   </div>
                   <strong className="min-w-0 break-words text-2xl font-bold tracking-tight tabular-nums text-white [overflow-wrap:anywhere]">
                     {total === undefined ? "Check drinks" : formatNaira(total)}
@@ -1774,7 +1727,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   ) : (
                     <div id="sale-split-payment" role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
                       Multiple payment methods are temporarily unavailable. Your amounts are preserved;
-                      park this sale until the feature returns. Do not record them under one method.
+                      pause this sale until the feature returns. Do not record them under one method.
                     </div>
                   )
                 ) : (
@@ -1782,7 +1735,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 <div>
                   <p className="mb-2 text-sm font-semibold tracking-tight text-stone-900">How was it paid?</p>
                   <div role="group" aria-label="How the customer paid"
-                    className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    className="grid grid-cols-3 gap-1.5 sm:grid-cols-4">
                     {(["cash", "transfer", "pos"] as const).map((method) => (
                       <button key={method} type="button"
                         className={draft.paymentMode !== "split" && draft.paymentMethod === method
@@ -1790,15 +1743,15 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                           : "flex min-h-12 items-center justify-center gap-2 rounded-xl border border-stone-200 bg-stone-50/70 px-2 py-2.5 text-sm font-semibold text-stone-800 transition-colors hover:border-emerald-300 hover:bg-emerald-50"}
                         aria-pressed={draft.paymentMode !== "split" && draft.paymentMethod === method}
                         onClick={() => chooseSingleMethod(method)}>
-                        <SaleIcon name={method} className="h-[18px] w-[18px] shrink-0" />
+                        <SaleIcon name={method} className="hidden size-4 shrink-0 min-[360px]:block" />
                         {method === "cash" ? "Cash" : method === "transfer" ? "Transfer" : "POS"}
                       </button>
                     ))}
                     {(splitEnabled || multiEnabled) && (
                       <button type="button"
                         className={draft.paymentMode === "split"
-                          ? "flex min-h-12 items-center justify-center gap-2 rounded-xl border border-emerald-800 bg-emerald-900 px-2 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors"
-                          : "flex min-h-12 items-center justify-center gap-2 rounded-xl border border-stone-200 bg-stone-50/70 px-2 py-2.5 text-sm font-semibold text-stone-800 transition-colors hover:border-emerald-300 hover:bg-emerald-50"}
+                          ? "col-span-full flex min-h-11 items-center justify-center gap-2 rounded-xl border border-emerald-800 bg-emerald-900 px-2 text-sm font-semibold text-white sm:col-span-1"
+                          : "col-span-full flex min-h-11 items-center justify-center gap-2 rounded-xl border border-stone-200 bg-stone-50/70 px-2 text-sm font-semibold text-stone-800 sm:col-span-1"}
                         aria-pressed={draft.paymentMode === "split"}
                         onClick={() => setPaymentModeSafely(multiEnabled ? "multi" : "split")}>
                         <SaleIcon name="split" className="h-[18px] w-[18px] shrink-0" />
@@ -1835,7 +1788,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   )}
                   {draft.paymentMode === "split" && !splitEnabled && (
                     <div id="sale-split-payment" role="alert" className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
-                      <p>Cash + Transfer is temporarily unavailable. Keep both real payment methods recorded. If both have money entered, park this sale until split payments return; do not record them as one method.</p>
+                      <p>Cash + Transfer is temporarily unavailable. Keep both real payment methods recorded. If both have money entered, pause this sale until split payments return; do not record them as one method.</p>
                       <p className="mt-1 font-semibold">Cash {draft.splitCash ? formatNaira(Number(draft.splitCash)) : "—"} · Transfer {draft.splitTransfer ? formatNaira(Number(draft.splitTransfer)) : "—"}</p>
                       {!(Number(draft.splitCash) > 0 && Number(draft.splitTransfer) > 0) && (
                         <button type="button" className="secondary mt-2 w-full min-h-11"
@@ -1928,7 +1881,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   </div>
                 )}
 
-                <div id="sale-previous-debt" tabIndex={-1} className="mt-4 border-t border-stone-100 pt-3">
+                {(!walkIn || Number(draft.oldDebtPaid) !== 0) && <div id="sale-previous-debt" tabIndex={-1} className="mt-4 border-t border-stone-100 pt-3">
                   <div className="flex items-center justify-between gap-2 text-sm">
                     <span className="font-semibold text-stone-800">Previous debt</span>
                     <strong className="tabular-nums text-stone-900">
@@ -1990,7 +1943,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                       )}
                     </details>
                   )}
-                </div>
+                </div>}
                 </>
                 )}
                 <dl className="mt-4 rounded-xl border border-emerald-100 bg-gradient-to-b from-emerald-50/80 to-white dark:from-emerald-950/60 dark:to-[#192821] px-3 py-3 text-sm sm:px-4" aria-live="polite">
@@ -2016,6 +1969,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   {depotDeposit.state==="ready"&&<div className="mt-3 flex justify-between gap-3">
                     <dt>Refundable deposit</dt><dd className="font-semibold">{formatNaira(depotDeposit.amount)}</dd>
                   </div>}
+                  {!walkIn && <>
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-emerald-100 pt-2.5">
                     <dt className="text-stone-600">Old debt left</dt>
                     <dd className="min-w-0 break-words text-right font-semibold tabular-nums [overflow-wrap:anywhere]">
@@ -2032,11 +1986,12 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                         : "Confirm on Review"}
                     </dd>
                   </div>
+                  </>}
                 </dl>
                 </div>
               </section>
             </fieldset>
-            <div className="sale-sticky-actions sticky z-10 -mx-4 space-y-2 border-t border-stone-200 bg-background px-4 pb-4 pt-3 sm:mx-0 sm:px-0">
+            <div className="sale-sticky-actions sticky z-10 -mx-4 space-y-2 border-t border-stone-200 bg-background px-4 py-2 sm:mx-0 sm:px-0">
             {paymentIssue && (
               <p id="payment-review-help" role="alert" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-950">
                 {paymentIssue.message}
@@ -2560,7 +2515,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   >
                     {finalSaveConfirmed ? "Check again" : "Continue to save"}
                   </button>}
-                  <button type="button" className="quiet-link mt-1 w-full text-sm font-semibold" onClick={() => update({ step: "payment" })}>
+                  <button type="button" className="depot-flow-control mt-1 flex w-full justify-center" onClick={() => update({ step: "payment" })}>
                     ← Edit payment
                   </button>
                 </>
