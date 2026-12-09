@@ -1317,7 +1317,7 @@ try{
    sql(`begin;
      alter table public.products disable trigger legacy_scope_business_write;
      alter table public.products disable trigger record_product_selling_price;
-     update public.products set full_crate_price=bottles_per_crate*101, bottle_price=null
+     update public.products set full_crate_price=case when bottles_per_crate=12 then 1250 else 2050 end, bottle_price=null
        where business_id='${depot}' and id in ('${product}','${star}');
      alter table public.products enable trigger legacy_scope_business_write;
      alter table public.products enable trigger record_product_selling_price;
