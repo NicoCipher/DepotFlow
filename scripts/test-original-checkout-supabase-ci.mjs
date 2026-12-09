@@ -534,13 +534,14 @@ try{
  }
  if(recordsViewport)await p.setViewportSize(recordsViewport);
  assert.ok(await row.locator("xpath=..").evaluate(card=>card.hasAttribute("data-record-card")),"Record rows should have their own card");
- const filterSubmit=p.getByRole("button",{name:/^Show matching records/});
+ const filterSubmit=p.getByRole("button",{name:"Apply filters",exact:true});
  const summary=p.getByRole("group",{name:"Active record filters",exact:true});
  assert.equal(await p.getByRole("navigation",{name:"Record date range"}).count(),0);
  assert.equal(await p.getByRole("navigation",{name:"Record type"}).count(),0);
  assert.equal(await p.getByRole("link",{name:"Depot Home",exact:true}).count(),0);
  await recordFilters.click();
  await p.getByLabel("When",{exact:true}).selectOption("yesterday");
+ assert.notEqual(new URL(p.url()).searchParams.get("range"),"yesterday");
  await filterSubmit.click();
  await p.waitForURL(url=>url.searchParams.get("range")==="yesterday");
  await ownerRecords.waitFor();
@@ -698,7 +699,7 @@ try{
  await p.getByRole("link",{name:"Clear search",exact:true}).click();
  await p.waitForURL(u=>!u.searchParams.has("q"));
  await recordFilters.click();
- await p.getByLabel("Record type",{exact:true}).selectOption("payment");
+ await p.getByLabel("Type",{exact:true}).selectOption("payment");
  await filterSubmit.click();
  const paymentRow=p.getByRole("listitem").filter({hasText:combined.debt_ref});
  await paymentRow.getByText("₦1,000",{exact:true}).waitFor();

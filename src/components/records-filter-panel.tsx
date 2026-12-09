@@ -1,17 +1,33 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { RecordKind, RecordMethod, RecordRange } from "@/domain/records";
 
 const types: { value: RecordKind; label: string }[] = [
   { value: "all", label: "All records" },
   { value: "sale", label: "Sales" },
   { value: "payment", label: "Payments" },
-  { value: "empties", label: "Empties returned" },
+  { value: "empties", label: "Empties" },
   { value: "opening", label: "Opening balances" },
 ];
 type Period = RecordRange | "yesterday" | "custom";
+
+const pickerClass = "w-full min-w-0 !min-h-11 appearance-none !rounded-md !border-0 !bg-transparent !py-0 !pl-2 !pr-6 !text-sm font-semibold [text-align-last:right]";
+
+function FilterField({ id, label, children }:{id:string;label:string;children:ReactNode}) {
+  return <div className="flex min-w-0 items-center justify-between gap-2 py-0.5">
+    <label htmlFor={id} className="!mb-0 shrink-0 pl-1 text-sm font-medium text-[var(--review-muted)]">{label}</label>
+    <div className="relative min-w-0 flex-1">
+      {children}
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+        strokeLinecap="round" strokeLinejoin="round" className="pointer-events-none absolute right-1 top-1/2 -translate-y-1/2 text-[var(--review-muted)]">
+        <path d="m6 9 6 6 6-6"/>
+      </svg>
+    </div>
+  </div>;
+}
+
 
 export function RecordsFilterPanel({
   kind, method, range, from, to, query, customDates, path="/records", allowedKinds, showPaymentMethod=true, showYesterday=false,
@@ -66,47 +82,43 @@ export function RecordsFilterPanel({
           <span className="grid size-5 place-items-center rounded-full bg-emerald-800 text-[11px] text-white" aria-hidden="true">{advancedCount}</span>
         )}
       </summary>
-      <div className="absolute right-0 top-full z-50 mt-2 w-[min(22rem,calc(100vw-2.5rem))] rounded-2xl border border-stone-200 bg-white p-4 shadow-[0_18px_60px_rgba(12,46,32,.20)] sm:p-5">
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-bold">Filter records</h2>
-            <p className="mt-0.5 text-xs text-stone-600">Narrow down your history</p>
-          </div>
-          <Link href={path} className="inline-flex min-h-10 items-center rounded-lg px-2 text-sm font-semibold text-emerald-900 no-underline">Reset</Link>
+      <div className="absolute right-0 top-full z-50 mt-2 max-h-[min(65dvh,26rem)] w-[min(22rem,calc(100vw-3rem))] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--rule)] bg-[var(--surface)] px-3 pb-3 pt-1.5 shadow-[0_18px_50px_rgba(12,46,32,.22)] sm:px-4 sm:pb-4">
+        <div className="flex min-h-11 items-center justify-between gap-3">
+          <h2 className="text-base font-extrabold">Filter records</h2>
+          {advancedCount>0 && <Link href={query ? `${path}?${new URLSearchParams({q:query})}` : path}
+            className="inline-flex min-h-11 items-center rounded-lg px-1.5 text-xs font-semibold text-emerald-900 no-underline">Reset filters</Link>}
         </div>
-        <form action={path} method="get" className="grid gap-4">
+        <form action={path} method="get" className="space-y-2.5">
           {query && <input type="hidden" name="q" value={query} />}
-          <div>
-            <label htmlFor="records-kind" className="mb-1.5 block text-sm font-semibold">Record type</label>
-            <select id="records-kind" name="kind" defaultValue={kind} className="min-h-12 w-full">
-              {types.filter(entry=>!allowedKinds||allowedKinds.includes(entry.value)).map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
-            </select>
+          <div className="divide-y divide-[var(--rule)] border-y border-[var(--rule)]">
+            <FilterField id="records-kind" label="Type">
+              <select id="records-kind" name="kind" defaultValue={kind} className={pickerClass}>
+                {types.filter(entry=>!allowedKinds||allowedKinds.includes(entry.value)).map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
+              </select>
+            </FilterField>
+            <FilterField id="records-period" label="When">
+              <select id="records-period" value={period} onChange={e=>setPeriod(e.target.value as Period)} className={pickerClass}>
+                <option value="today">Today</option>
+                {showYesterday && <option value="yesterday">Yesterday</option>}
+                <option value="7d">Last 7 days</option>
+                <option value="30d">Last 30 days</option>
+                <option value="all">All time</option>
+                <option value="custom">Choose dates…</option>
+              </select>
+            </FilterField>
+            {showPaymentMethod && <FilterField id="records-method" label="Payment">
+              <select id="records-method" name="method" defaultValue={method} className={pickerClass}>
+                <option value="all">Any method</option>
+                <option value="cash">Cash</option>
+                <option value="transfer">Bank transfer</option>
+                <option value="pos">POS</option>
+                <option value="not_recorded">Not recorded</option>
+              </select>
+            </FilterField>}
           </div>
-          {showPaymentMethod&&<div>
-            <label htmlFor="records-method" className="mb-1.5 block text-sm font-semibold">Payment method</label>
-            <select id="records-method" name="method" defaultValue={method} className="min-h-12 w-full">
-              <option value="all">Any method</option>
-              <option value="cash">Cash</option>
-              <option value="transfer">Bank transfer</option>
-              <option value="pos">POS</option>
-              <option value="not_recorded">Not recorded</option>
-            </select>
-          </div>}
-          <div>
-            <label htmlFor="records-period" className="mb-1.5 block text-sm font-semibold">When</label>
-            <select id="records-period" value={period} onChange={(e) => setPeriod(e.target.value as Period)}
-              className="min-h-12 w-full">
-              <option value="today">Today</option>
-              {showYesterday&&<option value="yesterday">Yesterday</option>}
-              <option value="7d">Last 7 days</option>
-              <option value="30d">Last 30 days</option>
-              <option value="all">All time</option>
-              <option value="custom">Choose dates…</option>
-            </select>
-            <input type="hidden" name="range" value={period === "custom" ? "30d" : period} />
-          </div>
+          <input type="hidden" name="range" value={period === "custom" ? "30d" : period}/>
           {period === "custom" && (
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-2.5">
               <div>
                 <label htmlFor="records-from" className="mb-1.5 block text-sm font-semibold">From</label>
                 <input id="records-from" name="from" type="date" defaultValue={customDates ? from : ""}
@@ -119,7 +131,7 @@ export function RecordsFilterPanel({
               </div>
             </div>
           )}
-          <button type="submit" className="primary min-h-12 w-full">Show matching records →</button>
+          <button type="submit" className="primary w-full !min-h-11 !py-1.5 text-sm">Apply filters</button>
         </form>
       </div>
     </details>
