@@ -768,6 +768,10 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
     update(changeSaleCustomer(draft, customerId));
   }
   function beginNewCustomer() {
+    if (customerEditorOpen) {
+      document.getElementById("sale-add-customer-title")?.focus();
+      return;
+    }
     setCancelDraftId(null);
     setRequestedCustomerId(null);
     if (draft.customerId && hasCustomerBoundSaleWork(draft)) setConfirmNewCustomer(true);
@@ -1070,7 +1074,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
         )}
         {step === "customer" && (
           <section aria-labelledby="sale-customer-heading" className="space-y-3 sm:space-y-4">
-            {offerWalkIn && !customerEditorOpen && <SaleWalkInButton onChoose={() => chooseSaleCustomer(WALK_IN)}/>}
+            {offerWalkIn && <SaleWalkInButton disabled={customerEditorOpen} onChoose={() => chooseSaleCustomer(WALK_IN)}/>}
             <div className={scope.kind === "depot" ? "sr-only sm:not-sr-only" : ""}>
               <h2 id="sale-customer-heading" className="text-xl font-bold text-stone-950">Find a customer</h2>
               <p className="mt-1 text-sm leading-6 text-stone-600">Select a customer to continue with their sale.</p>
@@ -1124,8 +1128,10 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   />
                 ))}
             </section>
-            {!customerEditorOpen && <>
-              {canAddFromCheckout && confirmNewCustomer && (
+            {/* Keep the list in place while preventing the draft's buyer from
+                changing underneath an in-flight customer save. */}
+            <div inert={customerEditorOpen} className="space-y-3 sm:space-y-4">
+              {!customerEditorOpen && canAddFromCheckout && confirmNewCustomer && (
                 <div role="group" aria-label="Confirm creating a new customer for this sale" className="rounded-xl border border-amber-200 bg-amber-50 p-4">
                   <p className="font-bold text-amber-950">Create a different customer for this sale?</p>
                   <p className="mt-1 text-sm text-amber-950">Your drinks will stay, but payments and empty-return choices for the current customer will be cleared after the new customer is created.</p>
@@ -1192,7 +1198,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   <button type="button" className="secondary mt-3" onClick={() => setCustomerQuery("")}>Clear search</button>
                 </div>
               )}
-            </>}
+            </div>
           </section>
         )}
         {step === "drinks" && (

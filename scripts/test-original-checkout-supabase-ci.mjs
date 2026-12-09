@@ -283,9 +283,17 @@ try{
  const buyerSearch=screen.getByRole("searchbox",{name:"Search by name or phone"});
  await buyerSearch.fill("Android");
  const beforeAdding=p.url();
+ const pickerBeforeAdd=await picker.boundingBox();
+ assert.ok(pickerBeforeAdd);
  await checkoutAdd.click();
  const quickAdd=screen.getByRole("region",{name:"Add customer",exact:true});
  await quickAdd.waitFor();
+ const listWhileAdding=screen.locator('ul[aria-label="Choose a customer"]');
+ const pickerWhileAdding=await listWhileAdding.getByText(enteredName,{exact:true}).boundingBox();
+ assert.ok(pickerWhileAdding && pickerWhileAdding.y > pickerBeforeAdd.y, "customer results must stay visible and move below the inline form");
+ assert.equal(await listWhileAdding.evaluate(element=>Boolean(element.closest("[inert]"))),true);
+ assert.equal(await checkoutAdd.getAttribute("aria-expanded"),"true");
+ assert.equal(await buyerSearch.inputValue(),"Android");
  assert.equal(p.url(),beforeAdding);
  assert.equal(await screen.getByRole("heading",{name:"Who is buying?",exact:true}).isVisible(),true);
  assert.equal(await screen.getByRole("button",{name:"Check prices",exact:true}).isVisible(),true);

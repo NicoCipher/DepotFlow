@@ -1,8 +1,8 @@
 import type { Ref } from "react";
 import { SaleIcon } from "./sale-icon";
 
-export function SaleWalkInButton({ onChoose }: { onChoose: () => void }) {
-  return <button type="button"
+export function SaleWalkInButton({ onChoose, disabled }: { onChoose: () => void; disabled?: boolean }) {
+  return <button type="button" disabled={disabled}
     className="flex min-h-14 w-full items-center gap-2 rounded-xl border border-[var(--rule)] bg-[var(--surface)] px-3 py-2 text-left hover:border-emerald-700"
     onClick={onChoose}>
     <span className="min-w-0 flex-1">
@@ -20,7 +20,7 @@ export function SaleCustomerSearch({query, onSearch, onAdd, editing = false, add
   editing?: boolean;
   addButtonRef?: Ref<HTMLButtonElement>;
 }) {
-  return <div hidden={editing}>
+  return <div>
     <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2">
       <label htmlFor="sale-customer-search" className="!mb-0 text-sm font-bold">Search<span className="sr-only"> by name or phone</span></label>
       {onAdd && <button type="button" ref={addButtonRef} aria-expanded={editing}
