@@ -1078,7 +1078,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 <SaleAddCustomerToggle open={customerEditorOpen} busy={customerEditorOpen && customerEditorBusy}
                   onToggle={beginNewCustomer}/>
                 <section id="sale-add-customer" aria-label="Add customer"
-                  hidden={!customerEditorOpen} className="border-t border-[var(--rule)] px-3 pt-3 sm:px-4">
+                  hidden={!customerEditorOpen} className="px-3 pt-1.5 sm:px-4">
                 {customerEditorOpen && newCustomer && (scope.kind === "depot" ? (
                     <SetupNewCustomerForm key={newCustomer.id} businessId={scope.businessId} requestId={newCustomer.id} phoneOptional
                       knownCustomers={namedCustomers}
