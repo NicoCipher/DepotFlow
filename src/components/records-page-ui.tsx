@@ -35,8 +35,9 @@ export function RecordDayGroups({items,today,row}:{items:CustomerRecord[];today:
 }
 export function RecordsSearch({path,query,fields,saleHref,children}:{path:string;query:string;fields:Record<string,string>;saleHref?:string|null;children?:ReactNode}) {
   return <div className="flex items-center gap-1.5 sm:gap-2" data-records-toolbar>
-    {saleHref && <Link href={saleHref} className="primary shrink-0 gap-1 whitespace-nowrap !min-h-11 !px-2 !py-0 text-xs sm:!px-3 sm:text-sm">
-      <span aria-hidden="true" className="text-base leading-none">+</span> Record sale
+    {saleHref && <Link href={saleHref} aria-label="Record sale" className="primary shrink-0 gap-1 whitespace-nowrap !min-h-11 !px-2 !py-0 text-xs sm:!px-3 sm:text-sm">
+      <span aria-hidden="true" className="text-base leading-none">+</span>
+      <span className="min-[360px]:hidden">Sale</span><span className="hidden min-[360px]:inline">Record sale</span>
     </Link>}
     <form action={path} method="get" role="search" aria-label="Search saved records" className="flex min-w-0 flex-1 items-center rounded-xl border border-[var(--rule)] bg-[var(--surface)]">
       <label htmlFor="records-search" className="sr-only">Search customer or receipt</label>
