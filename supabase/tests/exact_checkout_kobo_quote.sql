@@ -1,3 +1,6 @@
+-- Exercise the unreleased SQL in disposable CI, then leave no objects behind.
+begin;
+\ir ../../docs/release-evidence/candidate-exact-checkout-kobo-quote.sql
 do $$
 declare
   rate numeric[];
@@ -29,3 +32,4 @@ begin
   end if;
 end;
 $$;
+rollback;

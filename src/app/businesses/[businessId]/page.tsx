@@ -5,6 +5,7 @@ import { notFound, redirect } from "next/navigation";
 import { CustomerIcon } from "@/components/customer-icon";
 import { DepotDashboard } from "@/components/home-dashboard";
 import { businessDateInLagos } from "@/domain/opening-business-date";
+import { summarizeDepotSalesDay } from "@/domain/depot-sales-day";
 import { isUuid } from "@/domain/ids";
 import { setupNeedsPhysicalCount, setupOpeningSnapshot } from "@/domain/opening-readiness";
 
@@ -38,13 +39,7 @@ export default async function DepotHome({ params }: {
     ]);
     const rows = result.data;
     // Never pass off a capped, partial or unverified result as a daily total.
-    const today = !result.error && rows && result.count === rows.length &&
-      rows.every(row => row.business_id === businessId &&
-        Number.isSafeInteger(row.total_amount) && row.total_amount >= 0 &&
-        Number.isSafeInteger(row.paid_amount) && row.paid_amount >= 0 && row.paid_amount <= row.total_amount)
-      ? rows.reduce((total, row) => ({
-          count: total.count + 1, value: total.value + row.total_amount, paid: total.paid + row.paid_amount,
-        }), { count: 0, value: 0, paid: 0 }) : null;
+    const today = result.error ? null : summarizeDepotSalesDay(businessId, rows, result.count);
     const dayLabel = new Intl.DateTimeFormat("en-NG", {
       timeZone: "Africa/Lagos", weekday: "long", day: "numeric", month: "long",
     }).format(new Date());
