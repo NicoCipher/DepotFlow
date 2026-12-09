@@ -3,7 +3,7 @@
 import { writeFile } from "node:fs/promises";
 import sharp from "sharp";
 import {
-  OPEN_BAY_IVORY,
+  OPEN_BAY_OFF_WHITE,
   OPEN_BAY_PATH,
   OPEN_BAY_SIZE,
   OPEN_BAY_GREEN,
@@ -14,7 +14,7 @@ function tile(width, maskable) {
   const inset = maskable ? ' transform="translate(6.4 6.4) scale(.8)"' : "";
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${width}" viewBox="0 0 ${OPEN_BAY_SIZE} ${OPEN_BAY_SIZE}">
   <rect width="64" height="64" ${maskable ? "" : 'rx="14" '}fill="${OPEN_BAY_GREEN}"/>
-  <path d="${OPEN_BAY_PATH}" fill="${OPEN_BAY_IVORY}"${inset}/>
+  <path d="${OPEN_BAY_PATH}" fill="${OPEN_BAY_OFF_WHITE}"${inset}/>
 </svg>\n`;
 }
 
