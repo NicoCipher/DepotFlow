@@ -1,3 +1,6 @@
+import {CustomerPickupSettlement} from "@/components/customer-pickup-settlement";
+import {readCustomerPickupHistory,returnQuantity} from "@/domain/customer-return-history";
+import {formatBusinessDate} from "@/domain/sales";
 import {customerEmptiesRpc} from "@/lib/depot/customer-empties-access";
 import {notFound,redirect} from "next/navigation";
 import {randomUUID} from "node:crypto";
@@ -15,8 +18,8 @@ function family(value:string|null):ReturnBrewery|null {
   return null;
 }
 
-export default async function ReceiveCustomerEmpties({params}:{params:Promise<{businessId:string;customerId:string}>}){
-  const {businessId,customerId}=await params;
+export default async function ReceiveCustomerEmpties({params,searchParams}:{params:Promise<{businessId:string;customerId:string}>;searchParams:Promise<{view?:string|string[]}>}){
+  const [{businessId,customerId},{view}]=await Promise.all([params,searchParams]);
   if(!isUuid(businessId)||!isUuid(customerId))notFound();
   const client=await createClient();
   const [session,shops]=await Promise.all([client.auth.getUser(),client.rpc("list_my_businesses_for_setup")]);
@@ -53,24 +56,23 @@ export default async function ReceiveCustomerEmpties({params}:{params:Promise<{b
     return {bottleType:row.bottle_type,quantity:row.quantity,brewery:families?.size===1?[...families][0]:null};
   });
   const date=new Intl.DateTimeFormat("en-CA",{timeZone:"Africa/Lagos",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
-  const previous = Array.isArray(history.data) ? history.data.filter((row):row is {
-    requestId:string;businessDate:string;settlementKind?:string;complete:{quantity:number}[];bare:{quantity:number}[];loose:{quantity:number}[];
-  }=>row && typeof row.requestId==="string" && typeof row.businessDate==="string" &&
-    [row.complete,row.bare,row.loose].every(list=>Array.isArray(list) &&
-      list.every((item:{quantity?:number})=>item && Number.isSafeInteger(item.quantity) && Number(item.quantity)>0))) : [];
-  const total=(rows:{quantity:number}[])=>rows.reduce((n,row)=>n+row.quantity,0);
+  const previous = history.error ? null : readCustomerPickupHistory(history.data);
   return <section className="mx-auto w-full max-w-xl space-y-4 pb-8">
     <Link href={base} className="depot-flow-control">← Customer account</Link>
     <header><h1>Return empties</h1><p className="text-sm text-stone-600">{customer.data.name}</p></header>
     {!linked.error && linked.data && <LinkedSettlementCard preview={linked.data} businessId={businessId} customerId={customerId}/>}
     <ActualReturnForm agreementBalance={agreement.error?null:readEmptyAgreementBalance(agreement.data)} actorId={session.data.user.id} businessId={businessId} customerId={customerId} date={date} requestId={randomUUID()}
       owed={owed} bottleTypes={[...brands.keys()]} crateOptions={crates.data.map(c=>({id:c.id,label:c.pocket_count?`${c.name} · ${c.pocket_count} pockets`:c.name}))} accountHref={base}/>
-    {!!previous.length&&<details className="rounded-2xl border border-[var(--rule)] p-3">
+    {previous === null && <p role="status" className="text-sm">Previous returns couldn’t load.</p>}
+    {Boolean(previous?.length) && <details id="previous-returns" open={view==="history" || undefined} className="rounded-2xl border border-[var(--rule)] p-3">
       <summary className="min-h-11 cursor-pointer py-3 font-extrabold">Previous returns</summary>
-      <ul className="divide-y divide-stone-200">
-        {previous.map(row=><li key={row.requestId} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-          <strong>{row.businessDate}{row.settlementKind==="agreement"?" · Settled by agreement":""}</strong>
-          <span>{[row.complete.length&&`${total(row.complete)} complete`,row.bare.length&&`${total(row.bare)} bare`,row.loose.length&&`${total(row.loose)} loose`].filter(Boolean).join(" · ")}</span>
+      <ul className="divide-y divide-[var(--rule)]">
+        {previous?.map(row=><li key={row.requestId} className="space-y-2 py-2 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <strong>{formatBusinessDate(row.businessDate)}{row.settlementKind==="agreement"?" · Settled by agreement":""}</strong>
+            <span>{[row.complete.length&&`${returnQuantity(row.complete)} complete`,row.bare.length&&`${returnQuantity(row.bare)} bare`,row.loose.length&&`${returnQuantity(row.loose)} loose`].filter(Boolean).join(" · ")}</span>
+          </div>
+          {row.linkedSettlement && <CustomerPickupSettlement businessId={businessId} settlement={row.linkedSettlement}/>}
         </li>)}
       </ul>
     </details>}

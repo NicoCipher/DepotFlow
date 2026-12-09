@@ -85,6 +85,7 @@ if (process.env.DEPOTFLOW_VERIFY_EMPTY_AGREEMENT === "1") {
   if (process.env.DEPOTFLOW_VERIFY_EMPTY_INTAKE !== "1" || process.env.DEPOTFLOW_VERIFY_BREWERY_SURPLUS !== "1") throw new Error("Agreement release replay needs the intake and surplus release fixtures");
   await go("docs/release-evidence/candidate-owner-agreed-empty-settlement.sql");
   await go("docs/release-evidence/candidate-linked-empty-pickup-settlement.sql");
+  await go("docs/release-evidence/candidate-customer-balance-history.sql");
   await go("docs/release-evidence/candidate-walk-in-sale.sql");
   await go("docs/release-evidence/candidate-walk-in-customer-link.sql");
   await go("docs/release-evidence/candidate-owner-depot-records-index.sql");
