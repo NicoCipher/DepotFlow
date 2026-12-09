@@ -958,7 +958,9 @@ try{
  assert.ok(Number.isInteger(halfBottles)&&halfBottles>0&&halfStock>=halfBottles&&halfPrice>0);
  await halfScreen.getByRole("button",{name:/No Opening Balance/}).click();
  await halfScreen.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:ordinaryName}).click();
- await halfScreen.getByRole("group",{name:"Part of a crate"}).getByRole("button",{name:new RegExp("^"+halfBottles+" bottles")}).click();
+ const halfOption=halfScreen.getByRole("group",{name:"Part of a crate"}).getByRole("button",{name:`1/2 crate, ${halfBottles} bottles, ${halfAmount}`,exact:true});
+ assert.equal((await halfOption.innerText()).trim(),"½");
+ await halfOption.click();
  await halfScreen.getByRole("button",{name:"Add to sale",exact:true}).click();
  await halfScreen.getByRole("button",{name:"Next: Empty returns"}).click();
  await halfScreen.getByRole("button",{name:/Yes, all empty returns received/}).click();
