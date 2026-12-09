@@ -1038,27 +1038,27 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
           </p>
         )}
         {confirmCancel && !saveUncertain && (
-              <div id="cancel-sale-panel" role="group" aria-labelledby="cancel-sale-question" className="mt-3 rounded-lg border border-red-200 bg-red-50 p-4">
-                <h3 id="cancel-sale-question" className="font-bold text-red-950">Discard this unfinished sale?</h3>
-                <p className="mt-1 text-sm leading-5 text-red-900">
-                  The selected customer, drinks and payment details will be lost. Nothing will be deducted from stock.
+              <div id="cancel-sale-panel" role="group" aria-labelledby="cancel-sale-question" className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-3">
+                <h3 id="cancel-sale-question" className="text-sm font-bold">Discard this sale?</h3>
+                <p className="mt-1 text-sm leading-5 text-[var(--review-muted)]">
+                  This sale won’t be saved. Stock won’t change.
                 </p>
-                <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                <div className="mt-2 grid grid-cols-2 gap-2">
                   <button
                     ref={keepSaleButton}
                     type="button"
-                    className="secondary w-full"
+                    className="secondary w-full !min-h-11 !px-2 !py-1.5 text-sm"
                     disabled={navigationBusy}
                     onClick={() => {
                       setCancelDraftId(null);
                       cancelSaleButton.current?.focus();
                     }}
                   >
-                    Keep recording
+                    Keep sale
                   </button>
                   <button
                     type="button"
-                    className="flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-red-800 px-4 py-3 font-semibold text-white hover:bg-red-900"
+                    className="flex min-h-11 w-full items-center justify-center rounded-lg bg-red-800 px-2 py-1.5 text-sm font-semibold text-white hover:bg-red-900"
                     disabled={navigationBusy}
                     onClick={() => {
                       const id = cancelDraftId;
@@ -1073,7 +1073,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                       });
                     }}
                   >
-                    <SaleIcon name="trash" className="h-4 w-4" /> Yes, cancel sale
+                    Discard sale
                   </button>
                 </div>
               </div>
