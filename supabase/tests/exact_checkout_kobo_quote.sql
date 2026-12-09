@@ -27,12 +27,16 @@ begin
     raise exception 'Retail bottle price changed: %', q;
   end if;
   q := private.exact_checkout_charge('[[4999,10]]');
-  if q is distinct from '{"totalKobo":0,"subtotalKobo":500,"roundingKobo":-500,"lineKobo":[500]}'::jsonb then
-    raise exception 'Final amount was double rounded: %', q;
+  if q is distinct from '{"totalKobo":1000,"subtotalKobo":500,"roundingKobo":500,"lineKobo":[500]}'::jsonb then
+    raise exception 'Positive sale was not rounded up: %', q;
   end if;
   q := private.exact_checkout_charge('[[1373333,1]]');
-  if q is distinct from '{"totalKobo":1373000,"subtotalKobo":1373333,"roundingKobo":-333,"lineKobo":[1373333]}'::jsonb then
-    raise exception 'Nearest-ten must also round down: %', q;
+  if q is distinct from '{"totalKobo":1374000,"subtotalKobo":1373333,"roundingKobo":667,"lineKobo":[1373333]}'::jsonb then
+    raise exception 'Final total must never round down: %', q;
+  end if;
+  if (private.exact_checkout_charge('[[1000,1]]')->>'totalKobo')::numeric <> 1000
+     or (private.exact_checkout_charge('[[10001,10]]')->>'totalKobo')::numeric <> 2000 then
+    raise exception 'Exact multiples stay put; a positive fraction above must round up';
   end if;
   if has_function_privilege('anon','private.exact_checkout_charge(jsonb)','EXECUTE')
      or has_function_privilege('authenticated','private.exact_checkout_charge(jsonb)','EXECUTE') then

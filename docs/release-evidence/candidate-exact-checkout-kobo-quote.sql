@@ -85,7 +85,7 @@ begin
     floor_sum := floor_sum + div(n,d);
   end loop;
   subtotal := div(2 * sum_n + sum_d, 2 * sum_d);
-  total := div(2 * sum_n + 1000 * sum_d, 2000 * sum_d) * 1000;
+  total := div(sum_n + 1000 * sum_d - 1, 1000 * sum_d) * 1000;
   if total > 214748364700 then
     raise exception using errcode = '22023', message = 'Sale total is too large.';
   end if;

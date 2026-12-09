@@ -417,7 +417,7 @@ select public.save_business_sale_v2(
  '89e00000-0000-4000-9000-000000000021', p_request,
  '89e00000-0000-4000-9000-000000000053',
  (now() at time zone 'Africa/Lagos')::date,p_paid,'transfer',
- '[{"productId":"89e00000-0000-4000-9000-000000000044","priceVersion":"exact-naira10-v2","mode":"wholesale","quantity":{"crates":1,"fraction":0,"bottles":1},"expected":{"full":10300,"half":null,"quarter":null,"bottle":1100,"size":12,"crate":"89e00000-0000-4000-9000-000000000034","returnable":true,"bottleType":"A 33 bottle","stock":24},"returnedCrates":1,"returnedBottles":13}]'::jsonb,
+ '[{"productId":"89e00000-0000-4000-9000-000000000044","priceVersion":"exact-naira10-up-v3","mode":"wholesale","quantity":{"crates":1,"fraction":0,"bottles":1},"expected":{"full":10300,"half":null,"quarter":null,"bottle":1100,"size":12,"crate":"89e00000-0000-4000-9000-000000000034","returnable":true,"bottleType":"A 33 bottle","stock":24},"returnedCrates":1,"returnedBottles":13}]'::jsonb,
  '[{"crateTypeId":"89e00000-0000-4000-9000-000000000034","quantity":1}]'::jsonb,
  '[{"bottleType":"A 33 bottle","quantity":13}]'::jsonb
 );

@@ -45,7 +45,7 @@ begin
   if v_exact then
     if jsonb_array_length(p_lines) > 100 or exists (
       select from jsonb_array_elements(p_lines) x
-        where (x->>'priceVersion') is distinct from 'exact-naira10-v2'
+        where (x->>'priceVersion') is distinct from 'exact-naira10-up-v3'
         or coalesce((x->>'mode') not in ('retail','wholesale'), true)
     ) then raise exception using errcode='22023',message='Review the pricing for every drink.'; end if;
   elsif p_paid <> trunc(p_paid) then

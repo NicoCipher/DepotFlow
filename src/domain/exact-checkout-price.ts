@@ -69,14 +69,15 @@ export function quoteExactCheckoutLine(
 }
 
 /** Keep receipt item prices in kobo, and show the difference to the actual
- * nearest-₦10 charge as a separate adjustment, never hidden in the items. */
+ * charge rounded up to a multiple of ₦10 as a separate adjustment, never hidden in the items. */
 export function settleExactCheckoutQuote(lines: readonly ExactKobo[]) {
   const exact = lines.reduce(add, rational(BigInt(0)));
   const two = BigInt(2);
   const tenNaira = BigInt(1000);
   const subtotalKobo = (exact.numerator * two + exact.denominator) / (exact.denominator * two);
-  const totalKobo = ((exact.numerator * two + exact.denominator * tenNaira) /
-    (exact.denominator * tenNaira * two)) * tenNaira;
+  const incrementDenominator = exact.denominator * tenNaira;
+  const totalKobo = ((exact.numerator + incrementDenominator - BigInt(1)) /
+    incrementDenominator) * tenNaira;
   const lineKobo = lines.map(q => q.numerator / q.denominator);
   const floorSum = lineKobo.reduce((a, b) => a + b, BigInt(0));
   const remainderOrder = lines.map((q, index) => ({

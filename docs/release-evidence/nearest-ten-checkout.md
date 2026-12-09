@@ -1,12 +1,12 @@
-# Nearest ₦10 checkout candidate
+# Round-up-to-₦10 checkout candidate
 
-Use the existing shared checkout. `exact-naira10-v2` quotes from the scoped
+Use the existing shared checkout. `exact-naira10-up-v3` quotes from the scoped
 catalogue and the writer recomputes locked prices. Unversioned sales retain
 their old rules. Never reinterpret a saved sale or mutate posted prices.
 
 For new sale pricing, keep exact wholesale rates until the full merchandise
-basket is known. Round once to the nearest ₦10; an exact midpoint rounds up.
-Receipt line amounts sum to the item subtotal in kobo. A single signed
+basket is known. Round the exact basket up once to a multiple of ₦10. Keep exact multiples unchanged.
+Receipt line amounts sum to the item subtotal in kobo. A single nonnegative
 rounding adjustment reconciles subtotal to the charged sale total; hide it
 when zero. Split tenders allocate against that charge. Previous balances,
 refundable deposits and their payments remain separate and are not rounded

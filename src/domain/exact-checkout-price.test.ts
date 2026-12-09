@@ -40,19 +40,24 @@ test("33 at ₦10,300 per crate is ₦12,875 for one and a quarter without a spe
   assert.equal(settleExactCheckoutQuote([override]).totalKobo, BigInt(1290000));
 });
 
-test("rounds the exact basket to nearest ten without rounding a displayed subtotal twice", () => {
-  // ₦4.999 displays as ₦5.00 but is still below the exact ₦5 threshold.
+test("always rounds the exact basket up to a multiple of ten", () => {
+  // A positive price below ₦5 must still charge ₦10.
   const justBelow = settleExactCheckoutQuote([{numerator: BigInt(4999), denominator: BigInt(10)}]);
   assert.equal(justBelow.subtotalKobo, BigInt(500));
-  assert.equal(justBelow.totalKobo, BigInt(0));
-  assert.equal(justBelow.roundingKobo, BigInt(-500));
-  const down = settleExactCheckoutQuote([{numerator: BigInt(1373333), denominator: BigInt(1)}]);
-  assert.equal(down.totalKobo, BigInt(1373000));
-  assert.equal(down.roundingKobo, BigInt(-333));
+  assert.equal(justBelow.totalKobo, BigInt(1000));
+  assert.equal(justBelow.roundingKobo, BigInt(500));
+  const thatPreviouslyRoundedDown = settleExactCheckoutQuote([{numerator: BigInt(1373333), denominator: BigInt(1)}]);
+  assert.equal(thatPreviouslyRoundedDown.totalKobo, BigInt(1374000));
+  assert.equal(thatPreviouslyRoundedDown.roundingKobo, BigInt(667));
   const up = settleExactCheckoutQuote([{numerator: BigInt(3347500), denominator: BigInt(3)}]);
   assert.equal(up.totalKobo, BigInt(1116000));
   assert.equal(up.roundingKobo, BigInt(167));
-  for (const quote of [justBelow, down, up]) {
+  const at = settleExactCheckoutQuote([{numerator: BigInt(1000), denominator: BigInt(1)}]);
+  assert.equal(at.totalKobo, BigInt(1000));
+  const above = settleExactCheckoutQuote([{numerator: BigInt(10001), denominator: BigInt(10)}]);
+  assert.equal(above.subtotalKobo, BigInt(1000));
+  assert.equal(above.totalKobo, BigInt(2000));
+  for (const quote of [justBelow, thatPreviouslyRoundedDown, up, at, above]) {
     assert.equal(quote.lineKobo.reduce((sum, item) => sum + item, BigInt(0)) + quote.roundingKobo, quote.totalKobo);
   }
 });
