@@ -6,6 +6,7 @@ begin;
 -- whole-naira plan before widening the schema. The exact gate defaults off.
 \ir ../../docs/release-evidence/candidate-exact-checkout-kobo-quote.sql
 \ir ../../docs/release-evidence/candidate-exact-checkout-money-storage.sql
+\ir ../../docs/release-evidence/candidate-exact-receipt-rounding.sql
 \ir ../../docs/release-evidence/candidate-tenant-exact-sale-writer.sql
 \ir ../../docs/release-evidence/candidate-tenant-exact-customer-payment.sql
 
@@ -439,10 +440,22 @@ update private.exact_checkout_gate set enabled=true where singleton;
 set local role authenticated;
 select set_config('request.jwt.claim.sub','89e00000-0000-4000-8000-000000000002',true);
 do $save$
-declare result jsonb; retry jsonb; sale uuid;
+declare result jsonb; retry jsonb; sale uuid; receipt jsonb; token uuid;
 begin
  result := pg_temp.save_exact_fixture('89e00000-0000-4000-9000-000000000097',10000);
  sale := (result->>'id')::uuid;
+ select verification_token into token from public.sales where id=sale;
+ receipt := public.verify_receipt(token);
+ if receipt->'pricing' is distinct from '{"version":"exact-naira10-up-v3","subtotalKobo":"1115833","roundingKobo":"167"}'::jsonb
+    or (receipt->>'total')::numeric is distinct from 11160
+    or (receipt#>>'{items,0,amount}')::numeric is distinct from 11158.33 then
+   raise exception 'Receipt lost the saved rounding evidence: %',receipt;
+ end if;
+ if public.verify_receipt('89e00000-0000-4000-9000-000000000099') is not null or
+    has_table_privilege('authenticated','private.exact_receipt_rounding','INSERT') or
+    has_table_privilege('anon','private.exact_receipt_rounding','SELECT') then
+   raise exception 'Rounding evidence exposed without its receipt token or behind a client write';
+ end if;
  retry := pg_temp.save_exact_fixture('89e00000-0000-4000-9000-000000000097',10000);
  if (retry->>'id')::uuid is distinct from sale
     or (result->>'total')::numeric is distinct from 11160
