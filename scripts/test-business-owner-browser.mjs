@@ -746,7 +746,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   const pickGoldberg=originalScreen.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Goldberg/});
   await pickGoldberg.waitFor();
   await pickGoldberg.click();
-  await originalScreen.getByRole("heading",{name:"Set the quantity",exact:true}).waitFor();
+  await originalScreen.getByRole("heading",{name:"Quantity",exact:true}).waitFor();
   assert.equal(await originalScreen.getByRole("button",{name:/Confirm & save sale|Continue to save|Record sale/i}).count(),0);
   assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`),"0");
   assert.equal(sql(`select sum(total_bottles) from public.stock where business_id='${businessId}'`),"43");

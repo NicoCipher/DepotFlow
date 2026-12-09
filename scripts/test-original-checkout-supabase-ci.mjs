@@ -412,7 +412,7 @@ try{
  // Record nothing: parked drafts must remain on the same device and depot.
  for (let i=1;i<=3;i++) {
    await screen.getByRole("button",{name:new RegExp(enteredName)}).click();
-   await screen.getByRole("button",{name:"Park",exact:true}).click();
+   await screen.getByRole("button",{name:"Pause",exact:true}).click();
    await screen.getByRole("button",{name:"Paused sales "+i,exact:true}).waitFor();
  }
  await p.reload();
@@ -450,8 +450,15 @@ try{
  const openingRows=()=>sql("select count(*) from public.money_owed where business_id='"+depot+"' and customer_id='"+noOpeningCustomer+"'");
  assert.equal(openingRows(),"0");
  const ordinaryCustomer=screen.getByRole("button",{name:/No Opening Balance/});
- await p.reload();
  const ordinaryProduct="a7300000-0000-4000-9000-000000000042";
+ await p.reload();
+ const assertActionInView=async action=>{
+   await action.waitFor();
+   const control=await action.boundingBox();
+   const nav=await p.getByRole("navigation",{name:"Mobile shop",exact:true}).boundingBox();
+   assert.ok(control && nav && control.y>=0 && control.y+control.height<=nav.y+1,
+     "main checkout action should fit above the mobile tabs");
+ };
  const ordinaryStock=()=>Number(sql("select total_bottles from public.stock where product_id='"+ordinaryProduct+"'"));
  const ordinaryBefore=ordinaryStock();
  const ordinaryName=sql("select name from public.products where id='"+ordinaryProduct+"'");
@@ -459,15 +466,25 @@ try{
  const pack=Number(sql("select bottles_per_crate from public.products where id='"+ordinaryProduct+"'"));
  assert.ok(ordinaryPrice>0 && pack>0 && ordinaryBefore>=pack);
  await ordinaryCustomer.click();
- await screen.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:ordinaryName}).click();
+ const ordinaryPicker=screen.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:ordinaryName});
+ const sharedPhoto=ordinaryPicker.locator("img");
+ await sharedPhoto.waitFor();
+ assert.equal(await sharedPhoto.getAttribute("src"),"/catalogue-photos/goldberg-60cl.webp");
+ await ordinaryPicker.click();
+ await screen.getByRole("heading",{name:"Quantity",exact:true}).waitFor();
+ assert.equal(await screen.getByRole("group",{name:"Pricing for this drink",exact:true}).isVisible(),false);
+ await assertActionInView(screen.getByRole("button",{name:"Add to sale",exact:true}));
  await screen.getByLabel(/Whole crates/).fill("1");
  await screen.getByRole("button",{name:"Add to sale",exact:true}).click();
  await screen.getByRole("list",{name:"Available drinks to choose"}).getByText("1 crate in sale",{exact:true}).waitFor();
  await screen.getByRole("button",{name:"Next: Empty returns"}).click();
+ await screen.getByRole("heading",{name:"Empties",exact:true}).waitFor();
+ await assertActionInView(screen.getByRole("button",{name:"Next: Enter payment",exact:true}));
  await screen.getByRole("button",{name:/Yes, all empty returns received/}).click();
  assert.equal(await screen.getByRole("region",{name:"Enter what actually came back"}).count(),0);
  assert.equal(await screen.getByRole("region",{name:"Complete crate swap"}).count(),0);
  await screen.getByRole("button",{name:"Next: Enter payment"}).click();
+ await assertActionInView(screen.getByRole("button",{name:/^Review · Collect/}));
  await screen.getByRole("button",{name:"Multiple methods",exact:true}).click();
  const paymentChoices=screen.getByRole("group",{name:"Select methods received"});
  const firstLeg=Math.floor(ordinaryPrice/2), secondLeg=ordinaryPrice-firstLeg;
@@ -480,6 +497,7 @@ try{
  await screen.getByRole("button",{name:"Review · Collect "+ordinaryTotal,exact:true}).click();
  const normalBreakdown=screen.getByRole("region",{name:"Collection breakdown"});
  assert.equal(await normalBreakdown.getByLabel("How was the deposit paid?").count(),0);
+ await assertActionInView(screen.getByRole("button",{name:"Continue to save",exact:true}));
  await screen.getByRole("button",{name:"Continue to save",exact:true}).click();
  await screen.getByRole("status",{name:"Confirm saving sale"}).waitFor();
  await screen.getByRole("button",{name:"Confirm & save sale",exact:true}).click();
@@ -693,7 +711,7 @@ try{
  await screen.getByRole("checkbox",{name:"Pay previous debt too"}).check();
  await screen.getByLabel("POS for old debt (₦)",{exact:true}).fill("1000");
  await screen.getByRole("button",{name:"Review · Collect ₦14,500",exact:true}).click();
- await screen.getByRole("heading",{name:"Review and save",exact:true}).waitFor();
+ await screen.getByRole("heading",{name:"Review",exact:true}).waitFor();
  const amounts=screen.getByRole("region",{name:"Collection breakdown"});
  await screen.getByText("Total to collect now",{exact:true})
    .locator("xpath=following-sibling::dd[1]").filter({hasText:/^₦14,500$/}).waitFor();
@@ -940,8 +958,16 @@ try{
  assert.ok(Number.isInteger(halfBottles)&&halfBottles>0&&halfStock>=halfBottles&&halfPrice>0);
  await halfScreen.getByRole("button",{name:/No Opening Balance/}).click();
  await halfScreen.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:ordinaryName}).click();
- await halfScreen.getByRole("group",{name:"Part of a crate"}).getByRole("button",{name:new RegExp("^"+halfBottles+" bottles")}).click();
+ const halfOption=halfScreen.getByRole("group",{name:"Part of a crate"}).getByRole("button",{name:`1/2 crate, ${halfBottles} bottles, ${halfAmount}`,exact:true});
+ assert.equal((await halfOption.innerText()).trim(),"½");
+ await halfOption.click();
  await halfScreen.getByRole("button",{name:"Add to sale",exact:true}).click();
+ const thisSale=halfScreen.locator("summary").filter({hasText:"This sale"});
+ await thisSale.waitFor();
+ assert.match(await thisSale.innerText(),/½ crate/);
+ await thisSale.click();
+ await halfScreen.getByRole("button",{name:/^Change quantity for /}).waitFor({state:"visible"});
+ await thisSale.click();
  await halfScreen.getByRole("button",{name:"Next: Empty returns"}).click();
  await halfScreen.getByRole("button",{name:/Yes, all empty returns received/}).click();
  await halfScreen.getByRole("button",{name:"Next: Enter payment"}).click();

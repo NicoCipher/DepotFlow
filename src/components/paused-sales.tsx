@@ -77,7 +77,7 @@ export function PausedSales({
       {message && <p role="alert" className="text-red-800">{message}</p>}
       {sales.state.active && hasSaleWork(sales.draft) && (
         <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
-          You are already recording another sale. Resuming one of these will park the current sale first.
+          You are already recording another sale. Resuming one of these will pause the current sale first.
         </p>
       )}
       {!sales.state.paused.length && (
@@ -86,7 +86,7 @@ export function PausedSales({
             <SaleIcon name="pause" />
           </div>
           <h2 className="mt-3 font-bold">No paused sales</h2>
-          <p className="mt-1 text-sm text-stone-600">Sales you park will appear here.</p>
+          <p className="mt-1 text-sm text-stone-600">Sales you pause will appear here.</p>
         </div>
       )}
       <ul className="grid gap-3">
