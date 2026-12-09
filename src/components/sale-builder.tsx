@@ -402,7 +402,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
     }
     const existing = draft.lines.find((line) => line.productId === p.id);
     const q = existing?.quantity;
-    const desiredMode = (exactPricing ? existing?.priceMode : undefined) ?? modeForSaleDrink(draft, q);
+    const desiredMode = modeForSaleDrink(draft, q, exactPricing ? existing?.priceMode : undefined);
     const mode = desiredMode === "retail" && p.bottle_price === null ? "wholesale" : desiredMode;
     update({
       sellingMode: mode,
@@ -1431,7 +1431,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 {visibleProducts.map((p) => {
                   const line = draft.lines.find((item) => item.productId === p.id);
                   const setupIssue = saleProductSetupIssue(p);
-                  const cardMode = line ? modeForSaleDrink(draft, line.quantity) : browsingMode;
+                  const cardMode = line ? modeForSaleDrink(draft, line.quantity, exactPricing ? line.priceMode : undefined) : browsingMode;
                   const shownPrice = saleCardPrice(p, cardMode);
                   const selectable = Boolean(p.available) && !setupIssue && shownPrice.available;
                   const [unitPrice, unit] = shownPrice.available ? shownPrice.primary.split(" / ") : [];

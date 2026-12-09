@@ -383,6 +383,8 @@ test("early sale preference applies to new drinks only and survives parked draft
   assert.equal(modeForSaleDrink(retailDraft, undefined), "retail");
   assert.equal(modeForSaleDrink(retailDraft, q(1)), "wholesale");
   assert.equal(modeForSaleDrink(retailDraft, q(0, 0, 6)), "retail");
+  assert.equal(modeForSaleDrink(retailDraft, q(0, 0, 6), "wholesale"), "wholesale");
+  assert.equal(modeForSaleDrink(emptySaleDraft, q(0, 0, 6), "retail"), "retail");
   assert.equal(modeForSaleDrink({ ...retailDraft, preferredSellingMode: "wholesale" }, undefined), "wholesale");
   const resumed = readSaleDraft(JSON.stringify({ ...retailDraft, step: "drinks" }));
   assert.equal(resumed.preferredSellingMode, "retail");

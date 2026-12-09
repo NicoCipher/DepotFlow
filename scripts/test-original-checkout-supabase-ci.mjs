@@ -1063,7 +1063,7 @@ try{
    sql(`begin;
        alter table public.products disable trigger legacy_scope_business_write;
        alter table public.products disable trigger record_product_selling_price;
-       update public.products set full_crate_price=10300 where id='${product}';
+       update public.products set full_crate_price=10300, bottle_price=null where id='${product}';
        alter table public.products enable trigger legacy_scope_business_write;
        alter table public.products enable trigger record_product_selling_price;
        alter table public.customers disable trigger legacy_scope_business_write;
@@ -1191,7 +1191,26 @@ try{
      throw new Error("Exact mobile checkout did not open: "+[...headings,...alerts].join(" | "),{cause});
    }
    await form.getByRole("button",{name:/Demo Customer/}).click();
-   await form.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Goldberg 60 cl/}).click();
+   const drinks=form.getByRole("list",{name:"Available drinks to choose"});
+   let goldberg=drinks.getByRole("button",{name:/Goldberg 60 cl/});
+   await goldberg.click();
+   const addWholesale=form.getByRole("button",{name:"Add one wholesale bottle",exact:true});
+   await addWholesale.click();
+   await addWholesale.click();
+   await form.getByRole("status",{name:"Selected quantity"}).getByText("₦1720",{exact:true}).waitFor();
+   await form.getByRole("button",{name:"Add to sale",exact:true}).click();
+   await exact.reload();
+   goldberg=drinks.getByRole("button",{name:/Goldberg 60 cl/});
+   await goldberg.getByText("₦1720",{exact:true}).waitFor();
+   assert.equal(await goldberg.isEnabled(),true);
+   assert.equal(await goldberg.locator("xpath=..").getByRole("link",{name:"Set retail bottle price"}).count(),0);
+   await goldberg.click();
+   await form.getByText("Wholesale · Crates",{exact:true}).waitFor();
+   const removeWholesale=form.getByRole("button",{name:"Remove one wholesale bottle",exact:true});
+   await removeWholesale.click();
+   await removeWholesale.click();
+   assert.equal(stats(),startingStock,"Reopening a saved draft must not move stock");
+   console.log("PASS: two wholesale loose bottles reopen after reload at ₦1720 without a retail price.");
    await form.getByLabel(/Whole crates/).fill("1");
    const extraBottles=form.getByRole("group",{name:"Bottles added at wholesale price"});
    const plusBottle=extraBottles.getByRole("button",{name:"Add one wholesale bottle",exact:true});
@@ -1211,7 +1230,7 @@ try{
    const quantitySummary=form.getByRole("status",{name:"Selected quantity"});
    await quantitySummary.getByText("1 crate + 4 bottles",{exact:true}).waitFor();
    await quantitySummary.getByText("₦13740",{exact:true}).waitFor();
-   await form.getByRole("button",{name:"Add to sale",exact:true}).click();
+   await form.getByRole("button",{name:"Save quantity",exact:true}).click();
    await form.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Goldberg 60 cl/}).getByText("₦13740",{exact:true}).waitFor();
    await form.getByRole("button",{name:"Next: Empty returns"}).click();
    await form.getByRole("button",{name:/Something is different/}).click();
