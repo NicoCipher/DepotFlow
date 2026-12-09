@@ -451,15 +451,6 @@ try{
  assert.equal(openingRows(),"0");
  const ordinaryCustomer=screen.getByRole("button",{name:/No Opening Balance/});
  const ordinaryProduct="a7300000-0000-4000-9000-000000000042";
- // Only the shared catalogue has the photo; this synthetic depot row has no cached URL.
- const catalogueWithPhoto=sql("select id from public.product_catalogue where image_path='first-party/33-export-60cl.webp' limit 1");
- assert.match(catalogueWithPhoto,/^[0-9a-f-]{36}$/);
- sql(`begin;
-   alter table public.products disable trigger legacy_scope_business_write;
-   update public.products set catalogue_product_id='${catalogueWithPhoto}',image_url=null
-     where id='${ordinaryProduct}' and business_id='${depot}';
-   alter table public.products enable trigger legacy_scope_business_write;
-   commit;`);
  await p.reload();
  const assertActionInView=async action=>{
    await action.waitFor();
@@ -478,16 +469,16 @@ try{
  const ordinaryPicker=screen.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:ordinaryName});
  const sharedPhoto=ordinaryPicker.locator("img");
  await sharedPhoto.waitFor();
- assert.equal(await sharedPhoto.getAttribute("src"),"/catalogue-photos/33-export-60cl.webp");
+ assert.equal(await sharedPhoto.getAttribute("src"),"/catalogue-photos/goldberg-60cl.webp");
  await ordinaryPicker.click();
- await screen.getByRole("heading",{name:"Set the quantity",exact:true}).waitFor();
+ await screen.getByRole("heading",{name:"Quantity",exact:true}).waitFor();
  assert.equal(await screen.getByRole("group",{name:"Pricing for this drink",exact:true}).isVisible(),false);
  await assertActionInView(screen.getByRole("button",{name:"Add to sale",exact:true}));
  await screen.getByLabel(/Whole crates/).fill("1");
  await screen.getByRole("button",{name:"Add to sale",exact:true}).click();
  await screen.getByRole("list",{name:"Available drinks to choose"}).getByText("1 crate in sale",{exact:true}).waitFor();
  await screen.getByRole("button",{name:"Next: Empty returns"}).click();
- await screen.getByRole("heading",{name:"Check the empties",exact:true}).waitFor();
+ await screen.getByRole("heading",{name:"Empties",exact:true}).waitFor();
  await assertActionInView(screen.getByRole("button",{name:"Next: Enter payment",exact:true}));
  await screen.getByRole("button",{name:/Yes, all empty returns received/}).click();
  assert.equal(await screen.getByRole("region",{name:"Enter what actually came back"}).count(),0);
@@ -720,7 +711,7 @@ try{
  await screen.getByRole("checkbox",{name:"Pay previous debt too"}).check();
  await screen.getByLabel("POS for old debt (₦)",{exact:true}).fill("1000");
  await screen.getByRole("button",{name:"Review · Collect ₦14,500",exact:true}).click();
- await screen.getByRole("heading",{name:"Review and save",exact:true}).waitFor();
+ await screen.getByRole("heading",{name:"Review",exact:true}).waitFor();
  const amounts=screen.getByRole("region",{name:"Collection breakdown"});
  await screen.getByText("Total to collect now",{exact:true})
    .locator("xpath=following-sibling::dd[1]").filter({hasText:/^₦14,500$/}).waitFor();

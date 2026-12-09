@@ -982,9 +982,8 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               <h1 ref={stepHeading} tabIndex={-1} className="outline-none">Who is buying?</h1>
               <SalePriceCheck products={catalog.products} />
             </div>
-          ) : <h1 ref={stepHeading} tabIndex={-1} className={"col-start-1 row-start-1 font-bold tracking-tight text-emerald-950 outline-none " +
-            (step === "drinks" ? "text-3xl!" : "text-[clamp(1.15rem,5vw,1.875rem)]! leading-tight sm:text-3xl!")}>
-            {step === "drinks" ? "Pick drinks" : step === "quantity" ? "Set the quantity" : step === "empties" ? "Check the empties" : step === "payment" ? "Record payment" : "Review and save"}
+          ) : <h1 ref={stepHeading} tabIndex={-1} className="col-start-1 row-start-1 text-3xl! font-bold tracking-tight text-emerald-950 outline-none">
+            {step === "drinks" ? "Pick drinks" : step === "quantity" ? "Quantity" : step === "empties" ? "Empties" : step === "payment" ? "Payment" : "Review"}
           </h1>}
           {step === "customer" && (
             <p className={scope.kind === "depot" ? "hidden text-sm leading-5 text-stone-600 sm:block" : "text-sm leading-5 text-stone-600"}>
@@ -1514,7 +1513,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 <div className="flex items-stretch gap-2">
                   <button type="button" className="secondary w-12 shrink-0 px-0 text-2xl" aria-label="Remove one whole crate" disabled={Boolean(cratesInputError) || Number(draft.crates) === 0} onClick={() => changeNumber("crates", -1)}>−</button>
                 <input
-                  className="min-w-0 flex-1 text-center text-xl font-bold tabular-nums"
+                  className="min-w-0 flex-1 text-center text-2xl! font-bold tabular-nums"
                   id="sale-crates"
                   onFocus={selectDefaultZero}
                   onClick={selectDefaultZero}
@@ -1567,9 +1566,18 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                       try { amount = priceQuantity({ ...product, available: Number.MAX_SAFE_INTEGER }, { crates: 0, fraction, eighths, bottles: 0 }).lineTotal; } catch { disabled = true; }
                       try { priceQuantity(product, { ...quantity(), fraction, eighths }); } catch { disabled = true; }
                     }
-                    return <button type="button" key={part} aria-pressed={chosen} className={(chosen ? "primary" : "secondary") + " !min-h-11 !px-0.5 !py-1 text-xs leading-tight"} disabled={disabled} onClick={() => update({ fraction, eighths })}>
-                      <span>{part === 0 ? "None" : `${eighths ? eighths * 3 : product.bottles_per_crate * fraction / 4} bottles`}
-                        {part > 0 && <span className="block text-xs">{amount === null ? "Price unavailable" : formatNaira(amount)}</span>}
+                    const fractionText = eighths ? eighths + "/8" : ["", "1/4", "1/2", "3/4"][fraction];
+                    const fractionDisplay = eighths
+                      ? ({1:"⅛",3:"⅜",5:"⅝",7:"⅞"} as const)[eighths]
+                      : ["None", "¼", "½", "¾"][fraction];
+                    const bottles = eighths ? eighths * 3 : product.bottles_per_crate * fraction / 4;
+                    const partPrice = amount === null ? "Price unavailable" : formatNaira(amount);
+                    return <button type="button" key={part} aria-pressed={chosen}
+                      aria-label={part === 0 ? "None" : `${fractionText} crate, ${bottles} bottles, ${partPrice}`}
+                      className={(chosen ? "primary" : "secondary") + " !min-h-11 !px-0.5 !py-1 text-xs leading-tight"} disabled={disabled} onClick={() => update({ fraction, eighths })}>
+                      <span>
+                        <span className={part > 0 ? "block text-lg leading-none" : undefined}>{fractionDisplay}</span>
+                        {part > 0 && <span className="block text-xs">{partPrice}</span>}
                       </span>
                     </button>;
                   })}
@@ -1615,7 +1623,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 <div className="flex items-stretch gap-2">
                   <button type="button" className="secondary w-12 shrink-0 px-0 text-2xl" aria-label="Remove one bottle" disabled={Boolean(bottlesInputError) || Number(draft.bottles) === 0} onClick={() => changeNumber("bottles", -1)}>−</button>
                 <input
-                  className="min-w-0 flex-1 text-center text-xl font-bold tabular-nums"
+                  className="min-w-0 flex-1 text-center text-2xl! font-bold tabular-nums"
                   id="sale-bottles"
                   onFocus={selectDefaultZero}
                   onClick={selectDefaultZero}
