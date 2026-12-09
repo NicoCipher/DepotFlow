@@ -452,10 +452,10 @@ try{
  const ordinaryCustomer=screen.getByRole("button",{name:/No Opening Balance/});
  const ordinaryProduct="a7300000-0000-4000-9000-000000000042";
  await p.reload();
- const assertActionInView=async action=>{
+ const assertActionInView=async (action,page=p)=>{
    await action.waitFor();
    const control=await action.boundingBox();
-   const nav=await p.getByRole("navigation",{name:"Mobile shop",exact:true}).boundingBox();
+   const nav=await page.getByRole("navigation",{name:"Mobile shop",exact:true}).boundingBox();
    assert.ok(control && nav && control.y>=0 && control.y+control.height<=nav.y+1,
      "main checkout action should fit above the mobile tabs");
  };
@@ -503,7 +503,7 @@ try{
  await screen.getByRole("heading",{name:"Empties",exact:true}).waitFor();
  await assertActionInView(screen.getByRole("button",{name:"Next: Enter payment",exact:true}));
  await screen.getByRole("button",{name:/Yes, all empty returns received/}).click();
- assert.equal(await screen.getByRole("region",{name:"Enter what actually came back"}).count(),0);
+ assert.equal(await screen.getByRole("region",{name:"What came back?"}).count(),0);
  assert.equal(await screen.getByRole("region",{name:"Complete crate swap"}).count(),0);
  await screen.getByRole("button",{name:"Next: Enter payment"}).click();
  await assertActionInView(screen.getByRole("button",{name:/^Review · Collect/}));
@@ -1256,6 +1256,26 @@ try{
    await form.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Goldberg 60 cl/}).getByText("₦13740",{exact:true}).waitFor();
    await form.getByRole("button",{name:"Next: Empty returns"}).click();
    await form.getByRole("button",{name:/Something is different/}).click();
+   const returned=form.getByRole("region",{name:"What came back?"});
+   await returned.getByRole("heading",{name:"Empty crates",exact:true}).waitFor();
+   await returned.getByRole("heading",{name:"Empty bottles",exact:true}).waitFor();
+   const otherType=returned.getByText("Add a different type",{exact:true});
+   const otherTypes=otherType.locator("xpath=..");
+   assert.equal(await otherTypes.getAttribute("open"),null);
+   await otherType.click();
+   await otherTypes.getByLabel("Different empty crate type").waitFor();
+   await otherType.click();
+   assert.equal(await otherTypes.getAttribute("open"),null);
+   await returned.getByText("Expected 16",{exact:true}).waitFor();
+   await returned.getByText("16 fewer than expected",{exact:true}).waitFor();
+   await form.getByRole("heading",{name:"Still owed on this sale",exact:true}).waitFor();
+   const fewer=returned.getByRole("button",{name:"One fewer B return crate empty crates returned",exact:true});
+   const greater=returned.getByRole("button",{name:"One more B return crate empty crates returned",exact:true});
+   for(const button of [fewer,greater]) {
+     const box=await button.boundingBox();
+     assert.ok(box && box.width>=44 && box.height>=44);
+   }
+   await assertActionInView(form.getByRole("button",{name:"Next: Enter payment",exact:true}),exact);
    await form.getByRole("textbox",{name:"B return crate empty crates"}).fill("1");
    await form.getByRole("textbox",{name:"Empty bottles · B return bottle"}).fill("12");
    await form.getByRole("button",{name:"Next: Enter payment"}).click();
