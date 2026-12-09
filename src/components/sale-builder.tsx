@@ -460,17 +460,20 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
     } catch (error) {
       quantityError = (error as Error).message;
     }
+  const selectedCrates = quantity().crates;
+  const selectedRemainder = preview && product
+    ? preview.totalBottles - selectedCrates * product.bottles_per_crate
+    : 0;
+  const selectedQuantityText = [
+    selectedCrates > 0 ? `${selectedCrates} ${selectedCrates === 1 ? "crate" : "crates"}` : "",
+    selectedRemainder > 0 ? `${selectedRemainder} ${selectedRemainder === 1 ? "bottle" : "bottles"}` : "",
+  ].filter(Boolean).join(" + ");
   const quantitySummary = preview && (
-    <div role="status" className="flex items-center justify-between gap-2 rounded-lg bg-emerald-50 px-3 py-2" aria-live="polite">
-      <div className="min-w-0">
-        <p className="text-sm font-bold tabular-nums text-stone-950">
-          {preview.totalBottles} {preview.totalBottles === 1 ? "bottle" : "bottles"} {pricingMode === "retail" ? "at retail price" : "total"}
-        </p>
-        {pricingMode === "wholesale" && quantity().crates > 0 && (
-          <p className="text-xs text-stone-600">{saleQuantityLabel(quantity())}</p>
-        )}
-      </div>
-      <p className="shrink-0 text-base font-bold tabular-nums text-emerald-950">{formatNaira(preview.lineTotal)}</p>
+    <div role="status" aria-label="Selected quantity" className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 rounded-lg bg-emerald-50 px-3 py-2.5">
+      <p className="min-w-0 break-words text-base font-bold leading-tight tabular-nums text-emerald-950">
+        {pricingMode === "retail" ? `${preview.totalBottles} ${preview.totalBottles === 1 ? "bottle" : "bottles"} at retail price` : selectedQuantityText}
+      </p>
+      <p className="text-base font-bold tabular-nums text-emerald-950">{formatNaira(preview.lineTotal)}</p>
     </div>
   );
   let total: number | undefined;
@@ -1539,6 +1542,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 )}
                 {product.bottle_price === null && <p className="pb-2 text-xs font-medium text-amber-900">Bottle price not set. Retail is unavailable.</p>}
               </details>
+              {pricingMode === "wholesale" && quantitySummary}
               {pricingMode === "wholesale" && (
                 <>
               <div>
@@ -1650,7 +1654,6 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   </fieldset>
                 </div>
               )}
-              {pricingMode === "wholesale" && quantitySummary}
               <div>
                 <label htmlFor="sale-bottles" className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                   <span>{pricingMode === "retail" ? "Bottles" : "Extra loose bottles"}</span>{" "}

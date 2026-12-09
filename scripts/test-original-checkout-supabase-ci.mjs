@@ -961,7 +961,7 @@ try{
  const halfOption=halfScreen.getByRole("group",{name:"Part of a crate"}).getByRole("button",{name:`1/2 crate, ${halfBottles} bottles, ${halfAmount}`,exact:true});
  assert.equal((await halfOption.innerText()).trim(),"½");
  await halfOption.click();
- const bottleTotal=halfScreen.getByText(halfBottles+" bottles total",{exact:true});
+ const bottleTotal=halfScreen.getByRole("status",{name:"Selected quantity",exact:true}).getByText(halfBottles+" bottles",{exact:true});
  await bottleTotal.waitFor();
  assert.ok(await bottleTotal.evaluate((el) => {
    const loose=el.ownerDocument.getElementById("sale-bottles");
