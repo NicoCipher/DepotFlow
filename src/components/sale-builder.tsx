@@ -1487,7 +1487,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               </div>
             </div>
             <form
-              className="space-y-3"
+              className="sale-quantity-form space-y-2.5"
               onSubmit={(e) => {
                 e.preventDefault();
                 if (sessionExpired || saveUncertain) {
@@ -1546,7 +1546,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                     : `${formatNaira(product.full_crate_price)} each`}
                 </label>
                 <div className="flex items-stretch gap-2">
-                  <button type="button" className="secondary !min-h-11 w-12 shrink-0 !px-0 !py-0 text-2xl" aria-label="Remove one whole crate" disabled={Boolean(cratesInputError) || Number(draft.crates) === 0} onClick={() => changeNumber("crates", -1)}>−</button>
+                  <button type="button" className="secondary !min-h-11 w-11 shrink-0 !px-0 !py-0 text-xl" aria-label="Remove one whole crate" disabled={Boolean(cratesInputError) || Number(draft.crates) === 0} onClick={() => changeNumber("crates", -1)}>−</button>
                 <input
                   className="h-11 !min-h-11 min-w-0 flex-1 !py-0 text-center text-2xl! font-bold tabular-nums"
                   id="sale-crates"
@@ -1564,7 +1564,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   }
                   onChange={(e) => update({ crates: e.target.value })}
                 />
-                  <button type="button" className="secondary !min-h-11 w-12 shrink-0 !px-0 !py-0 text-2xl" aria-label="Add one whole crate" disabled={!canIncreaseQuantity("crates")} onClick={() => changeNumber("crates", 1)}>+</button>
+                  <button type="button" className="secondary !min-h-11 w-11 shrink-0 !px-0 !py-0 text-xl" aria-label="Add one whole crate" disabled={!canIncreaseQuantity("crates")} onClick={() => changeNumber("crates", 1)}>+</button>
                 </div>
                 {cratesInputError && (
                   <p
@@ -1656,7 +1656,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                     : ` · ${formatNaira(product.bottle_price)} each`}
                 </label>
                 <div className="flex items-stretch gap-2">
-                  <button type="button" className="secondary !min-h-11 w-12 shrink-0 !px-0 !py-0 text-2xl" aria-label="Remove one bottle" disabled={Boolean(bottlesInputError) || Number(draft.bottles) === 0} onClick={() => changeNumber("bottles", -1)}>−</button>
+                  <button type="button" className="secondary !min-h-11 w-11 shrink-0 !px-0 !py-0 text-xl" aria-label="Remove one bottle" disabled={Boolean(bottlesInputError) || Number(draft.bottles) === 0} onClick={() => changeNumber("bottles", -1)}>−</button>
                 <input
                   className="h-11 !min-h-11 min-w-0 flex-1 !py-0 text-center text-2xl! font-bold tabular-nums"
                   id="sale-bottles"
@@ -1674,7 +1674,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   }
                   onChange={(e) => update({ bottles: e.target.value })}
                 />
-                  <button type="button" className="secondary !min-h-11 w-12 shrink-0 !px-0 !py-0 text-2xl" aria-label="Add one bottle" disabled={!canIncreaseQuantity("bottles")} onClick={() => changeNumber("bottles", 1)}>+</button>
+                  <button type="button" className="secondary !min-h-11 w-11 shrink-0 !px-0 !py-0 text-xl" aria-label="Add one bottle" disabled={!canIncreaseQuantity("bottles")} onClick={() => changeNumber("bottles", 1)}>+</button>
                 </div>
                 {bottlesInputError && (
                   <p
@@ -1700,12 +1700,12 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               <div className="sale-sticky-actions sticky z-10 -mx-4 flex items-center gap-2 border-t border-stone-200 bg-background px-4 py-2 sm:mx-0 sm:px-0">
                 <button
                   type="button"
-                  className="secondary min-h-12 shrink-0 px-4"
+                  className="secondary !min-h-11 shrink-0 !px-3 !py-2"
                   onClick={() => update({ step: "drinks" })}
                 >
                   Back
                 </button>
-                <button type="submit" className="primary min-w-0 flex-1" disabled={!preview}>
+                <button type="submit" className="primary !min-h-11 min-w-0 flex-1 !py-2" disabled={!preview}>
                   {draft.lines.some((l) => l.productId === product.id)
                     ? "Save quantity"
                     : "Add to sale"}

@@ -217,6 +217,39 @@ html[data-theme="dark"] .secondary[aria-pressed="true"] {
 }
 html[data-theme="dark"] .quiet-link { color: #a7f3d0; }
 
+/* Keep the Quantity step quiet without shrinking its touch targets. */
+.sale-quantity-form {
+  --quantity-edge: #ccd9d0;
+  --quantity-focus: #2e7358;
+}
+html[data-theme="dark"] .sale-quantity-form {
+  --quantity-edge: #40594d;
+  --quantity-focus: #80bc9f;
+}
+.sale-quantity-form .primary,
+.sale-quantity-form .secondary {
+  border-radius: 0.5rem;
+}
+.sale-quantity-form .secondary {
+  background: var(--surface-soft);
+  border-color: var(--quantity-edge);
+}
+.sale-quantity-form .secondary:hover:not(:disabled) {
+  background: var(--secondary-hover);
+}
+.sale-quantity-form input:not([aria-invalid="true"]) {
+  border-color: var(--quantity-edge);
+  border-radius: 0.5rem;
+}
+.sale-quantity-form input:not([aria-invalid="true"]):focus-visible {
+  border-color: transparent;
+  outline: 2px solid var(--quantity-focus);
+}
+.sale-quantity-form button:focus-visible {
+  outline: 2px solid var(--quantity-focus);
+  outline-offset: 2px;
+}
+
 /*
  * The existing screens use Tailwind colour utilities directly. Keeping their
  * dark equivalents in one place lets checkout, balances, stock and navigation
