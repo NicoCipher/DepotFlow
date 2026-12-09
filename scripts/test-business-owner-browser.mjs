@@ -638,7 +638,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   assert.equal(sql(`select amount::int from public.money_owed where business_id='${businessId}'`), "1200");
   assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "0");
   const assertSalesShortcuts = async (allowed) => {
-    // Follow the actual Home links, and return through each module’s Depot Home link.
+    // Follow actual Home links; the shared Customers directory uses the shop navigation.
     for (const [label, suffix, heading] of [
       ["Customers", "/customers", "Customers"],
       ["Stock", "/stock", "Current stock"],
@@ -652,7 +652,14 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
       if (allowed) assert.equal(await sale.getAttribute("href"), depot + "/sales");
       else if (suffix === "/customers") await page.getByText("E2E opening customer", { exact: true }).waitFor();
       else await page.getByText(/43 bottles/).waitFor();
-      await page.getByRole("link", { name: /Depot Home/ }).click();
+      if (suffix === "/customers") {
+        await page.getByRole("heading",{name:"Your customers",exact:true}).waitFor();
+        assert.equal(await page.getByRole("link",{name:"Depot Home",exact:true}).count(),0);
+        const homeLink=page.getByRole("navigation",{name:/^(Mobile shop|Shop)$/}).getByRole("link",{name:"Home",exact:true}).filter({visible:true});
+        assert.equal(await homeLink.getAttribute("href"),depot);
+        // Use keyboard activation; Next’s dev-only indicator overlays this mobile corner in CI.
+        await homeLink.press("Enter");
+      } else await page.getByRole("link", { name: /Depot Home/ }).click();
       await page.waitForURL(APP + depot);
     }
   };

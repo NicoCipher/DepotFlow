@@ -1,7 +1,5 @@
-import { CustomerDirectorySearch } from "@/components/customer-directory-search";
-import { CustomerDirectoryCard, CustomerDirectoryCards } from "@/components/customer-account-ui";
-import { PageIntro } from "@/components/page-intro";
-import { CustomerIcon } from "@/components/customer-icon";
+import { CustomerDirectoryCard } from "@/components/customer-account-ui";
+import { CustomerDirectory } from "@/components/customer-directory";
 import { customerHasOutstanding } from "@/domain/customer-overview";
 import Link from "next/link";
 import { requireOwner } from "@/lib/auth/owner";
@@ -42,44 +40,9 @@ export default async function CustomersPage({
 
   return (
     <div className="pb-8">
-      <PageIntro
-        eyebrow="Customer accounts"
-        title="Customers"
-        description="Find someone, see what they owe and choose what to do next."
-        action={
-          <Link href="/customers/new" className="primary inline-flex w-full items-center justify-center gap-2 sm:w-auto">
-            <CustomerIcon name="person" className="h-5 w-5" />
-            Add customer
-          </Link>
-        }
-      />
-
-      <div className="mb-6"><CustomerDirectorySearch path="/customers" query={query}/></div>
-
-      <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
-        <div>
-          <h2 className="text-lg font-semibold text-stone-950">
-            {query ? "Search results" : "Your customers"}
-          </h2>
-          <p className="text-sm text-stone-600">
-            {count ?? 0} {query ? "matching" : "active"} {(count ?? 0) === 1 ? "customer" : "customers"}
-          </p>
-        </div>
-        <span className="text-xs font-medium text-stone-500">Sorted by name</span>
-      </div>
-      {!data?.length ? (
-        <div className="rounded-2xl border border-dashed border-stone-300 bg-white px-5 py-9">
-          <h3 className="text-xl font-semibold">
-            {query ? "No customer found" : "No customers yet"}
-          </h3>
-          <p className="mt-2 text-stone-600">
-            {query ? "Try another spelling or phone number." : "Add a customer to track their money and empties in one place."}
-          </p>
-          {!query && <Link href="/customers/new" className="primary mt-5">Add your first customer</Link>}
-        </div>
-      ) : (
-        <CustomerDirectoryCards>
-          {data.map(customer => {
+      <CustomerDirectory path="/customers" query={query} total={count ?? 0} page={page}
+        hasNext={(count ?? 0) > page * 30} previousHref={pageUrl(page-1)} nextHref={pageUrl(page+1)} addHref="/customers/new">
+          {data?.length ? data.map(customer => {
             const account = accountById.get(customer.id);
             const money = customer.money_owed?.amount ?? 0;
             const crates = account?.crates_owed ?? 0;
@@ -88,17 +51,8 @@ export default async function CustomersPage({
             return <CustomerDirectoryCard key={customer.id} name={customer.name} phone={customer.phone}
               subtitle={customer.business_name} href={"/customers/" + customer.id}
               balances={{ money, crates, bottles, held }} attention={customerHasOutstanding(money, crates, bottles, held)}/>;
-          })}
-        </CustomerDirectoryCards>
-      )}
-      <nav aria-label="Customer pages" className="mt-6 flex flex-wrap justify-between gap-3">
-        {page > 1
-          ? <Link href={pageUrl(page - 1)} className="secondary">← Previous</Link>
-          : <span />}
-        {(count ?? 0) > page * 30 && (
-          <Link href={pageUrl(page + 1)} className="secondary">Next →</Link>
-        )}
-      </nav>
+          }) : null}
+      </CustomerDirectory>
       <Link href="/customers/archived" className="quiet-link mt-6 inline-flex text-sm">
         View archived customers
       </Link>
