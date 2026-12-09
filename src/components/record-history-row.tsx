@@ -17,7 +17,10 @@ function KindIcon({ kind }: { kind: CustomerRecord["kind"] }) {
       strokeLinecap="round" strokeLinejoin="round">
       {kind === "sale" ? <><path d="M7 3h10l2 2v16l-3-2-4 2-4-2-3 2V5z"/><path d="M9 9h6M9 13h6"/></>
       : kind === "payment" ? <><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18M16 15h2"/></>
-      : kind === "empties" ? <><path d="M7 8 12 5l5 3v11l-5 3zM7 8l5 3 5-3M12 11v11M9 3h6"/></>
+      : kind === "empties" ? <>
+        <path d="M19 8a3.5 3.5 0 0 0-3.5-3.5H6M9 1.5l-3 3 3 3"/>
+        <path d="M4 11h16l-1.5 9H5.5L4 11ZM8 15.5v1M12 15.5v1M16 15.5v1"/>
+      </>
       : <><path d="M7 3h10v18H7zM10 8h4M10 12h4M10 16h2"/></>}
     </svg>
   );
