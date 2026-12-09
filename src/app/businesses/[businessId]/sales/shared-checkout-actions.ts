@@ -13,8 +13,11 @@ type SharedScope = {businessId:string;sessionOwnerId:string};
 
 /** Uses the existing authorized, idempotent depot writer. No legacy RPC. */
 export async function saveSharedDepotSale(scope:SharedScope,requestId:string,draft:SaleDraft,confirmed:ConfirmedDepotPayment) {
+  return submitSharedDepotSale(scope,requestId,draft,confirmed,false);
+}
+async function submitSharedDepotSale(scope:SharedScope,requestId:string,draft:SaleDraft,confirmed:ConfirmedDepotPayment,exactPricing:boolean) {
   let input: ReturnType<typeof prepareSharedDepotSale>;
-  try { input=prepareSharedDepotSale(scope,requestId,draft,confirmed); }
+  try { input=prepareSharedDepotSale(scope,requestId,draft,confirmed,exactPricing); }
   catch(cause) {
     // This invocation did not submit a write. That does not prove a previous
     // invocation of the same reference failed; recover it if uncertain.
@@ -48,11 +51,11 @@ function canWriteRehearsal(businessId:unknown) {
 
 export async function saveOriginalCheckoutRehearsal(scope:SharedScope,requestId:string,draft:SaleDraft,confirmed:ConfirmedDepotPayment) {
   if(!canWriteRehearsal(scope?.businessId)) throw new Error("This checkout rehearsal cannot record sales outside the disposable test.");
-  return runOriginalSale(scope,requestId,draft,confirmed);
+  return runOriginalSale(scope,requestId,draft,confirmed,process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true"&&draft?.lines?.some?.(line=>line?.priceMode!==undefined));
 }
 
-async function runOriginalSale(scope:SharedScope,requestId:string,draft:SaleDraft,confirmed:ConfirmedDepotPayment) {
-  const result=await saveSharedDepotSale(scope,requestId,draft,confirmed);
+async function runOriginalSale(scope:SharedScope,requestId:string,draft:SaleDraft,confirmed:ConfirmedDepotPayment,exactPricing=false) {
+  const result=await submitSharedDepotSale(scope,requestId,draft,confirmed,exactPricing);
   if(result.kind==="saved") return {recovered:{saleId:result.sale.id,newlySaved:true}} as const;
   // Only the existing writer's database-fenced refusal may release the
   // request. A local validation error does not prove a prior delivery lost.

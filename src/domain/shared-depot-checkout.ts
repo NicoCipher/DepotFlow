@@ -4,6 +4,7 @@ import { allocateSplitTender, MAX_TENDER_NAIRA } from "./sale-tenders.ts";
 import { WALK_IN, walkInPaymentMessage } from "./walk-in-sale.ts";
 import { reviewedTotal, type SaleDraft, type SaleQuantity } from "./sale-builder.ts";
 import { isDrinkMethod, readSplitDrinkPayment, type DrinkMethod, type DrinkTender } from "./tenant-split-payment.ts";
+import { exactDraftQuote } from "./exact-checkout-draft.ts";
 import type { ReviewedDeposit } from "./checkout-deposit.ts";
 
 export type ConfirmedDepotPayment = {
@@ -49,6 +50,7 @@ export function prepareSharedDepotSale(
   requestId: string,
   draft: SaleDraft,
   confirmed: ConfirmedDepotPayment,
+  exactPricing=false,
 ) {
   const {businessId,sessionOwnerId}=scope;
   if (![businessId,sessionOwnerId,requestId].every(isUuid) || (draft.customerId !== WALK_IN && !isUuid(draft.customerId)))
@@ -57,6 +59,8 @@ export function prepareSharedDepotSale(
     throw new Error("Review the sale before recording it.");
   if (!Array.isArray(draft.lines)||draft.lines.length<1||draft.lines.length>100)
     throw new Error("Check the drinks in this sale.");
+  const exact=exactPricing ? exactDraftQuote(draft.lines) : undefined;
+  const exactLines=new Map(exact?.lines.map(line=>[line.productId,line.mode]));
   const lines=draft.lines.map(line=>{
     const quantity = readDepotSaleQuantity(line.quantity);
     if (!isUuid(line.productId) || !quantity)
@@ -64,9 +68,10 @@ export function prepareSharedDepotSale(
     if (!line.reviewExpected)
       throw new Error("Review current prices and stock before saving.");
     const {full,half,quarter,bottle,size,crate,returnable,bottleType}=line.reviewExpected;
-    return {productId:line.productId,...quantity,reviewed:{full,half,quarter,bottle,size,crate,returnable,bottleType}};
+    return {productId:line.productId,...quantity,reviewed:{full,half,quarter,bottle,size,crate,returnable,bottleType},
+      ...(exact ? {mode:exactLines.get(line.productId),priceVersion:exact.priceVersion,quotedTotalKobo:exact.totalKobo} : {})};
   });
-  const total=reviewedTotal(draft.lines);
+  const total=exact ? Number(exact.totalKobo)/100 : reviewedTotal(draft.lines);
   const paid=checkedMoney(draft.paid,"drinks payment");
   const paidOld=checkedMoney(draft.oldDebtPaid,"previous-balance payment");
   if (paid>total) throw new Error("Drinks payment exceeds the amount due.");

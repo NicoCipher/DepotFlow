@@ -6,6 +6,10 @@ on:
       - "scripts/install-ci-chromium.sh"
       - "scripts/test-original-checkout-supabase-ci.mjs"
       - "scripts/seed-full-checkout-ci.mjs"
+      - "src/domain/exact-checkout-*.ts"
+      - "src/components/sale-builder.tsx"
+      - "docs/release-evidence/candidate-exact-*.sql"
+      - "docs/release-evidence/candidate-tenant-exact-sale-writer.sql"
 permissions:
   contents: read
 
@@ -15,6 +19,7 @@ jobs:
     timeout-minutes: 40
     env:
       DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY: I_VERIFY_DISPOSABLE_LOOPBACK_ONLY
+      DEPOTFLOW_EXACT_CHECKOUT_E2E: "true"
       DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE: I_VERIFY_SYNTHETIC_WRITES_ONLY
     steps:
       - uses: actions/checkout@v4

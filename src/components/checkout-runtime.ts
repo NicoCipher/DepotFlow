@@ -16,6 +16,8 @@ export type CheckoutRuntime = {
   kind: "shop" | "depot";
   /** Rehearsal must never claim a request ID or show a save control. */
   readOnly?: boolean;
+  /** Current exact checkout is available only in the isolated rehearsal. */
+  exactPricing?: boolean;
   refreshSaleCatalog: typeof refreshSaleCatalog;
   readBalance(customerId: string, signal: AbortSignal): Promise<Response>;
   requestSaleReview(customerId:string,signal?:AbortSignal):Promise<SaleReviewResult & {depositRates?:CheckoutDepositRates|null}>;

@@ -4,6 +4,8 @@ import { WALK_IN, walkInPaymentMessage } from "@/domain/walk-in-sale";
 import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { originalCheckout, type CheckoutRuntime } from "./checkout-runtime";
+import { exactDraftQuote, exactQuantityPreview } from "@/domain/exact-checkout-draft";
+import { WholesaleBottleCounter } from "@/components/wholesale-bottle-counter";
 import { checkoutDeposit, type CheckoutDepositRates } from "@/domain/checkout-deposit";
 import { isDrinkMethod, type DrinkMethod } from "@/domain/tenant-split-payment";
 import { sharedCheckoutCollectTotal } from "@/domain/shared-depot-recovery";
@@ -119,6 +121,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   const [confirmedSaveKey, setConfirmedSaveKey] = useState<string | null>(null);
   const pricingMode = draft.sellingMode === "retail" ? "retail" : "wholesale";
   const browsingMode = draft.preferredSellingMode === "retail" ? "retail" : "wholesale";
+  const exactPricing = runtime.exactPricing === true;
   const walkIn = scope.kind === "depot" && draft.customerId === WALK_IN;
   const splitEnabled = runtime.splitEnabled && !walkIn;
   const multiEnabled = runtime.multiEnabled && !walkIn;
@@ -393,8 +396,9 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
       update({ step: "quantity" });
       return;
     }
-    const q = draft.lines.find((line) => line.productId === p.id)?.quantity;
-    const desiredMode = modeForSaleDrink(draft, q);
+    const existing = draft.lines.find((line) => line.productId === p.id);
+    const q = existing?.quantity;
+    const desiredMode = (exactPricing ? existing?.priceMode : undefined) ?? modeForSaleDrink(draft, q);
     const mode = desiredMode === "retail" && p.bottle_price === null ? "wholesale" : desiredMode;
     update({
       sellingMode: mode,
@@ -426,6 +430,8 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
       bottles: Number(draft.bottles),
     };
   }
+  const priceSelection: typeof priceQuantity = (p,q) =>
+    exactPricing ? exactQuantityPreview(p,q,pricingMode) : priceQuantity(p,q);
   const cratesInputError = wholeNumberInputMessage(
     draft.crates,
     "whole crates",
@@ -438,7 +444,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
     if (!product || cratesInputError || bottlesInputError) return false;
     try {
       const current = quantity();
-      priceQuantity(product, { ...current, [field]: current[field] + 1 });
+      priceSelection(product, { ...current, [field]: current[field] + 1 });
       return true;
     } catch {
       return false;
@@ -456,11 +462,11 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   let quantityError = "";
   if (product && !cratesInputError && !bottlesInputError)
     try {
-      preview = priceQuantity(product, quantity());
+      preview = priceSelection(product, quantity());
     } catch (error) {
       quantityError = (error as Error).message;
     }
-  const selectedCrates = quantity().crates;
+  const selectedCrates = preview ? Number(draft.crates) : 0;
   const selectedRemainder = preview && product
     ? preview.totalBottles - selectedCrates * product.bottles_per_crate
     : 0;
@@ -478,15 +484,19 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   );
   let total: number | undefined;
   try {
-    total = saleTotal(draft.lines, catalog.products);
+    total = exactPricing && draft.lines.length
+      ? Number(exactDraftQuote(draft.lines,catalog.products).totalKobo)/100
+      : saleTotal(draft.lines, catalog.products);
   } catch {
     /* Each affected line is explained below. */
   }
   const latestSaleLine = draft.lines.at(-1);
   const latestSaleDrink = latestSaleLine && catalog.products.find((item) => item.id === latestSaleLine.productId);
   let reviewTotal: number | undefined;
+  let reviewedExact: ReturnType<typeof exactDraftQuote> | undefined;
   try {
-    reviewTotal = reviewedTotal(draft.lines);
+    if (exactPricing) reviewedExact=exactDraftQuote(draft.lines);
+    reviewTotal = reviewedExact ? Number(reviewedExact.totalKobo)/100 : reviewedTotal(draft.lines);
   } catch {
     /* Review requires a fresh snapshot. */
   }
@@ -506,12 +516,21 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
     return "";
   })();
 
+  const draftReview = () => revalidateSaleDraft(draft,catalog,exactPricing ? {
+    validate(p,line) {
+      if(line.priceMode!=="wholesale"&&line.priceMode!=="retail")
+        throw new Error("Reopen this drink and select Wholesale or Retail.");
+      return exactQuantityPreview(p,line.quantity,line.priceMode);
+    },
+    total:()=>Number(exactDraftQuote(draft.lines,catalog.products).totalKobo)/100,
+  } : undefined);
+
   async function quickCheck() {
     // The catalogue was loaded by the server for this visit and refreshed in
     // the background. Don't wait for another full network fetch just to show
     // empty-return questions. The payment review fetches fresh prices, stock
     // and customer debt, and the sale RPC independently validates again.
-    const checked = revalidateSaleDraft(draft, catalog);
+    const checked = draftReview();
     if (checked.warnings.length) {
       setMessage(checked.warnings[0]);
       return;
@@ -762,9 +781,10 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   const visibleProducts = catalog.products.filter((p) =>
     (p.name + " " + (p.size ?? "")).toLowerCase().includes(draft.productQuery.trim().toLowerCase()),
   );
-  function linePriceLabel(p: SaleProduct, q: SaleQuantity) {
+  function linePriceLabel(p: SaleProduct, q: SaleQuantity, mode?: "retail" | "wholesale") {
     try {
-      return formatNaira(priceQuantity(p, q).lineTotal);
+      if (exactPricing && !mode) return "Confirm selling mode";
+      return formatNaira((exactPricing && mode ? exactQuantityPreview(p,q,mode) : priceQuantity(p,q)).lineTotal);
     } catch {
       return "Check price or stock";
     }
@@ -1111,9 +1131,9 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
             {sales.error}
           </p>
         )}
-        {revalidateSaleDraft(draft, catalog).warnings.length > 0 && (
+        {draftReview().warnings.length > 0 && (
           <div role="alert" className="space-y-2 text-amber-900">
-            {revalidateSaleDraft(draft, catalog).warnings.map(
+            {draftReview().warnings.map(
               (warning, index) => (
                 <p key={index}>{warning}</p>
               ),
@@ -1306,7 +1326,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                           <span className="mt-0.5 block text-xs leading-tight text-stone-600">{saleQuantityLabel(line.quantity)}</span>
                         </span>
                         <strong className="max-w-[38%] shrink-0 break-words text-right text-sm leading-tight tabular-nums text-stone-950">
-                          {item ? linePriceLabel(item, line.quantity) : "Check drink"}
+                          {item ? linePriceLabel(item, line.quantity, line.priceMode) : "Check drink"}
                         </strong>
                       </>
                     );
@@ -1314,7 +1334,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                       <li key={line.productId} className="min-w-0 py-1">
                         <div className="flex min-w-0 items-center gap-1">
                           {item ? (
-                            <button type="button" aria-label={`Change quantity for ${[item.name, item.size].filter(Boolean).join(" ")}: ${saleQuantityLabel(line.quantity)}, ${linePriceLabel(item, line.quantity)}`}
+                            <button type="button" aria-label={`Change quantity for ${[item.name, item.size].filter(Boolean).join(" ")}: ${saleQuantityLabel(line.quantity)}, ${linePriceLabel(item, line.quantity, line.priceMode)}`}
                               className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-left hover:bg-[var(--surface-soft)]"
                               onClick={() => edit(item)}>
                               {drinkDetails}
@@ -1408,7 +1428,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   const shownPrice = saleCardPrice(p, cardMode);
                   const selectable = Boolean(p.available) && !setupIssue && shownPrice.available;
                   const [unitPrice, unit] = shownPrice.available ? shownPrice.primary.split(" / ") : [];
-                  const amount = line ? linePriceLabel(p, line.quantity) : unitPrice;
+                  const amount = line ? linePriceLabel(p, line.quantity, line.priceMode) : unitPrice;
                   const qtyInSale = line ? saleQuantityLabel(line.quantity) : null;
                   return (
                     <li key={p.id} className="min-w-0">
@@ -1469,7 +1489,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               <button
                 type="button"
                 className="primary min-h-12 shrink-0 gap-1.5 px-4"
-                disabled={pending || revalidateSaleDraft(draft, catalog).warnings.length > 0}
+                disabled={pending || draftReview().warnings.length > 0}
                 onClick={quickCheck}
               >
                 {pending ? "Working…" : "Next: Empty returns"}
@@ -1501,11 +1521,11 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   const selected = quantity();
                   const lines = putSaleLine(
                     draft.lines,
-                    { productId: product.id, quantity: selected },
-                    product,
+                    { productId: product.id, quantity: selected, ...(exactPricing ? {priceMode:pricingMode} : {}) },
+                    product, priceSelection,
                   );
                   const editing = draft.lines.some((line) => line.productId === product.id);
-                  const amount = formatNaira(priceQuantity(product, selected).lineTotal);
+                  const amount = formatNaira(priceSelection(product, selected).lineTotal);
                   startTransition(async () => {
                     if (await sales.update({ lines, step: "drinks" })) {
                       setMessage("");
@@ -1605,8 +1625,8 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                     let amount: number | null = part === 0 ? 0 : null;
                     let disabled = false;
                     if (part) {
-                      try { amount = priceQuantity({ ...product, available: Number.MAX_SAFE_INTEGER }, { crates: 0, fraction, eighths, bottles: 0 }).lineTotal; } catch { disabled = true; }
-                      try { priceQuantity(product, { ...quantity(), fraction, eighths }); } catch { disabled = true; }
+                      try { amount = priceSelection({ ...product, available: Number.MAX_SAFE_INTEGER }, { crates: 0, fraction, eighths, bottles: 0 }).lineTotal; } catch { disabled = true; }
+                      try { priceSelection(product, { ...quantity(), fraction, eighths }); } catch { disabled = true; }
                     }
                     const fractionText = eighths ? eighths + "/8" : ["", "1/4", "1/2", "3/4"][fraction];
                     const fractionDisplay = eighths
@@ -1654,7 +1674,10 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   </fieldset>
                 </div>
               )}
-              <div>
+              {exactPricing&&pricingMode==="wholesale"
+                ? <WholesaleBottleCounter count={Number(draft.bottles)||0} canAdd={canIncreaseQuantity("bottles")}
+                    onChange={delta=>changeNumber("bottles",delta)} />
+                : <div>
                 <label htmlFor="sale-bottles" className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                   <span>{pricingMode === "retail" ? "Bottles" : "Extra loose bottles"}</span>{" "}
                   <span className="text-xs font-medium text-stone-600">{product.bottle_price === null
@@ -1700,7 +1723,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                     Remove unpriced bottles
                   </button>
                 )}
-              </div>
+              </div>}
               {pricingMode === "retail" && quantitySummary}
               {!preview && quantityError && <p role="alert" className="text-red-800">{quantityError}</p>}
               <div className="sale-sticky-actions sticky z-10 -mx-4 flex items-center gap-2 border-t border-stone-200 bg-background px-4 py-2 sm:mx-0 sm:px-0">
@@ -2166,9 +2189,11 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                           (item) => item.id === line.productId,
                         );
                         if (!p) throw new Error("Drink unavailable.");
-                        priceQuantity(p, line.quantity);
+                        if (!exactPricing) priceQuantity(p, line.quantity);
                         return reviewedLine(line, p);
                       });
+                      if(exactPricing&&Number(exactDraftQuote(lines,fresh.products).totalKobo)/100!==total)
+                        throw new Error("The sale total changed. Check the new price and confirm payment before reviewing.");
                       const moved = await sales.enterReview(draft, {
                         lines,
                         businessDate:
@@ -2248,7 +2273,9 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                     (item) => item.productId === line.productId,
                   );
                   try {
-                    const amount = formatNaira(reviewedLineTotal(line));
+                    const amount = formatNaira(reviewedExact
+                      ? Number(reviewedExact.lines.find(item=>item.productId===line.productId)!.lineKobo)/100
+                      : reviewedLineTotal(line));
                     return (
                       <li key={line.productId} className="flex min-w-0 items-start gap-3 py-3">
                         <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg bg-stone-50 sm:h-20 sm:w-20">
@@ -2320,6 +2347,10 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
             })}
 
             <dl className="rounded-xl border border-stone-200 bg-white px-4">
+              {reviewedExact&&reviewedExact.roundingKobo!=="0"&&
+                <div className="flex justify-between gap-3 border-b border-stone-200 py-3">
+                  <dt>Rounding</dt><dd>+{formatNaira(Number(reviewedExact.roundingKobo)/100)}</dd>
+                </div>}
               <div className="flex justify-between gap-3 border-b border-stone-200 py-3">
                 <dt>Sale total</dt>
                 <dd className="font-semibold">{reviewTotal === undefined ? "Check drinks" : formatNaira(reviewTotal)}</dd>
