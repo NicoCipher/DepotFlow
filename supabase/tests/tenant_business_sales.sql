@@ -7,6 +7,7 @@ begin;
 \ir ../../docs/release-evidence/candidate-exact-checkout-kobo-quote.sql
 \ir ../../docs/release-evidence/candidate-exact-checkout-money-storage.sql
 \ir ../../docs/release-evidence/candidate-tenant-exact-sale-writer.sql
+\ir ../../docs/release-evidence/candidate-tenant-exact-customer-payment.sql
 
 insert into auth.users(id) values
  ('89e00000-0000-4000-8000-000000000001'),
@@ -475,5 +476,30 @@ begin
  end if;
 end;
 $replay$;
+reset role;
+
+-- The existing customer-payment gate still controls writes. Pausing new
+-- exact-priced sales must not strand a customer with an existing kobo debt.
+update private.business_customer_payment_gate set enabled=true where singleton;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','89e00000-0000-4000-8000-000000000002',true);
+do $debt_payment$
+declare
+  v jsonb;
+  again jsonb;
+  b constant uuid := '89e00000-0000-4000-9000-000000000021';
+  r constant uuid := '89e00000-0000-4000-9000-000000000098';
+  c constant uuid := '89e00000-0000-4000-9000-000000000053';
+  business_date date := (now() at time zone 'Africa/Lagos')::date;
+begin
+ v:=public.record_business_customer_payment(b,r,c,1158.33,business_date,'transfer');
+ again:=public.record_business_customer_payment(b,r,c,1158.33,business_date,'transfer');
+ if (v - 'savedReplay') is distinct from (again - 'savedReplay') or again->>'savedReplay' is distinct from 'true'
+    or (select amount from public.money_owed where business_id=b and customer_id=c) is distinct from 0::numeric
+    or (select count(*) from public.customer_payments where business_id=b and request_id=r and amount=1158.33 and owed_after=0) is distinct from 1::bigint then
+   raise exception 'Later kobo payment did not settle exactly once: %',v;
+ end if;
+end;
+$debt_payment$;
 reset role;
 rollback;

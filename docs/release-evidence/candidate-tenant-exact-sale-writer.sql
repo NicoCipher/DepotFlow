@@ -67,11 +67,11 @@ begin
   definition := replace(definition,first_end,first_end||E'\n    end if;');
   definition := replace(definition,paid_limit,$b$  if v_exact then
     v_exact_charge := private.exact_checkout_charge(v_exact_ratios);
-    v_total := (v_exact_charge->>'totalKobo')::numeric / 100;
+    v_total := trim_scale((v_exact_charge->>'totalKobo')::numeric / 100);
   end if;
   if p_paid>v_total then$b$);
   definition := replace(definition,write_loop,$b$    if v_exact then
-      v_line_total := (v_exact_charge->'lineKobo'->>v_exact_index)::numeric / 100;
+      v_line_total := trim_scale((v_exact_charge->'lineKobo'->>v_exact_index)::numeric / 100);
       v_exact_index := v_exact_index + 1;
     else
       v_line_total:=v_crates::numeric*coalesce(v_product.full_crate_price,0)+ceil(((v_fraction/2)*coalesce(v_half_price,0)
