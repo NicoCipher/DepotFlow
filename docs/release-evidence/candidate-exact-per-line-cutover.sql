@@ -48,6 +48,17 @@ alter table private.exact_receipt_rounding drop constraint exact_receipt_roundin
    price_version='exact-naira10-up-v3' or
    (price_version='exact-naira10-per-line-v4' and rounding_kobo=0));
 
+create function public.depot_exact_checkout_price_version(p_business_id uuid)
+returns text language sql stable security definer set search_path to ''
+as $$
+ select g.price_version from private.exact_checkout_gate g
+ where auth.uid() is not null and g.singleton and g.enabled and g.business_id=p_business_id
+   and private.business_sale_write_allowed(p_business_id,auth.uid());
+$$;
+revoke all on function public.depot_exact_checkout_price_version(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.depot_exact_checkout_price_version(uuid) to authenticated;
+notify pgrst,'reload schema';
+
 do $stage$
 declare
   definition text := pg_get_functiondef(

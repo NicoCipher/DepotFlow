@@ -1,5 +1,5 @@
 "use server";
-import { readExactDepotCheckout } from "@/lib/businesses/sales-availability";
+import { readDepotCheckoutPriceVersion } from "@/lib/businesses/sales-availability";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { checkoutDeposit, depositCheckoutIssueText, readCheckoutDepositRates, readSavedDeposit, type ReviewedDeposit, type SavedDeposit } from "@/domain/checkout-deposit";
@@ -149,7 +149,8 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
   const syntheticExact=process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true"
     &&canWriteOriginalCheckoutRehearsal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
       process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,input.businessId);
-  if (exact && !syntheticExact && !await readExactDepotCheckout(supabase,input.businessId)) {
+  const exactVersion=exact ? ((await readDepotCheckoutPriceVersion(supabase,input.businessId)) ?? (syntheticExact ? EXACT_CHECKOUT_PRICE_VERSION : null)) : null;
+  if (exact && (!exactVersion || input.lines.some(line=>line.priceVersion!==exactVersion))) {
     return rejectBeforeWrite("Checkout pricing changed. Refresh and review the sale again.");
   }
   const byId=new Map(fresh.products.map(product=>[product.id,product]));
@@ -184,13 +185,13 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
   }
 
   let exactTotal:number|undefined;
-  if(exact) {
+  if(exactVersion) {
     try {
       const quote=reviewExactCheckout(input.lines.map((line,i)=>{
-        if ((line.mode!=="retail"&&line.mode!=="wholesale")||line.priceVersion!==EXACT_CHECKOUT_PRICE_VERSION)
+        if ((line.mode!=="retail"&&line.mode!=="wholesale")||line.priceVersion!==exactVersion)
           throw new Error("Review each drink’s selling mode before recording this sale.");
         return {productId:line.productId,mode:line.mode,quantity:draftLines[i].quantity};
-      }),fresh.products);
+      }),fresh.products,exactVersion);
       exactTotal=Number(quote.totalKobo)/100;
       if (input.lines.some(line=>line.quotedTotalKobo!==quote.totalKobo)||input.paid>exactTotal)
         return rejectBeforeWrite("The sale total changed. Review it before recording payment.");

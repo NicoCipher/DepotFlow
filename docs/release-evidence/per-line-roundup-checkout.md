@@ -24,9 +24,10 @@ historical amounts.
 2. Stage the version-compatible database code while the scoped version is
    still v3. Verify the current writer baseline, lock timings, permissions,
    and that histories and live v3 behavior still match.
-3. Test the candidate app against the staged schema before it serves live
-   sales. Coordinate app promotion and scoped version switch; do not merge
-   automatically into a production deployment before this is ready.
+3. Test the app's v3 fallback and v4 selection in the disposable flow.
+   Then deploy the dual-version app while the production gate stays v3.
+   Verify the production alias reached the approved build before the
+   scoped switch, and do not switch a depot other than the pilot.
 4. If rollback is needed, restore the compatible checkout and scoped version.
    Continue to read both receipt versions; never rewrite v4 sale evidence.
 

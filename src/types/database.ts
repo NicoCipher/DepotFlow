@@ -1308,6 +1308,10 @@ export type Database = {
           member_kind: "owner"
         }[]
       }
+      depot_exact_checkout_price_version: {
+        Args: { p_business_id: string }
+        Returns: string | null
+      }
       can_use_exact_depot_checkout: {
         Args: { p_business_id: string }
         Returns: boolean

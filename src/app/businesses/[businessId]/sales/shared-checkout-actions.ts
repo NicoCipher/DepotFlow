@@ -1,5 +1,6 @@
 "use server";
 
+import { LEGACY_BASKET_PRICE_VERSION } from "@/domain/exact-checkout-review";
 import { prepareSharedDepotSale, sharedDepotReceiptPath, type ConfirmedDepotPayment } from "@/domain/shared-depot-checkout";
 import { canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
 import { sharedCheckoutRecovery } from "@/domain/shared-depot-recovery";
@@ -17,7 +18,7 @@ export async function saveSharedDepotSale(scope:SharedScope,requestId:string,dra
 }
 async function submitSharedDepotSale(scope:SharedScope,requestId:string,draft:SaleDraft,confirmed:ConfirmedDepotPayment,exactPricing:boolean) {
   let input: ReturnType<typeof prepareSharedDepotSale>;
-  try { input=prepareSharedDepotSale(scope,requestId,draft,confirmed,exactPricing); }
+  try { input=prepareSharedDepotSale(scope,requestId,draft,{...confirmed,exactPriceVersion:confirmed?.exactPriceVersion ?? LEGACY_BASKET_PRICE_VERSION},exactPricing); }
   catch(cause) {
     // This invocation did not submit a write. That does not prove a previous
     // invocation of the same reference failed; recover it if uncertain.

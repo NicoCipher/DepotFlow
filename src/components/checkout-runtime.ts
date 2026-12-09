@@ -5,6 +5,7 @@ import {
   recoverSplitSale,
 } from "@/app/(shop)/record-sale/actions";
 import { requestSaleReview, type SaleReviewResult } from "@/domain/sale-review-http";
+import type { ExactCheckoutPriceVersion } from "@/domain/exact-checkout-review";
 import type { ConfirmedDepotPayment } from "@/domain/shared-depot-checkout";
 import type { CheckoutDepositRates } from "@/domain/checkout-deposit";
 
@@ -18,6 +19,7 @@ export type CheckoutRuntime = {
   readOnly?: boolean;
   /** Current exact checkout is available only in the isolated rehearsal. */
   exactPricing?: boolean;
+  exactPriceVersion?: ExactCheckoutPriceVersion;
   refreshSaleCatalog: typeof refreshSaleCatalog;
   readBalance(customerId: string, signal: AbortSignal): Promise<Response>;
   requestSaleReview(customerId:string,signal?:AbortSignal):Promise<SaleReviewResult & {depositRates?:CheckoutDepositRates|null}>;
