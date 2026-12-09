@@ -461,7 +461,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
       quantityError = (error as Error).message;
     }
   const quantitySummary = preview && (
-    <div role="status" className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2" aria-live="polite">
+    <div role="status" className="flex items-center justify-between gap-2 rounded-lg bg-emerald-50 px-3 py-2" aria-live="polite">
       <div className="min-w-0">
         <p className="text-sm font-bold tabular-nums text-stone-950">
           {preview.totalBottles} {preview.totalBottles === 1 ? "bottle" : "bottles"} {pricingMode === "retail" ? "at retail price" : "total"}
@@ -1477,8 +1477,8 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
         )}
         {step === "quantity" && product && (
           <>
-            <div className="flex items-center gap-2.5 rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-2.5 sm:p-3">
-              <span className="grid size-12 shrink-0 place-items-center overflow-hidden rounded-lg bg-[var(--surface-soft)] sm:size-16">
+            <div className="flex items-center gap-2.5 px-0.5 py-0.5">
+              <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-lg bg-[var(--surface-soft)] sm:size-12">
                 <SaleDrinkImage product={product}/>
               </span>
               <div className="min-w-0 flex-1">
@@ -1515,10 +1515,13 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 }
               }}
             >
-              <details className="rounded-lg border border-[var(--rule)] bg-[var(--surface)] px-3 text-sm">
-                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 font-semibold [&::-webkit-details-marker]:hidden">
+              <details className="group border-b border-[var(--rule)] px-0.5 text-sm">
+                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-lg font-semibold marker:hidden [&::-webkit-details-marker]:hidden">
                   <span>{pricingMode === "retail" ? "Retail · Bottles" : "Wholesale · Crates"}</span>
-                  <span className="flex items-center gap-1 text-xs text-emerald-800">Change pricing <span aria-hidden="true">⌄</span></span>
+                  <span className="flex shrink-0 items-center gap-1 text-xs text-emerald-800">
+                    Change pricing
+                    <svg aria-hidden="true" viewBox="0 0 16 16" className="size-3.5 shrink-0 transition-transform group-open:rotate-180 motion-reduce:transition-none" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="m4 6 4 4 4-4" /></svg>
+                  </span>
                 </summary>
                 <div role="group" aria-label="Pricing for this drink" className="grid grid-cols-2 gap-2 pb-2">
                   <button type="button" aria-pressed={pricingMode === "wholesale"} className={pricingMode === "wholesale" ? "primary !min-h-11 !py-1.5" : "secondary !min-h-11 !py-1.5"} onClick={() => requestQuantityMode("wholesale")}>Wholesale</button>
@@ -1539,11 +1542,11 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               {pricingMode === "wholesale" && (
                 <>
               <div>
-                <label htmlFor="sale-crates">
-                  Whole crates ·{" "}
-                  {product.full_crate_price === null
+                <label htmlFor="sale-crates" className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                  <span>Whole crates</span>{" "}
+                  <span className="text-xs font-medium text-stone-600">{product.full_crate_price === null
                     ? "Price not set"
-                    : `${formatNaira(product.full_crate_price)} each`}
+                    : `${formatNaira(product.full_crate_price)} each`}</span>
                 </label>
                 <div className="flex items-stretch gap-2">
                   <button type="button" className="secondary !min-h-11 w-11 shrink-0 !px-0 !py-0 text-xl" aria-label="Remove one whole crate" disabled={Boolean(cratesInputError) || Number(draft.crates) === 0} onClick={() => changeNumber("crates", -1)}>−</button>
@@ -1649,11 +1652,11 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               )}
               {pricingMode === "wholesale" && quantitySummary}
               <div>
-                <label htmlFor="sale-bottles">
-                  {pricingMode === "retail" ? "Bottles" : "Extra loose bottles"}
-                  {product.bottle_price === null
-                    ? " · Price not set"
-                    : ` · ${formatNaira(product.bottle_price)} each`}
+                <label htmlFor="sale-bottles" className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                  <span>{pricingMode === "retail" ? "Bottles" : "Extra loose bottles"}</span>{" "}
+                  <span className="text-xs font-medium text-stone-600">{product.bottle_price === null
+                    ? "Price not set"
+                    : `${formatNaira(product.bottle_price)} each`}</span>
                 </label>
                 <div className="flex items-stretch gap-2">
                   <button type="button" className="secondary !min-h-11 w-11 shrink-0 !px-0 !py-0 text-xl" aria-label="Remove one bottle" disabled={Boolean(bottlesInputError) || Number(draft.bottles) === 0} onClick={() => changeNumber("bottles", -1)}>−</button>
