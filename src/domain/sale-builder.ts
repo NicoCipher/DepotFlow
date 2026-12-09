@@ -374,8 +374,11 @@ export function changeSaleCustomer(draft: SaleDraft, customerId: string): Partia
   };
 }
 
-/** Existing quantities retain their own price basis. New drinks follow the sale preference. */
-export function modeForSaleDrink(draft: SaleDraft, existing: SaleQuantity | undefined): "retail" | "wholesale" {
+/** A saved selling mode wins; infer from quantity only for older lines. */
+export function modeForSaleDrink(
+  draft: SaleDraft, existing: SaleQuantity | undefined, savedMode?: DraftLine["priceMode"],
+): "retail" | "wholesale" {
+  if (existing && savedMode) return savedMode;
   if (!existing) return draft.preferredSellingMode === "retail" ? "retail" : "wholesale";
   return existing.crates === 0 && existing.fraction === 0 && !existing.eighths && existing.bottles > 0
     ? "retail"
