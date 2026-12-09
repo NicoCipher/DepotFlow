@@ -4,10 +4,19 @@ import { RecordHistoryRow } from "@/components/record-history-row";
 import type { CustomerRecord } from "@/domain/records";
 import { formatBusinessDate } from "@/domain/sales";
 
-export function RecordsHeader({description,eyebrow="Business history"}:{description:string;eyebrow?:string|null}) {
+function RecordSaleLink({href,placement}:{href:string;placement:"heading"|"toolbar"}) {
+  return <Link href={href} className={`primary shrink-0 gap-1 whitespace-nowrap !min-h-11 !px-2.5 !py-0 text-xs sm:!px-3 sm:text-sm ${placement==="heading" ? "min-[380px]:!hidden" : "!hidden min-[380px]:!inline-flex"}`}>
+    <span aria-hidden="true" className="text-base leading-none">+</span> Record sale
+  </Link>;
+}
+
+export function RecordsHeader({description,saleHref,eyebrow="Business history"}:{description:string;saleHref?:string|null;eyebrow?:string|null}) {
   return <header>
     {eyebrow&&<p className="text-[11px] font-bold uppercase tracking-[.15em] text-emerald-800">{eyebrow}</p>}
-    <h1 className="mt-1 text-3xl font-extrabold tracking-tight sm:text-4xl">Records</h1>
+    <div className="flex items-center justify-between gap-3" data-records-title-row>
+      <h1 className="mt-1 text-3xl font-extrabold tracking-tight sm:text-4xl">Records</h1>
+      {saleHref && <RecordSaleLink href={saleHref} placement="heading"/>}
+    </div>
     <p className="mt-1.5 text-sm leading-6 text-[var(--review-muted)]">{description}</p>
   </header>;
 }
@@ -35,10 +44,7 @@ export function RecordDayGroups({items,today,row}:{items:CustomerRecord[];today:
 }
 export function RecordsSearch({path,query,fields,saleHref,children}:{path:string;query:string;fields:Record<string,string>;saleHref?:string|null;children?:ReactNode}) {
   return <div className="flex items-center gap-1.5 sm:gap-2" data-records-toolbar>
-    {saleHref && <Link href={saleHref} aria-label="Record sale" className="primary shrink-0 gap-1 whitespace-nowrap !min-h-11 !px-2 !py-0 text-xs sm:!px-3 sm:text-sm">
-      <span aria-hidden="true" className="text-base leading-none">+</span>
-      <span className="min-[360px]:hidden">Sale</span><span className="hidden min-[360px]:inline">Record sale</span>
-    </Link>}
+    {saleHref && <RecordSaleLink href={saleHref} placement="toolbar"/>}
     <form action={path} method="get" role="search" aria-label="Search saved records" className="flex min-w-0 flex-1 items-center rounded-xl border border-[var(--rule)] bg-[var(--surface)]">
       <label htmlFor="records-search" className="sr-only">Search customer or receipt</label>
       <input id="records-search" key={query} name="q" type="search" maxLength={120} defaultValue={query}

@@ -475,14 +475,20 @@ try{
  const recordsViewport=p.viewportSize();
  const toolbar=p.locator("[data-records-toolbar]");
  const lookup=toolbar.getByRole("searchbox",{name:"Search customer or receipt"});
- const saleAction=toolbar.getByRole("link",{name:"Record sale",exact:true});
- assert.equal(await saleAction.getAttribute("href"),"/businesses/"+depot+"/sales");
- for(const width of [320,390,1280]){
+ const titleRow=p.locator("[data-records-title-row]");
+ for(const width of [320,360,390,1280]){
    await p.setViewportSize({width,height:800});
-   const [saleBox,searchBox,filterBox]=await Promise.all([saleAction.boundingBox(),lookup.boundingBox(),recordFilters.boundingBox()]);
-   assert.ok(saleBox && searchBox && filterBox);
-   assert.ok(Math.abs(saleBox.y-searchBox.y)<4 && Math.abs(filterBox.y-searchBox.y)<4,"Records actions must share a row");
-   assert.ok(searchBox.width>=74 && filterBox.x+filterBox.width<=width,"Search and filters must fit on small screens");
+   const narrow=width<380;
+   const saleAction=(narrow?titleRow:toolbar).getByRole("link",{name:"Record sale",exact:true});
+   const otherAction=(narrow?toolbar:titleRow).getByRole("link",{name:"Record sale",exact:true});
+   assert.equal(await saleAction.getAttribute("href"),"/businesses/"+depot+"/sales");
+   assert.equal(await otherAction.count(),0,"Only one Record sale action should be visible");
+   const [saleBox,searchBox,filterBox,headingBox]=await Promise.all([saleAction.boundingBox(),lookup.boundingBox(),recordFilters.boundingBox(),ownerRecords.boundingBox()]);
+   assert.ok(saleBox && searchBox && filterBox && headingBox);
+   assert.ok(Math.abs(filterBox.y-searchBox.y)<4,"Search and filters must share a row");
+   assert.ok(searchBox.width>=(narrow?150:74) && filterBox.x+filterBox.width<=width,"Search and filters must fit");
+   if(narrow)assert.ok(saleBox.y+saleBox.height<searchBox.y && Math.abs(saleBox.y-headingBox.y)<10,"Record sale should sit by the Records heading");
+   else assert.ok(Math.abs(saleBox.y-searchBox.y)<4,"All three actions should share the toolbar on wider screens");
  }
  if(recordsViewport)await p.setViewportSize(recordsViewport);
  assert.equal(await row.locator("xpath=..").getAttribute("data-record-card"),"");

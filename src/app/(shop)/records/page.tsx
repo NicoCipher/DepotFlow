@@ -58,7 +58,7 @@ export default async function RecordsPage({
 
   return (
     <div className="space-y-5 pb-10">
-      <RecordsHeader description="Every sale, payment and empties return, easy to find."/>
+      <RecordsHeader description="Every sale, payment and empties return, easy to find." saleHref="/record-sale"/>
 
       <RecordsSearch path="/records" saleHref="/record-sale" query={query} fields={{...(kind!=="all"?{kind}:{}),...(method!=="all"?{method}:{}),range,
         ...(customDates?{from:dates.from,to:dates.to}:{})}}>
