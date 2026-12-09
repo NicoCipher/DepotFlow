@@ -655,7 +655,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
       if (suffix === "/customers") {
         await page.getByRole("heading",{name:"Your customers",exact:true}).waitFor();
         assert.equal(await page.getByRole("link",{name:"Depot Home",exact:true}).count(),0);
-        await page.getByRole("navigation",{name:"Mobile shop",exact:true}).getByRole("link",{name:"Home",exact:true}).click();
+        await page.getByRole("navigation",{name:/^(Mobile shop|Shop)$/}).getByRole("link",{name:"Home",exact:true}).filter({visible:true}).click();
       } else await page.getByRole("link", { name: /Depot Home/ }).click();
       await page.waitForURL(APP + depot);
     }
