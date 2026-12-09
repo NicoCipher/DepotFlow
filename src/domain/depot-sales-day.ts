@@ -1,6 +1,6 @@
 import { nairaInputToKobo } from "./checkout-kobo.ts";
 
-type SaleMoneyRow = { business_id: string; total_amount: unknown; paid_amount: unknown };
+type SaleMoneyRow = { business_id: string | null; total_amount: unknown; paid_amount: unknown };
 
 function rowKobo(value: unknown) {
   // PostgREST numeric columns may render as a number or an exact decimal string.

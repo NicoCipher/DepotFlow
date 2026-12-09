@@ -15,6 +15,7 @@ test("Home totals include whole-naira and kobo sales together without rounding a
 test("Home still refuses a partial, foreign, or financially invalid day", () => {
   assert.equal(summarizeDepotSalesDay("walnik-test", [whole,kobo], 3),null);
   assert.equal(summarizeDepotSalesDay("walnik-test", [whole,{...kobo,business_id:"other"}], 2),null);
+  assert.equal(summarizeDepotSalesDay("walnik-test", [whole,{...kobo,business_id:null}], 2),null);
   assert.equal(summarizeDepotSalesDay("walnik-test", [whole,{...kobo,paid_amount:"11158.34"}], 2),null);
   assert.equal(summarizeDepotSalesDay("walnik-test", [whole,{...kobo,total_amount:"11158.333"}], 2),null);
   assert.deepEqual(summarizeDepotSalesDay("walnik-test", [], 0), {count:0,value:0,paid:0});
