@@ -491,7 +491,7 @@ try{
    else assert.ok(Math.abs(saleBox.y-searchBox.y)<4,"All three actions should share the toolbar on wider screens");
  }
  if(recordsViewport)await p.setViewportSize(recordsViewport);
- assert.equal(await row.locator("xpath=..").getAttribute("data-record-card"),"");
+ assert.ok(await row.locator("xpath=..").evaluate(card=>card.hasAttribute("data-record-card")),"Record rows should have their own card");
  const filterSubmit=p.getByRole("button",{name:/^Show matching records/});
  const summary=p.getByRole("group",{name:"Active record filters",exact:true});
  assert.equal(await p.getByRole("navigation",{name:"Record date range"}).count(),0);
