@@ -1074,11 +1074,11 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
             </div>
             <SaleCustomerSearch query={customerQuery} onSearch={setCustomerQuery}/>
             {canAddFromCheckout && (
-              <div className="rounded-xl border border-emerald-200 bg-[var(--surface)]">
+              <div className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] focus-within:border-emerald-600/45">
                 <SaleAddCustomerToggle open={customerEditorOpen} busy={customerEditorOpen && customerEditorBusy}
                   onToggle={beginNewCustomer}/>
                 <section id="sale-add-customer" aria-label="Add customer"
-                  hidden={!customerEditorOpen} className="px-3 pt-1 sm:px-4">
+                  hidden={!customerEditorOpen} className="border-t border-[var(--rule)] px-3 pt-3 sm:px-4">
                 {customerEditorOpen && newCustomer && (scope.kind === "depot" ? (
                     <SetupNewCustomerForm key={newCustomer.id} businessId={scope.businessId} requestId={newCustomer.id} phoneOptional
                       knownCustomers={namedCustomers}

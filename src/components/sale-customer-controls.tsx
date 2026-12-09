@@ -30,15 +30,19 @@ export function SaleAddCustomerToggle({open,busy,onToggle}:{
 }) {
   return <button type="button" aria-expanded={open} aria-controls="sale-add-customer"
     aria-label={open ? "Close add customer" : "Add customer"} disabled={busy}
-    className="depot-flow-control flex min-h-11 w-full gap-2 rounded-xl px-3 text-sm font-bold"
+    className="flex min-h-11 w-full items-center gap-2.5 rounded-xl py-1.5 pr-2.5 pl-3 text-sm font-semibold text-[var(--foreground)] hover:bg-[var(--surface-soft)] focus-visible:-outline-offset-2 sm:pl-4"
     onClick={onToggle}>
-    <svg aria-hidden="true" className="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
-      strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="9" cy="7" r="3.5"/><path d="M2.5 20v-1a6.5 6.5 0 0 1 12.8-1.5M19 8v7m-3.5-3.5h7"/>
-    </svg>
+    <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-soft)] text-emerald-800 dark:text-emerald-200">
+      <svg aria-hidden="true" className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+        strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="9" cy="7" r="3.5"/><path d="M2.5 20v-1a6.5 6.5 0 0 1 12.8-1.5M19 8v7m-3.5-3.5h7"/>
+      </svg>
+    </span>
     <span className="flex-1 text-left">Add customer</span>
-    <svg aria-hidden="true" className="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-      <path d={open ? "m6 6 12 12M18 6 6 18" : "m7 10 5 5 5-5"}/>
-    </svg>
+    <span className="flex size-7 shrink-0 items-center justify-center rounded-lg text-[var(--review-muted)]">
+      <svg aria-hidden="true" className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+        <path d={open ? "m6 6 12 12M18 6 6 18" : "m7 10 5 5 5-5"}/>
+      </svg>
+    </span>
   </button>;
 }
