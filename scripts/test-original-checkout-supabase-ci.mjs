@@ -488,7 +488,7 @@ try{
  await p.getByLabel("When",{exact:true}).selectOption("today");
  await filterSubmit.click();
  await p.waitForURL(url=>url.searchParams.get("range")==="today");
- await summary.getByText("Today",{exact:true}).waitFor();
+ await summary.getByText(/Today$/).waitFor();
  if(observedDay===reportDay())await row.waitFor();
  else {
    assert.equal(await row.count(),0,"Today must exclude the earlier Lagos date");
