@@ -336,9 +336,18 @@ try{
  assert.equal(sql("select count(*) from public.customers where business_id='"+depot+"' and phone='+2348031234619'"),"1");
  await screen.getByRole("button",{name:"Back to sale",exact:true}).click();
  // Clear the synthetic draft to keep the later checkout fixtures independent.
- await screen.getByRole("button",{name:"Cancel",exact:true}).click();
- await screen.getByRole("button",{name:"Yes, cancel sale",exact:true}).click();
+ const cancelDraft=screen.getByRole("button",{name:"Cancel",exact:true});
+ const confirmation=screen.getByRole("group",{name:"Discard this sale?",exact:true});
+ const salesBeforeDiscard=sql("select count(*) from public.sales where business_id='"+depot+"'");
+ await cancelDraft.click();
+ const keepDraft=confirmation.getByRole("button",{name:"Keep sale",exact:true});
+ await keepDraft.click();
+ await confirmation.waitFor({state:"hidden"});
+ assert.equal(await cancelDraft.evaluate(el=>el===document.activeElement),true);
+ await cancelDraft.click();
+ await confirmation.getByRole("button",{name:"Discard sale",exact:true}).click();
  await screen.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
+ assert.equal(sql("select count(*) from public.sales where business_id='"+depot+"'"),salesBeforeDiscard);
  console.log("PASS: Android checkout reuses a matching customer and can add and select a new one without leaving the sale.");
 
  // Walnik's normal path: a full accepted return is the ordinary fast
