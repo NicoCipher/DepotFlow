@@ -25,13 +25,18 @@ export function CustomerIdentityFields({
         const keyboard = Math.max(0, window.innerHeight - viewport.height);
         form.style.setProperty("--customer-keyboard-space", keyboard >= 100 ? `${keyboard}px` : "0px");
         const input = document.getElementById(inputId);
-        const panel = result.current;
-        if (!hasFeedback || keyboard < 100 ||
-            !input || document.activeElement !== input || !panel) return;
-        const target = panel.querySelector("[data-customer-match-choice]") ?? panel;
-        const below = target.getBoundingClientRect().bottom - (viewport.offsetTop + viewport.height - 12);
-        const room = input.getBoundingClientRect().top - viewport.offsetTop - 12;
-        if (below > 0 && room > 0) window.scrollBy({ top: Math.min(below, room), behavior: "instant" });
+        if (keyboard < 100 || !input || document.activeElement !== input) return;
+        const bounds = input.getBoundingClientRect();
+        const top = viewport.offsetTop + 12;
+        const bottom = viewport.offsetTop + viewport.height - 12;
+        const panel = hasFeedback ? result.current : null;
+        const target = panel?.querySelector("[data-customer-match-choice]") ?? panel;
+        // Make enough room for the first suggestion when it fits, without
+        // pushing the focused field off the top of the remaining screen.
+        const showInput = bounds.bottom - bottom;
+        const showMatch = target ? Math.min(target.getBoundingClientRect().bottom - bottom, bounds.top - top) : 0;
+        const delta = Math.max(showInput, showMatch);
+        if (delta > 0) window.scrollBy({ top: delta, behavior: "instant" });
       });
     }
     keepFeedbackVisible();
