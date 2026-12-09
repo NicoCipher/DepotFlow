@@ -77,10 +77,10 @@ export function SetupNewCustomerForm({
     maxLength={40} autoComplete="tel" disabled={pending} onFocus={()=>setActiveField("phone")}
     className={quickCheckout ? quickCustomerInput : undefined} placeholder="080..."/>;
   return (
-    <form id="add-customer" action={action} onSubmit={() => setChangedSinceSubmit(false)} noValidate className={`mx-auto w-full scroll-mt-5 pb-[calc(1rem_+_var(--customer-keyboard-space,0px))] ${quickCheckout ? "max-w-md space-y-2.5" : "max-w-2xl space-y-3.5"}`}>
+    <form id="add-customer" action={action} onSubmit={() => setChangedSinceSubmit(false)} noValidate className={`mx-auto w-full scroll-mt-5 ${quickCheckout ? "space-y-2.5 pb-[calc(0.75rem_+_var(--customer-keyboard-space,0px))]" : "max-w-2xl space-y-3.5 pb-[calc(1rem_+_var(--customer-keyboard-space,0px))]"}`}>
       <input type="hidden" name="business_id" value={businessId} />
       <input type="hidden" name="request_id" value={requestId} />
-      {quickCheckout ? <CheckoutCustomerHeading onBack={onCancel} disabled={pending || selecting}/> : <div className="flex flex-wrap items-center justify-between gap-x-2">
+      {quickCheckout ? <CheckoutCustomerHeading onClose={onCancel} disabled={pending || selecting}/> : <div className="flex flex-wrap items-center justify-between gap-x-2">
         <h2 className="text-xl font-extrabold tracking-tight">Add a customer</h2>
         {onCancel && <button type="button" disabled={pending || selecting}
           className="depot-flow-control" onClick={onCancel}><span aria-hidden="true">←</span> Back to sale</button>}

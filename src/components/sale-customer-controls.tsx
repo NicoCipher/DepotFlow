@@ -1,3 +1,4 @@
+import type { Ref } from "react";
 import { SaleIcon } from "./sale-icon";
 
 export function SaleWalkInButton({ onChoose }: { onChoose: () => void }) {
@@ -12,15 +13,18 @@ export function SaleWalkInButton({ onChoose }: { onChoose: () => void }) {
   </button>;
 }
 
-export function SaleCustomerSearch({query, onSearch, onAdd}: {
+export function SaleCustomerSearch({query, onSearch, onAdd, editing = false, addButtonRef}: {
   query: string;
   onSearch: (query: string) => void;
   onAdd?: () => void;
+  editing?: boolean;
+  addButtonRef?: Ref<HTMLButtonElement>;
 }) {
-  return <div>
+  return <div hidden={editing}>
     <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2">
       <label htmlFor="sale-customer-search" className="!mb-0 text-sm font-bold">Search<span className="sr-only"> by name or phone</span></label>
-      {onAdd && <button type="button"
+      {onAdd && <button type="button" ref={addButtonRef} aria-expanded={editing}
+        aria-controls="sale-add-customer"
         className="depot-flow-control min-h-11 shrink-0 gap-1.5 px-1.5 text-sm font-semibold no-underline"
         onClick={onAdd}>
         <svg aria-hidden="true" className="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"

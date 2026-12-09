@@ -751,6 +751,15 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   const matchedCustomers = namedCustomers.filter((c) => matchesSaleCustomer(c, customerQuery));
   const offerWalkIn = scope.kind === "depot" && catalog.customers.some(c => c.id === WALK_IN);
   const canAddFromCheckout = scope.kind === "shop" || !runtime.readOnly;
+  const customerEditorOpen = step === "customer" && !!newCustomer && canAddFromCheckout;
+  const addCustomerTrigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (customerEditorOpen) document.getElementById("sale-add-customer-title")?.focus();
+  }, [customerEditorOpen]);
+  function closeCustomerEditor() {
+    setNewCustomer(null);
+    window.requestAnimationFrame(() => addCustomerTrigger.current?.focus());
+  }
   function chooseSaleCustomer(customerId: string) {
     if (draft.customerId && draft.customerId !== customerId && hasCustomerBoundSaleWork(draft)) {
       setRequestedCustomerId(customerId);
@@ -759,6 +768,8 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
     update(changeSaleCustomer(draft, customerId));
   }
   function beginNewCustomer() {
+    setCancelDraftId(null);
+    setRequestedCustomerId(null);
     if (draft.customerId && hasCustomerBoundSaleWork(draft)) setConfirmNewCustomer(true);
     else setNewCustomer({ id: crypto.randomUUID(), draftId: sales.state.active?.id ?? null });
   }
@@ -867,59 +878,6 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
         </Link>
       </div>
     );
-  if (scope.kind === "depot" && newCustomer && !runtime.readOnly)
-    return (
-      <SetupNewCustomerForm key={newCustomer.id} businessId={scope.businessId} requestId={newCustomer.id} phoneOptional
-        knownCustomers={namedCustomers}
-        onCancel={() => setNewCustomer(null)}
-        onCheckoutPick={async (id) => {
-          const response = await refreshSaleCatalog();
-          if ("error" in response || !response.catalog.customers.some(customer => customer.id === id))
-            throw new Error("Customer could not be loaded.");
-          if (!(await sales.selectCustomer(newCustomer.draftId, id)))
-            throw new Error("Could not select customer.");
-          setCatalog(response.catalog);
-          setCustomerQuery("");
-          setMessage("");
-          setNewCustomer(null);
-        }}
-      />
-    );
-  if (scope.kind==="shop" && newCustomer)
-    return (
-      <>
-        <CustomerForm
-          id={newCustomer.id}
-          initialValues={emptyCustomer}
-          knownCustomers={namedCustomers}
-          onCancel={() => setNewCustomer(null)}
-          onCreated={async (id) => {
-            const response = await refreshSaleCatalog();
-            if ("error" in response) {
-              if (response.code === "session_expired") {
-                setSessionExpired(true);
-                throw new Error(saleSessionExpiredMessage);
-              }
-              throw new Error(response.error ?? saleNetworkMessage);
-            }
-            const fresh = response.catalog;
-            if (!fresh.customers.some((customer) => customer.id === id))
-              throw new Error("Customer could not be loaded.");
-            if (!(await sales.selectCustomer(newCustomer.draftId, id)))
-              throw new Error("Could not select customer.");
-            setCatalog(fresh);
-            setCustomerQuery("");
-            setMessage("");
-            setNewCustomer(null);
-          }}
-        />
-        {sales.error && (
-          <p role="alert" className="text-red-800">
-            {sales.error}
-          </p>
-        )}
-      </>
-    );
 
   return (
     <>
@@ -952,7 +910,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 <button
                   type="button"
                   className={(step === "drinks" ? "px-2 sm:px-3 " : "px-3 ") + "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-sm font-semibold text-emerald-950 hover:border-emerald-700 hover:bg-emerald-100"}
-                  disabled={saveUncertain || navigationBusy}
+                  disabled={saveUncertain || navigationBusy || customerEditorOpen}
                   title="Park this unfinished sale on this device"
                   onClick={() => {
                     setCancelDraftId(null);
@@ -971,7 +929,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   ref={cancelSaleButton}
                   type="button"
                   className={(step === "drinks" ? "px-2 sm:px-3 " : "px-3 ") + "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-stone-300 bg-white text-sm font-semibold text-stone-800 hover:border-red-300 hover:bg-red-50"}
-                  disabled={saveUncertain || navigationBusy}
+                  disabled={saveUncertain || navigationBusy || customerEditorOpen}
                   title="Cancel and discard this unfinished sale"
                   aria-expanded={confirmCancel}
                   aria-controls="cancel-sale-panel"
@@ -1112,87 +1070,129 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
         )}
         {step === "customer" && (
           <section aria-labelledby="sale-customer-heading" className="space-y-3 sm:space-y-4">
-            {offerWalkIn && <SaleWalkInButton onChoose={() => chooseSaleCustomer(WALK_IN)}/>}
+            {offerWalkIn && !customerEditorOpen && <SaleWalkInButton onChoose={() => chooseSaleCustomer(WALK_IN)}/>}
             <div className={scope.kind === "depot" ? "sr-only sm:not-sr-only" : ""}>
               <h2 id="sale-customer-heading" className="text-xl font-bold text-stone-950">Find a customer</h2>
               <p className="mt-1 text-sm leading-6 text-stone-600">Select a customer to continue with their sale.</p>
             </div>
             <SaleCustomerSearch query={customerQuery} onSearch={setCustomerQuery}
-              onAdd={scope.kind==="depot" && canAddFromCheckout ? beginNewCustomer : undefined}/>
-            {scope.kind==="shop" && <button
-              type="button"
-              className="secondary w-full gap-2 border-emerald-200 text-emerald-900"
-              onClick={beginNewCustomer}
-            >
-              <SaleIcon name="plus" className="h-5 w-5" /> Add new customer
-            </button>}
-            {canAddFromCheckout && confirmNewCustomer && (
-              <div role="group" aria-label="Confirm creating a new customer for this sale" className="rounded-xl border border-amber-200 bg-amber-50 p-4">
-                <p className="font-bold text-amber-950">Create a different customer for this sale?</p>
-                <p className="mt-1 text-sm text-amber-950">Your drinks will stay, but payments and empty-return choices for the current customer will be cleared after the new customer is created.</p>
-                <div className="mt-3 grid grid-cols-2 gap-2">
-                  <button type="button" className="secondary min-h-11" onClick={() => setConfirmNewCustomer(false)}>Keep customer</button>
-                  <button type="button" className="primary min-h-11" onClick={() => {
-                    setConfirmNewCustomer(false);
-                    setNewCustomer({ id: crypto.randomUUID(), draftId: sales.state.active?.id ?? null });
-                  }}>Continue</button>
+              onAdd={canAddFromCheckout ? beginNewCustomer : undefined}
+              editing={customerEditorOpen} addButtonRef={addCustomerTrigger}/>
+            <section id="sale-add-customer" aria-labelledby={customerEditorOpen ? "sale-add-customer-title" : undefined}
+              hidden={!customerEditorOpen} className="rounded-xl border border-emerald-200 bg-[var(--surface)] px-3 pt-1.5 sm:px-4">
+              {customerEditorOpen && newCustomer && (scope.kind === "depot" ? (
+                  <SetupNewCustomerForm key={newCustomer.id} businessId={scope.businessId} requestId={newCustomer.id} phoneOptional
+                    knownCustomers={namedCustomers}
+                    onCancel={closeCustomerEditor}
+                    onCheckoutPick={async (id) => {
+                      const response = await refreshSaleCatalog();
+                      if ("error" in response || !response.catalog.customers.some(customer => customer.id === id))
+                        throw new Error("Customer could not be loaded.");
+                      if (!(await sales.selectCustomer(newCustomer.draftId, id)))
+                        throw new Error("Could not select customer.");
+                      setCatalog(response.catalog);
+                      setCustomerQuery("");
+                      setMessage("");
+                      setNewCustomer(null);
+                    }}
+                  />
+                ) : (
+                  <CustomerForm
+                    id={newCustomer.id}
+                    initialValues={emptyCustomer}
+                    knownCustomers={namedCustomers}
+                    onCancel={closeCustomerEditor}
+                    onCreated={async (id) => {
+                      const response = await refreshSaleCatalog();
+                      if ("error" in response) {
+                        if (response.code === "session_expired") {
+                          setSessionExpired(true);
+                          throw new Error(saleSessionExpiredMessage);
+                        }
+                        throw new Error(response.error ?? saleNetworkMessage);
+                      }
+                      const fresh = response.catalog;
+                      if (!fresh.customers.some((customer) => customer.id === id))
+                        throw new Error("Customer could not be loaded.");
+                      if (!(await sales.selectCustomer(newCustomer.draftId, id)))
+                        throw new Error("Could not select customer.");
+                      setCatalog(fresh);
+                      setCustomerQuery("");
+                      setMessage("");
+                      setNewCustomer(null);
+                    }}
+                  />
+                ))}
+            </section>
+            {!customerEditorOpen && <>
+              {canAddFromCheckout && confirmNewCustomer && (
+                <div role="group" aria-label="Confirm creating a new customer for this sale" className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+                  <p className="font-bold text-amber-950">Create a different customer for this sale?</p>
+                  <p className="mt-1 text-sm text-amber-950">Your drinks will stay, but payments and empty-return choices for the current customer will be cleared after the new customer is created.</p>
+                  <div className="mt-3 grid grid-cols-2 gap-2">
+                    <button type="button" className="secondary min-h-11" onClick={() => setConfirmNewCustomer(false)}>Keep customer</button>
+                    <button type="button" className="primary min-h-11" onClick={() => {
+                      setConfirmNewCustomer(false);
+                      setNewCustomer({ id: crypto.randomUUID(), draftId: sales.state.active?.id ?? null });
+                    }}>Continue</button>
+                  </div>
                 </div>
-              </div>
-            )}
-            {!namedCustomers.length && (
-              <div className="rounded-xl border border-dashed border-stone-300 bg-white p-5">
-                <p className="font-bold">No customers yet</p>
-                <p className="mt-1 text-sm text-stone-600">{offerWalkIn ? "You can still continue as a walk-in." : "Add a customer to start recording sales."}</p>
-              </div>
-            )}
-            {requestedCustomerId && requestedCustomerId !== draft.customerId && (
-              <div role="group" aria-label="Confirm changing customer" className="rounded-xl border border-amber-200 bg-amber-50 p-4">
-                <p className="font-bold text-amber-950">
-                  Change this sale to {catalog.customers.find((c) => c.id === requestedCustomerId)?.name ?? "another customer"}?
-                </p>
-                <p className="mt-1 text-sm text-amber-950">The drinks will stay. The amounts paid and empty-return choices will be cleared so they cannot be put on the wrong customer&apos;s account.</p>
-                <div className="mt-3 grid grid-cols-2 gap-2">
-                  <button type="button" className="secondary min-h-11" onClick={() => setRequestedCustomerId(null)}>Keep customer</button>
-                  <button type="button" className="primary min-h-11" onClick={() => {
-                    update(changeSaleCustomer(draft, requestedCustomerId));
-                  }}>Yes, change customer</button>
+              )}
+              {!namedCustomers.length && (
+                <div className="rounded-xl border border-dashed border-stone-300 bg-white p-5">
+                  <p className="font-bold">No customers yet</p>
+                  <p className="mt-1 text-sm text-stone-600">{offerWalkIn ? "You can still continue as a walk-in." : "Add a customer to start recording sales."}</p>
                 </div>
-              </div>
-            )}
-            <ul className="grid gap-2" aria-label="Choose a customer">
-              {matchedCustomers.map((c) => (
-                <li key={c.id}>
-                  <button
-                    type="button"
-                    className={draft.customerId === c.id
-                      ? "flex min-h-20 w-full items-center gap-3 rounded-xl border-2 border-emerald-700 bg-emerald-50 px-4 py-3 text-left"
-                      : "flex min-h-20 w-full items-center gap-3 rounded-xl border border-stone-200 bg-white px-4 py-3 text-left hover:border-emerald-500 hover:bg-emerald-50"}
-                    aria-pressed={draft.customerId === c.id}
-                    onClick={() => chooseSaleCustomer(c.id)}
-                  >
-                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-stone-100 text-stone-700">
-                      <SaleIcon name="user" />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block break-words font-bold text-stone-950">{c.name}</span>
-                      <span className="block text-sm text-stone-600">{c.phone || "No phone number"}</span>
-                    </span>
-                    <span className="flex shrink-0 items-center gap-1 text-sm font-bold text-emerald-800">
-                      {draft.customerId === c.id
-                        ? <><SaleIcon name="check" className="h-4 w-4" /> Selected</>
-                        : <>Choose <SaleIcon name="arrow" className="h-4 w-4" /></>}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-            {namedCustomers.length > 0 && !matchedCustomers.length && (
-              <div className="rounded-xl border border-stone-200 bg-white p-4">
-                <p className="font-semibold">No matching customers</p>
-                <p className="mt-1 text-sm text-stone-600">Try a different name or phone number.</p>
-                <button type="button" className="secondary mt-3" onClick={() => setCustomerQuery("")}>Clear search</button>
-              </div>
-            )}
+              )}
+              {requestedCustomerId && requestedCustomerId !== draft.customerId && (
+                <div role="group" aria-label="Confirm changing customer" className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+                  <p className="font-bold text-amber-950">
+                    Change this sale to {catalog.customers.find((c) => c.id === requestedCustomerId)?.name ?? "another customer"}?
+                  </p>
+                  <p className="mt-1 text-sm text-amber-950">The drinks will stay. The amounts paid and empty-return choices will be cleared so they cannot be put on the wrong customer&apos;s account.</p>
+                  <div className="mt-3 grid grid-cols-2 gap-2">
+                    <button type="button" className="secondary min-h-11" onClick={() => setRequestedCustomerId(null)}>Keep customer</button>
+                    <button type="button" className="primary min-h-11" onClick={() => {
+                      update(changeSaleCustomer(draft, requestedCustomerId));
+                    }}>Yes, change customer</button>
+                  </div>
+                </div>
+              )}
+              <ul className="grid gap-2" aria-label="Choose a customer">
+                {matchedCustomers.map((c) => (
+                  <li key={c.id}>
+                    <button
+                      type="button"
+                      className={draft.customerId === c.id
+                        ? "flex min-h-20 w-full items-center gap-3 rounded-xl border-2 border-emerald-700 bg-emerald-50 px-4 py-3 text-left"
+                        : "flex min-h-20 w-full items-center gap-3 rounded-xl border border-stone-200 bg-white px-4 py-3 text-left hover:border-emerald-500 hover:bg-emerald-50"}
+                      aria-pressed={draft.customerId === c.id}
+                      onClick={() => chooseSaleCustomer(c.id)}
+                    >
+                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-stone-100 text-stone-700">
+                        <SaleIcon name="user" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block break-words font-bold text-stone-950">{c.name}</span>
+                        <span className="block text-sm text-stone-600">{c.phone || "No phone number"}</span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1 text-sm font-bold text-emerald-800">
+                        {draft.customerId === c.id
+                          ? <><SaleIcon name="check" className="h-4 w-4" /> Selected</>
+                          : <>Choose <SaleIcon name="arrow" className="h-4 w-4" /></>}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {namedCustomers.length > 0 && !matchedCustomers.length && (
+                <div className="rounded-xl border border-stone-200 bg-white p-4">
+                  <p className="font-semibold">No matching customers</p>
+                  <p className="mt-1 text-sm text-stone-600">Try a different name or phone number.</p>
+                  <button type="button" className="secondary mt-3" onClick={() => setCustomerQuery("")}>Clear search</button>
+                </div>
+              )}
+            </>}
           </section>
         )}
         {step === "drinks" && (
