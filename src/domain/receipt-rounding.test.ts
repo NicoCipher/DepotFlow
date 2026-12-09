@@ -17,3 +17,11 @@ test("a receipt mismatch cannot masquerade as rounding",()=>{
   assert.equal(readReceiptRounding({...pricing,version:"unrecognized"},[11158.33],11160),null);
   assert.equal(readReceiptRounding({...pricing,subtotalKobo:"1000",roundingKobo:"2000"},[10],30),null);
 });
+
+test("per-line receipts must contain only charged multiples of ten and no basket adjustment", () => {
+  const version = "exact-naira10-per-line-v4";
+  assert.deepEqual(readReceiptRounding({version,subtotalKobo:"22000",roundingKobo:"0"},[110,110],220),
+    { adjustmentKobo: 0 });
+  assert.equal(readReceiptRounding({version,subtotalKobo:"22000",roundingKobo:"0"},[111,109],220),null);
+  assert.equal(readReceiptRounding({version,subtotalKobo:"21000",roundingKobo:"1000"},[100,110],220),null);
+});

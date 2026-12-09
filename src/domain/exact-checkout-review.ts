@@ -1,10 +1,12 @@
 import { isUuid } from "./ids.ts";
-import { quoteExactCheckoutLine, settleExactCheckoutQuote } from "./exact-checkout-price.ts";
+import { quoteExactCheckoutLine, settleExactCheckoutQuote, settlePerLineCheckoutQuote } from "./exact-checkout-price.ts";
 import { MAX_CHECKOUT_KOBO, readCheckoutKobo } from "./checkout-kobo.ts";
 import { saleProductSetupIssue, type SaleProduct, type SaleQuantity } from "./sale-builder.ts";
 import { toBottles, validateStock } from "./quantity.ts";
 
-export const EXACT_CHECKOUT_PRICE_VERSION = "exact-naira10-up-v3";
+export const LEGACY_BASKET_PRICE_VERSION = "exact-naira10-up-v3";
+export const EXACT_CHECKOUT_PRICE_VERSION = "exact-naira10-per-line-v4";
+export type ExactCheckoutPriceVersion = typeof LEGACY_BASKET_PRICE_VERSION | typeof EXACT_CHECKOUT_PRICE_VERSION;
 export type ExactReviewSelection = {
   productId: string;
   mode: "retail" | "wholesale";
@@ -15,6 +17,7 @@ export type ExactReviewSelection = {
  * future atomic writer must independently verify these prices and stock. */
 export function reviewExactCheckout(
   selections: readonly ExactReviewSelection[], products: readonly SaleProduct[],
+  version: ExactCheckoutPriceVersion = EXACT_CHECKOUT_PRICE_VERSION,
 ) {
   if (selections.length < 1 || selections.length > 100 ||
       new Set(selections.map(line => line.productId)).size !== selections.length)
@@ -45,10 +48,11 @@ export function reviewExactCheckout(
       },
     };
   });
-  const quote = settleExactCheckoutQuote(q.map(line => line.ratio));
+  const settle = version === LEGACY_BASKET_PRICE_VERSION ? settleExactCheckoutQuote : settlePerLineCheckoutQuote;
+  const quote = settle(q.map(line => line.ratio));
   if (quote.totalKobo > MAX_CHECKOUT_KOBO) throw new Error("Sale total is too large.");
   return {
-    priceVersion: EXACT_CHECKOUT_PRICE_VERSION,
+    priceVersion: version,
     totalKobo: quote.totalKobo.toString(),
     subtotalKobo: quote.subtotalKobo.toString(),
     roundingKobo: quote.roundingKobo.toString(),

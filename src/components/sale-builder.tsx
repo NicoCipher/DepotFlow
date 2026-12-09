@@ -4,6 +4,7 @@ import { WALK_IN, walkInPaymentMessage } from "@/domain/walk-in-sale";
 import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { originalCheckout, type CheckoutRuntime } from "./checkout-runtime";
+import { EXACT_CHECKOUT_PRICE_VERSION, LEGACY_BASKET_PRICE_VERSION } from "@/domain/exact-checkout-review";
 import { exactDraftQuote, exactQuantityPreview } from "@/domain/exact-checkout-draft";
 import { WholesaleBottleCounter } from "@/components/wholesale-bottle-counter";
 import { checkoutDeposit, type CheckoutDepositRates } from "@/domain/checkout-deposit";
@@ -43,6 +44,7 @@ import {
   saleSessionExpiredMessage,
 } from "@/domain/sale-errors";
 import { formatNaira } from "@/domain/products";
+import { formatSaleTicketNaira as formatWholeNaira } from "@/domain/sale-ticket-money";
 import { saleCardPrice } from "@/domain/sale-card-price";
 import { formatQuantity } from "@/domain/quantity";
 import {
@@ -122,6 +124,8 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   const pricingMode = draft.sellingMode === "retail" ? "retail" : "wholesale";
   const browsingMode = draft.preferredSellingMode === "retail" ? "retail" : "wholesale";
   const exactPricing = runtime.exactPricing === true;
+  const exactPriceVersion = runtime.exactPriceVersion ?? LEGACY_BASKET_PRICE_VERSION;
+  const roundPerLine = exactPricing && exactPriceVersion === EXACT_CHECKOUT_PRICE_VERSION;
   const walkIn = scope.kind === "depot" && draft.customerId === WALK_IN;
   const splitEnabled = runtime.splitEnabled && !walkIn;
   const multiEnabled = runtime.multiEnabled && !walkIn;
@@ -431,7 +435,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
     };
   }
   const priceSelection: typeof priceQuantity = (p,q) =>
-    exactPricing ? exactQuantityPreview(p,q,pricingMode) : priceQuantity(p,q);
+    exactPricing ? exactQuantityPreview(p,q,pricingMode,exactPriceVersion) : priceQuantity(p,q);
   const cratesInputError = wholeNumberInputMessage(
     draft.crates,
     "whole crates",
@@ -482,13 +486,13 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
       <p className="min-w-0 break-words text-base font-bold leading-tight tabular-nums">
         {pricingMode === "retail" ? `${preview.totalBottles} ${preview.totalBottles === 1 ? "bottle" : "bottles"} at retail price` : selectedQuantityText}
       </p>
-      <p className="text-base font-bold tabular-nums">{formatNaira(preview.lineTotal)}</p>
+      <p className="text-base font-bold tabular-nums">{(roundPerLine ? formatWholeNaira : formatNaira)(preview.lineTotal)}</p>
     </div>
   );
   let total: number | undefined;
   try {
     total = exactPricing && draft.lines.length
-      ? Number(exactDraftQuote(draft.lines,catalog.products).totalKobo)/100
+      ? Number(exactDraftQuote(draft.lines,catalog.products,exactPriceVersion).totalKobo)/100
       : saleTotal(draft.lines, catalog.products);
   } catch {
     /* Each affected line is explained below. */
@@ -498,7 +502,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   let reviewTotal: number | undefined;
   let reviewedExact: ReturnType<typeof exactDraftQuote> | undefined;
   try {
-    if (exactPricing) reviewedExact=exactDraftQuote(draft.lines);
+    if (exactPricing) reviewedExact=exactDraftQuote(draft.lines,undefined,exactPriceVersion);
     reviewTotal = reviewedExact ? Number(reviewedExact.totalKobo)/100 : reviewedTotal(draft.lines);
   } catch {
     /* Review requires a fresh snapshot. */
@@ -523,9 +527,9 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
     validate(p,line) {
       if(line.priceMode!=="wholesale"&&line.priceMode!=="retail")
         throw new Error("Reopen this drink and select Wholesale or Retail.");
-      return exactQuantityPreview(p,line.quantity,line.priceMode);
+      return exactQuantityPreview(p,line.quantity,line.priceMode,exactPriceVersion);
     },
-    total:()=>Number(exactDraftQuote(draft.lines,catalog.products).totalKobo)/100,
+    total:()=>Number(exactDraftQuote(draft.lines,catalog.products,exactPriceVersion).totalKobo)/100,
   } : undefined);
 
   async function quickCheck() {
@@ -787,7 +791,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   function linePriceLabel(p: SaleProduct, q: SaleQuantity, mode?: "retail" | "wholesale") {
     try {
       if (exactPricing && !mode) return "Confirm selling mode";
-      return formatNaira((exactPricing && mode ? exactQuantityPreview(p,q,mode) : priceQuantity(p,q)).lineTotal);
+      return (roundPerLine ? formatWholeNaira : formatNaira)((exactPricing && mode ? exactQuantityPreview(p,q,mode,exactPriceVersion) : priceQuantity(p,q)).lineTotal);
     } catch {
       return "Check price or stock";
     }
@@ -1528,7 +1532,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                     product, priceSelection,
                   );
                   const editing = draft.lines.some((line) => line.productId === product.id);
-                  const amount = formatNaira(priceSelection(product, selected).lineTotal);
+                  const amount = (roundPerLine ? formatWholeNaira : formatNaira)(priceSelection(product, selected).lineTotal);
                   startTransition(async () => {
                     if (await sales.update({ lines, step: "drinks" })) {
                       setMessage("");
@@ -2195,7 +2199,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                         if (!exactPricing) priceQuantity(p, line.quantity);
                         return reviewedLine(line, p);
                       });
-                      if(exactPricing&&Number(exactDraftQuote(lines,fresh.products).totalKobo)/100!==total)
+                      if(exactPricing&&Number(exactDraftQuote(lines,fresh.products,exactPriceVersion).totalKobo)/100!==total)
                         throw new Error("The sale total changed. Check the new price and confirm payment before reviewing.");
                       const moved = await sales.enterReview(draft, {
                         lines,
@@ -2276,7 +2280,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                     (item) => item.productId === line.productId,
                   );
                   try {
-                    const amount = formatNaira(reviewedExact
+                    const amount = (roundPerLine ? formatWholeNaira : formatNaira)(reviewedExact
                       ? Number(reviewedExact.lines.find(item=>item.productId===line.productId)!.lineKobo)/100
                       : reviewedLineTotal(line));
                     return (
@@ -2473,7 +2477,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                     response = saveUncertain
                       ? await recoverSale(requestId,draft)
                       : await saveSale(requestId,draft,{
-                        ...(exactPricing?{exactPricing:true}:{}),
+                        ...(exactPricing?{exactPricing:true,exactPriceVersion}:{}),
                         ...(typeof oldDebtAmount==="number"?{previousBalance:oldDebtAmount}:{}),
                         ...(confirmedDeposit?{deposit:confirmedDeposit}:{}),
                       });

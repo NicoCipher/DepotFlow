@@ -5,12 +5,14 @@ import { WALK_IN, walkInPaymentMessage } from "./walk-in-sale.ts";
 import { reviewedTotal, type SaleDraft, type SaleQuantity } from "./sale-builder.ts";
 import { isDrinkMethod, readSplitDrinkPayment, type DrinkMethod, type DrinkTender } from "./tenant-split-payment.ts";
 import { exactDraftQuote } from "./exact-checkout-draft.ts";
+import type { ExactCheckoutPriceVersion } from "./exact-checkout-review.ts";
 import type { ReviewedDeposit } from "./checkout-deposit.ts";
 
 export type ConfirmedDepotPayment = {
   /** Checked against the current ledger again at save. Required only when paying earlier debt. */
   previousBalance?: number;
   exactPricing?: boolean;
+  exactPriceVersion?: ExactCheckoutPriceVersion;
   /** Only provided after the operator confirms collecting this exact quote. */
   deposit?: ReviewedDeposit & { method: DrinkMethod };
 };
@@ -60,7 +62,7 @@ export function prepareSharedDepotSale(
     throw new Error("Review the sale before recording it.");
   if (!Array.isArray(draft.lines)||draft.lines.length<1||draft.lines.length>100)
     throw new Error("Check the drinks in this sale.");
-  const exact=exactPricing ? exactDraftQuote(draft.lines) : undefined;
+  const exact=exactPricing ? exactDraftQuote(draft.lines, undefined, confirmed?.exactPriceVersion) : undefined;
   const exactLines=new Map(exact?.lines.map(line=>[line.productId,line.mode]));
   const lines=draft.lines.map(line=>{
     const quantity = readDepotSaleQuantity(line.quantity);
