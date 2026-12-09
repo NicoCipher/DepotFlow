@@ -1168,8 +1168,14 @@ try{
      await bottleCount.filter({hasText:new RegExp("^"+i+"$")}).waitFor();
    }
    assert.equal((await plusBottle.boundingBox())?.x,startButton.x,"Extra bottle plus must not jump when quantity changes");
-   await form.getByRole("status",{name:"Selected quantity"}).getByText("1 crate + 4 bottles",{exact:true}).waitFor();
+   const selection = form.getByRole("status",{name:"Selected quantity"});
+   await selection.getByText("1 crate + 4 bottles",{exact:true}).waitFor();
+   await selection.getByText("₦13733",{exact:true}).waitFor();
+   assert.doesNotMatch(await selection.innerText(), /₦\d+[.,]\d/);
    await form.getByRole("button",{name:"Add to sale",exact:true}).click();
+   const chosen = form.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Goldberg 60 cl/});
+   await chosen.getByText("₦13733",{exact:true}).waitFor();
+   assert.doesNotMatch(await chosen.innerText(), /₦\d+[.,]\d/);
    await form.getByRole("button",{name:"Next: Empty returns"}).click();
    await form.getByRole("button",{name:/Something is different/}).click();
    await form.getByRole("textbox",{name:"B return crate empty crates"}).fill("1");
