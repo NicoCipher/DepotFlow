@@ -1569,7 +1569,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 )}
                 {product.bottle_price === null && <p className="pb-2 text-xs font-medium text-amber-900">Bottle price not set. Retail is unavailable.</p>}
               </details>
-              {pricingMode === "wholesale" && quantitySummary}
+              {quantitySummary}
               {pricingMode === "wholesale" && (
                 <>
               <div>
@@ -1653,6 +1653,34 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               </fieldset>
                 </>
               )}
+              {pricingMode === "retail" && (
+                <div className="space-y-3">
+                  <fieldset>
+                    <legend className="mb-2 text-sm font-bold">Quick quantities</legend>
+                    <div className="grid grid-cols-3 gap-2">
+                      {[1, ...(product.bottles_per_crate % 2 === 0 ? [product.bottles_per_crate / 2] : []), product.bottles_per_crate].filter((n, index, all) => all.indexOf(n) === index).map((n) => (
+                        <button
+                          type="button"
+                          key={n}
+                          aria-pressed={draft.bottles === String(n)}
+                          className={draft.bottles === String(n) ? "primary" : "secondary"}
+                          disabled={(() => {
+                            try {
+                              priceQuantity(product, { crates: 0, fraction: 0, bottles: n });
+                              return false;
+                            } catch {
+                              return true;
+                            }
+                          })()}
+                          onClick={() => update({ bottles: String(n) })}
+                        >
+                          <span className="text-sm">{n} {n === 1 ? "bottle" : "bottles"}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </fieldset>
+                </div>
+              )}
               {exactPricing&&pricingMode==="wholesale"
                 ? <WholesaleBottleCounter count={Number(draft.bottles)||0} canAdd={canIncreaseQuantity("bottles")}
                     onChange={delta=>changeNumber("bottles",delta)} />
@@ -1703,35 +1731,6 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   </button>
                 )}
               </div>}
-              {pricingMode === "retail" && (
-                <div className="space-y-3">
-                  <fieldset>
-                    <legend className="mb-2 text-sm font-bold">Quick quantities</legend>
-                    <div className="grid grid-cols-3 gap-2">
-                      {[1, ...(product.bottles_per_crate % 2 === 0 ? [product.bottles_per_crate / 2] : []), product.bottles_per_crate].filter((n, index, all) => all.indexOf(n) === index).map((n) => (
-                        <button
-                          type="button"
-                          key={n}
-                          aria-pressed={draft.bottles === String(n)}
-                          className={draft.bottles === String(n) ? "primary" : "secondary"}
-                          disabled={(() => {
-                            try {
-                              priceQuantity(product, { crates: 0, fraction: 0, bottles: n });
-                              return false;
-                            } catch {
-                              return true;
-                            }
-                          })()}
-                          onClick={() => update({ bottles: String(n) })}
-                        >
-                          <span className="text-sm">{n} {n === 1 ? "bottle" : "bottles"}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </fieldset>
-                </div>
-              )}
-              {pricingMode === "retail" && quantitySummary}
               {!preview && quantityError && <p role="alert" className="text-red-800">{quantityError}</p>}
               <div className="sale-sticky-actions sticky z-10 -mx-4 flex items-center gap-2 border-t border-stone-200 bg-background px-4 py-2 sm:mx-0 sm:px-0">
                 <button
