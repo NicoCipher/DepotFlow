@@ -30,7 +30,7 @@ export async function StockPurchasePage({ businessId, drink, legacy }: { busines
   const recent = value && typeof value === "object" && !Array.isArray(value) && Array.isArray(value.recent)
     ? value.recent.map(readDeliveryReceipt).filter((item): item is DeliveryReceipt => item !== null)
     : [];
-  const products = typeof scope === "string" ? await purchaseProducts(db, scope) : [];
+  const products = typeof scope === "string" ? await purchaseProducts(db, scope, value && typeof value === "object" && !Array.isArray(value) ? value.returnedCrateStock : undefined) : [];
   return <section className="mx-auto max-w-2xl space-y-4 pb-8">
     <Link href={`${prefix}/stock`} className="depot-flow-control">
       <CustomerIcon name="chevron" className="size-4 rotate-180" /> Stock

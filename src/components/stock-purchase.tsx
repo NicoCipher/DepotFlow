@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
+import { breweryLabels } from "@/domain/brewery-surplus-empty-stock";
 import { useState, useTransition } from "react";
 import { CustomerIcon } from "@/components/customer-icon";
 import { ProductImage } from "@/components/product-image";
 import { SaleIcon } from "@/components/sale-icon";
-import { deliveryMoney, positiveWhole, purchaseCount, purchaseLineCost, purchaseQuantity, type reviewDelivery, type DeliveryAttempt, type DeliveryEntry, type DeliveryProduct, type DeliveryReceipt } from "@/domain/stock-deliveries";
+import { deliveryMoney, positiveWhole, purchaseCount, purchaseLineCost, purchaseQuantity, reviewDelivery, type DeliveryAttempt, type DeliveryEntry, type DeliveryProduct, type DeliveryReceipt } from "@/domain/stock-deliveries";
 import { dismissStockPurchase, resumeStockPurchase, reviewStockPurchase, saveStockDelivery, type DeliverySave } from "@/lib/depot/delivery-actions";
 
 type Review = ReturnType<typeof reviewDelivery>;
@@ -19,7 +20,7 @@ function Receipt({ receipt }: { receipt: DeliveryReceipt }) {
     </summary>
     <ul className="divide-y divide-stone-100">
       {receipt.lines.map(line => <li key={line.productId} className="flex justify-between gap-2 py-3 text-sm">
-        <span>{line.name}<span className="block text-stone-600">{purchaseQuantity(line.crates, line.looseBottles ?? 0, line.bottlesPerCrate ?? 1, line.returnable)} · {deliveryMoney(line.costPerCrate)}/{line.returnable === false ? "pack" : "crate"}</span>{((line.extraCratesOut ?? 0) > 0 || (line.emptyBottlesOut ?? 0) > 0) && <span className="block text-xs text-stone-600">{[line.extraCratesOut ? `${line.extraCratesOut} empty crates` : "", line.emptyBottlesOut ? `${line.emptyBottlesOut} loose empties` : ""].filter(Boolean).join(" + ")} out</span>}</span>
+        <span>{line.name}{line.alternateCratesOut ? <span className="block text-xs text-stone-600">{line.alternateCratesOut} × {line.alternateCrateName} out</span> : null}{line.breweryReturnsOut ? <span className="block text-xs text-stone-600">{line.breweryReturnsOut} returned sets out</span> : null}<span className="block text-stone-600">{purchaseQuantity(line.crates, line.looseBottles ?? 0, line.bottlesPerCrate ?? 1, line.returnable)} · {deliveryMoney(line.costPerCrate)}/{line.returnable === false ? "pack" : "crate"}</span>{((line.extraCratesOut ?? 0) > 0 || (line.emptyBottlesOut ?? 0) > 0) && <span className="block text-xs text-stone-600">{[line.extraCratesOut ? `${line.extraCratesOut} empty crates` : "", line.emptyBottlesOut ? `${line.emptyBottlesOut} loose empties` : ""].filter(Boolean).join(" + ")} out</span>}</span>
         <strong className="shrink-0">{deliveryMoney(line.subtotal)}</strong>
       </li>)}
     </ul>
@@ -77,7 +78,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
     if (!entries.length || pending) return;
     setMessage("");
     start(async () => {
-      const answer = await reviewStockPurchase(businessId, ownerId, entries)
+      const answer = await reviewStockPurchase(businessId, ownerId, entries, true)
         .catch(() => ({ message: "Couldn’t check the empties. Try again." }));
       if ("message" in answer) { setMessage(answer.message); return; }
       setVerified(answer.draft);
@@ -214,28 +215,55 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
       move("review");
     });
   }
-  function changeOut(id: string, values: { outCrates?: string; outBottles?: string }) {
+  function changeOut(id: string, values: { outCrates?: string; outBottles?: string; returnedOut?: string; swapOut?: string }) {
     setEntries(lines => lines.map(line => line.productId === id ? { ...line, ...values } : line));
     setMessage("");
   }
 
-  if (screen === "empties" && verified) return <div className="space-y-4">
+  let emptyView = verified;
+  if (screen === "empties" && verified) {
+    try { emptyView = reviewDelivery(entries, verified.items.map(item => item.product), true); }
+    catch { /* Keep last verified read visible while an entry is incomplete. */ }
+  }
+  if (screen === "empties" && emptyView) return <div className="space-y-4">
     <div aria-label="Purchase progress" className="flex items-center gap-2 text-xs font-semibold text-stone-600">
       <span className="text-emerald-900">2 of 3</span><span aria-hidden="true">·</span><span>Empties</span>
     </div>
     <section>
       <h2 className="text-xl font-extrabold">What went out?</h2>
-      {verified.empties.length > 0 && <ul className="mt-1 divide-y divide-[var(--rule)]" aria-label="Full crate exchanges">
-        {verified.empties.map(item => <li key={item.id} className="flex items-center gap-3 py-3">
+      {emptyView.empties.length > 0 && <ul className="mt-1 divide-y divide-[var(--rule)]" aria-label="Full crate exchanges">
+        {emptyView.empties.map(item => <li key={item.id} className="flex items-center gap-3 py-3">
           <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-800"><CustomerIcon name="crate" className="size-5" /></span>
           <span className="min-w-0 flex-1"><strong className="block">{item.name}</strong>
             <span className="text-sm text-stone-600">{item.before} available</span>
           </span>
-          <strong className="shrink-0">{item.used} out</strong>
+          <strong className="shrink-0">{Math.min(item.before, item.used)} out
+            {item.used > item.before && <span className="block text-xs text-amber-800">{item.used - item.before} short</span>}
+          </strong>
         </li>)}
       </ul>}
-      {verified.loose === 0 && verified.empties.length === 0 && <p className="mt-1 text-sm text-stone-600">No empties going out.</p>}
-      {verified.items.filter(item => item.loose > 0).map(({ product, crates, loose }) => {
+      {emptyView.items.filter(({ product, crates }) => product.returnable && product.brewery && (product.returnedSets ?? 0) > 0 && crates > 0).map(({ product }) => (
+        <label key={product.id} className="mt-3 block rounded-xl border border-stone-200 p-3 text-sm font-semibold">
+          {product.name}: returned sets sent
+          <span className="mt-1 block text-xs font-normal text-stone-600">
+            {product.returnedSets} {breweryLabels[product.brewery!]} sets available across all drinks. Enter only complete sets the supplier accepted.
+          </span>
+          <input className="mt-2 w-full" inputMode="numeric" placeholder="0" maxLength={10}
+            value={entered.get(product.id)?.returnedOut ?? ""} onChange={e => changeOut(product.id, { returnedOut: e.target.value })} />
+        </label>
+      ))}
+      {emptyView.items.filter(({ product, crates }) => (product.compatibleEmpty?.before ?? 0) > 0 && crates > 0).map(({ product }) => (
+        <label key={product.id} className="mt-3 block rounded-xl border border-stone-200 p-3 text-sm font-semibold">
+          {product.name}: {product.compatibleEmpty!.name} empties sent
+          <span className="mt-1 block text-xs font-normal text-stone-600">
+            {product.compatibleEmpty!.before} available. Enter only complete sets the supplier accepted.
+          </span>
+          <input className="mt-2 w-full" inputMode="numeric" placeholder="0" maxLength={10}
+            value={entered.get(product.id)?.swapOut ?? ""} onChange={e => changeOut(product.id, { swapOut: e.target.value })} />
+        </label>
+      ))}
+      {emptyView.loose === 0 && emptyView.empties.length === 0 && <p className="mt-1 text-sm text-stone-600">No empties going out.</p>}
+      {emptyView.items.filter(item => item.loose > 0).map(({ product, crates, loose }) => {
         const open = editEmpties.includes(product.id);
         const line = entered.get(product.id);
         return <div key={product.id} className="mt-3 space-y-3 border-b border-stone-200 pb-3">
@@ -287,15 +315,20 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
           onChange={e => setDate(e.target.value)} />
       </label>
       <ul className="divide-y divide-[var(--rule)]">
-        {verified.items.map(({ product, crates, loose, cost, subtotal }) => <li key={product.id} className="flex justify-between gap-3 py-3">
-          <div className="min-w-0"><strong className="block">{product.name}</strong><p className="text-sm text-stone-600">{purchaseQuantity(crates, loose, product.bottlesPerCrate, product.returnable)} · {deliveryMoney(cost)}/{product.returnable ? "crate" : "pack"}</p></div>
+        {verified.items.map(({ product, crates, loose, cost, subtotal, returnedOut, swapOut }) => <li key={product.id} className="flex justify-between gap-3 py-3">
+          <div className="min-w-0"><strong className="block">{product.name}</strong><p className="text-sm text-stone-600">{purchaseQuantity(crates, loose, product.bottlesPerCrate, product.returnable)} · {deliveryMoney(cost)}/{product.returnable ? "crate" : "pack"}</p>
+            {(swapOut > 0 || returnedOut > 0) && <p className="text-xs text-stone-600">
+              {[swapOut ? `${swapOut} × ${product.compatibleEmpty!.name}` : "",
+                returnedOut ? `${returnedOut} returned ${returnedOut === 1 ? "set" : "sets"}` : ""].filter(Boolean).join(" + ")} out
+            </p>}
+          </div>
           <strong className="shrink-0 tabular-nums">{deliveryMoney(subtotal)}</strong>
         </li>)}
       </ul>
       <div className="my-3 flex items-baseline justify-between gap-2 rounded-xl bg-emerald-50 px-3 py-3 text-emerald-950">
         <span className="text-sm font-semibold">Total cost</span><strong className="text-xl tabular-nums">{deliveryMoney(verified.total)}</strong>
       </div>
-      <p className="mb-4 text-sm text-stone-600">{[verified.crates ? `${verified.crates} crates in` : "", verified.packs ? `${verified.packs} packs in` : "", verified.loose ? `${verified.loose} loose bottles in` : "", verified.cratesOut ? `${verified.cratesOut} matching empties out` : "", verified.bottlesOut ? `${verified.bottlesOut} loose empties out` : "", !verified.cratesOut && !verified.bottlesOut ? "No empties out" : ""].filter(Boolean).join(" · ")}</p>
+      <p className="mb-4 text-sm text-stone-600">{[verified.crates ? `${verified.crates} crates in` : "", verified.packs ? `${verified.packs} packs in` : "", verified.loose ? `${verified.loose} loose bottles in` : "", verified.cratesOut ? `${verified.cratesOut} ${verified.lines.some(line => line.alternate_crates_out) ? "identified" : "matching"} empties out` : "", verified.returnsOut ? `${verified.returnsOut} returned ${verified.returnsOut === 1 ? "set" : "sets"} out` : "", verified.bottlesOut ? `${verified.bottlesOut} loose empties out` : "", !verified.cratesOut && !verified.returnsOut && !verified.bottlesOut ? "No empties out" : ""].filter(Boolean).join(" · ")}</p>
       {result?.message && <p className="mb-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-950" role="alert">{result.message}</p>}
       {keep && <>
         <p className="mb-2 break-all text-xs text-stone-600">Purchase reference: {requestId}</p>

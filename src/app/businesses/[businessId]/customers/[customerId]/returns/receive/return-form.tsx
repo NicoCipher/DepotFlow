@@ -38,7 +38,7 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
   const [reason,setReason]=useState("");
   const [retry,setRetry]=useState<{requestId:string;date:string;plan:ActualReturn;agreement?:EmptyAgreement}|null>(null);
   const [loaded,setLoaded]=useState(false);
-  const [saved,setSaved]=useState<{plan:ActualReturn;agreement?:EmptyAgreement}|null>(null);
+  const [saved,setSaved]=useState<{plan:ActualReturn;agreement?:EmptyAgreement;stockPosted:boolean}|null>(null);
   const [error,setError]=useState("");
   const [sending,setSending]=useState(false);
   const busy=useRef(false);
@@ -66,7 +66,7 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
     try{
       const result=await saveCustomerActualReturn({actorId,businessId,customerId,...pending});
       if(result.ok){
-        setSaved(pending);setRetry(null);window.localStorage.removeItem(key);
+        setSaved({...pending,stockPosted:result.stockPosted});setRetry(null);window.localStorage.removeItem(key);
       } else{
         setError(result.message);
         if(result.retry)setRetry(pending);
@@ -80,7 +80,7 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
   if(saved)return <section className="space-y-2 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
     <h2 className="text-lg font-extrabold">Return recorded</h2>
     <p className="text-sm">{saved.agreement?"The agreed empties balance was cleared.":saved.plan.credits.length?"Matched bottles were deducted from what this customer owed.":"The customer’s balance did not change."}</p>
-    <p className="text-sm">This receipt doesn’t change stock or move money.</p>
+    <p className="text-sm">{saved.stockPosted ? "Complete sets were added to empties stock by brewery. No money moved." : "No stock or money changed."}</p>
     <Link href={accountHref} className="depot-flow-control">Customer account</Link>
   </section>;
 
@@ -107,7 +107,7 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
         {plan.bare.map(x=><li key={x.crateId}>{crateOptions.find(c=>c.id===x.crateId)?.label??"Bare crate"}: {x.quantity} bare</li>)}
         {plan.loose.map(x=><li key={x.bottleType}>{x.bottleType}: {x.quantity} loose</li>)}
       </ul>}
-      <p className="text-sm text-stone-600">{agreedReceipt?"Saves the return and clears this agreed empties balance. No stock, sale or money changes.":"Saves the return and matched bottles. No sale, refund or stock change."}</p>
+      <p className="text-sm text-stone-600">{agreedReceipt?"Saves the return and clears the agreed empties balance. No sale or money changes.":"Saves the return and credits any matched bottles. No sale or refund."}</p>
       {error&&<p role="alert" className="text-sm font-semibold text-red-800">{error}</p>}
       <button type="button" disabled={sending||!loaded} className="primary w-full" onClick={record}>
         {sending?"Checking…":retry?"Check same return":agreedReceipt?"Record and settle":"Record return"}
