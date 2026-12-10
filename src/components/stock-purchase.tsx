@@ -221,17 +221,21 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
   }
 
   let emptyView = verified;
+  let emptyInputMessage = "";
   if (screen === "empties" && verified) {
     try { emptyView = reviewDelivery(entries, verified.items.map(item => item.product), true); }
-    catch { /* Keep last verified read visible while an entry is incomplete. */ }
+    catch (error) { emptyInputMessage = error instanceof Error ? error.message : "Check the empty counts."; }
   }
+  const emptiesShort = emptyView?.empties.reduce((sum, item) => sum + Math.max(0, item.used - item.before), 0) ?? 0;
   if (screen === "empties" && emptyView) return <div className="space-y-4">
     <div aria-label="Purchase progress" className="flex items-center gap-2 text-xs font-semibold text-stone-600">
       <span className="text-emerald-900">2 of 3</span><span aria-hidden="true">·</span><span>Empties</span>
     </div>
     <section>
       <h2 className="text-xl font-extrabold">What went out?</h2>
-      {emptyView.empties.length > 0 && <ul className="mt-1 divide-y divide-[var(--rule)]" aria-label="Full crate exchanges">
+      {emptyInputMessage ? <p className="mt-2 text-sm font-semibold text-amber-900" role="status">{emptyInputMessage}</p> :
+        emptiesShort > 0 && <p className="mt-2 text-sm font-semibold text-amber-900" role="status">{emptiesShort} still needed</p>}
+      {!emptyInputMessage && emptyView.empties.length > 0 && <ul className="mt-1 divide-y divide-[var(--rule)]" aria-label="Full crate exchanges">
         {emptyView.empties.map(item => <li key={item.id} className="flex items-center gap-3 py-3">
           <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-800"><CustomerIcon name="crate" className="size-5" /></span>
           <span className="min-w-0 flex-1"><strong className="block">{item.name}</strong>
@@ -262,7 +266,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
             value={entered.get(product.id)?.swapOut ?? ""} onChange={e => changeOut(product.id, { swapOut: e.target.value })} />
         </label>
       ))}
-      {emptyView.loose === 0 && emptyView.empties.length === 0 && <p className="mt-1 text-sm text-stone-600">No empties going out.</p>}
+      {!emptyInputMessage && emptyView.loose === 0 && emptyView.empties.length === 0 && <p className="mt-1 text-sm text-stone-600">No empties going out.</p>}
       {emptyView.items.filter(item => item.loose > 0).map(({ product, crates, loose }) => {
         const open = editEmpties.includes(product.id);
         const line = entered.get(product.id);
