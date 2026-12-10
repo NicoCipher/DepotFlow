@@ -14,6 +14,9 @@ try {
 await go("supabase/tests/bootstrap.sql");
 await go("supabase/tests/fixtures/bootstrap_storage_for_history.sql");
 for(const file of fs.readdirSync("supabase/migrations").filter(f=>f.endsWith(".sql")).sort()){
+ // The purchase migration follows these pinned release candidates in deployment.
+ // It has independent disposable stock and pricing acceptance coverage.
+ if(file==="20261210133000_stock_deliveries_with_cost.sql") continue;
  if(file.startsWith("20261030100000")) await go("supabase/tests/fixtures/tenant_client_maintenance_acl_before.sql");
  if(file.startsWith("20261018112000")) await db.exec("alter table auth.users owner to supabase_auth_admin; grant usage on schema auth to supabase_auth_admin");
  if(file.startsWith("20261018124000")) await db.exec("update private.legacy_creation_cutover_gate set authorized=true,authorized_at=now() where singleton; begin; set local depotflow.legacy_creation_cutover_attempt='confirmed'");

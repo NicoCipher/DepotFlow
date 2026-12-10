@@ -626,7 +626,7 @@ try{
  assert.equal(await quick.getByRole("button",{name:/^Count stock/}).isDisabled(),true);
  assert.equal(await quick.getByRole("link",{name:/^Count stock/}).count(),0);
  const homeBase="/businesses/"+depot;
- assert.equal(await quick.getByRole("link",{name:/^Receive stock/}).getAttribute("href"),homeBase+"/stock#receive-stock");
+ assert.equal(await quick.getByRole("link",{name:/^Receive stock/}).getAttribute("href"),homeBase+"/stock/receive");
  assert.equal(await quick.getByRole("link",{name:/^Record payment/}).getAttribute("href"),homeBase+"/customers?task=payment");
  await quick.getByRole("link",{name:/^Record payment/}).click();
  await p.getByText("Choose a customer to record a debt payment.",{exact:true}).waitFor();
@@ -634,7 +634,7 @@ try{
    .and(p.locator(`a[href="${homeBase}/customers/${customer}/pay"]`)).count(),1);
  assert.equal((await p.goto(appHome)).status(),200);
  await quick.getByRole("link",{name:/^Receive stock/}).click();
- await p.getByRole("heading",{name:"Choose a drink to receive",exact:true}).waitFor();
+ await p.getByRole("heading",{name:"Record purchase",exact:true}).waitFor();
  assert.equal((await p.goto(appHome)).status(),200);
  for(const [label,suffix] of [["Customers","customers"],["Stock","stock"],["Records","records"]]) {
    assert.equal(await shopPages.getByRole("link",{name:label,exact:true}).getAttribute("href"),"/businesses/"+depot+"/"+suffix);
@@ -1093,17 +1093,20 @@ try{
  const emptyCount=()=>Number(sql("select quantity from public.empty_crate_stock where business_id='"+depot+"' and crate_type_id='"+ordinaryCrate+"'"));
  const emptyBefore=emptyCount();
  const receiveDate=new Date(Date.parse(combined.business_date+"T12:00:00Z")-86400000).toISOString().slice(0,10);
- const receivePath="/businesses/"+depot+"/stock/receive/"+ordinaryProduct;
+ const receivePath="/businesses/"+depot+"/stock/receive?drink="+ordinaryProduct;
  assert.ok(emptyBefore>0);
  assert.equal((await half.goto(app+receivePath)).status(),200);
  assert.equal((await bPage.goto(app+receivePath)).status(),404);
- await half.getByLabel("Whole crates received",{exact:true}).fill("1");
- await half.getByLabel("Business date",{exact:true}).fill(receiveDate);
- await half.getByRole("button",{name:"Review received stock",exact:true}).click();
- await half.getByRole("heading",{name:"Check what came in",exact:true}).waitFor();
- await half.getByText(receiveDate,{exact:true}).waitFor();
- await half.getByRole("button",{name:"Save stock received",exact:true}).click();
- await half.getByText("Stock received successfully.",{exact:true}).waitFor();
+ await half.getByLabel("Full crates",{exact:true}).fill("1");
+ await half.getByLabel("Cost per crate (₦)",{exact:true}).fill("8200");
+ await half.getByRole("button",{name:"Add to purchase",exact:true}).click();
+ await half.getByRole("button",{name:"Next: Empties",exact:true}).click();
+ await half.getByRole("heading",{name:"What went out?",exact:true}).waitFor();
+ await half.getByRole("button",{name:"Review purchase",exact:true}).click();
+ await half.getByLabel("Purchase date",{exact:true}).fill(receiveDate);
+ await half.getByRole("button",{name:"Save purchase",exact:true}).click();
+ await half.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor();
+ assert.equal(sql("select receipt#>>'{lines,0,costPerCrate}' from private.stock_deliveries where business_id='"+depot+"' and received_on='"+receiveDate+"'"),"8200");
  assert.equal(ordinaryStock(),stockBeforeReceive+pack);
  assert.equal(emptyCount(),emptyBefore-1);
  assert.equal(sql("select count(*) from public.stock_movements where business_id='"+depot+"' and product_id='"+ordinaryProduct+"' and movement_type='receive' and business_date='"+receiveDate+"'"),"1");

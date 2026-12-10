@@ -1,10 +1,13 @@
+import { redirect } from "next/navigation";
+import { isUuid } from "@/domain/ids";
+import { StockPurchasePage } from "@/components/stock-purchase-page";
 import Link from "next/link";
 import { requireOwner } from "@/lib/auth/owner";
 import { StockProductChoice } from "@/components/stock-product-choice";
 import { productSearchFilter } from "@/domain/products";
 import { currentProductImage } from "@/domain/product-images";
 
-export default async function ChooseReceivingProductPage({
+async function ExistingReceivingPicker({
   searchParams,
 }: {
   searchParams: Promise<{ q?: string; page?: string }>;
@@ -87,4 +90,14 @@ export default async function ChooseReceivingProductPage({
       </nav>
     </>
   );
+}
+
+export default async function ReceiveStockPage({ searchParams }: {
+  searchParams: Promise<{ drink?: string; q?: string; page?: string }>;
+}) {
+  const params = await searchParams;
+  return <StockPurchasePage businessId={null} drink={params.drink} legacy={async () => {
+    if (params.drink && isUuid(params.drink)) redirect(`/stock/receive/${params.drink}`);
+    return ExistingReceivingPicker({ searchParams });
+  }} />;
 }

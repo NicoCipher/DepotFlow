@@ -356,14 +356,20 @@ export type Database = {
       empty_bottle_stock: {
         Row: {
           bottle_type: string
+          business_id: string | null
+          stock_id: string
           quantity: number
         }
         Insert: {
           bottle_type: string
+          business_id?: string | null
+          stock_id?: string
           quantity?: number
         }
         Update: {
           bottle_type?: string
+          business_id?: string | null
+          stock_id?: string
           quantity?: number
         }
         Relationships: []
@@ -1059,6 +1065,26 @@ export type Database = {
       }
     }
     Functions: {
+      stock_delivery_attempt: {
+        Args: { p_business_id: string | null; p_request_id?: string; p_received_on?: string; p_lines?: Json }
+        Returns: Json
+      }
+      commit_stock_delivery_attempt: {
+        Args: { p_business_id: string | null; p_request_id: string }
+        Returns: Json
+      }
+      dismiss_stock_delivery_attempt: {
+        Args: { p_business_id: string | null; p_request_id: string; p_expect_saved: boolean }
+        Returns: boolean
+      }
+      stock_delivery_overview: {
+        Args: { p_business_id: string | null }
+        Returns: Json
+      }
+      record_stock_delivery: {
+        Args: { p_business_id: string | null; p_request_id: string; p_received_on: string; p_lines: Json }
+        Returns: Json
+      }
       owner_depot_crate_selling_prices: {
         Args: { p_business_id: string }
         Returns: Json
