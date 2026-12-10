@@ -20,7 +20,7 @@ function Receipt({ receipt }: { receipt: DeliveryReceipt }) {
     </summary>
     <ul className="divide-y divide-stone-100">
       {receipt.lines.map(line => <li key={line.productId} className="flex justify-between gap-2 py-3 text-sm">
-        <span>{line.name}{line.alternateCratesOut ? <span className="block text-xs text-stone-600">{line.alternateCratesOut} × {line.alternateCrateName} out</span> : null}{line.breweryReturnsOut ? <span className="block text-xs text-stone-600">{line.breweryReturnsOut} returned sets out</span> : null}<span className="block text-stone-600">{purchaseQuantity(line.crates, line.looseBottles ?? 0, line.bottlesPerCrate ?? 1, line.returnable)} · {deliveryMoney(line.costPerCrate)}/{line.returnable === false ? "pack" : "crate"}</span>{((line.extraCratesOut ?? 0) > 0 || (line.emptyBottlesOut ?? 0) > 0) && <span className="block text-xs text-stone-600">{[line.extraCratesOut ? `${line.extraCratesOut} empty crates` : "", line.emptyBottlesOut ? `${line.emptyBottlesOut} loose empties` : ""].filter(Boolean).join(" + ")} out</span>}</span>
+        <span>{line.name}{line.alternateCratesOut ? <span className="block text-xs text-stone-600">{line.alternateCratesOut} × {line.alternateCrateName} out</span> : null}{line.breweryReturnsOut ? <span className="block text-xs text-stone-600">{line.breweryReturnsOut} complete brewery sets out</span> : null}<span className="block text-stone-600">{purchaseQuantity(line.crates, line.looseBottles ?? 0, line.bottlesPerCrate ?? 1, line.returnable)} · {deliveryMoney(line.costPerCrate)}/{line.returnable === false ? "pack" : "crate"}</span>{((line.extraCratesOut ?? 0) > 0 || (line.emptyBottlesOut ?? 0) > 0) && <span className="block text-xs text-stone-600">{[line.extraCratesOut ? `${line.extraCratesOut} empty crates` : "", line.emptyBottlesOut ? `${line.emptyBottlesOut} loose empties` : ""].filter(Boolean).join(" + ")} out</span>}</span>
         <strong className="shrink-0">{deliveryMoney(line.subtotal)}</strong>
       </li>)}
     </ul>
@@ -248,7 +248,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
       </ul>}
       {emptyView.items.filter(({ product, crates }) => product.returnable && product.brewery && (product.returnedSets ?? 0) > 0 && crates > 0).map(({ product }) => (
         <label key={product.id} className="mt-3 block rounded-xl border border-stone-200 p-3 text-sm font-semibold">
-          {product.name}: returned sets sent
+          {product.name}: complete brewery sets sent
           <span className="mt-1 block text-xs font-normal text-stone-600">
             {product.returnedSets} {breweryLabels[product.brewery!]} sets available across all drinks. Enter only complete sets the supplier accepted.
           </span>

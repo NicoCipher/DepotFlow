@@ -187,4 +187,7 @@ await go("docs/release-evidence/candidate-owner-agreed-empty-settlement.sql");
 await go("docs/release-evidence/candidate-brewery-returns-purchases.sql");
 await go("supabase/tests/business-browser/verify_brewery_returns_purchases.sql");
 console.log("PASS: all brewery returns are posted once and can be spent explicitly in tenant purchases.");
+await go("docs/release-evidence/candidate-opening-brewery-stock-carry-forward.sql");
+await go("supabase/tests/business-browser/verify_opening_brewery_stock_carry_forward.sql");
+console.log("PASS: confirmed opening sets carry forward once by brewery; loose, stale and oversized records are excluded.");
 } finally {await db.close();}
