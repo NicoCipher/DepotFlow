@@ -18,7 +18,7 @@ import {
   hasUnmatchedSaleEmpties,
   leaveUnrelatedEmptiesOutOfSale,
   missingEmptiesMessage,
-  noBottlesReturnedState,
+  nothingReturnedState,
   simpleBottleReturnChoice,
   type EmptiesMatchResult,
 } from "@/domain/sale-empties";
@@ -176,7 +176,17 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
       cause instanceof Error ? cause.message : "Check the returned empties.";
   }
 
+  const noneSelected = state.mode === "actual" && state.nothingReturned === true &&
+    Object.keys(state.returnedCrates).length === 0 && Object.keys(state.returnedBottles).length === 0 &&
+    !state.decisions?.length;
+  const editReturns = state.mode === "actual" && !noneSelected;
+
   function useActualReturns() {
+    if (state.mode === "actual") {
+      // Reopening the editor never overwrites the counts already entered.
+      if (noneSelected) update({ emptiesV2: { ...state, nothingReturned: undefined } });
+      return;
+    }
     try {
       const exact = expected;
       if (!exact) throw new Error("Check the empties first.");
@@ -191,6 +201,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
         emptiesV2: {
           ...state,
           mode: "actual",
+          nothingReturned: undefined,
           confirmedAllReturned: null,
           decisions: [],
           returnedCrates,
@@ -198,7 +209,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
         },
       });
     } catch {
-      update({ emptiesV2: { ...state, mode: "actual", confirmedAllReturned: null } });
+      update({ emptiesV2: { ...state, mode: "actual", nothingReturned: undefined, confirmedAllReturned: null } });
     }
   }
 
@@ -212,9 +223,6 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
   }
   const totalExpectedCrates = [...expectedCrates.values()].reduce((sum, n) => sum + n, 0);
   const totalExpectedBottles = [...expectedBottles.values()].reduce((sum, n) => sum + n, 0);
-  const noBottlesSelected = state.mode === "actual" && totalExpectedBottles > 0 &&
-    [...expectedBottles.keys()].every(type => state.returnedBottles[type] === "0") &&
-    Object.values(state.returnedBottles).every(value => value === "0");
   const bulkGroups = expected ? bulkReturnGroups(expected, catalog) : [];
   const visibleBulkGroups = bulkGroups.filter((group) =>
     bulkReturnParts(
@@ -329,7 +337,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
             )}
           </div>
         )}
-        <div role="group" aria-label="Empties returned" className="grid gap-2 sm:grid-cols-2">
+        <div role="group" aria-label="Empties returned" className="grid gap-2 sm:grid-cols-3">
           <button
             type="button"
             aria-pressed={exactConfirmed}
@@ -344,6 +352,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
                 emptiesV2: {
                   ...state,
                   mode: "exact",
+                  nothingReturned: undefined,
                   confirmedAllReturned: allReturnedConfirmationKey(draft, expected),
                   decisions: [],
                   returnedCrates: {},
@@ -353,52 +362,53 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
             }}
           >
             <span>
-              <strong className="block text-base">{exactConfirmed ? "All returned · Confirmed" : "Yes, all empty returns received"}</strong>
+              <strong className="block text-base">All returned</strong>
             </span>
             <span className={"flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 " + (exactConfirmed ? "border-emerald-800 bg-emerald-800 text-white" : "border-stone-400")} aria-hidden="true">
               {exactConfirmed && <SaleIcon name="check" className="h-4 w-4" />}
             </span>
           </button>
-          {totalExpectedBottles > 0 && (
+          {(totalExpectedBottles > 0 || totalExpectedCrates > 0) && (
             <button
               type="button"
               disabled={!expected}
-              aria-pressed={noBottlesSelected}
+              aria-pressed={noneSelected}
               className={"flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-left disabled:opacity-60 " +
-                (noBottlesSelected ? "border-emerald-800 bg-emerald-50 text-emerald-950" : "border-stone-200 bg-white text-stone-900 hover:border-emerald-300")}
+                (noneSelected ? "border-emerald-800 bg-emerald-50 text-emerald-950" : "border-stone-200 bg-white text-stone-900 hover:border-emerald-300")}
               onClick={() => {
                 if (!expected) return;
+                setExtraCrates([]);
                 setExtraBottles([]);
                 setChoiceError("");
-                update({ emptiesV2: noBottlesReturnedState(state, expected) });
+                update({ emptiesV2: nothingReturnedState(state) });
               }}
             >
               <span className="min-w-0">
-                <strong className="block text-base">{noBottlesSelected ? "No empty bottles · Selected" : "No empty bottles came in"}</strong>
+                <strong className="block text-base">Nothing returned</strong>
               </span>
-              <span className={"flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 " + (noBottlesSelected ? "border-emerald-800 bg-emerald-800 text-white" : "border-stone-400")} aria-hidden="true">
-                {noBottlesSelected && <SaleIcon name="check" className="h-4 w-4" />}
+              <span className={"flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 " + (noneSelected ? "border-emerald-800 bg-emerald-800 text-white" : "border-stone-400")} aria-hidden="true">
+                {noneSelected && <SaleIcon name="check" className="h-4 w-4" />}
               </span>
             </button>
           )}
           <button
             type="button"
-            aria-pressed={state.mode === "actual" && !noBottlesSelected}
-            className={"flex min-h-11 items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-left " + (state.mode === "actual" && !noBottlesSelected ? "border-emerald-800 bg-emerald-50 text-emerald-950" : "border-stone-200 bg-white text-stone-900 hover:border-emerald-300")}
+            aria-pressed={editReturns}
+            className={"flex min-h-11 items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-left " + (editReturns ? "border-emerald-800 bg-emerald-50 text-emerald-950" : "border-stone-200 bg-white text-stone-900 hover:border-emerald-300")}
             onClick={useActualReturns}
           >
             <span>
-              <strong className="block text-base">Something is different</strong>
+              <strong className="block text-base">Something different</strong>
             </span>
-            <span className={"flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 " + (state.mode === "actual" && !noBottlesSelected ? "border-emerald-800 bg-emerald-800 text-white" : "border-stone-400")} aria-hidden="true">
-              {state.mode === "actual" && !noBottlesSelected && <SaleIcon name="check" className="h-4 w-4" />}
+            <span className={"flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 " + (editReturns ? "border-emerald-800 bg-emerald-800 text-white" : "border-stone-400")} aria-hidden="true">
+              {editReturns && <SaleIcon name="check" className="h-4 w-4" />}
             </span>
           </button>
         </div>
         {state.mode === "exact" && !exactConfirmed && (
           <p role="status" className="flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-950">
             <SaleIcon name="shield" className="h-4 w-4 shrink-0" />
-            Tap “Yes, all empty returns received” to confirm.
+            Tap “All returned” to confirm.
           </p>
         )}
       </section>
@@ -469,7 +479,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
         </details>
       )}
 
-      {state.mode === "actual" && (
+      {editReturns && (
         <section aria-labelledby="returned-quantity-heading" className="space-y-4">
           <div>
             <h3 id="returned-quantity-heading" className="text-lg font-bold text-stone-950">Count what came back</h3>
@@ -926,7 +936,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
 
       {state.mode === "actual" && !actualHasException && !hasFieldErrors && (
         <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-950">
-          These numbers still match what was expected. If everything came back correctly, choose “Yes, all empty returns received” above.
+          These numbers still match what was expected. If everything came back correctly, choose “All returned” above.
         </p>
       )}
 

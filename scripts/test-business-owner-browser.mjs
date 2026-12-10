@@ -759,7 +759,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     await page.getByLabel("Full crates").fill("1");
     await page.getByRole("button", { name: "Add drink to sale" }).click();
     await page.getByRole("button", { name: "Review returned empties" }).click();
-    await page.getByRole("button", { name: /Yes, all empty returns received/ }).click();
+    await page.getByRole("button", { name: "All returned", exact:true }).click();
     if (await enterPayment.isVisible()) await enterPayment.click();
     await page.getByLabel("Paying now for drinks (₦)").fill("8000");
     await page.getByRole("button", { name: "One method", exact: true }).click();
@@ -944,7 +944,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await page.getByLabel("Full crates").fill("1");
   await page.getByRole("button", { name: "Add drink to sale" }).click();
   await page.getByRole("button", { name: "Review returned empties" }).click();
-  await page.getByRole("button", { name: /Yes, all empty returns received/ }).click();
+  await page.getByRole("button", { name: "All returned", exact:true }).click();
   if (await enterPayment.isVisible()) await enterPayment.click();
   await page.getByLabel("Paying now for drinks (₦)").fill("8000");
   sql("update private.business_sales_gate set enabled=false where singleton");
@@ -1559,7 +1559,7 @@ try {
   await page.getByLabel("Full crates").fill("1");
   await page.getByRole("button", { name: "Add drink to sale" }).click();
   await page.getByRole("button", { name: "Review returned empties" }).click();
-  await page.getByRole("button", { name: /Something is different/ }).click();
+  await page.getByRole("button", { name: "Something different", exact:true }).click();
   await page.getByRole("textbox", { name: "E2E return crate empty crates" }).fill("0");
   await page.getByRole("textbox", { name: "Empty bottles · E2E return bottle" }).fill("10");
   await page.locator("details").filter({ hasText: "Add a different type" }).locator("summary").click();
