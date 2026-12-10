@@ -1,3 +1,4 @@
+-- Standalone staged update; not part of the historic Phase A replay.
 begin;
 set local lock_timeout='5s';
 set local statement_timeout='60s';
@@ -86,8 +87,16 @@ begin
   end if;
   perform 1 from private.legacy_write_scope_gate where enabled is true for share;
   if not found then raise exception 'Depot payment access unavailable' using errcode='42501'; end if;
-  perform 1 from private.business_customer_payment_gate where enabled is true for share;
-  if not found then raise exception 'Depot payment access unavailable' using errcode='42501'; end if;
+  -- Production uses the scoped checkout lock with broad switches OFF.
+  -- Historical pre-pilot schemas still use the canonical broad payment gate.
+  if to_regprocedure('private.lock_full_checkout_pilot(uuid)') is not null then
+    if not private.lock_full_checkout_pilot(p_depot) then
+      raise exception 'Depot payment access unavailable' using errcode='42501';
+    end if;
+  else
+    perform 1 from private.business_customer_payment_gate where enabled is true for share;
+    if not found then raise exception 'Depot payment access unavailable' using errcode='42501'; end if;
+  end if;
   -- Same request cannot race across sales or be silently reused with new details.
   perform pg_advisory_xact_lock(hashtextextended('sale-payment:'||p_depot::text||':'||p_request::text,0));
   select * into v_sale from public.sales where id=p_sale and business_id=p_depot for update;

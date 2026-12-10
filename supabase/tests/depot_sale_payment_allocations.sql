@@ -29,7 +29,16 @@ insert into private.legacy_write_scope_gate(singleton,business_id,enabled,enable
 values(true,'91000000-0000-4000-9000-000000000001',true,pg_catalog.now());
 update private.business_customer_registration_gate set enabled=true;
 update private.business_customer_opening_gate set enabled=true;
-update private.business_customer_payment_gate set enabled=true;
+do $test_gate$
+begin
+  if to_regclass('private.full_checkout_pilot') is not null then
+    update private.business_sales_gate set enabled=false;
+    update private.business_customer_payment_gate set enabled=false;
+    update private.full_checkout_pilot set enabled=true,business_id='91000000-0000-4000-9000-000000000011';
+  else
+    update private.business_customer_payment_gate set enabled=true;
+  end if;
+end $test_gate$;
 
 select pg_catalog.set_config('request.jwt.claim.sub',
  '91000000-0000-4000-8000-000000000002',true);
