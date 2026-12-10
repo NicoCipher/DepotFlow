@@ -143,6 +143,18 @@ export function readDeliveryReceipt(value: unknown): DeliveryReceipt | null {
   return r;
 }
 
+export type DeliveryAttempt = { requestId: string; receivedOn: string; receipt: DeliveryReceipt | null; matches: boolean };
+export function readDeliveryAttempt(value: unknown): DeliveryAttempt | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const r = value as Partial<DeliveryAttempt>;
+  if (typeof r.requestId !== "string" || !/^[a-f0-9-]{36}$/i.test(r.requestId) ||
+      typeof r.receivedOn !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(r.receivedOn) ||
+      typeof r.matches !== "boolean") return null;
+  const receipt = r.receipt === null ? null : readDeliveryReceipt(r.receipt);
+  if (r.receipt !== null && (!receipt || receipt.id !== r.requestId || receipt.receivedOn !== r.receivedOn)) return null;
+  return { requestId: r.requestId, receivedOn: r.receivedOn, receipt, matches: r.matches };
+}
+
 export function deliveryMoney(value: number) {
   return `₦${value.toLocaleString("en-NG", { minimumFractionDigits: Number.isInteger(value) ? 0 : 2, maximumFractionDigits: 2 })}`;
 }

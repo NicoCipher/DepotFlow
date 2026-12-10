@@ -168,7 +168,14 @@ begin
     perform public.record_stock_delivery(v_depot,v_id,v_date,jsonb_set(v_lines,'{0,expected_empty_bottles}','11'));
     raise exception 'Stale loose empty balance was accepted';
   exception when invalid_parameter_value then null; end;
-  v_saved:=public.record_stock_delivery(v_depot,v_id,v_date,v_lines);
+  if (public.stock_delivery_attempt(v_depot,v_id,v_date,v_lines)->>'matches')<>'true'
+    or (public.stock_delivery_attempt(v_depot,gen_random_uuid(),v_date,v_lines)->>'matches')<>'false'
+  then raise exception 'A second attempt could replace the first'; end if;
+  v_saved:=public.commit_stock_delivery_attempt(v_depot,v_id);
+  if public.dismiss_stock_delivery_attempt(v_depot,v_id,false)
+    or public.stock_delivery_attempt(v_depot)->'receipt' is distinct from v_saved
+    or public.commit_stock_delivery_attempt(v_depot,v_id) is distinct from v_saved
+  then raise exception 'Lost-response recovery failed'; end if;
   if (v_saved->>'total')::numeric<>4225.50
     or v_saved#>>'{lines,0,emptyBottlesOut}'<>'5' or v_saved#>>'{lines,0,extraCratesOut}'<>'1' or v_saved#>>'{lines,0,looseBottles}'<>'6'
     or public.record_stock_delivery(v_depot,v_id,v_date,v_lines) is distinct from v_saved then
@@ -176,6 +183,31 @@ begin
   end if;
 end;
 $purchase$;
+reset role;
+update private.business_receiving_gate set enabled=false;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','89f00000-0000-4000-8000-000000000003',true);
+do $other$
+begin
+  if public.stock_delivery_attempt('89f00000-0000-4000-9000-000000000021') is not null
+    then raise exception 'Another owner recovered the wrong receipt'; end if;
+end;
+$other$;
+select set_config('request.jwt.claim.sub','89f00000-0000-4000-8000-000000000002',true);
+do $resume$
+declare
+  depot uuid:='89f00000-0000-4000-9000-000000000021';
+  req uuid:='89f00000-0000-4000-9000-000000000104';
+begin
+  if public.stock_delivery_attempt(depot)->'receipt' is distinct from public.commit_stock_delivery_attempt(depot,req)
+    or not public.dismiss_stock_delivery_attempt(depot,req,true) or public.stock_delivery_attempt(depot) is not null
+    then raise exception 'Saved receipt did not recover and close while receiving was paused'; end if;
+  begin
+    perform public.commit_stock_delivery_attempt(depot,req);
+    raise exception 'Dismissed attempt can still commit';
+  exception when insufficient_privilege then null; end;
+end;
+$resume$;
 select set_config('request.jwt.claim.sub','89f00000-0000-4000-8000-000000000001',true);
 do $legacy$
 declare

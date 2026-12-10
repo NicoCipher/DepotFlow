@@ -1052,6 +1052,8 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     await otherReceiving.getByRole("button", { name: "Save purchase" }).click();
     await otherReceiving.getByRole("status").filter({ hasText: "Purchase saved" }).waitFor();
     assert.deepEqual(receiptSnapshot(), first);
+    await otherReceiving.getByRole("button", { name: "Record another purchase", exact: true }).click();
+    await otherReceiving.getByRole("searchbox", { name: "Find a drink" }).waitFor();
 
     await receiving.getByRole("button", { name: "Save purchase" }).click();
     await receiving.getByRole("alert").filter({ hasText: "The delivery can’t be saved as shown." }).waitFor();
@@ -1118,14 +1120,16 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     assert.equal(newer.code, 0, newer.error);
     const now = { ...second, stock: 44 };
     assert.deepEqual(receiptSnapshot(), now);
-    await receiving.getByRole("button", { name: "Retry same purchase" }).click();
+    await receiving.reload();
     const reviewed = receiving.getByRole("status").filter({ hasText: "Purchase saved" });
     await reviewed.getByRole("heading", { name: "Purchase saved", exact: true }).waitFor();
     assert.deepEqual(receiptSnapshot(), now, "Same-ID recovery must not duplicate the receipt or overwrite later stock");
     for (const table of ["private.stock_receipts", "public.stock_movements", "private.business_receiving_requests"]) {
       assert.equal(sql(`select count(*) from ${table} where business_id='${businessId}' and request_id='${savedId}'`), "1");
     }
-    console.log("PASS: committed receiving response lost, same-tab owner reauth and exact retry recovered one receipt and preserved a newer stock count.");
+    console.log("PASS: committed receiving response lost, owner reauth and reload recovered one receipt and preserved a newer stock count.");
+    await receiving.getByRole("button", { name: "Record another purchase", exact: true }).click();
+    await receiving.getByRole("searchbox", { name: "Find a drink" }).waitFor();
     assert.equal((await receiving.goto(receiveURL))?.status(), 200);
     await receiving.getByRole("button", { name: "½ crate, 10 bottles", exact: true }).click();
     await receiving.getByLabel("Cost per crate (₦)", { exact: true }).fill("6001");

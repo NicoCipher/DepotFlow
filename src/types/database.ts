@@ -1065,6 +1065,18 @@ export type Database = {
       }
     }
     Functions: {
+      stock_delivery_attempt: {
+        Args: { p_business_id: string | null; p_request_id?: string; p_received_on?: string; p_lines?: Json }
+        Returns: Json
+      }
+      commit_stock_delivery_attempt: {
+        Args: { p_business_id: string | null; p_request_id: string }
+        Returns: Json
+      }
+      dismiss_stock_delivery_attempt: {
+        Args: { p_business_id: string | null; p_request_id: string; p_expect_saved: boolean }
+        Returns: boolean
+      }
       stock_delivery_overview: {
         Args: { p_business_id: string | null }
         Returns: Json

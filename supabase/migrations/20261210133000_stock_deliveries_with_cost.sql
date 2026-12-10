@@ -315,4 +315,101 @@ end;
 $$;
 revoke all on function public.record_stock_delivery(uuid,uuid,date,jsonb) from public,anon,authenticated,service_role;
 grant execute on function public.record_stock_delivery(uuid,uuid,date,jsonb) to authenticated;
+-- A durable pointer per owner and depot, independent of the browser.
+create table private.stock_delivery_attempts (
+  business_id uuid not null references private.businesses(id) on delete restrict,
+  owner_id uuid not null references auth.users(id) on delete restrict,
+  request_id uuid not null,
+  received_on date not null,
+  lines jsonb not null,
+  primary key (business_id,owner_id)
+);
+alter table private.stock_delivery_attempts enable row level security;
+revoke all on private.stock_delivery_attempts from public,anon,authenticated,service_role;
+
+create function private.stock_delivery_owner_depot(p_business_id uuid) returns uuid
+language plpgsql security definer set search_path='' as $$
+declare v_id uuid;
+begin
+  if auth.uid() is null then return null; end if;
+  if p_business_id is null and not private.verified_legacy_owner_read() then return null; end if;
+  select b.id into v_id from private.businesses b
+    join private.business_memberships m on m.business_id=b.id
+    where b.status='active' and m.user_id=auth.uid() and m.status='active' and m.member_kind='owner'
+      and ((p_business_id is null and b.legacy_singleton is true)
+        or (b.id=p_business_id and b.legacy_singleton is null))
+    for share of b,m;
+  return v_id;
+end;
+$$;
+revoke all on function private.stock_delivery_owner_depot(uuid) from public,anon,authenticated,service_role;
+
+create function public.stock_delivery_attempt(
+  p_business_id uuid, p_request_id uuid default null,
+  p_received_on date default null, p_lines jsonb default null
+) returns jsonb
+language plpgsql security definer set search_path='' as $$
+declare v_id uuid:=private.stock_delivery_owner_depot(p_business_id);
+  v_actor uuid:=auth.uid(); row private.stock_delivery_attempts%rowtype; saved jsonb;
+begin
+  if v_id is null then return null; end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('stock-delivery:'||v_id::text,0));
+  select * into row from private.stock_delivery_attempts where business_id=v_id and owner_id=v_actor;
+  if not found then
+    if p_request_id is null then return null; end if;
+    if private.stock_delivery_depot(p_business_id) is distinct from v_id then
+      raise exception 'Receiving is not available to this depot owner' using errcode='42501';
+    end if;
+    if p_received_on is null or p_received_on < date '0001-01-01'
+      or p_received_on > (pg_catalog.now() at time zone 'Africa/Lagos')::date
+      or pg_catalog.jsonb_typeof(p_lines) is distinct from 'array'
+    then raise exception 'Check the purchase date and drinks' using errcode='22023'; end if;
+    if pg_catalog.jsonb_array_length(p_lines) not between 1 and 50 or pg_catalog.octet_length(p_lines::text)>32000
+    then raise exception 'Check the purchase drinks' using errcode='22023'; end if;
+    insert into private.stock_delivery_attempts(business_id,owner_id,request_id,received_on,lines)
+      values(v_id,v_actor,p_request_id,p_received_on,p_lines) returning * into row;
+  end if;
+  select receipt into saved from private.stock_deliveries
+    where business_id=v_id and owner_id=v_actor and request_id=row.request_id;
+  return pg_catalog.jsonb_build_object('requestId',row.request_id,'receivedOn',row.received_on,'receipt',saved,
+    'matches',p_request_id is null or (p_request_id=row.request_id and p_received_on=row.received_on and p_lines=row.lines));
+end;
+$$;
+revoke all on function public.stock_delivery_attempt(uuid,uuid,date,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.stock_delivery_attempt(uuid,uuid,date,jsonb) to authenticated;
+
+create function public.commit_stock_delivery_attempt(p_business_id uuid,p_request_id uuid) returns jsonb
+language plpgsql security definer set search_path='' as $$
+declare v_id uuid:=private.stock_delivery_owner_depot(p_business_id);
+  v_actor uuid:=auth.uid(); row private.stock_delivery_attempts%rowtype; saved jsonb;
+begin
+  if v_id is null then raise exception 'Purchase recovery is unavailable' using errcode='42501'; end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('stock-delivery:'||v_id::text,0));
+  select * into row from private.stock_delivery_attempts
+    where business_id=v_id and owner_id=v_actor and request_id=p_request_id;
+  if not found then raise exception 'Purchase attempt is no longer active' using errcode='42501'; end if;
+  select receipt into saved from private.stock_deliveries
+    where business_id=v_id and owner_id=v_actor and request_id=p_request_id;
+  if found then return saved; end if;
+  return public.record_stock_delivery(p_business_id,p_request_id,row.received_on,row.lines);
+end;
+$$;
+revoke all on function public.commit_stock_delivery_attempt(uuid,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.commit_stock_delivery_attempt(uuid,uuid) to authenticated;
+
+create function public.dismiss_stock_delivery_attempt(p_business_id uuid,p_request_id uuid,p_expect_saved boolean) returns boolean
+language plpgsql security definer set search_path='' as $$
+declare v_id uuid:=private.stock_delivery_owner_depot(p_business_id); v_actor uuid:=auth.uid();
+begin
+  if v_id is null or p_expect_saved is null then return false; end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('stock-delivery:'||v_id::text,0));
+  if (exists(select 1 from private.stock_deliveries
+      where business_id=v_id and owner_id=v_actor and request_id=p_request_id)) is distinct from p_expect_saved
+  then return false; end if;
+  delete from private.stock_delivery_attempts where business_id=v_id and owner_id=v_actor and request_id=p_request_id;
+  return found;
+end;
+$$;
+revoke all on function public.dismiss_stock_delivery_attempt(uuid,uuid,boolean) from public,anon,authenticated,service_role;
+grant execute on function public.dismiss_stock_delivery_attempt(uuid,uuid,boolean) to authenticated;
 commit;

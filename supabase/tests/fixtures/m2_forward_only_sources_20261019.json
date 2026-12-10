@@ -618,7 +618,7 @@
     },
     {
       "filename": "20261210133000_stock_deliveries_with_cost.sql",
-      "git_blob_sha1": "f7f7a1492615dab5dbfb7106d11e7f7ed5a3f6e2",
+      "git_blob_sha1": "4f88ffddf92620aa7d1449b785f838ac7922b26a",
       "reason": "Later depot-scoped purchase recording migration. Excluded from the historical Phase A package; requires its own deployment review and approval."
     },
     {

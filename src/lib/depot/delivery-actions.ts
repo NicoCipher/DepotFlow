@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { isUuid } from "@/domain/ids";
 import { businessDateInLagos } from "@/domain/opening-business-date";
-import { readDeliveryReceipt, reviewDelivery, type DeliveryEntry, type DeliveryLine, type DeliveryReceipt } from "@/domain/stock-deliveries";
+import { readDeliveryAttempt, readDeliveryReceipt, reviewDelivery, type DeliveryEntry, type DeliveryLine, type DeliveryReceipt } from "@/domain/stock-deliveries";
 import { validateBusinessDate } from "@/domain/stock-count";
 import { createClient } from "@/lib/supabase/server";
 import { purchaseProducts } from "@/lib/depot/stock-purchase-data";
@@ -34,11 +34,24 @@ export async function saveStockDelivery(
     const db = await createClient();
     const { data: { user } } = await db.auth.getUser();
     if (user?.id !== ownerId) return { state: "unconfirmed", message: "Sign in again as the same owner, then retry this delivery." };
-    const { data, error } = await db.rpc("record_stock_delivery", {
+    const attempt = await db.rpc("stock_delivery_attempt", {
       p_business_id: businessId, p_request_id: requestId, p_received_on: receivedOn, p_lines: lines,
     });
+    const prepared = readDeliveryAttempt(attempt.data);
+    if (attempt.error || !prepared) return uncertain;
+    if (!prepared.matches || prepared.requestId !== requestId) return {
+      state: "unconfirmed", message: "Another purchase needs your attention. Reload this page to check it first.",
+    };
+    const { data, error } = prepared.receipt ? { data: prepared.receipt, error: null } :
+      await db.rpc("commit_stock_delivery_attempt", { p_business_id: businessId, p_request_id: requestId });
     if (error) {
-      if (error.code === "22023") return { state: "rejected", message: "The delivery can’t be saved as shown. Check the drink, quantity, cost and latest empty stock, then review again." };
+      if (error.code === "22023") {
+        const cleared = await db.rpc("dismiss_stock_delivery_attempt", {
+          p_business_id: businessId, p_request_id: requestId, p_expect_saved: false,
+        });
+        if (cleared.error || cleared.data !== true) return uncertain;
+        return { state: "rejected", message: "The delivery can’t be saved as shown. Check the drink, quantity, cost and latest empty stock, then review again." };
+      }
       if (error.code === "42501") return { state: "unconfirmed", message: "Receiving isn’t available right now. Keep this delivery open and retry when access is restored." };
       return uncertain;
     }
@@ -57,6 +70,33 @@ export async function saveStockDelivery(
   }
 }
 
+
+export async function resumeStockPurchase(businessId: string | null, requestId: string): Promise<DeliverySave> {
+  const fallback: DeliverySave = { state: "unconfirmed", message: "Couldn’t check the purchase. Try again without entering it twice." };
+  if ((businessId !== null && !isUuid(businessId)) || !isUuid(requestId)) return fallback;
+  try {
+    const db = await createClient();
+    const { data, error } = await db.rpc("commit_stock_delivery_attempt",
+      { p_business_id: businessId, p_request_id: requestId });
+    const receipt = readDeliveryReceipt(data);
+    if (error?.code === "22023") return { state: "rejected", message: "Stock changed. Discard this attempt and review the purchase again." };
+    if (error || !receipt || receipt.id !== requestId) return fallback;
+    const prefix = businessId ? `/businesses/${businessId}` : "";
+    revalidatePath(`${prefix}/stock`);
+    revalidatePath(`${prefix}/stock/receive`);
+    return { state: "saved", receipt };
+  } catch { return fallback; }
+}
+
+export async function dismissStockPurchase(businessId: string | null, requestId: string, saved: boolean) {
+  if ((businessId !== null && !isUuid(businessId)) || !isUuid(requestId)) return false;
+  try {
+    const db = await createClient();
+    const r = await db.rpc("dismiss_stock_delivery_attempt",
+      { p_business_id: businessId, p_request_id: requestId, p_expect_saved: saved });
+    return !r.error && r.data === true;
+  } catch { return false; }
+}
 
 export async function reviewStockPurchase(
   businessId: string | null, ownerId: string, entries: DeliveryEntry[],

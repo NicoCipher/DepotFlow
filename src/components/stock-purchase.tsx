@@ -5,8 +5,8 @@ import { useState, useTransition } from "react";
 import { CustomerIcon } from "@/components/customer-icon";
 import { ProductImage } from "@/components/product-image";
 import { SaleIcon } from "@/components/sale-icon";
-import { deliveryMoney, positiveWhole, purchaseCount, purchaseLineCost, purchaseQuantity, type reviewDelivery, type DeliveryEntry, type DeliveryProduct, type DeliveryReceipt } from "@/domain/stock-deliveries";
-import { reviewStockPurchase, saveStockDelivery, type DeliverySave } from "@/lib/depot/delivery-actions";
+import { deliveryMoney, positiveWhole, purchaseCount, purchaseLineCost, purchaseQuantity, type reviewDelivery, type DeliveryAttempt, type DeliveryEntry, type DeliveryProduct, type DeliveryReceipt } from "@/domain/stock-deliveries";
+import { dismissStockPurchase, resumeStockPurchase, reviewStockPurchase, saveStockDelivery, type DeliverySave } from "@/lib/depot/delivery-actions";
 
 type Review = ReturnType<typeof reviewDelivery>;
 const panel = "rounded-2xl border border-stone-200 bg-white p-4 sm:p-5";
@@ -32,9 +32,9 @@ const backClass = "depot-flow-control -ml-3";
 type Screen = "drinks" | "empties" | "review";
 const labels = { drinks: "Drinks", empties: "Empties", review: "Review" } as const;
 
-export function StockPurchase({ businessId, ownerId, products, today, initialProduct, recent }: {
+export function StockPurchase({ businessId, ownerId, products, today, initialProduct, recent, initialAttempt }: {
   businessId: string | null; ownerId: string; products: DeliveryProduct[]; today: string;
-  initialProduct?: string; recent: DeliveryReceipt[];
+  initialProduct?: string; recent: DeliveryReceipt[]; initialAttempt?: DeliveryAttempt;
 }) {
   const [entries, setEntries] = useState<DeliveryEntry[]>([]);
   const [edit, setEdit] = useState<DeliveryEntry | null>(() =>
@@ -47,7 +47,8 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
   const [verified, setVerified] = useState<Review>();
   const [requestId, setRequestId] = useState<string>();
   const [message, setMessage] = useState("");
-  const [result, setResult] = useState<DeliverySave>();
+  const [result, setResult] = useState<DeliverySave | undefined>(() =>
+    initialAttempt?.receipt ? { state: "saved", receipt: initialAttempt.receipt } : undefined);
   const [pending, start] = useTransition();
   const productsById = new Map(products.map(product => [product.id, product]));
   const active = edit ? productsById.get(edit.productId) : undefined;
@@ -96,14 +97,44 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
       if (response.state === "saved") window.scrollTo(0, 0);
     });
   }
+  function clearAttempt(id: string, saved: boolean) {
+    setMessage("");
+    start(async () => {
+      const cleared = await dismissStockPurchase(businessId, id, saved).catch(() => false);
+      if (cleared) {
+        window.location.assign(`${base}/stock/receive`);
+      } else {
+        setMessage("Couldn’t close this purchase. Reload to check it before starting another.");
+      }
+    });
+  }
+
   if (result?.state === "saved") return <div className="space-y-4">
     <section className={panel} role="status">
       <h2 className="flex items-center gap-2 text-xl font-bold"><CustomerIcon name="check" className="size-6 text-emerald-800" /> Purchase saved</h2>
       <p className="mt-1 mb-4 text-sm text-stone-600">Drinks added to stock.</p>
       <Receipt receipt={result.receipt} />
     </section>
-    <a href={`${base}/stock/receive`} className="primary inline-flex min-h-12 w-full items-center justify-center">Record another purchase</a>
+    {message && <p role="alert" className="text-sm text-amber-900">{message}</p>}
+    <button type="button" disabled={pending} onClick={() => clearAttempt(result.receipt.id, true)}
+      className="primary min-h-12 w-full">Record another purchase</button>
   </div>;
+
+  if (initialAttempt) return <section className={panel}>
+    <h2 className="text-xl font-extrabold">Finish your last purchase</h2>
+    <p className="mt-1 mb-3 text-sm text-stone-600">The save wasn’t confirmed. Continue this purchase instead of entering it again.</p>
+    {result?.message && <p role="alert" className="mb-3 rounded-lg bg-amber-50 p-2 text-sm text-amber-950">{result.message}</p>}
+    {message && <p role="alert" className="mb-3 text-sm text-amber-900">{message}</p>}
+    <p className="mb-3 text-sm font-semibold">Purchase date: {initialAttempt.receivedOn}</p>
+    <button type="button" disabled={pending} className="primary min-h-12 w-full"
+      onClick={() => {
+        if (result?.state === "rejected") { clearAttempt(initialAttempt.requestId, false); return; }
+        start(async () => setResult(await resumeStockPurchase(businessId, initialAttempt.requestId)
+          .catch((): DeliverySave => ({ state: "unconfirmed", message: "Couldn’t check the purchase. Try again." }))));
+      }}>
+      {pending ? "Checking…" : result?.state === "rejected" ? "Discard and review again" : "Continue purchase"}
+    </button>
+  </section>;
 
   const alert = message ? <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">{message}</p> : null;
   const tabs = <ol aria-label="Purchase progress" className="grid grid-cols-3 gap-2 text-center text-xs font-bold">

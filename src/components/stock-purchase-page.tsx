@@ -1,18 +1,24 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { notFound, redirect } from "next/navigation";
 import { businessDateInLagos } from "@/domain/opening-business-date";
-import { readDeliveryReceipt, type DeliveryReceipt } from "@/domain/stock-deliveries";
+import { readDeliveryAttempt, readDeliveryReceipt, type DeliveryReceipt } from "@/domain/stock-deliveries";
 import { createClient } from "@/lib/supabase/server";
 import { CustomerIcon } from "@/components/customer-icon";
 import { StockPurchase } from "@/components/stock-purchase";
 import { purchaseProducts } from "@/lib/depot/stock-purchase-data";
 
-export async function StockPurchasePage({ businessId, drink }: { businessId: string | null; drink?: string }) {
+export async function StockPurchasePage({ businessId, drink, legacy }: { businessId: string | null; drink?: string; legacy?: () => Promise<ReactNode> }) {
   const db = await createClient();
   const { data: { user }, error: authError } = await db.auth.getUser();
   if (!user || authError) redirect("/sign-in");
   const prefix = businessId ? `/businesses/${businessId}` : "";
-  const overview = await db.rpc("stock_delivery_overview", { p_business_id: businessId });
+  const [overview, recovery] = await Promise.all([
+    db.rpc("stock_delivery_overview", { p_business_id: businessId }),
+    db.rpc("stock_delivery_attempt", { p_business_id: businessId }),
+  ]);
+  const attempt = readDeliveryAttempt(recovery.data);
+  if (legacy && (overview.error?.code === "PGRST202" || overview.error?.code === "42883")) return legacy();
   const value = overview.data;
   const scope = value && typeof value === "object" && !Array.isArray(value) ? value.businessId : null;
   if (typeof scope === "string" && businessId && scope !== businessId) notFound();
@@ -32,7 +38,10 @@ export async function StockPurchasePage({ businessId, drink }: { businessId: str
     <header className="space-y-1">
       <h1 className="text-2xl font-extrabold text-stone-950">Record purchase</h1>
     </header>
-    {typeof scope !== "string" ? <p className="rounded-xl border bg-white p-4 text-sm">Purchases aren’t available for this depot yet.</p>
+    {attempt ? <StockPurchase businessId={businessId} ownerId={user.id} products={products} today={businessDateInLagos()}
+      recent={recent} initialAttempt={attempt} /> : recovery.error && typeof scope === "string"
+      ? <p className="rounded-xl border bg-white p-4 text-sm">Couldn’t check for an unfinished purchase. Reload before entering it again.</p>
+      : typeof scope !== "string" ? <p className="rounded-xl border bg-white p-4 text-sm">Purchases aren’t available for this depot yet.</p>
       : products.length === 0 ? <p className="rounded-xl border bg-white p-4 text-sm">No drinks are set up for this depot yet.</p>
       : <>
         <StockPurchase businessId={businessId} ownerId={user.id} products={products} today={businessDateInLagos()}
