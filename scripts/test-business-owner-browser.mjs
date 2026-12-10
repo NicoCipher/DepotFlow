@@ -919,7 +919,9 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     await receivingTab.getByRole("button", { name: "Update drink" }).click();
     await receivingTab.getByRole("button", { name: "Next: Empties" }).click();
     await receivingTab.getByRole("heading", { name: "What went out?" }).waitFor();
-    await receivingTab.getByText("1 in stock · 0 left", { exact: true }).waitFor();
+    const outgoing = receivingTab.getByRole("list", { name: "Full crate exchanges" });
+    await outgoing.getByText("1 available", { exact: true }).waitFor();
+    await outgoing.getByText("1 out", { exact: true }).waitFor();
     assert.equal(sql(`select total_bottles from public.stock where product_id='${openingProductId}' and business_id='${businessId}'`), "23");
     assert.equal(sql(`select quantity from public.empty_crate_stock where business_id='${businessId}'`), "1");
     console.log("PASS: stale receiving tab allowed review using current crates; shortage was rejected and neither review wrote stock.");
