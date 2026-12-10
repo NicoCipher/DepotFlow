@@ -253,7 +253,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
           </div>
           {group.selected > 0 && <p className="mt-1 text-sm font-semibold" aria-live="polite">{group.selected} complete sets out</p>}
           {group.canUseAll && group.selected < group.required && <>
-            <p className="mt-1 text-xs text-[var(--review-muted)]">Use this if the supplier took all {group.required} from this brewery’s complete sets.</p>
+            <p className="mt-1 text-xs text-[var(--review-muted)]">Confirm the supplier took {group.required} complete sets.</p>
             <button type="button" disabled={pending || !!emptyInputMessage} className="primary mt-2 min-h-11 w-full"
               onClick={() => chooseBrewery(group)}>Use {group.required} complete sets</button>
           </>}
@@ -261,7 +261,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
             onClick={() => chooseBrewery(group, true)}>Clear this selection</button>}
         </section>)}
       </div>}
-      {!emptyInputMessage && emptyView.empties.some(item => item.used > 0) && <ul className="mt-1 divide-y divide-[var(--rule)]" aria-label="Full crate exchanges">
+      {!emptyInputMessage && !canResolveWithChoice && emptyView.empties.some(item => item.used > 0) && <ul className="mt-1 divide-y divide-[var(--rule)]" aria-label="Full crate exchanges">
         {emptyView.empties.filter(item => item.used > 0).map(item => <li key={item.id} className="flex items-center gap-3 py-3">
           <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-800"><CustomerIcon name="crate" className="size-5" /></span>
           <span className="min-w-0 flex-1"><strong className="block">{item.name}</strong>
