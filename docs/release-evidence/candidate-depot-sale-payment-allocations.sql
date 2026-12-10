@@ -60,6 +60,9 @@ begin
         join public.customer_payments p on p.business_id=s.business_id and p.customer_id=s.customer_id
         where s.id=p_offer and s.business_id=p_depot and s.receipt_status='valid'
           and p.receipt_status='valid' and p.business_date>=s.business_date
+          -- Filter against the current sale remainder before taking the newest 25.
+          and p.amount <= s.total_amount - s.paid_amount
+            - coalesce((v_totals->>s.id::text)::numeric,0)
           and not exists(select 1 from private.depot_sale_payments a where a.payment_id=p.id)
           and not exists(select 1 from public.sales other where other.business_id=p_depot
             and other.customer_id=p.customer_id and other.account_receipt->>'debtPaymentReference'=p.receipt_number)

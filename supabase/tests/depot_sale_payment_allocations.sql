@@ -46,7 +46,7 @@ insert into public.customers(id,name,phone,business_id) values
  ('92000000-0000-4000-8000-000000000011','A Customer','08000000011',
   '91000000-0000-4000-9000-000000000011');
 insert into public.money_owed(customer_id,amount,business_id) values
- ('92000000-0000-4000-8000-000000000011',10600,
+ ('92000000-0000-4000-8000-000000000011',20600,
   '91000000-0000-4000-9000-000000000011');
 
 select pg_catalog.set_config('request.jwt.claim.sub',
@@ -95,7 +95,7 @@ begin
   if public.apply_depot_sale_payment(depot,sale,linked_key,existing,4000,null,null) is distinct from existing
     or public.apply_depot_sale_payment(depot,sale,linked_key,existing,4000,null,null) is distinct from existing
     then raise exception 'link or link replay failed'; end if;
-  if (select amount from public.money_owed where business_id=depot and customer_id=customer) is distinct from 6600
+  if (select amount from public.money_owed where business_id=depot and customer_id=customer) is distinct from 16600
     then raise exception 'link lowered money owed again'; end if;
   begin
     perform public.apply_depot_sale_payment(depot,sale,gen_random_uuid(),existing,4000,null,null);
@@ -113,7 +113,7 @@ begin
     or (readback->>'dayAmount')::integer is distinct from 4000
     or readback->'paidLater' ? other_sale::text
     or jsonb_array_length(readback->'offers') <> 0
-    or (select amount from public.money_owed where business_id=depot and customer_id=customer) is distinct from 300
+    or (select amount from public.money_owed where business_id=depot and customer_id=customer) is distinct from 10300
     or (select paid_amount from public.sales where id=sale) is distinct from 0::numeric
     or (select count(*) from public.customer_payments where customer_id=customer) is distinct from 2::bigint
     then raise exception 'receipt, debt or day totals incorrect: %',readback; end if;
@@ -129,5 +129,26 @@ begin
     raise exception 'foreign replay accepted';
   exception when insufficient_privilege then null; end;
 end $verify$;
+-- The synthetic opening balance covers these unrelated customer payments.
+do $picker$
+declare
+  depot uuid := '91000000-0000-4000-9000-000000000011';
+  customer uuid := '92000000-0000-4000-8000-000000000011';
+  sale uuid := '94000000-0000-4000-8000-000000000002';
+  exact_id uuid;
+  offers jsonb;
+begin
+  perform set_config('request.jwt.claim.sub','91000000-0000-4000-8000-000000000002',true);
+  exact_id := (public.record_business_customer_payment(depot,gen_random_uuid(),customer,300,'2026-11-14','transfer')->>'paymentId')::uuid;
+  for i in 1..25 loop
+    perform public.record_business_customer_payment(depot,gen_random_uuid(),customer,301,'2026-11-15','transfer');
+  end loop;
+  offers := public.read_depot_sale_payments(depot,array[sale],null,sale)->'offers';
+  if jsonb_array_length(offers) <> 1 or (offers->0->>'id')::uuid is distinct from exact_id
+    then raise exception 'Picker should retain older eligible receipt ahead of newer oversized ones'; end if;
+  perform public.apply_depot_sale_payment(depot,sale,gen_random_uuid(),exact_id,300,null,null);
+  if jsonb_array_length(public.read_depot_sale_payments(depot,array[sale],null,sale)->'offers') <> 0
+    then raise exception 'Settled sale should offer no receipts'; end if;
+end $picker$;
 reset role;
 rollback;
