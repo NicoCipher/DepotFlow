@@ -651,15 +651,16 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
       assert.equal(await sale.count(), allowed ? 1 : 0, label + " must follow the depot’s sales gate");
       if (allowed) assert.equal(await sale.getAttribute("href"), depot + "/sales");
       else if (suffix === "/customers") await page.getByText("E2E opening customer", { exact: true }).waitFor();
-      else await page.getByText(/43 bottles/).waitFor();
+      else await page.getByRole("list", { name: "Drinks on hand" }).getByRole("listitem")
+        .filter({ hasText: "Goldberg" }).getByText("2 crates + 3 bottles", { exact: true }).waitFor();
       if (suffix === "/customers") {
         await page.getByRole("heading",{name:"Your customers",exact:true}).waitFor();
         assert.equal(await page.getByRole("link",{name:"Depot Home",exact:true}).count(),0);
-        const homeLink=page.getByRole("navigation",{name:/^(Mobile shop|Shop)$/}).getByRole("link",{name:"Home",exact:true}).filter({visible:true});
-        assert.equal(await homeLink.getAttribute("href"),depot);
-        // Use keyboard activation; Next’s dev-only indicator overlays this mobile corner in CI.
-        await homeLink.press("Enter");
-      } else await page.getByRole("link", { name: /Depot Home/ }).click();
+      }
+      const homeLink=page.getByRole("navigation",{name:/^(Mobile shop|Shop)$/}).getByRole("link",{name:"Home",exact:true}).filter({visible:true});
+      assert.equal(await homeLink.getAttribute("href"),depot);
+      // Use keyboard activation; Next’s dev-only indicator overlays this mobile corner in CI.
+      await homeLink.press("Enter");
       await page.waitForURL(APP + depot);
     }
   };
