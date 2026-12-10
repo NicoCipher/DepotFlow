@@ -718,7 +718,7 @@ try{
  const somethingDifferent=screen.getByRole("button",{name:"Something different",exact:true});
  const countPanel=screen.getByRole("region",{name:"Count what came back",exact:true});
  await nothingReturned.click();
- assert.equal(await nothingReturned.getAttribute("aria-pressed"),"true");
+ await nothingReturned.and(p.locator('[aria-pressed="true"]')).waitFor();
  await countPanel.waitFor({state:"hidden"});
  await screen.getByRole("heading",{name:"Still owed on this sale",exact:true}).waitFor();
  await somethingDifferent.click();
@@ -731,6 +731,7 @@ try{
  await somethingDifferent.click();
  assert.equal(await returnedCrates.inputValue(),"1");
  await nothingReturned.click();
+ await nothingReturned.and(p.locator('[aria-pressed="true"]')).waitFor();
  await countPanel.waitFor({state:"hidden"});
  await screen.getByRole("button",{name:"Next: Enter payment"}).click();
  await screen.getByRole("button",{name:"Multiple methods",exact:true}).click();
