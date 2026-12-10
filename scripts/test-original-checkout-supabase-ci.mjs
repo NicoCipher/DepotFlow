@@ -1097,7 +1097,7 @@ try{
  assert.ok(emptyBefore>0);
  assert.equal((await half.goto(app+receivePath)).status(),200);
  assert.equal((await bPage.goto(app+receivePath)).status(),404);
- await half.getByLabel("Crates received",{exact:true}).fill("1");
+ await half.getByLabel("Full crates",{exact:true}).fill("1");
  await half.getByLabel("Cost per crate (₦)",{exact:true}).fill("8200");
  await half.getByRole("button",{name:"Add to purchase",exact:true}).click();
  await half.getByRole("button",{name:"Next: Empties",exact:true}).click();

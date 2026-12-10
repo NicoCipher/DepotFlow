@@ -5,7 +5,7 @@ import { useState, useTransition } from "react";
 import { CustomerIcon } from "@/components/customer-icon";
 import { ProductImage } from "@/components/product-image";
 import { SaleIcon } from "@/components/sale-icon";
-import { deliveryMoney, positiveWhole, type reviewDelivery, type DeliveryEntry, type DeliveryProduct, type DeliveryReceipt } from "@/domain/stock-deliveries";
+import { deliveryMoney, positiveWhole, purchaseCount, purchaseLineCost, purchaseQuantity, type reviewDelivery, type DeliveryEntry, type DeliveryProduct, type DeliveryReceipt } from "@/domain/stock-deliveries";
 import { reviewStockPurchase, saveStockDelivery, type DeliverySave } from "@/lib/depot/delivery-actions";
 
 type Review = ReturnType<typeof reviewDelivery>;
@@ -19,7 +19,7 @@ function Receipt({ receipt }: { receipt: DeliveryReceipt }) {
     </summary>
     <ul className="divide-y divide-stone-100">
       {receipt.lines.map(line => <li key={line.productId} className="flex justify-between gap-2 py-3 text-sm">
-        <span>{line.name}<span className="block text-stone-600">{line.crates} × {deliveryMoney(line.costPerCrate)} per {line.returnable === false ? "pack" : "crate"}</span></span>
+        <span>{line.name}<span className="block text-stone-600">{purchaseQuantity(line.crates, line.looseBottles ?? 0, line.bottlesPerCrate ?? 1, line.returnable)} · {deliveryMoney(line.costPerCrate)}/{line.returnable === false ? "pack" : "crate"}</span></span>
         <strong className="shrink-0">{deliveryMoney(line.subtotal)}</strong>
       </li>)}
     </ul>
@@ -51,7 +51,12 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
   const productsById = new Map(products.map(product => [product.id, product]));
   const active = edit ? productsById.get(edit.productId) : undefined;
   const entered = new Map(entries.map(e => [e.productId, e]));
-  const totals = entries.reduce((sum, entry) => sum + Number(entry.crates) * Number(entry.cost), 0);
+  function entryQuantity(entry: DeliveryEntry, product: DeliveryProduct) {
+    return purchaseQuantity(Number(entry.crates), entry.loose ?? 0, product.bottlesPerCrate, product.returnable);
+  }
+  const totals = entries.reduce((sum, entry) =>
+    sum + purchaseLineCost(Number(entry.crates), entry.loose ?? 0,
+      productsById.get(entry.productId)?.bottlesPerCrate ?? 1, Number(entry.cost)), 0);
   const matches = products.filter(p => query.trim().toLowerCase().split(/\s+/).every(word => p.name.toLowerCase().includes(word)));
   const keep = result?.state === "unconfirmed";
   const base = businessId ? `/businesses/${businessId}` : "";
@@ -107,9 +112,11 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
   </ol>;
 
   if (edit && active) {
-    const count = positiveWhole(edit.crates, 2147483647);
+    const loose = edit.loose ?? 0;
+    const count = purchaseCount(edit.crates, loose, active);
     const cost = positiveWhole(edit.cost, 999999999);
-    return <div className="space-y-4">{tabs}
+    const subtotal = count !== null && cost !== null ? purchaseLineCost(count, loose, active.bottlesPerCrate, cost) : null;
+    return <div className="space-y-3">
       <section className={panel}>
         <button type="button" className={backClass} onClick={() => { setEdit(null); setMessage(""); }}>
           <CustomerIcon name="chevron" className="size-4 rotate-180" /> Back to drinks
@@ -118,9 +125,9 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
           <span className="size-12 shrink-0 overflow-hidden rounded-xl"><ProductImage name={active.name} src={active.image} /></span>
           <div><h2 className="text-xl font-extrabold">{active.name}</h2><p className="text-xs text-stone-600">{active.bottlesPerCrate} per {active.returnable ? "crate" : "pack"}</p></div>
         </div>
-        <form className="space-y-4" onSubmit={event => {
+        <form className="space-y-3" onSubmit={event => {
           event.preventDefault();
-          if (count === null || cost === null || count * cost > 999999999999) {
+          if (subtotal === null || subtotal > 999999999999) {
             setMessage("Enter a valid quantity and cost.");
             return;
           }
@@ -129,16 +136,33 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
           setEdit(null); setQuery(""); setMessage(""); window.scrollTo(0, 0);
         }}>
           <div className="grid grid-cols-2 gap-3">
-            <label className="text-sm font-semibold">{active.returnable ? "Crates received" : "Packs received"}<input className="mt-1 w-full" value={edit.crates} required inputMode="numeric"
-              maxLength={10} pattern="[0-9]+" onChange={e => setEdit({ ...edit, crates: e.target.value })} /></label>
+            <label className="text-sm font-semibold">{active.returnable ? "Full crates" : "Packs received"}<input className="mt-1 w-full" value={edit.crates} placeholder="0" inputMode="numeric"
+              maxLength={10} pattern="[0-9]*" onChange={e => setEdit({ ...edit, crates: e.target.value })} /></label>
             <label className="text-sm font-semibold">{active.returnable ? "Cost per crate (₦)" : "Cost per pack (₦)"}<input className="mt-1 w-full" value={edit.cost} required inputMode="numeric"
               maxLength={9} pattern="[0-9]+" onChange={e => setEdit({ ...edit, cost: e.target.value })} /></label>
           </div>
-          {count !== null && cost !== null && count * cost <= 999999999999 && <div className="flex justify-between rounded-xl bg-emerald-50 px-3 py-3 text-sm text-emerald-950">
-            <span>Drink cost</span><strong>{deliveryMoney(count * cost)}</strong>
+          {active.returnable && active.bottlesPerCrate % 2 === 0 && <fieldset>
+            <legend className="mb-1.5 text-sm font-semibold">Part of a crate</legend>
+            <div className="flex gap-1.5">
+              {["None", "¼", "½", "¾"].map((label, index) => {
+                const bottles = active.bottlesPerCrate * index / 4;
+                if (!Number.isInteger(bottles)) return null;
+                const selected = loose === bottles;
+                return <button key={label} type="button" aria-pressed={selected}
+                  aria-label={index ? `${label} crate, ${bottles} bottles` : "No part crate"}
+                  onClick={() => { setEdit({ ...edit, loose: bottles }); setMessage(""); }}
+                  className={`min-h-11 flex-1 rounded-lg border px-1 text-sm font-semibold ${selected ? "border-emerald-200 bg-emerald-50 text-emerald-950" : "border-stone-200 bg-white text-stone-700"}`}>
+                  <span className={index ? "text-xl leading-none" : undefined}>{label}</span>
+                </button>;
+              })}
+            </div>
+          </fieldset>}
+          {subtotal !== null && subtotal <= 999999999999 && <div className="flex items-center justify-between gap-3 rounded-xl bg-emerald-50 px-3 py-2.5 text-sm text-emerald-950" aria-live="polite">
+            <span><strong>{entryQuantity(edit, active)}</strong>{loose > 0 && <span className="block text-xs">{Number(edit.crates) * active.bottlesPerCrate + loose} bottles</span>}</span>
+            <strong className="tabular-nums">{deliveryMoney(subtotal)}</strong>
           </div>}
           {alert}
-          <button type="submit" className="primary min-h-12 w-full">{entered.has(edit.productId) ? "Update drink" : "Add to purchase"}</button>
+          <button type="submit" disabled={subtotal === null || subtotal > 999999999999} className="primary min-h-12 w-full">{entered.has(edit.productId) ? "Update drink" : "Add to purchase"}</button>
           {entered.has(edit.productId) && <button type="button" className="secondary min-h-11 w-full"
             onClick={() => { setEntries(items => items.filter(item => item.productId !== edit.productId)); setEdit(null); setMessage(""); }}>Remove drink</button>}
         </form>
@@ -149,7 +173,8 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
   if (screen === "empties" && verified) return <div className="space-y-4">{tabs}
     <section className={panel}>
       <h2 className="text-xl font-extrabold">Empties given out</h2>
-      <p className="mt-1 text-sm text-stone-600">{verified.empties.length ? "Check the matching empty crates going out for these drinks." : "No empties to give out for these packs."}</p>
+      <p className="mt-1 text-sm text-stone-600">{verified.empties.length ? "Check the matching empty crates going out for these drinks." : "No full crates to give out."}</p>
+      {verified.loose > 0 && <p className="mt-2 text-sm text-stone-600">Part crates add bottles to drink stock. No empties are deducted for the loose bottles.</p>}
       <ul className="mt-3 divide-y divide-[var(--rule)]">
         {verified.empties.map(item => <li key={item.id} className="flex items-center gap-3 py-3">
           <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-800"><CustomerIcon name="crate" className="size-5" /></span>
@@ -173,15 +198,15 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
           onChange={e => setDate(e.target.value)} />
       </label>
       <ul className="divide-y divide-[var(--rule)]">
-        {verified.items.map(({ product, crates, cost, subtotal }) => <li key={product.id} className="flex justify-between gap-3 py-3">
-          <div className="min-w-0"><strong className="block">{product.name}</strong><p className="text-sm text-stone-600">{crates} × {deliveryMoney(cost)} per {product.returnable ? "crate" : "pack"}</p></div>
+        {verified.items.map(({ product, crates, loose, cost, subtotal }) => <li key={product.id} className="flex justify-between gap-3 py-3">
+          <div className="min-w-0"><strong className="block">{product.name}</strong><p className="text-sm text-stone-600">{purchaseQuantity(crates, loose, product.bottlesPerCrate, product.returnable)} · {deliveryMoney(cost)}/{product.returnable ? "crate" : "pack"}</p></div>
           <strong className="shrink-0 tabular-nums">{deliveryMoney(subtotal)}</strong>
         </li>)}
       </ul>
       <div className="my-3 flex items-baseline justify-between gap-2 rounded-xl bg-emerald-50 px-3 py-3 text-emerald-950">
         <span className="text-sm font-semibold">Total cost</span><strong className="text-xl tabular-nums">{deliveryMoney(verified.total)}</strong>
       </div>
-      <p className="mb-4 text-sm text-stone-600">{[verified.crates ? `${verified.crates} crates in` : "", verified.packs ? `${verified.packs} packs in` : "", verified.crates ? `${verified.crates} matching empties out` : "No empties out"].filter(Boolean).join(" · ")}</p>
+      <p className="mb-4 text-sm text-stone-600">{[verified.crates ? `${verified.crates} crates in` : "", verified.packs ? `${verified.packs} packs in` : "", verified.loose ? `${verified.loose} loose bottles in` : "", verified.crates ? `${verified.crates} matching empties out` : "No empties out"].filter(Boolean).join(" · ")}</p>
       {result?.message && <p className="mb-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-950" role="alert">{result.message}</p>}
       {keep && <>
         <p className="mb-2 break-all text-xs text-stone-600">Purchase reference: {requestId}</p>
@@ -206,7 +231,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
       </summary>
       {entries.map(item => <button type="button" key={item.productId}
         className="flex min-h-11 w-full items-center gap-2 border-t border-emerald-200 text-left text-sm" onClick={() => changeDrink(item.productId)}>
-        <span className="min-w-0 flex-1 font-semibold">{productsById.get(item.productId)?.name}</span><span>{item.crates} {productsById.get(item.productId)?.returnable ? "crates" : "packs"}</span><SaleIcon name="edit" className="size-4 shrink-0" />
+        <span className="min-w-0 flex-1 font-semibold">{productsById.get(item.productId)?.name}</span><span>{productsById.has(item.productId) ? entryQuantity(item, productsById.get(item.productId)!) : ""}</span><SaleIcon name="edit" className="size-4 shrink-0" />
       </button>)}
     </details>}
     <section aria-label="Pick drinks">
@@ -222,7 +247,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
             disabled={pending || (!entered.has(product.id) && entries.length >= 50)} onClick={() => changeDrink(product.id)}>
             <span className="size-9 shrink-0 overflow-hidden rounded-lg"><ProductImage name={product.name} src={product.image} /></span>
             <span className="min-w-0 flex-1"><strong className="block text-sm">{product.name}</strong>
-              <span className="text-xs text-stone-600">{entered.has(product.id) ? `${entered.get(product.id)?.crates} ${product.returnable ? "crates" : "packs"} added` : `${product.bottlesPerCrate} per ${product.returnable ? "crate" : "pack"}${product.stock === 0 ? " · Out of stock" : ""}`}</span>
+              <span className="text-xs text-stone-600">{entered.has(product.id) ? `${entryQuantity(entered.get(product.id)!, product)} added` : `${product.bottlesPerCrate} per ${product.returnable ? "crate" : "pack"}${product.stock === 0 ? " · Out of stock" : ""}`}</span>
             </span>
             <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-900">
               <SaleIcon name={entered.has(product.id) ? "edit" : "plus"} className="size-4" />

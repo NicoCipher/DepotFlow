@@ -31,14 +31,10 @@ export async function StockPurchasePage({ businessId, drink }: { businessId: str
     </Link>
     <header className="space-y-1">
       <h1 className="text-2xl font-extrabold text-stone-950">Record purchase</h1>
-      <p className="text-sm text-stone-600">Add the drinks you bought and what you paid per crate.</p>
     </header>
     {typeof scope !== "string" ? <p className="rounded-xl border bg-white p-4 text-sm">Purchases aren’t available for this depot yet.</p>
       : products.length === 0 ? <p className="rounded-xl border bg-white p-4 text-sm">No drinks are set up for this depot yet.</p>
       : <>
-        <p className="flex items-center gap-2 text-sm text-stone-600">
-          <CustomerIcon name="crate" className="size-4 shrink-0" /> You can select drinks even when they’re out of stock.
-        </p>
         <StockPurchase businessId={businessId} ownerId={user.id} products={products} today={businessDateInLagos()}
           initialProduct={drink} recent={recent} />
       </>}

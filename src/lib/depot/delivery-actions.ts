@@ -46,7 +46,7 @@ export async function saveStockDelivery(
     if (!receipt || receipt.id !== requestId || receipt.receivedOn !== receivedOn ||
         receipt.lines.length !== lines.length ||
         receipt.lines.some(item => !lines.some(line => item.productId === line.product_id &&
-          item.crates === line.crates && item.costPerCrate === line.cost_per_crate && item.returnable === line.expects_empties))) return uncertain;
+          item.crates === line.crates && (item.looseBottles ?? 0) === (line.loose_bottles ?? 0) && item.costPerCrate === line.cost_per_crate && item.returnable === line.expects_empties))) return uncertain;
     const prefix = businessId ? `/businesses/${businessId}` : "";
     revalidatePath(`${prefix}/stock`);
     revalidatePath(`${prefix}/stock/receive`);

@@ -844,7 +844,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     assert.equal(new URL(await receiveLink.getAttribute("href"), APP).href, receiveUrl);
     await receiveLink.click();
     await receivingTab.waitForURL(receiveUrl);
-    await receivingTab.getByLabel("Crates received", { exact: true }).waitFor();
+    await receivingTab.getByLabel("Full crates", { exact: true }).waitFor();
   } finally {
     sql("update private.business_receiving_gate set enabled=false where singleton");
   }
@@ -906,7 +906,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   sql("update private.business_receiving_gate set enabled=true where singleton");
   try {
     const fillDrink = async (quantity) => {
-      await receivingTab.getByLabel("Crates received", { exact: true }).fill(quantity);
+      await receivingTab.getByLabel("Full crates", { exact: true }).fill(quantity);
       await receivingTab.getByLabel("Cost per crate (₦)", { exact: true }).fill("6000");
     };
     await fillDrink("2");
@@ -1029,7 +1029,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   )`));
   const verifyReview = async (tab, fill = true) => {
     if (fill) {
-      await tab.getByLabel("Crates received", { exact: true }).fill("1");
+      await tab.getByLabel("Full crates", { exact: true }).fill("1");
       await tab.getByLabel("Cost per crate (₦)", { exact: true }).fill("6000");
       await tab.getByRole("button", { name: "Add to purchase" }).click();
     }
@@ -1126,6 +1126,21 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
       assert.equal(sql(`select count(*) from ${table} where business_id='${businessId}' and request_id='${savedId}'`), "1");
     }
     console.log("PASS: committed receiving response lost, same-tab owner reauth and exact retry recovered one receipt and preserved a newer stock count.");
+    assert.equal((await receiving.goto(receiveURL))?.status(), 200);
+    await receiving.getByRole("button", { name: "½ crate, 10 bottles", exact: true }).click();
+    await receiving.getByLabel("Cost per crate (₦)", { exact: true }).fill("6001");
+    await receiving.getByText("₦3,000.50", { exact: true }).waitFor();
+    await receiving.getByRole("button", { name: "Add to purchase", exact: true }).click();
+    await verifyReview(receiving, false);
+    await receiving.getByText("10 loose bottles in", { exact: false }).waitFor();
+    await receiving.getByRole("button", { name: "Save purchase" }).click();
+    await receiving.getByRole("heading", { name: "Purchase saved", exact: true }).waitFor();
+    assert.deepEqual(receiptSnapshot(), { ...now, stock: 54, movements: now.movements + 1 },
+      "An exact half crate must add only ten bottles, without consuming another empty crate");
+    assert.equal(sql(`select count(*) from private.stock_deliveries
+      where business_id='${businessId}' and (receipt->>'total')::numeric=3000.50`), "1");
+    console.log("PASS: half-crate purchase on the shared UI saves exact stock and cost.");
+
   } finally {
     await receiving.close();
     await otherReceiving.close();

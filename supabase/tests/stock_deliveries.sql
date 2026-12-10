@@ -158,6 +158,13 @@ begin
     raise exception 'Accepted changed cost on same request';
   exception when invalid_parameter_value then null;
   end;
+  v_lines:='[{"product_id":"89f00000-0000-4000-9000-000000000041","crates":0,"loose_bottles":6,"cost_per_crate":8451,"expected_stock":48,"expects_empties":true,"expected_empties":0,"bottles_per_crate":12,"crate_type_id":"89f00000-0000-4000-9000-000000000031"}]';
+  v_id:='89f00000-0000-4000-9000-000000000104';
+  v_saved:=public.record_stock_delivery(v_depot,v_id,v_date,v_lines);
+  if (v_saved->>'total')::numeric<>4225.50 or v_saved#>>'{lines,0,looseBottles}'<>'6'
+    or public.record_stock_delivery(v_depot,v_id,v_date,v_lines) is distinct from v_saved then
+    raise exception 'Half-crate purchase cost or retry mismatch';
+  end if;
 end;
 $purchase$;
 select set_config('request.jwt.claim.sub','89f00000-0000-4000-8000-000000000001',true);
@@ -166,8 +173,8 @@ declare
   v_receipt jsonb;
 begin
   v_receipt:=public.record_stock_delivery(null,'89f00000-0000-4000-9000-000000000102','2026-12-07',
-    '[{"product_id":"89f00000-0000-4000-9000-000000000011","crates":1,"cost_per_crate":7000,"expected_stock":7,"expects_empties":true,"expected_empties":3,"bottles_per_crate":12,"crate_type_id":"89f00000-0000-4000-9000-000000000010"}]');
-  if v_receipt->>'total'<>'7000' or public.stock_delivery_overview(null)#>'{recent,0}' is distinct from v_receipt then
+    '[{"product_id":"89f00000-0000-4000-9000-000000000011","crates":1,"loose_bottles":6,"cost_per_crate":7000,"expected_stock":7,"expects_empties":true,"expected_empties":3,"bottles_per_crate":12,"crate_type_id":"89f00000-0000-4000-9000-000000000010"}]');
+  if v_receipt->>'total'<>'10500' or public.stock_delivery_overview(null)#>'{recent,0}' is distinct from v_receipt then
     raise exception 'Legacy shop did not use shared purchase receipts';
   end if;
 end;
@@ -175,12 +182,15 @@ $legacy$;
 reset role;
 do $verify$
 begin
-  if (select count(*) from private.stock_deliveries)<>3
-    or (select count(*) from public.stock_movements where movement_type='receive')<>4
-    or (select total_bottles from public.stock where product_id='89f00000-0000-4000-9000-000000000041')<>48
+  if (select count(*) from private.stock_deliveries)<>4
+    or (select count(*) from public.stock_movements where movement_type='receive')<>6
+    or (select total_bottles from public.stock where product_id='89f00000-0000-4000-9000-000000000041')<>54
     or (select total_bottles from public.stock where product_id='89f00000-0000-4000-9000-000000000043')<>12
     or (select total_bottles from public.stock where product_id='89f00000-0000-4000-9000-000000000044')<>36
     or (select quantity from public.empty_crate_stock where crate_type_id='89f00000-0000-4000-9000-000000000031')<>2
+    or (select total_bottles from public.stock where product_id='89f00000-0000-4000-9000-000000000011')<>25
+    or (select quantity from public.empty_crate_stock where crate_type_id='89f00000-0000-4000-9000-000000000010')<>2
+    or (select count(*) from public.stock_movements where movement_type='receive' and crates=0 and loose_bottles=6)<>2
     or (select full_crate_price from public.products where id='89f00000-0000-4000-9000-000000000041')<>12000
     or has_table_privilege('authenticated','private.stock_deliveries','UPDATE')
     or has_function_privilege('anon','public.record_stock_delivery(uuid,uuid,date,jsonb)','EXECUTE')

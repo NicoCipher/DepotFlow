@@ -79,10 +79,22 @@ begin
    or (select quantity from public.empty_crate_stock where business_id=d and crate_type_id=crate)<>26
    or exists(select 1 from private.pilot_stock_receive_context)
  then raise exception 'Scoped purchase did not add the stock-out pack once without using empties'; end if;
+ pack_lines:=jsonb_build_array(jsonb_build_object(
+   'product_id',product,'crates',0,'loose_bottles',12,
+   'cost_per_crate',13201,'expected_stock',81,'expected_empties',0,'expects_empties',true,
+   'bottles_per_crate',24,'crate_type_id',crate));
+ pack_request:=gen_random_uuid();
+ pack_saved:=public.record_stock_delivery(d,pack_request,day,pack_lines);
+ if (pack_saved->>'total')::numeric<>6600.50
+   or public.record_stock_delivery(d,pack_request,day,pack_lines) is distinct from pack_saved
+   or (select total_bottles from public.stock where business_id=d and product_id=product)<>93
+   or (select quantity from public.empty_crate_stock where business_id=d and crate_type_id=crate)<>26
+   or exists(select 1 from private.pilot_stock_receive_context)
+ then raise exception 'Scoped half crate caused incorrect stock or cost'; end if;
  update private.full_checkout_pilot set enabled=false where singleton;
  if public.can_receive_business_stock(d) then raise exception 'Paused pilot still exposes receiving'; end if;
  begin
-  perform public.receive_business_stock(d,gen_random_uuid(),product,1,81,26,24,crate,day);
+  perform public.receive_business_stock(d,gen_random_uuid(),product,1,93,26,24,crate,day);
   raise exception 'Paused pilot still records stock';
  exception when insufficient_privilege then null; end;
 end;

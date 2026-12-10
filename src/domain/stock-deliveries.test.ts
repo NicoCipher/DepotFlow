@@ -53,3 +53,22 @@ test("an out-of-stock pack can be purchased without using empty crates", () => {
   assert.deepEqual(result.empties, []);
   assert.equal(result.lines[0].expects_empties, false);
 });
+
+test("half of a 12-pack returnable adds six bottles and exact purchase cost, not a full empty crate", () => {
+  const half = { productId: "a", crates: "", loose: 6, cost: "8451" };
+  const r = reviewDelivery([half], [{ ...trophy, empties: 0 }]);
+  assert.deepEqual(r.empties, []);
+  assert.equal(r.lines[0].loose_bottles, 6);
+  assert.equal(r.total, 4225.5);
+  assert.equal(r.crates, 0);
+  assert.equal(r.loose, 6);
+  const mixed = reviewDelivery([{ ...half, crates: "1" }], [trophy]);
+  assert.equal(mixed.total, 12676.5);
+  assert.equal(mixed.empties[0].used, 1);
+  assert.throws(() => reviewDelivery([half], [{ ...trophy, returnable: false }]), /Enter/);
+  const receipt = { id: "receipt", receivedOn: "2026-12-10", total: r.total,
+    lines: [{ productId: "a", name: "Trophy", crates: 0, looseBottles: 6,
+      bottlesPerCrate: 12, costPerCrate: 8451, subtotal: 4225.5, returnable: true }] };
+  assert.deepEqual(readDeliveryReceipt(receipt), receipt);
+  assert.equal(readDeliveryReceipt({ ...receipt, total: 4230 }), null);
+});
