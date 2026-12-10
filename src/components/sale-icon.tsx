@@ -7,6 +7,7 @@ type SaleIconName =
   | "arrow"
   | "user"
   | "plus"
+  | "minus"
   | "bag"
   | "receipt"
   | "edit"
@@ -46,6 +47,7 @@ export function SaleIcon({
       </>
     ),
     plus: <path d="M12 5v14M5 12h14" />,
+    minus: <path d="M5 12h14" />,
     bag: (
       <>
         <path d="M4 8h16l-1 13H5L4 8Z" />

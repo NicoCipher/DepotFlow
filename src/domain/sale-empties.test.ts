@@ -18,6 +18,7 @@ import {
   matchSaleEmpties,
   missingEmptiesMessage,
   noBottlesReturnedState,
+  nothingReturnedState,
   simpleBottleReturnChoice,
 } from "./sale-empties.ts";
 import {
@@ -111,6 +112,28 @@ function sale(productId: string, crates = 1): SaleDraft {
     },
   };
 }
+
+test("Nothing returned survives draft restore and clears actual returns without changing outgoing crates", () => {
+  const draft = sale("goldberg", 2);
+  draft.emptiesV2.cratesTaken = { goldberg: "1" };
+  draft.emptiesV2.returnedCrates = { "trophy-crate": "1" };
+  draft.emptiesV2.returnedBottles = { "Trophy bottle": "3" };
+  draft.emptiesV2.decisions = [{
+    productId: "goldberg", kind: "crate", returnedType: "trophy-crate",
+    quantity: "1", decision: "hold",
+  }];
+  draft.emptiesV2 = nothingReturnedState(draft.emptiesV2);
+  const restored = readSaleDraft(JSON.stringify(draft));
+  assert.equal(restored.emptiesV2.nothingReturned, true);
+  assert.deepEqual(restored.emptiesV2.cratesTaken, { goldberg: "1" });
+  assert.deepEqual(restored.emptiesV2.decisions, []);
+  const result = matchSaleEmpties(restored, catalog);
+  assert.equal(result.lines[0].cratesOwed, 1);
+  assert.equal(result.lines[0].bottlesOwed, 24);
+  const actual = actualSaleEmpties(restored, catalog);
+  assert.deepEqual(actual.crates, []);
+  assert.deepEqual(actual.bottles, []);
+});
 
 test("no bottles returned marks bottles owed without erasing separate crate returns", () => {
   const draft = sale("goldberg");

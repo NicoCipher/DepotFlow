@@ -452,10 +452,10 @@ try{
  const ordinaryCustomer=screen.getByRole("button",{name:/No Opening Balance/});
  const ordinaryProduct="a7300000-0000-4000-9000-000000000042";
  await p.reload();
- const assertActionInView=async action=>{
+ const assertActionInView=async (action,page=p)=>{
    await action.waitFor();
    const control=await action.boundingBox();
-   const nav=await p.getByRole("navigation",{name:"Mobile shop",exact:true}).boundingBox();
+   const nav=await page.getByRole("navigation",{name:"Mobile shop",exact:true}).boundingBox();
    assert.ok(control && nav && control.y>=0 && control.y+control.height<=nav.y+1,
      "main checkout action should fit above the mobile tabs");
  };
@@ -502,8 +502,8 @@ try{
  await screen.getByRole("button",{name:"Next: Empty returns"}).click();
  await screen.getByRole("heading",{name:"Empties",exact:true}).waitFor();
  await assertActionInView(screen.getByRole("button",{name:"Next: Enter payment",exact:true}));
- await screen.getByRole("button",{name:/Yes, all empty returns received/}).click();
- assert.equal(await screen.getByRole("region",{name:"Enter what actually came back"}).count(),0);
+ await screen.getByRole("button",{name:"All returned", exact:true}).click();
+ assert.equal(await screen.getByRole("region",{name:"Count what came back"}).count(),0);
  assert.equal(await screen.getByRole("region",{name:"Complete crate swap"}).count(),0);
  await screen.getByRole("button",{name:"Next: Enter payment"}).click();
  await assertActionInView(screen.getByRole("button",{name:/^Review · Collect/}));
@@ -714,9 +714,25 @@ try{
  await screen.getByLabel(/Whole crates/).fill("1");
  await screen.getByRole("button",{name:"Add to sale",exact:true}).click();
  await screen.getByRole("button",{name:"Next: Empty returns"}).click();
- await screen.getByRole("button",{name:/Something is different/}).click();
- await screen.getByRole("textbox",{name:"A return crate empty crates"}).fill("0");
- await screen.getByRole("textbox",{name:"Empty bottles · A return bottle"}).fill("0");
+ const nothingReturned=screen.getByRole("button",{name:"Nothing returned",exact:true});
+ const somethingDifferent=screen.getByRole("button",{name:"Something different",exact:true});
+ const countPanel=screen.getByRole("region",{name:"Count what came back",exact:true});
+ await nothingReturned.click();
+ await nothingReturned.and(p.locator('[aria-pressed="true"]')).waitFor();
+ await countPanel.waitFor({state:"hidden"});
+ await screen.getByRole("heading",{name:"Still owed on this sale",exact:true}).waitFor();
+ await somethingDifferent.click();
+ await countPanel.waitFor();
+ const returnedCrates=countPanel.getByRole("textbox",{name:"A return crate empty crates"});
+ const returnedBottles=countPanel.getByRole("textbox",{name:"Empty bottles · A return bottle"});
+ assert.equal(await returnedCrates.inputValue(),"0");
+ assert.equal(await returnedBottles.inputValue(),"0");
+ await returnedCrates.fill("1");
+ await somethingDifferent.click();
+ assert.equal(await returnedCrates.inputValue(),"1");
+ await nothingReturned.click();
+ await nothingReturned.and(p.locator('[aria-pressed="true"]')).waitFor();
+ await countPanel.waitFor({state:"hidden"});
  await screen.getByRole("button",{name:"Next: Enter payment"}).click();
  await screen.getByRole("button",{name:"Multiple methods",exact:true}).click();
  const methods=screen.getByRole("group",{name:"Select methods received"});
@@ -914,7 +930,7 @@ try{
  await guest.getByLabel(/Whole crates/).fill("1");
  await guest.getByRole("button",{name:"Add to sale",exact:true}).click();
  await guest.getByRole("button",{name:"Next: Empty returns"}).click();
- await guest.getByRole("button",{name:/Yes, all empty returns received/}).click();
+ await guest.getByRole("button",{name:"All returned", exact:true}).click();
  await guest.getByRole("button",{name:"Next: Enter payment"}).click();
  await guest.getByRole("group",{name:"How the customer paid"}).getByRole("button",{name:"Transfer",exact:true}).click();
  await guest.getByRole("button",{name:"Full",exact:true}).click();
@@ -997,7 +1013,7 @@ try{
  await halfScreen.getByRole("button",{name:/^Change quantity for /}).waitFor({state:"visible"});
  await thisSale.click();
  await halfScreen.getByRole("button",{name:"Next: Empty returns"}).click();
- await halfScreen.getByRole("button",{name:/Yes, all empty returns received/}).click();
+ await halfScreen.getByRole("button",{name:"All returned", exact:true}).click();
  await halfScreen.getByRole("button",{name:"Next: Enter payment"}).click();
  await halfScreen.getByRole("group",{name:"How the customer paid"}).getByRole("button",{name:"Transfer",exact:true}).click();
  await halfScreen.getByRole("button",{name:"Full",exact:true}).click();
@@ -1127,7 +1143,7 @@ try{
    await oldForm.getByLabel(/Whole crates/).fill("1");
    await oldForm.getByRole("button",{name:"Add to sale",exact:true}).click();
    await oldForm.getByRole("button",{name:"Next: Empty returns"}).click();
-   await oldForm.getByRole("button",{name:/Yes, all empty returns received/}).click();
+   await oldForm.getByRole("button",{name:"All returned", exact:true}).click();
    await oldForm.getByRole("button",{name:"Next: Enter payment"}).click();
    await oldForm.getByRole("group",{name:"How the customer paid"}).getByRole("button",{name:"Transfer",exact:true}).click();
    await oldForm.getByRole("button",{name:"Full",exact:true}).click();
@@ -1174,7 +1190,7 @@ try{
    await basketForm.getByRole("status",{name:"Selected quantity"}).getByText("₦10,300",{exact:true}).waitFor();
    await basketForm.getByRole("button",{name:"Add to sale",exact:true}).click();
    await basketForm.getByRole("button",{name:"Next: Empty returns"}).click();
-   await basketForm.getByRole("button",{name:/Yes, all empty returns received/}).click();
+   await basketForm.getByRole("button",{name:"All returned", exact:true}).click();
    await basketForm.getByRole("button",{name:"Next: Enter payment"}).click();
    await basketForm.getByRole("group",{name:"How the customer paid"}).getByRole("button",{name:"Transfer",exact:true}).click();
    await basketForm.getByRole("button",{name:"Full",exact:true}).click();
@@ -1255,7 +1271,28 @@ try{
    await form.getByRole("button",{name:"Save quantity",exact:true}).click();
    await form.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Goldberg 60 cl/}).getByText("₦13740",{exact:true}).waitFor();
    await form.getByRole("button",{name:"Next: Empty returns"}).click();
-   await form.getByRole("button",{name:/Something is different/}).click();
+   await form.getByRole("button",{name:"Something different", exact:true}).click();
+   const returned=form.getByRole("region",{name:"Count what came back"});
+   await returned.getByRole("heading",{name:"Empty crates",exact:true}).waitFor();
+   await returned.getByRole("heading",{name:"Empty bottles",exact:true}).waitFor();
+   const otherType=returned.getByText("Add a different type",{exact:true});
+   const otherTypes=otherType.locator("xpath=..");
+   assert.equal(await otherTypes.getAttribute("open"),null);
+   await otherType.click();
+   await otherTypes.getByLabel("Different empty crate type").waitFor();
+   await otherType.click();
+   assert.equal(await otherTypes.getAttribute("open"),null);
+   await returned.getByText("Expected 16",{exact:true}).waitFor();
+   await returned.getByRole("textbox",{name:"Empty bottles · B return bottle",exact:true}).fill("0");
+   await returned.getByText("16 fewer than expected",{exact:true}).waitFor();
+   await form.getByRole("heading",{name:"Still owed on this sale",exact:true}).waitFor();
+   const fewer=returned.getByRole("button",{name:"One fewer B return crate empty crates returned",exact:true});
+   const greater=returned.getByRole("button",{name:"One more B return crate empty crates returned",exact:true});
+   for(const button of [fewer,greater]) {
+     const box=await button.boundingBox();
+     assert.ok(box && box.width>=44 && box.height>=44);
+   }
+   await assertActionInView(form.getByRole("button",{name:"Next: Enter payment",exact:true}),exact);
    await form.getByRole("textbox",{name:"B return crate empty crates"}).fill("1");
    await form.getByRole("textbox",{name:"Empty bottles · B return bottle"}).fill("12");
    await form.getByRole("button",{name:"Next: Enter payment"}).click();
