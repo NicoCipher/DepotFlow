@@ -918,7 +918,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     await fillDrink("1");
     await receivingTab.getByRole("button", { name: "Update drink" }).click();
     await receivingTab.getByRole("button", { name: "Next: Empties" }).click();
-    await receivingTab.getByRole("heading", { name: "Empties given out" }).waitFor();
+    await receivingTab.getByRole("heading", { name: "What went out?" }).waitFor();
     await receivingTab.getByText("1 in stock · 0 left", { exact: true }).waitFor();
     assert.equal(sql(`select total_bottles from public.stock where product_id='${openingProductId}' and business_id='${businessId}'`), "23");
     assert.equal(sql(`select quantity from public.empty_crate_stock where business_id='${businessId}'`), "1");
@@ -1034,7 +1034,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
       await tab.getByRole("button", { name: "Add to purchase" }).click();
     }
     await tab.getByRole("button", { name: "Next: Empties" }).click();
-    await tab.getByRole("heading", { name: "Empties given out" }).waitFor();
+    await tab.getByRole("heading", { name: "What went out?" }).waitFor();
     await tab.getByRole("button", { name: "Review purchase" }).click();
     await tab.getByRole("button", { name: "Save purchase" }).waitFor();
   };
