@@ -15,7 +15,7 @@ export type Database = {
   public: {
     Tables: {
       shop_profile: {
-        Row: { id: boolean; name: string; address: string; phone: string; logo_url: string }
+        Row: { id: boolean; business_id: string | null; name: string; address: string; phone: string; logo_url: string }
         Insert: { id?: boolean; name: string; address?: string; phone?: string; logo_url?: string }
         Update: { name?: string; address?: string; phone?: string; logo_url?: string }
         Relationships: []

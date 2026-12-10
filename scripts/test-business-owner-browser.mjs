@@ -836,6 +836,11 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   try {
     const stockPage = await receivingTab.goto(APP + depot + "/stock");
     assert.equal(stockPage?.status(), 200, "The active depot owner must be able to open Current stock");
+    await receivingTab.getByRole("region", { name: "Drinks", exact: true }).getByRole("list", { name: "Drinks on hand" }).waitFor();
+    const emptyRegister = receivingTab.getByRole("region", { name: "Empties", exact: true });
+    await emptyRegister.getByText("Crates counted by type", { exact: true }).waitFor();
+    await emptyRegister.getByText("Loose empty bottles", { exact: true }).waitFor();
+    assert.equal(await emptyRegister.getByText(/owes/i).count(), 0, "Customer obligations must not appear in on-hand totals");
     const receivePath = depot + "/stock/receive?drink=" + openingProductId;
     const receiveUrl = APP + receivePath;
     const receiveLink = receivingTab.getByRole("link", { name: "Add stock", exact: true })

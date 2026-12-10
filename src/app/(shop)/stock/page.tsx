@@ -1,9 +1,10 @@
-import { SuccessToast } from "@/components/success-toast";
-import { PageIntro } from "@/components/page-intro";
 import Link from "next/link";
+import { SuccessToast } from "@/components/success-toast";
+import { StockOverview } from "@/components/stock-overview";
+import { CustomerIcon } from "@/components/customer-icon";
 import { requireOwner } from "@/lib/auth/owner";
-import { StockCard } from "@/components/stock-card";
 import { currentProductImage } from "@/domain/product-images";
+import { readOnHandEmpties } from "@/lib/depot/on-hand-empties";
 
 export default async function StockPage({
   searchParams,
@@ -12,112 +13,36 @@ export default async function StockPage({
 }) {
   const supabase = await requireOwner();
   const params = await searchParams;
-  const page = Math.max(
-    1,
-    Math.min(10000, Number.parseInt(params.page ?? "1", 10) || 1),
-  );
-  const { data, error, count } = await supabase
-    .from("products")
-    .select("id,name,size,image_url,bottles_per_crate,stock!stock_product_id_fkey(total_bottles),product_catalogue(image_path)", {
-      count: "exact",
-    })
-    .eq("is_active", true)
-    .order("name")
-    .order("id")
-    .range((page - 1) * 30, page * 30 - 1);
-  if (error) throw new Error("Could not load stock.");
-  return (
-    <>
-      <PageIntro
-        eyebrow="Drinks in the depot"
-        title="Stock"
-        description="See what is available to sell. Receive a delivery or correct a physical count."
-      />
-      {params.received === "1" && <SuccessToast message="Stock received." />}
-      {params.counted === "1" && (
-        <SuccessToast message="Current stock saved." />
-      )}
-      <div className="mb-7 grid grid-cols-2 gap-3">
-        <Link
-          className="rounded-xl bg-emerald-900 p-4 text-white"
-          href="/stock/receive"
-        >
-          <span className="block font-semibold">
-            Record purchase <span aria-hidden="true">↓</span>
-          </span>
-          <span className="mt-1 block text-xs leading-5 text-emerald-100">
-            Add drinks and costs
-          </span>
-        </Link>
-        <Link
-          className="rounded-xl border border-stone-200 bg-white p-4"
-          href="/stock/count"
-        >
-          <span className="block font-semibold">Count Stock</span>
-          <span className="mt-1 block text-xs leading-5 text-stone-600">
-            Set what is here now
-          </span>
-        </Link>
-      </div>
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold">Available drinks</h2>
-        <span className="text-sm text-stone-500">{count ?? 0} drinks</span>
-      </div>
-      {!data?.length ? (
-        <div className="rounded-xl border border-dashed border-stone-300 p-6">
-          <h2 className="font-semibold">
-            {page > 1 ? "No more drinks" : "Add your first drink"}
-          </h2>
-          <p className="mt-2 text-sm text-stone-600">
-            {page > 1
-              ? "Return to the previous page."
-              : "Add a drink, then count its stock to start selling."}
-          </p>
-          {page === 1 && (
-            <Link className="primary mt-4" href="/products/new">
-              Add drink
-            </Link>
-          )}
-        </div>
-      ) : (
-        <ul className="grid gap-4 md:grid-cols-2">
-          {data.map((product) => (
-            <li key={product.id}>
-              <StockCard
-                product={{ ...product, image_url: currentProductImage(product) }}
-                totalBottles={product.stock?.total_bottles ?? null}
-              />
-            </li>
-          ))}
-        </ul>
-      )}
-      <nav aria-label="Stock pages" className="mt-4 flex justify-between">
-        {page > 1 && (
-          <Link className="quiet-link" href={`/stock?page=${page - 1}`}>
-            ← Previous
-          </Link>
-        )}
-        {(count ?? 0) > page * 30 && (
-          <Link className="quiet-link ml-auto" href={`/stock?page=${page + 1}`}>
-            Next →
-          </Link>
-        )}
+  const page = Math.max(1, Math.min(10000, Number.parseInt(params.page ?? "1", 10) || 1));
+  const profile = await supabase.from("shop_profile").select("name,business_id").eq("id", true).maybeSingle();
+  if (profile.error || !profile.data) throw new Error("Could not verify which depot owns this stock.");
+  const businessId = profile.data.business_id;
+  const query = supabase.from("products")
+    .select("id,business_id,name,size,image_url,bottles_returnable,bottles_per_crate,stock!stock_product_id_fkey(total_bottles),product_catalogue(image_path)", { count: "exact" })
+    .eq("is_active", true).order("name").order("id").range((page - 1) * 30, page * 30 - 1);
+  const [result, empties] = await Promise.all([
+    businessId ? query.eq("business_id", businessId) : query.is("business_id", null),
+    readOnHandEmpties(supabase, businessId),
+  ]);
+  if (result.error || result.data?.some(p => p.business_id !== businessId)) throw new Error("Could not verify this depot's current drinks.");
+  const drinks = (result.data ?? []).map(p => ({ id: p.id, name: p.name, size: p.size, image: currentProductImage(p),
+    stock: p.stock?.total_bottles ?? null, units: p.bottles_per_crate, returnable: p.bottles_returnable,
+    receive: `/stock/receive?drink=${p.id}`, count: `/stock/count/${p.id}` }));
+  return <>
+    {params.received === "1" && <SuccessToast message="Stock received." />}
+    {params.counted === "1" && <SuccessToast message="Current stock saved." />}
+    <StockOverview name={profile.data.name} drinks={drinks} drinkCount={result.count ?? 0} crates={empties.crates} bottles={empties.bottles}
+      emptiesLink="/empty-crates" actions={<>
+        <Link href="/stock/receive" className="primary min-h-11 inline-flex items-center gap-2 px-4"><CustomerIcon name="crate" className="size-4" /> Record purchase</Link>
+        <Link href="/stock/count" className="secondary min-h-11 inline-flex items-center px-4">Count stock</Link>
+      </>}>
+      <nav aria-label="Stock pages" className="flex flex-wrap gap-4 border-t border-[var(--rule)] px-3 py-3 text-sm font-semibold">
+        {page > 1 && <Link href={`/stock?page=${page - 1}`}>Previous</Link>}
+        {(result.count ?? 0) > page * 30 && <Link href={`/stock?page=${page + 1}`}>Next</Link>}
+        {page === 1 && !drinks.length && <Link href="/products/new">Add drink</Link>}
+        <Link href="/products?show=removed">Removed drinks</Link>
+        <Link href="/activity?type=stock">Stock history</Link>
       </nav>
-      <p className="mt-4 text-sm text-stone-600">Removed drinks keep their recorded stock. Find and restore them under <Link href="/products?show=removed" className="font-semibold underline">Removed drinks</Link>.</p>
-      <div className="mt-6 divide-y divide-stone-200 border-t border-stone-200">
-        <Link
-          className="flex min-h-14 items-center justify-between gap-3 py-3 font-medium text-emerald-900"
-          href="/empty-crates"
-        >
-          Empty crates in the depot <span aria-hidden="true">→</span>
-        </Link>
-        <Link
-          className="flex min-h-14 items-center justify-between gap-3 py-3 font-medium text-emerald-900"
-          href="/activity?type=stock"
-        >
-          View stock history <span aria-hidden="true">→</span>
-        </Link>
-      </div>
-    </>
-  );
+    </StockOverview>
+  </>;
 }
