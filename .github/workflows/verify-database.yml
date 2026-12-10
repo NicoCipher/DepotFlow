@@ -365,6 +365,10 @@ jobs:
           grant execute on function public.create_crate_type(uuid,text,text,numeric,text) to authenticated;
           grant execute on function private.create_crate_type(uuid,text,text,numeric,text) to authenticated;
           SQL
+          # Later-payment feature is released as a separate, opt-in SQL candidate.
+          # Apply it only to this disposable test database, not the pinned historical replays.
+          psql -h /tmp -p 55439 -d postgres -X -v ON_ERROR_STOP=1 \
+            -f docs/release-evidence/candidate-depot-sale-payment-allocations.sql
           for f in supabase/tests/*.sql; do
             case "$f" in
               */customer_archiving.sql|*/customer_payments.sql|*/empties_rules.sql|*/sale_partial_pricing.sql|*/record_sale_v2_empties.sql|*/legacy_creation_pre_cutover_compat.sql|*/tenant_product_write_policy_scope.sql) continue ;;

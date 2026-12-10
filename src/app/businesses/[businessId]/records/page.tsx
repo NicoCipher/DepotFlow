@@ -1,3 +1,5 @@
+import { readSalePayments } from "@/lib/depot/sale-payments";
+import { salePaymentStatus } from "@/domain/depot-sale-payments";
 import { RecordsFilterPanel } from "@/components/records-filter-panel";
 import { RecordDayGroups, RecordsHeader, RecordsSearch } from "@/components/records-page-ui";
 import { getDepotPageSession, readDepotPageMemberships, depotPageSalesAvailable } from "@/lib/businesses/depot-page-session";
@@ -123,11 +125,16 @@ export default async function DepotRecordsPage({ params, searchParams }: {
     ? await supabase.from("sales").select("id,business_id,customer_id,receipt_number,account_receipt,total_amount,paid_amount")
       .eq("business_id", businessId).in("account_receipt->>debtPaymentReference", refs).limit(2 * pageSize) : null;
   const linkageUnavailable = Boolean(linkedPayments?.error || linkedSales?.error);
+  const visibleSaleIds = visible.flatMap(row => "total_amount" in row ? [row.id] : []);
+  const allocations = visibleSaleIds.length ? await readSalePayments(supabase, businessId, visibleSaleIds) : null;
   const commercial: CustomerRecord[] = visible.map(row => {
     const sale = "total_amount" in row;
-    const received = sale ? row.paid_amount : row.amount;
+    const checkoutPaid = sale ? row.paid_amount : row.amount;
     const amount = sale ? row.total_amount : 0;
-    const account = sale ? readCheckoutAccountReceipt(row.account_receipt, amount, received) : null;
+    const later = sale ? allocations?.data?.paidLater[row.id] ?? 0 : 0;
+    const settlement = salePaymentStatus(amount, checkoutPaid, later);
+    const received = sale ? settlement.received : checkoutPaid;
+    const account = sale ? readCheckoutAccountReceipt(row.account_receipt, amount, checkoutPaid) : null;
     const payments = sale && account?.debtPaymentReference && !linkedPayments?.error
       ? (linkedPayments?.data ?? []).filter(p => p.business_id === businessId &&
         p.customer_id === row.customer_id && p.receipt_number === account.debtPaymentReference &&
@@ -144,12 +151,12 @@ export default async function DepotRecordsPage({ params, searchParams }: {
     return {
       id: row.id, day: row.business_date ?? to, created_at: row.created_at, kind:sale?"sale":"payment",
       customer_id: row.customer_id ?? "", customer_name: row.receipt_customer_name?.trim() || "Customer not recorded",
-      business_name: null, receipt_number: row.receipt_number, method: sale ? row.payment_method : row.method,
+      business_name: null, receipt_number: row.receipt_number, method: sale ? later > 0 ? null : row.payment_method : row.method,
       sale_total: amount, received, old_debt_paid: combined?.paidOld ?? 0,
-      checkout_received: combined?.collected ?? received, checkout_balance: combined?.cd ?? null,
-      linked_sale_id: linkedSaleId, linked_payment_voided: linkedPayment?.receipt_status === "voided", remaining: sale ? amount - received : row.owed_after,
+      checkout_received: combined?.collected ?? checkoutPaid, checkout_balance: combined?.cd ?? null, sale_paid_later: later,
+      linked_sale_id: linkedSaleId, linked_payment_voided: linkedPayment?.receipt_status === "voided", remaining: sale ? settlement.remaining : row.owed_after,
       crates: 0, bottles: 0, held_crates: 0, held_bottles: 0,
-      status: row.receipt_status === "voided" ? "voided" : !sale ? "received" : received === amount ? "paid" : received > 0 ? "partial" : "unpaid",
+      status: row.receipt_status === "voided" ? "voided" : !sale ? "received" : settlement.status,
       detail: sale && row.receipt_number ? `${base}/sales/${row.id}/receipt` : linkedSaleId ? `${base}/sales/${linkedSaleId}/receipt` : "",
     };
   });
@@ -196,6 +203,7 @@ export default async function DepotRecordsPage({ params, searchParams }: {
         : (shownKind!=="all"||range!=="30d"||customDates)&&!fallback ? <Link href={path} className="depot-flow-control">Reset filters</Link> : null}
     </div>
     {(walkInLinks?.error || walkInCustomers?.error) && <p role="status" className="text-sm text-[var(--review-muted)]">Couldn’t check linked customer names. The original receipt names are shown.</p>}
+    {allocations?.failed && <p role="status" className="text-sm text-[var(--review-muted)]">Later payments couldn’t load. Sale statuses below reflect checkout only.</p>}
     {linkageUnavailable && <p role="status" className="text-sm text-[var(--review-muted)]">Records are shown separately because checkout payment links couldn’t be checked right now.</p>}
     {!dates.valid ? <p role="alert" className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-4">{dates.error}</p> : failed ? <p role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Couldn’t load this depot’s records. Refresh to try again.</p> :
       !items.length ? <p className="rounded-2xl border border-stone-200 bg-white p-4 text-sm text-stone-700">{search ? "No records match that customer or receipt." : !customDates && page === 1 && (kind==="sale"||kind==="payment") && (range === "today" || range === "yesterday")
