@@ -8,14 +8,19 @@ export type DeliveryProduct = {
   stock: number;
   empties: number;
   returnable: boolean;
+  bottleType?: string | null;
+  emptyBottles?: number;
 };
 
-export type DeliveryEntry = { productId: string; crates: string; cost: string; loose?: number };
+export type DeliveryEntry = { productId: string; crates: string; cost: string; loose?: number; outCrates?: string; outBottles?: string };
 export type DeliveryLine = {
   product_id: string;
   crates: number;
   cost_per_crate: number;
   loose_bottles?: number;
+  extra_crates_out?: number;
+  empty_bottles_out?: number;
+  expected_empty_bottles?: number;
   crate_type_id: string;
   bottles_per_crate: number;
   expected_stock: number;
@@ -26,7 +31,7 @@ export type DeliveryReceipt = {
   id: string;
   receivedOn: string;
   total: number;
-  lines: { productId: string; name: string; crates: number; costPerCrate: number; subtotal: number; looseBottles?: number; bottlesPerCrate?: number; returnable?: boolean }[];
+  lines: { productId: string; name: string; crates: number; costPerCrate: number; subtotal: number; looseBottles?: number; extraCratesOut?: number; emptyBottlesOut?: number; bottlesPerCrate?: number; returnable?: boolean }[];
 };
 
 export function positiveWhole(value: string, max: number): number | null {
@@ -57,6 +62,10 @@ export function purchaseQuantity(crates: number, loose: number, perCrate: number
   return [whole, `${loose} ${loose === 1 ? "bottle" : "bottles"}`].filter(Boolean).join(" + ");
 }
 
+export function emptyOutCount(value = "") {
+  return value === "" || /^0+$/.test(value) ? 0 : positiveWhole(value, 2147483647);
+}
+
 export function reviewDelivery(entries: DeliveryEntry[], products: DeliveryProduct[]) {
   if (entries.length < 1 || entries.length > 50) throw new Error("Add 1 to 50 drinks to this delivery.");
   const byId = new Map(products.map(product => [product.id, product]));
@@ -72,25 +81,38 @@ export function reviewDelivery(entries: DeliveryEntry[], products: DeliveryProdu
     const subtotal = purchaseLineCost(crates, loose, product.bottlesPerCrate, cost);
     if (subtotal > 999999999999 || product.stock + crates * product.bottlesPerCrate + loose > 2147483647)
       throw new Error(`Check the quantity and cost for ${product.name}.`);
-    return { product, crates, loose, cost, subtotal };
+    const outCrates = emptyOutCount(entry.outCrates);
+    const outBottles = emptyOutCount(entry.outBottles);
+    if (outCrates === null || outBottles === null || (!loose && (outCrates || outBottles)))
+      throw new Error(`Check what went out for ${product.name}.`);
+    return { product, crates, loose, cost, subtotal, outCrates, outBottles };
   });
   const byCrate = new Map<string, { id: string; name: string; before: number; used: number }>();
+  const byBottle = new Map<string, number>();
   const lines: DeliveryLine[] = [...items].sort((a, b) =>
     a.product.crateTypeId.localeCompare(b.product.crateTypeId) || a.product.id.localeCompare(b.product.id),
-  ).map(({ product, crates, loose, cost }) => {
+  ).map(({ product, crates, loose, cost, outCrates, outBottles }) => {
     let expectedEmpties = 0;
-    if (product.returnable && crates > 0) {
+    if (product.returnable && crates + outCrates > 0) {
       let group = byCrate.get(product.crateTypeId);
       if (!group) {
         group = { id: product.crateTypeId, name: product.crateName, before: product.empties, used: 0 };
         byCrate.set(product.crateTypeId, group);
       }
       expectedEmpties = group.before - group.used;
-      if (crates > expectedEmpties) throw new Error(`Not enough matching empty crates for ${product.name}. Check the recorded empties or change the quantity.`);
-      group.used += crates;
+      if (crates + outCrates > expectedEmpties) throw new Error(`Not enough matching empty crates for ${product.name}. Check the recorded empties or change the quantity.`);
+      group.used += crates + outCrates;
+    }
+    let expectedEmptyBottles = 0;
+    if (outBottles > 0) {
+      const type = product.bottleType;
+      expectedEmptyBottles = type ? (byBottle.get(type) ?? product.emptyBottles ?? 0) : 0;
+      if (!type || outBottles > expectedEmptyBottles) throw new Error(`Not enough matching empty bottles for ${product.name}.`);
+      byBottle.set(type, expectedEmptyBottles - outBottles);
     }
     return {
-      product_id: product.id, crates, ...(loose ? { loose_bottles: loose } : {}), cost_per_crate: cost, crate_type_id: product.crateTypeId,
+      product_id: product.id, crates, ...(loose ? { loose_bottles: loose, extra_crates_out: outCrates,
+        empty_bottles_out: outBottles, expected_empty_bottles: expectedEmptyBottles } : {}), cost_per_crate: cost, crate_type_id: product.crateTypeId,
       bottles_per_crate: product.bottlesPerCrate, expected_stock: product.stock, expected_empties: expectedEmpties, expects_empties: product.returnable,
     };
   });
@@ -98,6 +120,8 @@ export function reviewDelivery(entries: DeliveryEntry[], products: DeliveryProdu
     items, lines, empties: [...byCrate.values()],
     crates: items.filter(item => item.product.returnable).reduce((sum, item) => sum + item.crates, 0),
     packs: items.filter(item => !item.product.returnable).reduce((sum, item) => sum + item.crates, 0),
+    bottlesOut: items.reduce((sum, item) => sum + item.outBottles, 0),
+    cratesOut: [...byCrate.values()].reduce((sum, item) => sum + item.used, 0),
     loose: items.reduce((sum, item) => sum + item.loose, 0),
     total: items.reduce((sum, item) => sum + Math.round(item.subtotal * 100), 0) / 100,
   };

@@ -19,7 +19,7 @@ function Receipt({ receipt }: { receipt: DeliveryReceipt }) {
     </summary>
     <ul className="divide-y divide-stone-100">
       {receipt.lines.map(line => <li key={line.productId} className="flex justify-between gap-2 py-3 text-sm">
-        <span>{line.name}<span className="block text-stone-600">{purchaseQuantity(line.crates, line.looseBottles ?? 0, line.bottlesPerCrate ?? 1, line.returnable)} · {deliveryMoney(line.costPerCrate)}/{line.returnable === false ? "pack" : "crate"}</span></span>
+        <span>{line.name}<span className="block text-stone-600">{purchaseQuantity(line.crates, line.looseBottles ?? 0, line.bottlesPerCrate ?? 1, line.returnable)} · {deliveryMoney(line.costPerCrate)}/{line.returnable === false ? "pack" : "crate"}</span>{((line.extraCratesOut ?? 0) > 0 || (line.emptyBottlesOut ?? 0) > 0) && <span className="block text-xs text-stone-600">{[line.extraCratesOut ? `${line.extraCratesOut} empty crates` : "", line.emptyBottlesOut ? `${line.emptyBottlesOut} loose empties` : ""].filter(Boolean).join(" + ")} out</span>}</span>
         <strong className="shrink-0">{deliveryMoney(line.subtotal)}</strong>
       </li>)}
     </ul>
@@ -43,6 +43,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
   const [date, setDate] = useState(today);
   const [query, setQuery] = useState("");
   const [showAll, setShowAll] = useState(false);
+  const [editEmpties, setEditEmpties] = useState<string[]>([]);
   const [verified, setVerified] = useState<Review>();
   const [requestId, setRequestId] = useState<string>();
   const [message, setMessage] = useState("");
@@ -150,7 +151,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
                 const selected = loose === bottles;
                 return <button key={label} type="button" aria-pressed={selected}
                   aria-label={index ? `${label} crate, ${bottles} bottles` : "No part crate"}
-                  onClick={() => { setEdit({ ...edit, loose: bottles }); setMessage(""); }}
+                  onClick={() => { setEdit({ ...edit, loose: bottles, ...(bottles ? {} : { outCrates: "", outBottles: "" }) }); setMessage(""); }}
                   className={`min-h-11 flex-1 rounded-lg border px-1 text-sm font-semibold ${selected ? "border-emerald-200 bg-emerald-50 text-emerald-950" : "border-stone-200 bg-white text-stone-700"}`}>
                   <span className={index ? "text-xl leading-none" : undefined}>{label}</span>
                 </button>;
@@ -170,24 +171,74 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
     </div>;
   }
 
-  if (screen === "empties" && verified) return <div className="space-y-4">{tabs}
+  function confirmEmpties() {
+    if (pending) return;
+    setMessage("");
+    start(async () => {
+      const answer = await reviewStockPurchase(businessId, ownerId, entries)
+        .catch(() => ({ message: "Couldn’t check the empties. Try again." }));
+      if ("message" in answer) { setMessage(answer.message); return; }
+      setVerified(answer.draft);
+      setRequestId(crypto.randomUUID());
+      move("review");
+    });
+  }
+  function changeOut(id: string, values: { outCrates?: string; outBottles?: string }) {
+    setEntries(lines => lines.map(line => line.productId === id ? { ...line, ...values } : line));
+    setMessage("");
+  }
+
+  if (screen === "empties" && verified) return <div className="space-y-3">{tabs}
     <section className={panel}>
       <h2 className="text-xl font-extrabold">Empties given out</h2>
-      <p className="mt-1 text-sm text-stone-600">{verified.empties.length ? "Check the matching empty crates going out for these drinks." : "No full crates to give out."}</p>
-      {verified.loose > 0 && <p className="mt-2 text-sm text-stone-600">Part crates add bottles to drink stock. No empties are deducted for the loose bottles.</p>}
-      <ul className="mt-3 divide-y divide-[var(--rule)]">
+      {verified.empties.length > 0 && <ul className="mt-1 divide-y divide-[var(--rule)]" aria-label="Full crate exchanges">
         {verified.empties.map(item => <li key={item.id} className="flex items-center gap-3 py-3">
           <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-800"><CustomerIcon name="crate" className="size-5" /></span>
           <span className="min-w-0 flex-1"><strong className="block">{item.name}</strong>
-            <span className="text-sm text-stone-600">{item.before} in stock · {item.before - item.used} left</span>
+            <span className="text-sm text-stone-600">{item.before} available</span>
           </span>
           <strong className="shrink-0">{item.used} out</strong>
         </li>)}
-      </ul>
+      </ul>}
+      {verified.loose === 0 && verified.empties.length === 0 && <p className="mt-1 text-sm text-stone-600">No empties going out.</p>}
+      {verified.items.filter(item => item.loose > 0).map(({ product, crates, loose }) => {
+        const open = editEmpties.includes(product.id);
+        const line = entered.get(product.id);
+        return <div key={product.id} className="mt-3 rounded-xl border border-stone-200 px-3 py-2.5">
+          <div className="flex items-center gap-2.5">
+            <span className="size-8 shrink-0 overflow-hidden rounded-md"><ProductImage name={product.name} src={product.image} /></span>
+            <div className="min-w-0 flex-1">
+              <strong className="block text-sm">{product.name}</strong>
+              <span className="text-xs text-stone-600">{purchaseQuantity(0, loose, product.bottlesPerCrate)}{crates ? " extra" : ""}</span>
+            </div>
+          </div>
+          <div className="mt-2 flex gap-1.5">
+            <button type="button" className={`min-h-11 flex-1 rounded-lg border px-2 text-sm font-semibold ${!open ? "border-emerald-200 bg-emerald-50 text-emerald-950" : "border-stone-200"}`}
+              aria-pressed={!open} onClick={() => { setEditEmpties(visible => visible.filter(id => id !== product.id)); changeOut(product.id, { outCrates: "", outBottles: "" }); }}>
+              Nothing went out
+            </button>
+            <button type="button" className={`min-h-11 flex-1 rounded-lg border px-2 text-sm font-semibold ${open ? "border-emerald-200 bg-emerald-50 text-emerald-950" : "border-stone-200"}`}
+              aria-pressed={open} onClick={() => setEditEmpties(visible => visible.includes(product.id) ? visible : [...visible, product.id])}>
+              Enter empties
+            </button>
+          </div>
+          {open && <div className="mt-2 grid grid-cols-2 gap-2">
+            <label className="text-xs font-semibold">{crates ? "Extra empty crates" : "Empty crates"}
+              <input className="mt-1 w-full" inputMode="numeric" placeholder="0" maxLength={10} value={line?.outCrates ?? ""}
+                onChange={e => changeOut(product.id, { outCrates: e.target.value })} />
+            </label>
+            <label className="text-xs font-semibold">Loose empty bottles
+              <input className="mt-1 w-full" inputMode="numeric" placeholder="0" maxLength={10} value={line?.outBottles ?? ""}
+                onChange={e => changeOut(product.id, { outBottles: e.target.value })} />
+            </label>
+          </div>}
+        </div>;
+      })}
     </section>
-    <div className="flex gap-2">
-      <button type="button" className="secondary min-h-12" onClick={() => move("drinks")}>Back</button>
-      <button type="button" className="primary min-h-12 flex-1" onClick={() => { setRequestId(crypto.randomUUID()); move("review"); }}>Review purchase</button>
+    {alert}
+    <div className="sticky sale-sticky-actions z-10 flex gap-2 rounded-xl bg-[var(--surface)] py-2">
+      <button type="button" className="secondary min-h-12" disabled={pending} onClick={() => move("drinks")}>Back</button>
+      <button type="button" className="primary min-h-12 flex-1" disabled={pending} onClick={confirmEmpties}>{pending ? "Checking…" : "Review purchase"}</button>
     </div>
   </div>;
 
@@ -206,7 +257,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
       <div className="my-3 flex items-baseline justify-between gap-2 rounded-xl bg-emerald-50 px-3 py-3 text-emerald-950">
         <span className="text-sm font-semibold">Total cost</span><strong className="text-xl tabular-nums">{deliveryMoney(verified.total)}</strong>
       </div>
-      <p className="mb-4 text-sm text-stone-600">{[verified.crates ? `${verified.crates} crates in` : "", verified.packs ? `${verified.packs} packs in` : "", verified.loose ? `${verified.loose} loose bottles in` : "", verified.crates ? `${verified.crates} matching empties out` : "No empties out"].filter(Boolean).join(" · ")}</p>
+      <p className="mb-4 text-sm text-stone-600">{[verified.crates ? `${verified.crates} crates in` : "", verified.packs ? `${verified.packs} packs in` : "", verified.loose ? `${verified.loose} loose bottles in` : "", verified.cratesOut ? `${verified.cratesOut} matching empties out` : "", verified.bottlesOut ? `${verified.bottlesOut} loose empties out` : "", !verified.cratesOut && !verified.bottlesOut ? "No empties out" : ""].filter(Boolean).join(" · ")}</p>
       {result?.message && <p className="mb-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-950" role="alert">{result.message}</p>}
       {keep && <>
         <p className="mb-2 break-all text-xs text-stone-600">Purchase reference: {requestId}</p>

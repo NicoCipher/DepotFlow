@@ -59,6 +59,7 @@ alter table public.crate_types disable trigger legacy_scope_business_write;
 alter table public.products disable trigger legacy_scope_business_write;
 alter table public.stock disable trigger legacy_scope_business_write;
 alter table public.empty_crate_stock disable trigger legacy_scope_business_write;
+alter table public.empty_bottle_stock disable trigger legacy_scope_business_write;
 insert into public.crate_types(id,name,empty_family,pocket_count,business_id)
 values
  ('89f00000-0000-4000-9000-000000000031','A Heineken 12','NB',12,
@@ -94,6 +95,9 @@ values('89f00000-0000-4000-9000-000000000043','A Second Drink',12,15000,true,'a-
 insert into public.products(id,name,bottles_per_crate,full_crate_price,bottles_returnable,crate_type_id,business_id)
 values('89f00000-0000-4000-9000-000000000044','A Non-returnable Pack',12,15000,false,
        '89f00000-0000-4000-9000-000000000031','89f00000-0000-4000-9000-000000000021');
+insert into public.empty_bottle_stock(business_id,bottle_type,quantity)
+values('89f00000-0000-4000-9000-000000000021','a-12',10);
+alter table public.empty_bottle_stock enable trigger legacy_scope_business_write;
 alter table public.empty_crate_stock enable trigger legacy_scope_business_write;
 alter table public.stock enable trigger legacy_scope_business_write;
 alter table public.products enable trigger legacy_scope_business_write;
@@ -158,10 +162,15 @@ begin
     raise exception 'Accepted changed cost on same request';
   exception when invalid_parameter_value then null;
   end;
-  v_lines:='[{"product_id":"89f00000-0000-4000-9000-000000000041","crates":0,"loose_bottles":6,"cost_per_crate":8451,"expected_stock":48,"expects_empties":true,"expected_empties":0,"bottles_per_crate":12,"crate_type_id":"89f00000-0000-4000-9000-000000000031"}]';
+  v_lines:='[{"product_id":"89f00000-0000-4000-9000-000000000041","crates":0,"loose_bottles":6,"extra_crates_out":1,"empty_bottles_out":5,"expected_empty_bottles":10,"cost_per_crate":8451,"expected_stock":48,"expects_empties":true,"expected_empties":2,"bottles_per_crate":12,"crate_type_id":"89f00000-0000-4000-9000-000000000031"}]';
   v_id:='89f00000-0000-4000-9000-000000000104';
+  begin
+    perform public.record_stock_delivery(v_depot,v_id,v_date,jsonb_set(v_lines,'{0,expected_empty_bottles}','11'));
+    raise exception 'Stale loose empty balance was accepted';
+  exception when invalid_parameter_value then null; end;
   v_saved:=public.record_stock_delivery(v_depot,v_id,v_date,v_lines);
-  if (v_saved->>'total')::numeric<>4225.50 or v_saved#>>'{lines,0,looseBottles}'<>'6'
+  if (v_saved->>'total')::numeric<>4225.50
+    or v_saved#>>'{lines,0,emptyBottlesOut}'<>'5' or v_saved#>>'{lines,0,extraCratesOut}'<>'1' or v_saved#>>'{lines,0,looseBottles}'<>'6'
     or public.record_stock_delivery(v_depot,v_id,v_date,v_lines) is distinct from v_saved then
     raise exception 'Half-crate purchase cost or retry mismatch';
   end if;
@@ -187,10 +196,13 @@ begin
     or (select total_bottles from public.stock where product_id='89f00000-0000-4000-9000-000000000041')<>54
     or (select total_bottles from public.stock where product_id='89f00000-0000-4000-9000-000000000043')<>12
     or (select total_bottles from public.stock where product_id='89f00000-0000-4000-9000-000000000044')<>36
-    or (select quantity from public.empty_crate_stock where crate_type_id='89f00000-0000-4000-9000-000000000031')<>2
+    or (select quantity from public.empty_crate_stock where crate_type_id='89f00000-0000-4000-9000-000000000031')<>1
     or (select total_bottles from public.stock where product_id='89f00000-0000-4000-9000-000000000011')<>25
     or (select quantity from public.empty_crate_stock where crate_type_id='89f00000-0000-4000-9000-000000000010')<>2
     or (select count(*) from public.stock_movements where movement_type='receive' and crates=0 and loose_bottles=6)<>2
+    or (select quantity from public.empty_bottle_stock where business_id='89f00000-0000-4000-9000-000000000021' and bottle_type='a-12')<>5
+    or exists (select 1 from private.purchase_empty_out_context)
+    or has_table_privilege('authenticated','private.purchase_empty_out_context','INSERT')
     or (select full_crate_price from public.products where id='89f00000-0000-4000-9000-000000000041')<>12000
     or has_table_privilege('authenticated','private.stock_deliveries','UPDATE')
     or has_function_privilege('anon','public.record_stock_delivery(uuid,uuid,date,jsonb)','EXECUTE')

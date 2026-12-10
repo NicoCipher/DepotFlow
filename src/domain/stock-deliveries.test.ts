@@ -72,3 +72,15 @@ test("half of a 12-pack returnable adds six bottles and exact purchase cost, not
   assert.deepEqual(readDeliveryReceipt(receipt), receipt);
   assert.equal(readDeliveryReceipt({ ...receipt, total: 4230 }), null);
 });
+
+
+test("purchase only deducts the matching empty bottles and crates the owner entered", () => {
+  const p = { ...trophy, bottleType: "trophy", emptyBottles: 8 };
+  const item = { productId: p.id, crates: "0", loose: 6, cost: "8450", outCrates: "1", outBottles: "5" };
+  const receipt = reviewDelivery([item], [p]);
+  assert.equal(receipt.cratesOut, 1);
+  assert.equal(receipt.bottlesOut, 5);
+  assert.equal(receipt.lines[0].expected_empty_bottles, 8);
+  assert.equal(receipt.total, 4225);
+  assert.throws(() => reviewDelivery([item], [{ ...p, emptyBottles: 4 }]), /Not enough matching empty bottles/);
+});
