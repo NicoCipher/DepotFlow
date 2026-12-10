@@ -3,7 +3,7 @@ import test from "node:test";
 import { positiveWhole, readDeliveryReceipt, reviewDelivery, type DeliveryProduct } from "./stock-deliveries.ts";
 
 const trophy = { id: "a", name: "Trophy", image: null, crateTypeId: "12", crateName: "International Breweries 12",
-  bottlesPerCrate: 12, stock: 7, empties: 23 } satisfies DeliveryProduct;
+  bottlesPerCrate: 12, stock: 7, empties: 23, returnable: true } satisfies DeliveryProduct;
 const castle = { ...trophy, id: "b", name: "Castle Lite", stock: 93 };
 const fish = { ...trophy, id: "c", name: "Flying Fish", crateTypeId: "20", crateName: "International Breweries 20", bottlesPerCrate: 20, empties: 3 };
 const entries = [
@@ -41,4 +41,15 @@ test("does not confirm malformed saved purchase totals", () => {
   assert.deepEqual(readDeliveryReceipt(receipt), receipt);
   assert.equal(readDeliveryReceipt({ ...receipt, total: 163999 }), null);
   assert.equal(readDeliveryReceipt({ ...receipt, lines: [null] }), null);
+});
+
+
+test("an out-of-stock pack can be purchased without using empty crates", () => {
+  const pack = { ...trophy, id: "pack", returnable: false, stock: 0, empties: 0 };
+  const result = reviewDelivery([{ productId: "pack", crates: "3", cost: "9700" }], [pack]);
+  assert.equal(result.total, 29100);
+  assert.equal(result.packs, 3);
+  assert.equal(result.crates, 0);
+  assert.deepEqual(result.empties, []);
+  assert.equal(result.lines[0].expects_empties, false);
 });

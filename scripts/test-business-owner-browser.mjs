@@ -836,16 +836,15 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   try {
     const stockPage = await receivingTab.goto(APP + depot + "/stock");
     assert.equal(stockPage?.status(), 200, "The active depot owner must be able to open Current stock");
-    const receivePath = depot + "/stock/receive/" + openingProductId;
+    const receivePath = depot + "/stock/receive?drink=" + openingProductId;
     const receiveUrl = APP + receivePath;
-    const receiveLink = receivingTab.getByRole("link", { name: "Receive", exact: true })
+    const receiveLink = receivingTab.getByRole("link", { name: "Add stock", exact: true })
       .and(receivingTab.locator(`a[href="${receivePath}"]`));
     await receiveLink.waitFor();
     assert.equal(new URL(await receiveLink.getAttribute("href"), APP).href, receiveUrl);
     await receiveLink.click();
     await receivingTab.waitForURL(receiveUrl);
-    await receivingTab.getByLabel("Whole crates received").waitFor();
-    await receivingTab.getByText("Matching empty crates when opened: 0", { exact: true }).waitFor();
+    await receivingTab.getByLabel("Crates received", { exact: true }).waitFor();
   } finally {
     sql("update private.business_receiving_gate set enabled=false where singleton");
   }
@@ -906,17 +905,21 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
 
   sql("update private.business_receiving_gate set enabled=true where singleton");
   try {
-    await receivingTab.getByText("Matching empty crates when opened: 0", { exact: true }).waitFor();
-    const receivedCrates = receivingTab.getByLabel("Whole crates received");
-    const reviewReceived = receivingTab.getByRole("button", { name: "Review received stock" });
-    await receivedCrates.fill("2");
-    await reviewReceived.click();
-    await receivingTab.getByText("Not enough matching empty crates are recorded now. Check the latest count or enter fewer crates.", { exact: true }).waitFor();
-    await receivedCrates.fill("1");
-    await reviewReceived.click();
-    await receivingTab.getByRole("heading", { name: "Check what came in" }).waitFor();
-    const emptyBefore = receivingTab.getByText("Empty crates before", { exact: true }).locator("..");
-    assert.match(await emptyBefore.innerText(), /Empty crates before\s+1/);
+    const fillDrink = async (quantity) => {
+      await receivingTab.getByLabel("Crates received", { exact: true }).fill(quantity);
+      await receivingTab.getByLabel("Cost per crate (₦)", { exact: true }).fill("6000");
+    };
+    await fillDrink("2");
+    await receivingTab.getByRole("button", { name: "Add to purchase" }).click();
+    await receivingTab.getByRole("button", { name: "Next: Empties" }).click();
+    await receivingTab.getByRole("alert").filter({ hasText: "Not enough matching empty crates" }).waitFor();
+    await receivingTab.getByRole("list", { name: "Drinks available for purchase" })
+      .getByRole("button", { name: /2 crates added/ }).click();
+    await fillDrink("1");
+    await receivingTab.getByRole("button", { name: "Update drink" }).click();
+    await receivingTab.getByRole("button", { name: "Next: Empties" }).click();
+    await receivingTab.getByRole("heading", { name: "Empties given out" }).waitFor();
+    await receivingTab.getByText("1 in stock · 0 left", { exact: true }).waitFor();
     assert.equal(sql(`select total_bottles from public.stock where product_id='${openingProductId}' and business_id='${businessId}'`), "23");
     assert.equal(sql(`select quantity from public.empty_crate_stock where business_id='${businessId}'`), "1");
     console.log("PASS: stale receiving tab allowed review using current crates; shortage was rejected and neither review wrote stock.");
@@ -1016,7 +1019,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   const context = page.context();
   const receiving = await context.newPage();
   const otherReceiving = await context.newPage();
-  const receiveURL = APP + depot + "/stock/receive/" + openingProductId;
+  const receiveURL = APP + depot + "/stock/receive?drink=" + openingProductId;
   const receiptSnapshot = () => JSON.parse(sql(`select json_build_object(
     'stock', (select total_bottles from public.stock where business_id='${businessId}' and product_id='${openingProductId}'),
     'empties', (select quantity from public.empty_crate_stock where business_id='${businessId}'),
@@ -1024,10 +1027,16 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     'movements', (select count(*) from public.stock_movements where business_id='${businessId}' and product_id='${openingProductId}' and movement_type='receive'),
     'requests', (select count(*) from private.business_receiving_requests where business_id='${businessId}' and product_id='${openingProductId}')
   )`));
-  const verifyReview = async tab => {
-    await tab.getByLabel("Whole crates received").fill("1");
-    await tab.getByRole("button", { name: "Review received stock" }).click();
-    await tab.getByRole("heading", { name: "Check what came in" }).waitFor();
+  const verifyReview = async (tab, fill = true) => {
+    if (fill) {
+      await tab.getByLabel("Crates received", { exact: true }).fill("1");
+      await tab.getByLabel("Cost per crate (₦)", { exact: true }).fill("6000");
+      await tab.getByRole("button", { name: "Add to purchase" }).click();
+    }
+    await tab.getByRole("button", { name: "Next: Empties" }).click();
+    await tab.getByRole("heading", { name: "Empties given out" }).waitFor();
+    await tab.getByRole("button", { name: "Review purchase" }).click();
+    await tab.getByRole("button", { name: "Save purchase" }).waitFor();
   };
   sql("update private.business_receiving_gate set enabled=true where singleton");
   try {
@@ -1040,19 +1049,18 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
       await verifyReview(tab);
     }
     assert.deepEqual(receiptSnapshot(), opening, "Neither review should post stock");
-    await otherReceiving.getByRole("button", { name: "Save stock received" }).click();
-    await otherReceiving.getByRole("status").filter({ hasText: "Stock received successfully." }).waitFor();
+    await otherReceiving.getByRole("button", { name: "Save purchase" }).click();
+    await otherReceiving.getByRole("status").filter({ hasText: "Purchase saved" }).waitFor();
     assert.deepEqual(receiptSnapshot(), first);
 
-    await receiving.getByRole("button", { name: "Save stock received" }).click();
-    await receiving.getByRole("alert").filter({ hasText: "Stock or empty crates changed. Go back and review the latest amounts." }).waitFor();
+    await receiving.getByRole("button", { name: "Save purchase" }).click();
+    await receiving.getByRole("alert").filter({ hasText: "The delivery can’t be saved as shown." }).waitFor();
     assert.deepEqual(receiptSnapshot(), first, "A stale confirm must not post stock, receipt, movement or request");
-    assert.equal(await receiving.getByRole("button", { name: "Save stock received" }).isDisabled(), true);
-    await receiving.getByRole("button", { name: "Review latest stock" }).click();
-    await verifyReview(receiving);
-    const latest = receiving.getByText("Empty crates before", { exact: true }).locator("..");
-    assert.match(await latest.innerText(), /Empty crates before\s+1/);
-    console.log("PASS: receiving confirmed in the other tab, stale Save made no writes, and a fresh review used updated counts.");
+    assert.equal(await receiving.getByRole("button", { name: "Save purchase" }).isDisabled(), true);
+    await receiving.getByRole("button", { name: "Check again" }).click();
+    await verifyReview(receiving, false);
+    await receiving.getByText("1 matching empties out", { exact: false }).waitFor();
+    console.log("PASS: fresh stock review rejects stale purchases without changing any records.");
 
     let finishDrop;
     const droppedReceipt = new Promise(resolve => { finishDrop = resolve; });
@@ -1073,25 +1081,28 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
       }
     };
     await receiving.route(receiveURL, dropResponse);
-    await receiving.getByRole("button", { name: "Save stock received" }).click();
+    await receiving.getByRole("button", { name: "Save purchase" }).click();
     const dropFailure = await Promise.race([
       droppedReceipt,
       delay(20000, new Error("Receiving response was not intercepted")),
     ]);
     if (dropFailure) throw dropFailure;
     await receiving.unroute(receiveURL, dropResponse);
-    await receiving.getByRole("alert").filter({ hasText: "Could not confirm this receipt." }).waitFor();
-    const savedId = sql(`select request_id from private.business_receiving_requests
-      where business_id='${businessId}' and product_id='${openingProductId}' and stock_after=43`);
+    await receiving.getByRole("alert").filter({ hasText: "Couldn’t confirm the save" }).waitFor();
+    const purchaseId = sql(`select request_id from private.stock_deliveries d where business_id='${businessId}'
+      and d.receipt#>>'{lines,0,movementRequestId}' = (select request_id::text from private.business_receiving_requests
+        where business_id='${businessId}' and product_id='${openingProductId}' and stock_after=43)`);
+    const savedId = sql(`select receipt#>>'{lines,0,movementRequestId}' from private.stock_deliveries
+      where business_id='${businessId}' and request_id='${purchaseId}'`);
     assert.match(savedId, /^[0-9a-f-]{36}$/);
-    await receiving.getByText(`Receipt request: ${savedId}`, { exact: true }).waitFor();
-    assert.equal(await receiving.getByRole("button", { name: "Change amount" }).isDisabled(), true);
+    await receiving.getByText(`Purchase reference: ${purchaseId}`, { exact: true }).waitFor();
+    assert.equal(await receiving.getByRole("button", { name: "Back" }).isDisabled(), true);
 
     await context.clearCookies();
-    await receiving.getByRole("button", { name: "Retry same receipt" }).click();
+    await receiving.getByRole("button", { name: "Retry same purchase" }).click();
     await receiving.getByRole("alert").filter({ hasText: "Sign in again as the same owner" }).waitFor();
     assert.deepEqual(receiptSnapshot(), second, "Signing out must not allow another write");
-    assert.equal(await receiving.getByRole("button", { name: "Change amount" }).isDisabled(), true);
+    assert.equal(await receiving.getByRole("button", { name: "Back" }).isDisabled(), true);
     const signInTab = receiving.waitForEvent("popup");
     await receiving.getByRole("link", { name: "Sign in in a new tab" }).click();
     const restored = await signInTab;
@@ -1107,9 +1118,9 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     assert.equal(newer.code, 0, newer.error);
     const now = { ...second, stock: 44 };
     assert.deepEqual(receiptSnapshot(), now);
-    await receiving.getByRole("button", { name: "Retry same receipt" }).click();
-    const reviewed = receiving.getByRole("status").filter({ hasText: "Stock received successfully." });
-    await reviewed.getByText("43 bottles", { exact: true }).waitFor();
+    await receiving.getByRole("button", { name: "Retry same purchase" }).click();
+    const reviewed = receiving.getByRole("status").filter({ hasText: "Purchase saved" });
+    await reviewed.getByRole("heading", { name: "Purchase saved", exact: true }).waitFor();
     assert.deepEqual(receiptSnapshot(), now, "Same-ID recovery must not duplicate the receipt or overwrite later stock");
     for (const table of ["private.stock_receipts", "public.stock_movements", "private.business_receiving_requests"]) {
       assert.equal(sql(`select count(*) from ${table} where business_id='${businessId}' and request_id='${savedId}'`), "1");

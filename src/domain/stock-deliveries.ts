@@ -7,6 +7,7 @@ export type DeliveryProduct = {
   bottlesPerCrate: number;
   stock: number;
   empties: number;
+  returnable: boolean;
 };
 
 export type DeliveryEntry = { productId: string; crates: string; cost: string };
@@ -18,12 +19,13 @@ export type DeliveryLine = {
   bottles_per_crate: number;
   expected_stock: number;
   expected_empties: number;
+  expects_empties: boolean;
 };
 export type DeliveryReceipt = {
   id: string;
   receivedOn: string;
   total: number;
-  lines: { productId: string; name: string; crates: number; costPerCrate: number; subtotal: number }[];
+  lines: { productId: string; name: string; crates: number; costPerCrate: number; subtotal: number; returnable?: boolean }[];
 };
 
 export function positiveWhole(value: string, max: number): number | null {
@@ -48,26 +50,30 @@ export function reviewDelivery(entries: DeliveryEntry[], products: DeliveryProdu
       throw new Error(`Check the quantity and cost for ${product.name}.`);
     return { product, crates, cost, subtotal: crates * cost };
   });
-  const byCrate = new Map<string, { name: string; before: number; used: number }>();
+  const byCrate = new Map<string, { id: string; name: string; before: number; used: number }>();
   const lines: DeliveryLine[] = [...items].sort((a, b) =>
     a.product.crateTypeId.localeCompare(b.product.crateTypeId) || a.product.id.localeCompare(b.product.id),
   ).map(({ product, crates, cost }) => {
-    let group = byCrate.get(product.crateTypeId);
-    if (!group) {
-      group = { name: product.crateName, before: product.empties, used: 0 };
-      byCrate.set(product.crateTypeId, group);
+    let expectedEmpties = 0;
+    if (product.returnable) {
+      let group = byCrate.get(product.crateTypeId);
+      if (!group) {
+        group = { id: product.crateTypeId, name: product.crateName, before: product.empties, used: 0 };
+        byCrate.set(product.crateTypeId, group);
+      }
+      expectedEmpties = group.before - group.used;
+      if (crates > expectedEmpties) throw new Error(`Not enough matching empty crates for ${product.name}. Check the recorded empties or change the quantity.`);
+      group.used += crates;
     }
-    const expectedEmpties = group.before - group.used;
-    if (crates > expectedEmpties) throw new Error(`Not enough matching empty crates for ${product.name}. Check the recorded empties or change the quantity.`);
-    group.used += crates;
     return {
       product_id: product.id, crates, cost_per_crate: cost, crate_type_id: product.crateTypeId,
-      bottles_per_crate: product.bottlesPerCrate, expected_stock: product.stock, expected_empties: expectedEmpties,
+      bottles_per_crate: product.bottlesPerCrate, expected_stock: product.stock, expected_empties: expectedEmpties, expects_empties: product.returnable,
     };
   });
   return {
     items, lines, empties: [...byCrate.values()],
-    crates: items.reduce((sum, item) => sum + item.crates, 0),
+    crates: items.filter(item => item.product.returnable).reduce((sum, item) => sum + item.crates, 0),
+    packs: items.filter(item => !item.product.returnable).reduce((sum, item) => sum + item.crates, 0),
     total: items.reduce((sum, item) => sum + item.subtotal, 0),
   };
 }

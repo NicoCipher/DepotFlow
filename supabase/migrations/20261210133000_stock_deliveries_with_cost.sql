@@ -62,6 +62,9 @@ declare
   v_previous private.stock_deliveries%rowtype;
   v_item record;
   v_name text;
+  v_add bigint;
+  v_after integer;
+  v_scoped boolean;
   v_move jsonb;
   v_line_uuid uuid;
   v_lines jsonb:='[]'::jsonb;
@@ -106,7 +109,7 @@ begin
   for v_item in
     select * from pg_catalog.jsonb_to_recordset(p_lines) as l(
       product_id uuid, crates numeric, cost_per_crate numeric, expected_stock integer,
-      expected_empties integer, bottles_per_crate integer, crate_type_id uuid
+      expected_empties integer, bottles_per_crate integer, crate_type_id uuid, expects_empties boolean
     ) order by crate_type_id, product_id
   loop
     if v_item.crates is null or v_item.crates not between 1 and 2147483647
@@ -114,13 +117,14 @@ begin
        or v_item.cost_per_crate is null or v_item.cost_per_crate not between 1 and 999999999
        or v_item.cost_per_crate <> pg_catalog.trunc(v_item.cost_per_crate)
        or v_item.crates*v_item.cost_per_crate > 999999999999
-       or v_item.expected_stock is null or v_item.expected_empties is null
+       or v_item.expected_stock is null or v_item.expected_stock<0 or v_item.expected_empties is null
+       or v_item.expects_empties is null
        or v_item.bottles_per_crate is null or v_item.crate_type_id is null then
       raise exception 'Enter whole crates and the cost per crate' using errcode='22023';
     end if;
     select pg_catalog.concat_ws(' ',p.name,nullif(p.size,'')) into v_name from public.products p
       where p.id=v_item.product_id and p.business_id=v_id and p.is_active
-        and p.bottles_returnable
+        and p.bottles_returnable=v_item.expects_empties
         and p.crate_type_id=v_item.crate_type_id
         and p.bottles_per_crate=v_item.bottles_per_crate
       for share;
@@ -128,21 +132,71 @@ begin
       raise exception 'A drink or its crate details changed. Review again.' using errcode='22023';
     end if;
     v_line_uuid:=pg_catalog.gen_random_uuid();
-    if p_business_id is null then
-      v_move:=public.receive_stock(v_line_uuid,v_item.product_id,v_item.crates,
-        v_item.expected_stock,v_item.expected_empties,v_item.bottles_per_crate,v_item.crate_type_id,p_received_on);
+    if not v_item.expects_empties then
+      -- Only catalogued non-returnable packs can skip an empty deduction.
+      -- Use the same pilot's locked write context when the broad gate is off.
+      v_scoped:=false;
+      if p_business_id is not null then
+        perform 1 from private.business_receiving_gate where enabled is true for share;
+        if not found then
+          if pg_catalog.to_regclass('private.pilot_stock_receive_context') is null then
+            raise exception 'Receiving is not available to this depot owner' using errcode='42501';
+          end if;
+          v_scoped:=private.lock_full_checkout_pilot(v_id);
+          if not v_scoped then
+            raise exception 'Receiving is not available to this depot owner' using errcode='42501';
+          end if;
+        end if;
+      end if;
+      if v_item.expected_empties<>0 then
+        raise exception 'Non-returnable packs do not use empties' using errcode='22023';
+      end if;
+      select total_bottles into v_after from public.stock
+        where business_id=v_id and product_id=v_item.product_id for update;
+      v_after:=coalesce(v_after,0);
+      v_add:=v_item.crates::bigint * v_item.bottles_per_crate;
+      if v_after<>v_item.expected_stock or v_add+v_after>2147483647 then
+        raise exception 'Stock changed. Review again.' using errcode='22023';
+      end if;
+      v_after:=(v_after+v_add)::integer;
+      if v_scoped then
+        insert into private.pilot_stock_receive_context values(
+          pg_catalog.txid_current(),v_actor,v_id,v_line_uuid,v_item.product_id,
+          v_item.crate_type_id,v_item.crates::integer,v_add::integer,v_after
+        );
+      end if;
+      insert into public.stock(product_id,business_id,total_bottles)
+        values(v_item.product_id,v_id,v_after)
+        on conflict(product_id) do update set total_bottles=excluded.total_bottles
+        where public.stock.business_id=v_id and public.stock.total_bottles=v_item.expected_stock;
+      if not found then raise exception 'Stock changed. Review again.' using errcode='22023'; end if;
+      insert into public.stock_movements(
+        business_id,product_id,movement_type,quantity_change,resulting_stock,business_date,
+        request_id,crates,loose_bottles,bottles_per_crate,product_name,crate_type_id
+      ) values (
+        v_id,v_item.product_id,'receive',v_add::integer,v_after,p_received_on,v_line_uuid,
+        v_item.crates::integer,0,v_item.bottles_per_crate,v_name,v_item.crate_type_id
+      );
+      if v_scoped then
+        delete from private.pilot_stock_receive_context where tx=pg_catalog.txid_current();
+      end if;
     else
-      v_move:=public.receive_business_stock(v_id,v_line_uuid,v_item.product_id,v_item.crates,
-        v_item.expected_stock,v_item.expected_empties,v_item.bottles_per_crate,v_item.crate_type_id,p_received_on);
-    end if;
-    if v_move->>'stock_after' is null or v_move->>'empties_after' is null then
-      raise exception 'Could not verify the stock receipt' using errcode='22023';
+      if p_business_id is null then
+        v_move:=public.receive_stock(v_line_uuid,v_item.product_id,v_item.crates,
+          v_item.expected_stock,v_item.expected_empties,v_item.bottles_per_crate,v_item.crate_type_id,p_received_on);
+      else
+        v_move:=public.receive_business_stock(v_id,v_line_uuid,v_item.product_id,v_item.crates,
+          v_item.expected_stock,v_item.expected_empties,v_item.bottles_per_crate,v_item.crate_type_id,p_received_on);
+      end if;
+      if v_move->>'stock_after' is null or v_move->>'empties_after' is null then
+        raise exception 'Could not verify the stock receipt' using errcode='22023';
+      end if;
     end if;
     v_total:=v_total+v_item.crates*v_item.cost_per_crate;
     v_lines:=v_lines||pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
       'productId',v_item.product_id,'name',v_name,'crates',v_item.crates,
       'costPerCrate',v_item.cost_per_crate,'subtotal',v_item.crates*v_item.cost_per_crate,
-      'movementRequestId',v_line_uuid,'bottlesPerCrate',v_item.bottles_per_crate));
+      'movementRequestId',v_line_uuid,'bottlesPerCrate',v_item.bottles_per_crate,'returnable',v_item.expects_empties));
   end loop;
   -- Preserve historical costs; never overwrite selling prices or the product's global cost.
   v_receipt:=pg_catalog.jsonb_build_object('id',p_request_id,'receivedOn',p_received_on,

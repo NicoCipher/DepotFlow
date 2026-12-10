@@ -3,9 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { isUuid } from "@/domain/ids";
 import { businessDateInLagos } from "@/domain/opening-business-date";
-import { readDeliveryReceipt, type DeliveryLine, type DeliveryReceipt } from "@/domain/stock-deliveries";
+import { readDeliveryReceipt, reviewDelivery, type DeliveryEntry, type DeliveryLine, type DeliveryReceipt } from "@/domain/stock-deliveries";
 import { validateBusinessDate } from "@/domain/stock-count";
 import { createClient } from "@/lib/supabase/server";
+import { purchaseProducts } from "@/lib/depot/stock-purchase-data";
 
 export type DeliverySave =
   | { state: "saved"; receipt: DeliveryReceipt }
@@ -45,12 +46,39 @@ export async function saveStockDelivery(
     if (!receipt || receipt.id !== requestId || receipt.receivedOn !== receivedOn ||
         receipt.lines.length !== lines.length ||
         receipt.lines.some(item => !lines.some(line => item.productId === line.product_id &&
-          item.crates === line.crates && item.costPerCrate === line.cost_per_crate))) return uncertain;
+          item.crates === line.crates && item.costPerCrate === line.cost_per_crate && item.returnable === line.expects_empties))) return uncertain;
     const prefix = businessId ? `/businesses/${businessId}` : "";
     revalidatePath(`${prefix}/stock`);
     revalidatePath(`${prefix}/stock/receive`);
     return { state: "saved", receipt };
   } catch {
     return uncertain;
+  }
+}
+
+
+export async function reviewStockPurchase(
+  businessId: string | null, ownerId: string, entries: DeliveryEntry[],
+): Promise<{ draft: ReturnType<typeof reviewDelivery> } | { message: string }> {
+  if ((businessId !== null && !isUuid(businessId)) || !isUuid(ownerId) ||
+      !Array.isArray(entries) || !entries.length || entries.length > 50 ||
+      entries.some(entry => !entry || !isUuid(entry.productId) ||
+        typeof entry.crates !== "string" || typeof entry.cost !== "string")) {
+    return { message: "Check the drinks in this purchase." };
+  }
+  try {
+    const db = await createClient();
+    const { data: { user } } = await db.auth.getUser();
+    if (user?.id !== ownerId) return { message: "Sign in again as the same owner to check empties." };
+    const overview = await db.rpc("stock_delivery_overview", { p_business_id: businessId });
+    const payload = overview.data;
+    const scope = payload && typeof payload === "object" && !Array.isArray(payload) ? payload.businessId : null;
+    if (overview.error || typeof scope !== "string" || (businessId && scope !== businessId)) {
+      return { message: "Receiving isn’t available for this depot right now." };
+    }
+    const products = await purchaseProducts(db, scope);
+    return { draft: reviewDelivery(entries, products) };
+  } catch (error) {
+    return { message: error instanceof Error ? error.message : "Couldn’t check the purchase. Try again." };
   }
 }
