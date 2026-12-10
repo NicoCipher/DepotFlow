@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { positiveWhole, readDeliveryReceipt, reviewDelivery, type DeliveryProduct } from "./stock-deliveries.ts";
+import { completeBreweryChoices, positiveWhole, readDeliveryReceipt, reviewDelivery, type DeliveryProduct } from "./stock-deliveries.ts";
 
 const trophy = { id: "a", name: "Trophy", image: null, crateTypeId: "12", crateName: "International Breweries 12",
   bottlesPerCrate: 12, stock: 7, empties: 23, returnable: true } satisfies DeliveryProduct;
@@ -111,4 +111,25 @@ test("known full IB swap reduces the identified source count, not the brewery po
   assert.equal(r.returnsOut, 0);
   assert.equal(r.lines[0].alternate_crate_id, a.crateTypeId);
   assert.throws(() => reviewDelivery([aLine, bLine], [a, b]), /Not enough International Breweries 12 empties/);
+});
+
+test("54 International Breweries sets can be selected once across the five invoice drinks", () => {
+  const ib = [trophy, castle, fish, {...trophy,id:"d",name:"Budweiser"}, {...trophy,id:"e",name:"Trophy Stout"}]
+    .map(p => ({...p, brewery:"IB" as const, returnedSets:107}));
+  const pack = {...trophy,id:"p",name:"Cans",returnable:false,brewery:"IB" as const,returnedSets:107};
+  const nb = {...trophy,id:"n",name:"NB Lager",brewery:"NB" as const,returnedSets:1};
+  const basket = [...ib, pack, nb].map((p,i) => ({productId:p.id,crates:String([40,7,4,2,1,4,2][i]),cost:"8200"}));
+  const draft = reviewDelivery(basket,[...ib,pack,nb],true);
+  const [ibChoice,nbChoice] = completeBreweryChoices(draft.items);
+  assert.equal(ibChoice.required,54);
+  assert.equal(ibChoice.canUseAll,true);
+  assert.equal(nbChoice.canUseAll,false);
+  const selected = basket.map(line => Object.hasOwn(ibChoice.quantities,line.productId)
+    ? {...line,returnedOut:String(ibChoice.quantities[line.productId])} : line);
+  const review = reviewDelivery(selected,[...ib,pack,nb]);
+  assert.equal(review.returnsOut,54);
+  assert.deepEqual(review.returnedEmpties.map(g => [g.brewery,g.before-g.used]),[["IB",53]]);
+  assert.equal(review.lines.reduce((n,l) => n+(l.brewery_returns_out ?? 0),0),54);
+  assert.equal(review.lines.find(l => l.product_id==="n")?.brewery_returns_out,undefined);
+  assert.equal(draft.returnsOut,0);
 });

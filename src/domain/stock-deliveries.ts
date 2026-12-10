@@ -183,6 +183,31 @@ export function reviewDelivery(entries: DeliveryEntry[], products: DeliveryProdu
   };
 }
 
+/** Offer the common whole-brewery exchange, without guessing a partial mix. */
+export function completeBreweryChoices(items: Pick<ReturnType<typeof reviewDelivery>["items"][number],
+  "product" | "crates" | "returnedOut" | "swapOut">[]) {
+  const groups = new Map<Brewery, { brewery: Brewery; label: string; available: number; required: number;
+    selected: number; hasSwap: boolean; quantities: Record<string, number> }>();
+  for (const { product, crates, returnedOut, swapOut } of items) {
+    if (!product.returnable || !product.brewery || !crates) continue;
+    const brewery = product.brewery;
+    const available = product.returnedSets ?? 0;
+    const group = groups.get(brewery) ?? {
+      brewery, label: breweryLabels[brewery], available, required: 0, selected: 0, hasSwap: false,
+      quantities: Object.create(null) as Record<string, number>,
+    };
+    group.available = Math.min(group.available, available);
+    group.required += crates;
+    group.selected += returnedOut;
+    group.hasSwap ||= swapOut > 0;
+    group.quantities[product.id] = crates;
+    groups.set(brewery, group);
+  }
+  return [...groups.values()].filter(group => group.available > 0).map(group => ({
+    ...group, canUseAll: !group.hasSwap && group.required <= group.available,
+  }));
+}
+
 export function readDeliveryReceipt(value: unknown): DeliveryReceipt | null {
   if (!value || typeof value !== "object") return null;
   const r = value as DeliveryReceipt;

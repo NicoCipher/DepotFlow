@@ -6,7 +6,7 @@ import { useState, useTransition } from "react";
 import { CustomerIcon } from "@/components/customer-icon";
 import { ProductImage } from "@/components/product-image";
 import { SaleIcon } from "@/components/sale-icon";
-import { deliveryMoney, positiveWhole, purchaseCount, purchaseLineCost, purchaseQuantity, reviewDelivery, type DeliveryAttempt, type DeliveryEntry, type DeliveryProduct, type DeliveryReceipt } from "@/domain/stock-deliveries";
+import { completeBreweryChoices, deliveryMoney, positiveWhole, purchaseCount, purchaseLineCost, purchaseQuantity, reviewDelivery, type DeliveryAttempt, type DeliveryEntry, type DeliveryProduct, type DeliveryReceipt } from "@/domain/stock-deliveries";
 import { dismissStockPurchase, resumeStockPurchase, reviewStockPurchase, saveStockDelivery, type DeliverySave } from "@/lib/depot/delivery-actions";
 
 type Review = ReturnType<typeof reviewDelivery>;
@@ -227,6 +227,15 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
     catch (error) { emptyInputMessage = error instanceof Error ? error.message : "Check the empty counts."; }
   }
   const emptiesShort = emptyView?.empties.reduce((sum, item) => sum + Math.max(0, item.used - item.before), 0) ?? 0;
+  const breweryChoices = emptyView ? completeBreweryChoices(emptyView.items) : [];
+  const canResolveWithChoice = !emptyInputMessage && breweryChoices.some(group => group.canUseAll && group.selected < group.required);
+  function chooseBrewery(group: (typeof breweryChoices)[number], clear = false) {
+    if (!clear && !group.canUseAll) return;
+    setEntries(lines => lines.map(line => Object.hasOwn(group.quantities, line.productId)
+      ? { ...line, returnedOut: clear ? "" : String(group.quantities[line.productId]) }
+      : line));
+    setMessage("");
+  }
   if (screen === "empties" && emptyView) return <div className="space-y-4">
     <div aria-label="Purchase progress" className="flex items-center gap-2 text-xs font-semibold text-stone-600">
       <span className="text-emerald-900">2 of 3</span><span aria-hidden="true">·</span><span>Empties</span>
@@ -234,9 +243,26 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
     <section>
       <h2 className="text-xl font-extrabold">What went out?</h2>
       {emptyInputMessage ? <p className="mt-2 text-sm font-semibold text-amber-900" role="status">{emptyInputMessage}</p> :
-        emptiesShort > 0 && <p className="mt-2 text-sm font-semibold text-amber-900" role="status">{emptiesShort} still needed</p>}
-      {!emptyInputMessage && emptyView.empties.length > 0 && <ul className="mt-1 divide-y divide-[var(--rule)]" aria-label="Full crate exchanges">
-        {emptyView.empties.map(item => <li key={item.id} className="flex items-center gap-3 py-3">
+        emptiesShort > 0 && !canResolveWithChoice && <p className="mt-2 text-sm font-semibold text-amber-900" role="status">{emptiesShort} still needed</p>}
+      {breweryChoices.length > 0 && <div className="mt-3 space-y-2">
+        {breweryChoices.map(group => <section key={group.brewery} aria-label={group.label}
+          className="rounded-xl border border-[var(--rule)] bg-[var(--surface-soft)] p-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+            <h3 className="text-sm font-extrabold">{group.label}</h3>
+            <p className="text-xs font-semibold tabular-nums">{group.available - group.selected} {group.selected ? "left after purchase" : "complete sets available"}</p>
+          </div>
+          {group.selected > 0 && <p className="mt-1 text-sm font-semibold" aria-live="polite">{group.selected} complete sets out</p>}
+          {group.canUseAll && group.selected < group.required && <>
+            <p className="mt-1 text-xs text-[var(--review-muted)]">Confirm the supplier took {group.required} complete sets.</p>
+            <button type="button" disabled={pending || !!emptyInputMessage} className="primary mt-2 min-h-11 w-full"
+              onClick={() => chooseBrewery(group)}>Use {group.required} complete sets</button>
+          </>}
+          {group.selected > 0 && <button type="button" disabled={pending} className="mt-1 min-h-9 text-xs font-semibold"
+            onClick={() => chooseBrewery(group, true)}>Clear this selection</button>}
+        </section>)}
+      </div>}
+      {!emptyInputMessage && !canResolveWithChoice && emptyView.empties.some(item => item.used > 0) && <ul className="mt-1 divide-y divide-[var(--rule)]" aria-label="Full crate exchanges">
+        {emptyView.empties.filter(item => item.used > 0).map(item => <li key={item.id} className="flex items-center gap-3 py-3">
           <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-800"><CustomerIcon name="crate" className="size-5" /></span>
           <span className="min-w-0 flex-1"><strong className="block">{item.name}</strong>
             <span className="text-sm text-stone-600">{item.before} available</span>
@@ -246,6 +272,9 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
           </strong>
         </li>)}
       </ul>}
+      {(breweryChoices.length > 0 || emptyView.items.some(({ product, crates }) => (product.compatibleEmpty?.before ?? 0) > 0 && crates > 0)) && <details className="mt-3 rounded-xl border border-[var(--rule)] px-3">
+        <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold">Sent a different mix?</summary>
+        <div className="pb-3">
       {emptyView.items.filter(({ product, crates }) => product.returnable && product.brewery && (product.returnedSets ?? 0) > 0 && crates > 0).map(({ product }) => (
         <label key={product.id} className="mt-3 block rounded-xl border border-stone-200 p-3 text-sm font-semibold">
           {product.name}: complete brewery sets sent
@@ -266,6 +295,8 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
             value={entered.get(product.id)?.swapOut ?? ""} onChange={e => changeOut(product.id, { swapOut: e.target.value })} />
         </label>
       ))}
+        </div>
+      </details>}
       {!emptyInputMessage && emptyView.loose === 0 && emptyView.empties.length === 0 && <p className="mt-1 text-sm text-stone-600">No empties going out.</p>}
       {emptyView.items.filter(item => item.loose > 0).map(({ product, crates, loose }) => {
         const open = editEmpties.includes(product.id);
