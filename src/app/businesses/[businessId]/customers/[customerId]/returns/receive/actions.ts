@@ -7,7 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 
 export async function saveCustomerActualReturn(input: {
   businessId: string; customerId: string; actorId: string; requestId: string; date: string; plan: ActualReturn; agreement?: EmptyAgreement;
-}): Promise<{ok: true} | {ok: false; retry: boolean; message: string}> {
+}): Promise<{ok: true;stockPosted: boolean} | {ok: false; retry: boolean; message: string}> {
   const {businessId,customerId,actorId,requestId,date,plan,agreement}=input;
   if (![businessId,customerId,actorId,requestId].every(isUuid) || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !plan) {
     return {ok:false,retry:false,message:"Check the return details."};
@@ -42,5 +42,11 @@ export async function saveCustomerActualReturn(input: {
   revalidatePath(customerPath+"/pay");
   revalidatePath(customerPath+"/returns");
   revalidatePath(customerPath+"/returns/receive");
-  return {ok:true};
+  const stockPosted = "stockPosted" in result.data && result.data.stockPosted === true;
+  if (stockPosted) {
+    revalidatePath(`/businesses/${businessId}/stock`);
+    revalidatePath(`/businesses/${businessId}/stock/empties`);
+    revalidatePath(`/businesses/${businessId}/stock/receive`);
+  }
+  return {ok:true,stockPosted};
 }

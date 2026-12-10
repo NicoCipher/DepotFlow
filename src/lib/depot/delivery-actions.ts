@@ -60,10 +60,14 @@ export async function saveStockDelivery(
         receipt.lines.length !== lines.length ||
         receipt.lines.some(item => !lines.some(line => item.productId === line.product_id &&
           item.crates === line.crates && (item.looseBottles ?? 0) === (line.loose_bottles ?? 0) && (item.extraCratesOut ?? 0) === (line.extra_crates_out ?? 0) && (item.emptyBottlesOut ?? 0) === (line.empty_bottles_out ?? 0) &&
+          (item.breweryReturnsOut ?? 0) === (line.brewery_returns_out ?? 0) &&
+          (item.alternateCratesOut ?? 0) === (line.alternate_crates_out ?? 0) &&
+          item.alternateCrateTypeId === line.alternate_crate_id &&
           item.costPerCrate === line.cost_per_crate && item.returnable === line.expects_empties))) return uncertain;
     const prefix = businessId ? `/businesses/${businessId}` : "";
     revalidatePath(`${prefix}/stock`);
     revalidatePath(`${prefix}/stock/receive`);
+    revalidatePath(`${prefix}/stock/empties`);
     return { state: "saved", receipt };
   } catch {
     return uncertain;
@@ -84,6 +88,7 @@ export async function resumeStockPurchase(businessId: string | null, requestId: 
     const prefix = businessId ? `/businesses/${businessId}` : "";
     revalidatePath(`${prefix}/stock`);
     revalidatePath(`${prefix}/stock/receive`);
+    revalidatePath(`${prefix}/stock/empties`);
     return { state: "saved", receipt };
   } catch { return fallback; }
 }
@@ -99,14 +104,16 @@ export async function dismissStockPurchase(businessId: string | null, requestId:
 }
 
 export async function reviewStockPurchase(
-  businessId: string | null, ownerId: string, entries: DeliveryEntry[],
+  businessId: string | null, ownerId: string, entries: DeliveryEntry[], draftEmpties = false,
 ): Promise<{ draft: ReturnType<typeof reviewDelivery> } | { message: string }> {
   if ((businessId !== null && !isUuid(businessId)) || !isUuid(ownerId) ||
-      !Array.isArray(entries) || !entries.length || entries.length > 50 ||
+      !Array.isArray(entries) || typeof draftEmpties !== "boolean" || !entries.length || entries.length > 50 ||
       entries.some(entry => !entry || !isUuid(entry.productId) ||
         typeof entry.crates !== "string" || typeof entry.cost !== "string" ||
         (entry.outCrates !== undefined && typeof entry.outCrates !== "string") ||
-        (entry.outBottles !== undefined && typeof entry.outBottles !== "string"))) {
+        (entry.outBottles !== undefined && typeof entry.outBottles !== "string") ||
+        (entry.returnedOut !== undefined && typeof entry.returnedOut !== "string") ||
+        (entry.swapOut !== undefined && typeof entry.swapOut !== "string"))) {
     return { message: "Check the drinks in this purchase." };
   }
   try {
@@ -119,8 +126,8 @@ export async function reviewStockPurchase(
     if (overview.error || typeof scope !== "string" || (businessId && scope !== businessId)) {
       return { message: "Receiving isn’t available for this depot right now." };
     }
-    const products = await purchaseProducts(db, scope);
-    return { draft: reviewDelivery(entries, products) };
+    const products = await purchaseProducts(db, scope, payload && typeof payload === "object" && !Array.isArray(payload) ? payload.returnedCrateStock : undefined);
+    return { draft: reviewDelivery(entries, products, draftEmpties) };
   } catch (error) {
     return { message: error instanceof Error ? error.message : "Couldn’t check the purchase. Try again." };
   }

@@ -13,6 +13,7 @@ on:
       - "docs/release-evidence/candidate-owner-starting-stock.sql"
       - "docs/release-evidence/candidate-post-on-hand-opening-stock.sql"
       - "docs/release-evidence/candidate-owner-empty-return-handoff.sql"
+      - "docs/release-evidence/candidate-brewery-returns-purchases.sql"
       - "scripts/test-owner-stock-disposable.mjs"
       - "supabase/tests/business-browser/**"
       - "supabase/tests/legacy_creation_pre_cutover_compat.sql"

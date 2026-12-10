@@ -912,7 +912,11 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     await fillDrink("2");
     await receivingTab.getByRole("button", { name: "Add to purchase" }).click();
     await receivingTab.getByRole("button", { name: "Next: Empties" }).click();
+    await receivingTab.getByRole("heading", { name: "What went out?" }).waitFor();
+    await receivingTab.getByRole("status").filter({ hasText: "1 still needed" }).waitFor();
+    await receivingTab.getByRole("button", { name: "Review purchase" }).click();
     await receivingTab.getByRole("alert").filter({ hasText: "Not enough matching empty crates" }).waitFor();
+    await receivingTab.getByRole("button", { name: "Back", exact: true }).click();
     await receivingTab.getByRole("list", { name: "Drinks available for purchase" })
       .getByRole("button", { name: /2 crates added/ }).click();
     await fillDrink("1");

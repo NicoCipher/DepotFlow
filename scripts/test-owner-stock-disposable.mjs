@@ -180,4 +180,11 @@ await go("docs/release-evidence/candidate-scoped-pilot-stock-receiving.sql");
 await go("supabase/migrations/20261210133000_stock_deliveries_with_cost.sql");
 await go("supabase/tests/business-browser/verify_scoped_pilot_stock_receiving.sql");
 console.log("PASS: scoped historical receiving adds 72 bottles, uses three exact empties, and replays once.");
+await go("docs/release-evidence/candidate-customer-empty-intake.sql");
+await go("docs/release-evidence/candidate-fix-empty-intake-grouping.sql");
+await go("docs/release-evidence/candidate-brewery-surplus-empty-stock.sql");
+await go("docs/release-evidence/candidate-owner-agreed-empty-settlement.sql");
+await go("docs/release-evidence/candidate-brewery-returns-purchases.sql");
+await go("supabase/tests/business-browser/verify_brewery_returns_purchases.sql");
+console.log("PASS: all brewery returns are posted once and can be spent explicitly in tenant purchases.");
 } finally {await db.close();}

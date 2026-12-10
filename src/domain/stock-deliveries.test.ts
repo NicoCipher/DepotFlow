@@ -84,3 +84,31 @@ test("purchase only deducts the matching empty bottles and crates the owner ente
   assert.equal(receipt.total, 4225);
   assert.throws(() => reviewDelivery([item], [{ ...p, emptyBottles: 4 }]), /Not enough matching empty bottles/);
 });
+
+test("returned complete sets are selected explicitly and shared across the brewery once", () => {
+  const a = { ...trophy, empties: 1, brewery: "IB" as const, returnedSets: 3 };
+  const b = { ...fish, empties: 0, brewery: "IB" as const, returnedSets: 3 };
+  const lines = [{ productId: a.id, crates: "3", cost: "8450" }, { productId: b.id, crates: "1", cost: "14000" }];
+  assert.throws(() => reviewDelivery(lines, [a, b]), /matching empty crates/);
+  assert.equal(reviewDelivery(lines, [a, b], true).returnsOut, 0);
+  const confirmed = [{ ...lines[0], returnedOut: "2" }, { ...lines[1], returnedOut: "1" }];
+  const r = reviewDelivery(confirmed, [a, b]);
+  assert.equal(r.cratesOut, 1);
+  assert.equal(r.returnsOut, 3);
+  assert.deepEqual(r.lines.map(l => [l.brewery_returns_out,l.expected_brewery_returns]), [[2,3],[1,1]]);
+  assert.throws(() => reviewDelivery([confirmed[0], { ...confirmed[1], crates: "2", returnedOut: "2" }], [a, b]), /Not enough returned/);
+  assert.throws(() => reviewDelivery([{ ...confirmed[1], crates: "", loose: 10 }], [b]), /what went out/);
+});
+
+test("known full IB swap reduces the identified source count, not the brewery pool", () => {
+  const a = { ...trophy, empties: 1, brewery: "IB" as const, returnedSets: 4 };
+  const b = { ...fish, empties: 0, brewery: "IB" as const, returnedSets: 4,
+    compatibleEmpty: { id: a.crateTypeId, name: a.crateName, before: a.empties } };
+  const aLine = { productId: a.id, crates: "1", cost: "8450" };
+  const bLine = { productId: b.id, crates: "1", cost: "14000", swapOut: "1" };
+  const r = reviewDelivery([bLine], [a, b]);
+  assert.equal(r.cratesOut, 1);
+  assert.equal(r.returnsOut, 0);
+  assert.equal(r.lines[0].alternate_crate_id, a.crateTypeId);
+  assert.throws(() => reviewDelivery([aLine, bLine], [a, b]), /Not enough International Breweries 12 empties/);
+});
