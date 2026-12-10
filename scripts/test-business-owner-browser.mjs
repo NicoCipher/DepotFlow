@@ -838,13 +838,19 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     const stockPage = await receivingTab.goto(APP + depot + "/stock");
     assert.equal(stockPage?.status(), 200, "The active depot owner must be able to open Current stock");
     await receivingTab.getByRole("region", { name: "Drinks", exact: true }).getByRole("list", { name: "Drinks on hand" }).waitFor();
+    const stockViews = receivingTab.getByRole("navigation", { name: "Stock views" });
+    if (await stockViews.isVisible()) {
+      await stockViews.getByRole("button", { name: /^Empties/ }).click();
+      assert.equal(await receivingTab.getByRole("region", { name: "Drinks", exact: true }).isVisible(), false);
+    }
     const emptyRegister = receivingTab.getByRole("region", { name: "Empties", exact: true });
     await emptyRegister.getByText("Crates counted by type", { exact: true }).waitFor();
     await emptyRegister.getByText("Loose empty bottles", { exact: true }).waitFor();
     assert.equal(await emptyRegister.getByText(/owes/i).count(), 0, "Customer obligations must not appear in on-hand totals");
+    if (await stockViews.isVisible()) await stockViews.getByRole("button", { name: /^Drinks/ }).click();
     const receivePath = depot + "/stock/receive?drink=" + openingProductId;
     const receiveUrl = APP + receivePath;
-    const receiveLink = receivingTab.getByRole("link", { name: "Add stock", exact: true })
+    const receiveLink = receivingTab.getByRole("link", { name: /^Add stock:/ })
       .and(receivingTab.locator(`a[href="${receivePath}"]`));
     await receiveLink.waitFor();
     assert.equal(new URL(await receiveLink.getAttribute("href"), APP).href, receiveUrl);
