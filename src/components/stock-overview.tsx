@@ -27,10 +27,10 @@ function Register({ rows, empty, unit }: { rows: StockCount[] | null; empty: str
   </ul>;
 }
 
-export function StockOverview({ name, drinks, drinkCount, complete, crates, bottles, actions, emptiesLink, children, saleReady = true }: {
+export function StockOverview({ name, drinks, drinkCount, complete, crates, bottles, actions, emptiesLink, children, purchasesEnabled = true }: {
   name: string; drinks: Drink[]; drinkCount: number; complete?: BreweryCounts | null;
   crates: StockCount[] | null; bottles: StockCount[] | null; actions: ReactNode;
-  emptiesLink?: string; children?: ReactNode; saleReady?: boolean;
+  emptiesLink?: string; children?: ReactNode; purchasesEnabled?: boolean;
 }) {
   const [search, setSearch] = useState("");
   const find = search.trim().toLowerCase();
@@ -61,7 +61,7 @@ export function StockOverview({ name, drinks, drinkCount, complete, crates, bott
         </label>}
         {shownDrinks.length ? <ul aria-label="Drinks on hand" className="divide-y divide-[var(--rule)] px-3 md:px-4">
           {shownDrinks.map(d => <li key={d.id} className="flex items-center gap-2 py-2.5 sm:gap-3">
-            <div className="size-10 shrink-0 overflow-hidden rounded-lg bg-[var(--surface-soft)]"><ProductImage src={d.image} name={d.name} /></div>
+            <div className="size-10 shrink-0 overflow-hidden rounded-lg bg-[var(--surface-soft)]"><ProductImage src={d.image} name={d.name} fallback={<span className="grid size-full place-items-center text-[var(--review-muted)]" aria-hidden="true"><CustomerIcon name="bottle" className="size-5" /></span>} /></div>
             <div className="min-w-0 flex-1"><h3 className="break-words text-sm font-semibold sm:text-base">{d.name}</h3>{d.size && <p className="text-xs text-[var(--review-muted)]">{d.size}</p>}</div>
             <div className="shrink-0 text-right">
               <p className="max-w-28 text-xs font-bold tabular-nums sm:max-w-none sm:text-sm">{qtyText(d)}</p>
@@ -91,7 +91,7 @@ export function StockOverview({ name, drinks, drinkCount, complete, crates, bott
         </div>}
         <details className="border-t border-[var(--rule)]">
           <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-sm font-semibold md:px-4"><span>Crates counted by type</span><span className="tabular-nums">{crateTotal === null ? "—" : number(crateTotal)} <span aria-hidden="true">⌄</span></span></summary>
-          <Register rows={crates} empty="No crates counted by type." unit="empty crates" />
+          <Register rows={crates} empty="No on-hand crates recorded." unit="empty crates" />
         </details>
         <details className="border-t border-[var(--rule)]">
           <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-sm font-semibold md:px-4"><span>Loose empty bottles</span><span className="tabular-nums">{bottleTotal === null ? "—" : number(bottleTotal)} <span aria-hidden="true">⌄</span></span></summary>
@@ -100,6 +100,6 @@ export function StockOverview({ name, drinks, drinkCount, complete, crates, bott
         <p className="border-t border-[var(--rule)] px-3 py-2 text-xs text-[var(--review-muted)] md:px-4">Only stock counted at this depot. Customer balances are separate.</p>
       </section>
     </div>
-    {!saleReady && <p className="text-sm text-[var(--review-muted)]">Purchases are not enabled for this depot yet.</p>}
+    {!purchasesEnabled && <p className="text-sm text-[var(--review-muted)]">Purchases are not enabled for this depot yet.</p>}
   </section>;
 }
