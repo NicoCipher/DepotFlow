@@ -1059,6 +1059,14 @@ export type Database = {
       }
     }
     Functions: {
+      stock_delivery_overview: {
+        Args: { p_business_id: string | null }
+        Returns: Json
+      }
+      record_stock_delivery: {
+        Args: { p_business_id: string | null; p_request_id: string; p_received_on: string; p_lines: Json }
+        Returns: Json
+      }
       owner_depot_crate_selling_prices: {
         Args: { p_business_id: string }
         Returns: Json

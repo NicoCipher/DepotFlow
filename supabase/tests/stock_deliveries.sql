@@ -1,0 +1,177 @@
+-- Disposable acceptance for priced multi-drink purchases.
+-- All owner grants/gates, stock and historical receipts are rolled back.
+begin;
+
+insert into auth.users(id) values
+ ('89f00000-0000-4000-8000-000000000001'),
+ ('89f00000-0000-4000-8000-000000000002'),
+ ('89f00000-0000-4000-8000-000000000003');
+insert into private.shop_owner(user_id)
+ values('89f00000-0000-4000-8000-000000000001');
+select private.link_legacy_shop_business();
+insert into public.crate_types(id,name,empty_family,pocket_count)
+ values('89f00000-0000-4000-9000-000000000010','Legacy 12 crate','NB',12);
+insert into public.products(
+ id,name,bottles_per_crate,full_crate_price,bottles_returnable,bottle_type,crate_type_id
+) values(
+ '89f00000-0000-4000-9000-000000000011','Legacy drink',12,10000,true,'legacy-12',
+ '89f00000-0000-4000-9000-000000000010'
+);
+insert into public.stock(product_id,total_bottles)
+ values('89f00000-0000-4000-9000-000000000011',7);
+insert into public.empty_crate_stock(crate_type_id,quantity)
+ values('89f00000-0000-4000-9000-000000000010',3);
+
+select private.backfill_legacy_shop_rows(private.legacy_scope_snapshot());
+do $validate$
+declare r record;n int:=0;
+begin
+ for r in select ns.nspname s,c.relname t,k.conname
+ from pg_constraint k
+ join pg_class c on c.oid=k.conrelid
+ join pg_namespace ns on ns.oid=c.relnamespace
+ join private.legacy_scope_tables() tab
+  on tab.schema_name=ns.nspname and tab.table_name=c.relname
+ where k.contype='f' and left(k.conname,7)='tenant_'
+ loop
+  execute format('alter table %I.%I validate constraint %I',r.s,r.t,r.conname);
+  n:=n+1;
+ end loop;
+ if n<>31 then raise exception 'Missing tenant foreign keys %',n;end if;
+end;
+$validate$;
+select private.enable_legacy_write_scope(private.legacy_scope_snapshot());
+
+insert into private.businesses(id,status) values
+ ('89f00000-0000-4000-9000-000000000021','active'),
+ ('89f00000-0000-4000-9000-000000000022','active');
+insert into private.business_memberships(business_id,user_id,status,member_kind)
+values
+ ('89f00000-0000-4000-9000-000000000021',
+  '89f00000-0000-4000-8000-000000000002','active','owner'),
+ ('89f00000-0000-4000-9000-000000000022',
+  '89f00000-0000-4000-8000-000000000003','active','owner');
+
+-- Product/crate enrollment is still blocked in the application. These
+-- values are disposable ADMIN fixture setup, not authorization bypasses
+-- available to a new owner.
+alter table public.crate_types disable trigger legacy_scope_business_write;
+alter table public.products disable trigger legacy_scope_business_write;
+alter table public.stock disable trigger legacy_scope_business_write;
+alter table public.empty_crate_stock disable trigger legacy_scope_business_write;
+insert into public.crate_types(id,name,empty_family,pocket_count,business_id)
+values
+ ('89f00000-0000-4000-9000-000000000031','A Heineken 12','NB',12,
+  '89f00000-0000-4000-9000-000000000021'),
+ ('89f00000-0000-4000-9000-000000000032','B Gulder 12','NB',12,
+  '89f00000-0000-4000-9000-000000000022');
+insert into public.products(
+ id,name,bottles_per_crate,full_crate_price,bottles_returnable,
+ bottle_type,crate_type_id,business_id
+) values
+ ('89f00000-0000-4000-9000-000000000041','A Heineken',12,12000,true,'a-12',
+  '89f00000-0000-4000-9000-000000000031',
+  '89f00000-0000-4000-9000-000000000021'),
+ ('89f00000-0000-4000-9000-000000000042','B Gulder',12,12000,false,null,
+  '89f00000-0000-4000-9000-000000000032',
+  '89f00000-0000-4000-9000-000000000022');
+insert into public.stock(product_id,total_bottles,business_id)
+values
+ ('89f00000-0000-4000-9000-000000000041',24,
+  '89f00000-0000-4000-9000-000000000021'),
+ ('89f00000-0000-4000-9000-000000000042',50,
+  '89f00000-0000-4000-9000-000000000022');
+insert into public.empty_crate_stock(crate_type_id,crate_type,quantity,business_id)
+values
+ ('89f00000-0000-4000-9000-000000000031','A Heineken 12',5,
+  '89f00000-0000-4000-9000-000000000021'),
+ ('89f00000-0000-4000-9000-000000000032','B Gulder 12',4,
+  '89f00000-0000-4000-9000-000000000022');
+
+insert into public.products(id,name,bottles_per_crate,full_crate_price,bottles_returnable,bottle_type,crate_type_id,business_id)
+values('89f00000-0000-4000-9000-000000000043','A Second Drink',12,15000,true,'a-12',
+       '89f00000-0000-4000-9000-000000000031','89f00000-0000-4000-9000-000000000021');
+alter table public.empty_crate_stock enable trigger legacy_scope_business_write;
+alter table public.stock enable trigger legacy_scope_business_write;
+alter table public.products enable trigger legacy_scope_business_write;
+alter table public.crate_types enable trigger legacy_scope_business_write;
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub','89f00000-0000-4000-8000-000000000002',true);
+do $gate$
+begin
+  if public.stock_delivery_overview('89f00000-0000-4000-9000-000000000021') is not null then
+    raise exception 'Gated purchase route leaked data';
+  end if;
+end;
+$gate$;
+reset role;
+update private.business_receiving_gate set enabled=true;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','89f00000-0000-4000-8000-000000000002',true);
+do $purchase$
+declare
+  v_depot uuid:='89f00000-0000-4000-9000-000000000021';
+  v_id uuid:='89f00000-0000-4000-9000-000000000101';
+  v_date date:='2026-12-07';
+  v_lines jsonb:='[
+    {"product_id":"89f00000-0000-4000-9000-000000000041","crates":2,"cost_per_crate":8000,"expected_stock":24,"expected_empties":5,"bottles_per_crate":12,"crate_type_id":"89f00000-0000-4000-9000-000000000031"},
+    {"product_id":"89f00000-0000-4000-9000-000000000043","crates":1,"cost_per_crate":9000,"expected_stock":0,"expected_empties":3,"bottles_per_crate":12,"crate_type_id":"89f00000-0000-4000-9000-000000000031"}
+  ]';
+  v_saved jsonb;
+begin
+  if public.stock_delivery_overview('89f00000-0000-4000-9000-000000000022') is not null
+    or public.stock_delivery_overview(null) is not null then
+    raise exception 'Owner can see another depot purchases';
+  end if;
+  begin
+    perform public.record_stock_delivery(v_depot,v_id,v_date,jsonb_set(v_lines,'{1,expected_stock}','1'));
+    raise exception 'Accepted stale second drink';
+  exception when invalid_parameter_value then null;
+  end;
+  begin
+    perform public.record_stock_delivery(v_depot,v_id,v_date,jsonb_set(v_lines,'{1,cost_per_crate}','0'));
+    raise exception 'Accepted free purchase';
+  exception when invalid_parameter_value then null;
+  end;
+  v_saved:=public.record_stock_delivery(v_depot,v_id,v_date,v_lines);
+  if v_saved->>'total'<>'25000' or v_saved#>>'{lines,1,costPerCrate}'<>'9000'
+    or public.record_stock_delivery(v_depot,v_id,v_date,v_lines) is distinct from v_saved
+    or public.stock_delivery_overview(v_depot)#>'{recent,0}' is distinct from v_saved then
+    raise exception 'Receipt or replay does not preserve costs';
+  end if;
+  begin
+    perform public.record_stock_delivery(v_depot,v_id,v_date,jsonb_set(v_lines,'{0,cost_per_crate}','8001'));
+    raise exception 'Accepted changed cost on same request';
+  exception when invalid_parameter_value then null;
+  end;
+end;
+$purchase$;
+select set_config('request.jwt.claim.sub','89f00000-0000-4000-8000-000000000001',true);
+do $legacy$
+declare
+  v_receipt jsonb;
+begin
+  v_receipt:=public.record_stock_delivery(null,'89f00000-0000-4000-9000-000000000102','2026-12-07',
+    '[{"product_id":"89f00000-0000-4000-9000-000000000011","crates":1,"cost_per_crate":7000,"expected_stock":7,"expected_empties":3,"bottles_per_crate":12,"crate_type_id":"89f00000-0000-4000-9000-000000000010"}]');
+  if v_receipt->>'total'<>'7000' or public.stock_delivery_overview(null)#>'{recent,0}' is distinct from v_receipt then
+    raise exception 'Legacy shop did not use shared purchase receipts';
+  end if;
+end;
+$legacy$;
+reset role;
+do $verify$
+begin
+  if (select count(*) from private.stock_deliveries)<>2
+    or (select count(*) from public.stock_movements where movement_type='receive')<>3
+    or (select total_bottles from public.stock where product_id='89f00000-0000-4000-9000-000000000041')<>48
+    or (select total_bottles from public.stock where product_id='89f00000-0000-4000-9000-000000000043')<>12
+    or (select quantity from public.empty_crate_stock where crate_type_id='89f00000-0000-4000-9000-000000000031')<>2
+    or (select full_crate_price from public.products where id='89f00000-0000-4000-9000-000000000041')<>12000
+    or has_table_privilege('authenticated','private.stock_deliveries','UPDATE')
+    or has_function_privilege('anon','public.record_stock_delivery(uuid,uuid,date,jsonb)','EXECUTE')
+  then raise exception 'Purchase stock, selling price, or ownership invariant failed';
+  end if;
+end;
+$verify$;
+rollback;

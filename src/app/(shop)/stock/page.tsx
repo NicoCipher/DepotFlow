@@ -43,10 +43,10 @@ export default async function StockPage({
           href="/stock/receive"
         >
           <span className="block font-semibold">
-            Receive Stock <span aria-hidden="true">↓</span>
+            Record purchase <span aria-hidden="true">↓</span>
           </span>
           <span className="mt-1 block text-xs leading-5 text-emerald-100">
-            Add a new delivery
+            Add drinks and costs
           </span>
         </Link>
         <Link

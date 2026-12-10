@@ -82,6 +82,9 @@ export default async function NewDepotStockPage({
               Record a sale
             </Link>
           )}
+          {canReceive && <Link href={`/businesses/${businessId}/stock/receive`} className="secondary min-h-11 inline-flex items-center gap-2 px-4">
+            <CustomerIcon name="crate" className="size-4" /> Record purchase
+          </Link>}
           <Link href={`/businesses/${businessId}/prices/manage`} className="secondary min-h-11 inline-flex items-center px-4">
             Edit selling prices
           </Link>
@@ -95,7 +98,7 @@ export default async function NewDepotStockPage({
             Stock receiving is not enabled yet. Current stock is viewable, but no receiving transaction can be saved.
           </p>
         )}
-        {canReceive && <h2 id="receive-stock" className="scroll-mt-5 text-lg font-bold">Choose a drink to receive</h2>}
+        {canReceive && <h2 id="receive-stock" className="scroll-mt-5 text-lg font-bold">Available drinks</h2>}
         {productsResult.data?.length ? (
           <ul className="divide-y divide-stone-200 rounded-2xl border border-stone-200 bg-white">
             {productsResult.data.map((product) => {
@@ -113,8 +116,8 @@ export default async function NewDepotStockPage({
                     </p>
                   </div>
                   {canReceive ? (
-                    <Link href={`/businesses/${businessId}/stock/receive/${product.id}`}
-                      className="secondary min-h-11 shrink-0 text-xs">Receive</Link>
+                    <Link href={`/businesses/${businessId}/stock/receive?drink=${product.id}`}
+                      className="secondary min-h-11 shrink-0 text-xs">Add stock</Link>
                   ) : (
                     <span className="text-xs text-stone-500">Locked</span>
                   )}

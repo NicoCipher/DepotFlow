@@ -626,7 +626,7 @@ try{
  assert.equal(await quick.getByRole("button",{name:/^Count stock/}).isDisabled(),true);
  assert.equal(await quick.getByRole("link",{name:/^Count stock/}).count(),0);
  const homeBase="/businesses/"+depot;
- assert.equal(await quick.getByRole("link",{name:/^Receive stock/}).getAttribute("href"),homeBase+"/stock#receive-stock");
+ assert.equal(await quick.getByRole("link",{name:/^Receive stock/}).getAttribute("href"),homeBase+"/stock/receive");
  assert.equal(await quick.getByRole("link",{name:/^Record payment/}).getAttribute("href"),homeBase+"/customers?task=payment");
  await quick.getByRole("link",{name:/^Record payment/}).click();
  await p.getByText("Choose a customer to record a debt payment.",{exact:true}).waitFor();
@@ -634,7 +634,7 @@ try{
    .and(p.locator(`a[href="${homeBase}/customers/${customer}/pay"]`)).count(),1);
  assert.equal((await p.goto(appHome)).status(),200);
  await quick.getByRole("link",{name:/^Receive stock/}).click();
- await p.getByRole("heading",{name:"Choose a drink to receive",exact:true}).waitFor();
+ await p.getByRole("heading",{name:"Record purchase",exact:true}).waitFor();
  assert.equal((await p.goto(appHome)).status(),200);
  for(const [label,suffix] of [["Customers","customers"],["Stock","stock"],["Records","records"]]) {
    assert.equal(await shopPages.getByRole("link",{name:label,exact:true}).getAttribute("href"),"/businesses/"+depot+"/"+suffix);
