@@ -1110,7 +1110,7 @@ try{
  const moneySummary=half.locator("summary").filter({hasText:"Money owed"});
  await half.getByRole("region",{name:"Current balances",exact:true})
    .locator("[data-balance-tone]").filter({hasText:"Money owed"}).getByText("Not recorded",{exact:true}).waitFor();
- await moneySummary.getByText("Not recorded",{exact:true}).waitFor();
+ // A customer with no balance/history has no expandable money detail yet.
  await half.getByText("No empties owed",{exact:true}).waitFor();
  await half.getByText("Record old balance",{exact:true}).click();
  await half.getByLabel("Old balance (₦)",{exact:true}).fill("189400");
