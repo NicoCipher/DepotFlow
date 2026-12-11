@@ -109,12 +109,12 @@ export function CustomerDirectorySearch({ path, query, clearPath = path, task }:
         placeholder="Name or phone" autoComplete="off"
         className="min-h-11! min-w-0 flex-1 border-0! bg-transparent! p-0! text-base! focus-visible:outline-none! [&::-webkit-search-cancel-button]:hidden"/>
       {engaged ? <button type="button" onClick={cancel} aria-label="Cancel" title="Cancel search"
-        className="grid min-h-11 w-11 shrink-0 place-items-center rounded-lg text-[var(--review-muted)] hover:bg-emerald-50 hover:text-emerald-800">
+        className="grid min-h-11 w-11 shrink-0 place-items-center rounded-lg text-[var(--foreground)] hover:bg-emerald-50">
           <svg aria-hidden="true" viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
             <path d="m6 6 12 12M18 6 6 18"/>
           </svg>
         </button>
-        : <button type="submit" aria-label="Search" className="grid min-h-11 w-11 shrink-0 place-items-center rounded-lg text-[var(--review-muted)] hover:bg-emerald-50 hover:text-emerald-800">
+        : <button type="submit" aria-label="Search" className="grid min-h-11 w-11 shrink-0 place-items-center rounded-lg text-[var(--review-muted)] hover:bg-emerald-50">
           <CustomerIcon name="search" className="size-5"/>
         </button>}
     </form>
