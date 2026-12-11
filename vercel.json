@@ -1,6 +1,5 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "regions": [
-    "dub1"
-  ]
+  "regions": ["dub1"],
+  "git": { "deploymentEnabled": { "sage/depotflow-sales-preflight-ci-20261211": false } }
 }

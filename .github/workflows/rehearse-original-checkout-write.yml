@@ -109,7 +109,10 @@ jobs:
           npm install --no-save --package-lock=false pg@8.16.3 playwright@1.58.2
           node scripts/seed-full-checkout-ci.mjs
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -c "notify pgrst, 'reload schema'"
-          node scripts/test-original-checkout-supabase-ci.mjs
+          test "${DB_URL}" = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f docs/release-evidence/candidate-original-sales-entry-preflight.sql
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -c "notify pgrst, 'reload schema'"
+          DEPOTFLOW_COMPARE_DISPOSABLE_SALES=true node scripts/test-original-checkout-supabase-ci.mjs
       - name: Stop and delete disposable Supabase services
         if: always()
         working-directory: ${{ runner.temp }}/depotflow-business-e2e
