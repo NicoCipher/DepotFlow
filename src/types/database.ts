@@ -510,6 +510,7 @@ export type Database = {
           id: string
           image_url: string | null
           name: string
+          purchase_only: boolean
           quarter_crate_price: number | null
           size: string | null
         }
@@ -530,6 +531,7 @@ export type Database = {
           id?: string
           image_url?: string | null
           name: string
+          purchase_only?: boolean
           quarter_crate_price?: number | null
           size?: string | null
         }
@@ -550,6 +552,7 @@ export type Database = {
           id?: string
           image_url?: string | null
           name?: string
+          purchase_only?: boolean
           quarter_crate_price?: number | null
           size?: string | null
         }

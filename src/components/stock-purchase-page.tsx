@@ -6,7 +6,7 @@ import { readDeliveryAttempt, readDeliveryReceipt, type DeliveryReceipt } from "
 import { createClient } from "@/lib/supabase/server";
 import { CustomerIcon } from "@/components/customer-icon";
 import { StockPurchase } from "@/components/stock-purchase";
-import { purchaseProducts } from "@/lib/depot/stock-purchase-data";
+import { purchaseCatalogueChoices, purchaseProducts } from "@/lib/depot/stock-purchase-data";
 
 export async function StockPurchasePage({ businessId, drink, legacy }: { businessId: string | null; drink?: string; legacy?: () => Promise<ReactNode> }) {
   const db = await createClient();
@@ -30,7 +30,10 @@ export async function StockPurchasePage({ businessId, drink, legacy }: { busines
   const recent = value && typeof value === "object" && !Array.isArray(value) && Array.isArray(value.recent)
     ? value.recent.map(readDeliveryReceipt).filter((item): item is DeliveryReceipt => item !== null)
     : [];
-  const products = typeof scope === "string" ? await purchaseProducts(db, scope, value && typeof value === "object" && !Array.isArray(value) ? value.returnedCrateStock : undefined) : [];
+  const [products, catalogue] = typeof scope === "string" ? await Promise.all([
+    purchaseProducts(db, scope, value && typeof value === "object" && !Array.isArray(value) ? value.returnedCrateStock : undefined, businessId !== null),
+    !attempt && !recovery.error ? purchaseCatalogueChoices(db, businessId) : Promise.resolve(null),
+  ]) : [[], null];
   return <section className="mx-auto max-w-2xl space-y-4 pb-8">
     <Link href={`${prefix}/stock`} className="depot-flow-control">
       <CustomerIcon name="chevron" className="size-4 rotate-180" /> Stock
@@ -42,10 +45,10 @@ export async function StockPurchasePage({ businessId, drink, legacy }: { busines
       recent={recent} initialAttempt={attempt} /> : recovery.error && typeof scope === "string"
       ? <p className="rounded-xl border bg-white p-4 text-sm">Couldn’t check for an unfinished purchase. Reload before entering it again.</p>
       : typeof scope !== "string" ? <p className="rounded-xl border bg-white p-4 text-sm">Purchases aren’t available for this depot yet.</p>
-      : products.length === 0 ? <p className="rounded-xl border bg-white p-4 text-sm">No drinks are set up for this depot yet.</p>
+      : products.length === 0 && !catalogue?.length ? <p className="rounded-xl border bg-white p-4 text-sm">No drinks are set up for this depot yet.</p>
       : <>
         <StockPurchase businessId={businessId} ownerId={user.id} products={products} today={businessDateInLagos()}
-          initialProduct={drink} recent={recent} />
+          initialProduct={drink} recent={recent} catalogue={catalogue} />
       </>}
   </section>;
 }

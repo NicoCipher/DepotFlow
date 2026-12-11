@@ -1,0 +1,87 @@
+"use client";
+
+import {useEffect,useRef,useState,useTransition} from "react";
+import {saveFirstCataloguePurchase,type FirstCataloguePurchase} from "@/lib/depot/first-catalogue-purchase";
+import {firstCataloguePurchaseKey} from "@/domain/purchase-catalogue";
+import {deliveryMoney,positiveWhole,type DeliveryReceipt} from "@/domain/stock-deliveries";
+
+export function PurchaseFirstCatalogue({depotId,ownerId,catalogueId,name,units,today,onBack}:{
+  depotId:string;ownerId:string;catalogueId:string;name:string;units:number;today:string;onBack:()=>void;
+}){
+  const key=firstCataloguePurchaseKey(ownerId,depotId,catalogueId);
+  const [date,setDate]=useState(today);
+  const [crates,setCrates]=useState("");
+  const [cost,setCost]=useState("");
+  const [none,setNone]=useState(false);
+  const [started,setStarted]=useState(false);
+  const [loaded,setLoaded]=useState(false);
+  const [request,setRequest]=useState<FirstCataloguePurchase>();
+  const [receipt,setReceipt]=useState<DeliveryReceipt>();
+  const [error,setError]=useState("");
+  const [pending,start]=useTransition();
+  const busy=useRef(false);
+  useEffect(()=>{
+    const timer=window.setTimeout(()=>{
+      try{
+        const stored=window.localStorage.getItem(key);
+        if(stored){
+          const raw:FirstCataloguePurchase=JSON.parse(stored);
+          if(raw.depotId!==depotId||raw.ownerId!==ownerId||raw.catalogueId!==catalogueId) throw Error("Wrong scope");
+          setRequest(raw);setStarted(true);
+        }
+        setLoaded(true);
+      }catch{setError("This browser cannot safely check a pending purchase. Open Purchase history before trying again.");}
+    },0);
+    return ()=>window.clearTimeout(timer);
+  },[key,depotId,ownerId,catalogueId]);
+  const n=positiveWhole(crates,100000),c=positiveWhole(cost,999999999);
+  function save(){
+    if(!loaded||busy.current||!request)return;
+    busy.current=true;setStarted(true);
+    start(async()=>{
+      try{
+        const stored=localStorage.getItem(key);
+        if(stored&&stored!==JSON.stringify(request)){
+          setError("Another purchase is pending. Reload this page to check it.");return;
+        }
+        localStorage.setItem(key,JSON.stringify(request));
+        const result=await saveFirstCataloguePurchase(request);
+        if(result.state==="saved"){
+          localStorage.removeItem(key);setReceipt(result.receipt);setRequest(undefined);setError("");
+        }else{setError(result.message);}
+      }catch{setError("The purchase may have saved. Check this same purchase again before entering another.");}
+      finally{busy.current=false;}
+    });
+  }
+  if(receipt)return <section role="status" className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+    <h2 className="text-lg font-extrabold">Purchase saved</h2>
+    <p>{receipt.lines[0].crates*(receipt.lines[0].bottlesPerCrate??units)} {name} bottles added · {deliveryMoney(receipt.total)}</p>
+    <p className="text-sm">Not available for sale until you set a selling price.</p>
+    <button className="depot-flow-control" type="button" onClick={onBack}>Back to drinks</button>
+  </section>;
+  if(request)return <section className="space-y-3 rounded-xl border border-[var(--rule)] p-4">
+    <h2 className="text-lg font-extrabold">Review {name} purchase</h2>
+    <p>{request.crates} {request.crates===1?"crate":"crates"} · {request.crates*request.expectedUnits} bottles · {request.receivedOn}</p>
+    <p>Cost: {deliveryMoney(request.crates*request.cost)} · No empties sent</p>
+    {error&&<p role="alert" className="text-red-800">{error}</p>}
+    {!started&&<button className="depot-flow-control" type="button" onClick={()=>setRequest(undefined)}>Edit purchase</button>}
+    <button disabled={pending} className="primary min-h-11 w-full" type="button" onClick={save}>{pending?"Checking…":error?"Check same purchase":"Save purchase"}</button>
+  </section>;
+  return <form className="space-y-3 rounded-xl border border-[var(--rule)] p-4" onSubmit={e=>{
+    e.preventDefault(); if(!loaded||!n||!c||!none)return;
+    setRequest({depotId,ownerId,catalogueId,requestId:crypto.randomUUID(),receivedOn:date,crates:n,cost:c,expectedUnits:units,fullEmptiesOut:0});
+  }}>
+    <button className="depot-flow-control" type="button" onClick={onBack}>Back to drinks</button>
+    <h2 className="text-xl font-extrabold">{name}</h2>
+    <p className="text-sm">{units} bottles per crate</p>
+    <div className="grid grid-cols-2 gap-2">
+      <label>Crates received<input inputMode="numeric" required value={crates} onChange={e=>setCrates(e.target.value)}/></label>
+      <label>Cost per crate (₦)<input inputMode="numeric" required value={cost} onChange={e=>setCost(e.target.value)}/></label>
+    </div>
+    <label>Purchase date<input type="date" max={today} required value={date} onChange={e=>setDate(e.target.value)}/></label>
+    <label className="flex! items-center gap-2"><input type="checkbox" required checked={none} onChange={e=>setNone(e.target.checked)}/> I didn’t send any empties</label>
+    <p className="text-sm">This option is for purchases with no empties sent.</p>
+    {error&&<p role="alert" className="text-red-800">{error}</p>}
+    <button className="primary min-h-11 w-full" disabled={!loaded||!n||!c||!none}>Review purchase</button>
+  </form>;
+}
