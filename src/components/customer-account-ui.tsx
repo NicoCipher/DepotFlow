@@ -9,13 +9,23 @@ type DirectoryBalances = { money?: number | null; crates?: number | null; bottle
 const card = "rounded-2xl border border-stone-200 bg-white";
 
 export function CustomerDirectoryCards({ children }: { children: ReactNode }) {
-  return <ul className="divide-y divide-stone-200 rounded-xl bg-white sm:grid sm:grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] sm:gap-3 sm:divide-y-0 sm:bg-transparent">{children}</ul>;
+  return <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-2 sm:gap-3">{children}</ul>;
 }
 
 function Attention({ value }: { value: boolean }) {
   return <span className={"shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold " +
     (value ? "bg-amber-100 text-amber-950" : "bg-emerald-100 text-emerald-900")}>
     {value ? "Needs attention" : "Nothing owed"}
+  </span>;
+}
+
+function DirectoryOwedCount({ value, unit }: { value: number | null; unit: "crate" | "bottle" }) {
+  const label = `${unit}${value === 1 ? "" : "s"} owed`;
+  return <span className="flex min-w-0 flex-col">
+    <strong className={value === null ? "font-medium text-stone-600" : value ? "font-semibold" : "font-medium text-stone-600"}>
+      {value === null ? "Unavailable" : value}
+    </strong>{" "}
+    <span className="text-[0.6875rem] leading-4 text-stone-600 first-letter:uppercase @min-[260px]:text-xs">{label}</span>
   </span>;
 }
 
@@ -26,7 +36,7 @@ export function CustomerDirectoryCard({ name, phone, subtitle, href, balances, a
   return <li>
     <Link href={href} aria-label={`${actionLabel ?? "View account"} for ${name}`}
       aria-describedby={balances ? balancesId : undefined}
-      className={`@container group flex min-h-12 h-full flex-col gap-1 rounded-lg px-3 py-2.5 no-underline transition-colors hover:bg-emerald-50/40 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-emerald-800 sm:rounded-xl sm:border sm:border-stone-200 sm:bg-white sm:px-4 sm:py-3`}>
+      className={`@container group flex min-h-12 h-full flex-col gap-2 rounded-xl border border-stone-200 bg-white px-3 py-2.5 no-underline transition-colors hover:bg-emerald-50/40 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-emerald-800 sm:px-4 sm:py-3`}>
       <span className="flex items-start gap-2">
         <span className="flex min-w-0 flex-1 flex-wrap items-start justify-between gap-x-2 gap-y-1">
           <span className="min-w-0 max-w-full">
@@ -34,8 +44,8 @@ export function CustomerDirectoryCard({ name, phone, subtitle, href, balances, a
               <CustomerIcon name="person" className="mt-0.5 size-4 shrink-0 text-stone-500 sm:mt-1"/>
               <strong className="min-w-0 wrap-break-word text-base leading-5 text-stone-950 sm:text-lg sm:leading-6">{name}</strong>
             </span>
-            {subtitle && <span className="mt-0.5 block wrap-break-word text-xs text-stone-600 sm:text-sm">{subtitle}</span>}
-            {phone && <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs tabular-nums text-stone-500 sm:text-sm">
+            {subtitle && <span className="ml-[1.375rem] mt-0.5 block wrap-break-word text-xs text-stone-600 sm:text-sm">{subtitle}</span>}
+            {phone && <span className="ml-[1.375rem] mt-0.5 flex min-w-0 items-center gap-1.5 text-xs tabular-nums text-stone-500 sm:text-sm">
               <CustomerIcon name="phone" className="size-3.5 shrink-0"/><span className="wrap-break-word">{phone}</span>
             </span>}
           </span>
@@ -44,21 +54,15 @@ export function CustomerDirectoryCard({ name, phone, subtitle, href, balances, a
         <CustomerIcon name="chevron" className="mt-0.5 size-4 shrink-0 self-start text-stone-500 transition-transform group-hover:translate-x-0.5 group-hover:text-emerald-900"/>
       </span>
       {balances && <>
-        <span id={balancesId} className="flex flex-wrap items-start gap-x-2.5 gap-y-0.5 pl-5">
-          {balances.money !== undefined && <span className="flex min-w-0 max-w-full items-start gap-1.5 text-xs leading-5 sm:text-sm">
-            <span className="sr-only @min-[355px]:not-sr-only @min-[355px]:text-stone-500">Money owed</span>
-            <strong className={`min-w-0 wrap-break-word tabular-nums ${(balances.money ?? 0) > 0 ? "text-amber-950" : "font-medium text-stone-600"}`}>
+        <span id={balancesId} className={`grid gap-x-2 text-sm leading-5 text-stone-950 tabular-nums ${balances.money === undefined ? "grid-cols-2" : "grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_minmax(0,1fr)]"}`}>
+          {balances.money !== undefined && <span className="flex min-w-0 flex-col">
+            <strong className={`wrap-break-word ${(balances.money ?? 0) > 0 ? "font-semibold text-amber-950" : "font-medium text-stone-600"}`}>
               {balances.money === null ? "Not recorded" : formatNaira(balances.money)}
-            </strong>
+            </strong>{" "}
+            <span className="text-[0.6875rem] leading-4 text-stone-600 @min-[260px]:text-xs">Money owed</span>
           </span>}
-          {balances.crates !== undefined && <span className="flex min-w-0 items-start gap-1.5 text-xs leading-5 text-stone-700 sm:text-sm">
-            <CustomerIcon name="crate" className="mt-0.5 size-4 shrink-0 text-stone-500"/>
-            <span>{balances.crates === null ? "Crates owed unavailable" : <><strong className={balances.crates ? "tabular-nums" : "font-medium tabular-nums"}>{balances.crates}</strong> {balances.crates === 1 ? "crate" : "crates"} owed</>}</span>
-          </span>}
-          {balances.bottles !== undefined && <span className="flex min-w-0 items-start gap-1.5 text-xs leading-5 text-stone-700 sm:text-sm">
-            <CustomerIcon name="bottle" className="mt-0.5 size-4 shrink-0 text-stone-500"/>
-            <span>{balances.bottles === null ? "Bottles owed unavailable" : <><strong className={balances.bottles ? "tabular-nums" : "font-medium tabular-nums"}>{balances.bottles}</strong> {balances.bottles === 1 ? "bottle" : "bottles"} owed</>}</span>
-          </span>}
+          {balances.crates !== undefined && <DirectoryOwedCount value={balances.crates} unit="crate"/>}
+          {balances.bottles !== undefined && <DirectoryOwedCount value={balances.bottles} unit="bottle"/>}
         </span>
         {!!balances.held && <span className="self-start rounded-md bg-amber-50 px-1.5 py-0.5 text-xs font-semibold text-amber-900">
           {balances.held} {balances.held === 1 ? "wrong-empty return" : "wrong-empty returns"} held

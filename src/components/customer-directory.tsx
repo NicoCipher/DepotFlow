@@ -16,13 +16,11 @@ export function CustomerDirectory({
   const clearPath = task ? `${path}?${new URLSearchParams({task})}` : path;
   return <section aria-label="Customer list" data-customer-directory>
     <header className="mb-3 sm:mb-4">
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-        <h1 className="m-0 min-w-0 text-2xl font-bold tracking-tight sm:text-3xl">Customers</h1>
-        <Link href={addHref} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-emerald-900 no-underline hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-800">
-          <CustomerIcon name="person-add" className="size-5 shrink-0"/> Add customer
-        </Link>
-      </div>
+      <h1 className="m-0 text-2xl font-bold tracking-tight sm:text-3xl">Customers</h1>
       {description && <p className="mt-1 text-sm text-stone-600">{description}</p>}
+      <Link href={addHref} className="primary mt-3 inline-flex min-h-11 w-full items-center justify-center gap-2 sm:w-auto">
+        <CustomerIcon name="person-add" className="size-5 shrink-0"/> Add customer
+      </Link>
     </header>
     {notices}
     <div className="mb-3 sm:mb-4"><CustomerDirectorySearch path={path} query={query} clearPath={clearPath} task={task}/></div>
