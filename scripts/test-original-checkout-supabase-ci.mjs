@@ -245,6 +245,60 @@ try{
  assert.equal(await screen.getByRole("navigation",{name:"Depot shortcuts",includeHidden:true}).isVisible(),false);
  await screen.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
  await screen.getByRole("searchbox",{name:"Search by name or phone"}).waitFor();
+ // Diagnostic only: record signed-in tap-to-usable on a separate 393px touch
+ // browser. Run after Sales compiled; no spinner, arbitrary sleeps or latency
+ // thresholds. The original checkout assertions below still run unchanged.
+ const timingPage=await signIn("rehearsal-owner-a@example.test");
+ try {
+   const context=timingPage.context();
+   const cdp=await context.newCDPSession(timingPage);
+   const nav=timingPage.getByRole("navigation",{name:"Mobile shop",exact:true});
+   const saleLink=nav.getByRole("link",{name:"Sale",exact:true});
+   const step=timingPage.getByRole("region",{name:"Original depot checkout"});
+   const homeUrl=app+"/businesses/"+depot;
+   const initialCount=sql("select count(*) from public.sales where business_id='"+depot+"'");
+   await cdp.send("Network.enable");
+   await cdp.send("Network.setCacheDisabled",{cacheDisabled:true});
+   const measure=async(label,network,cpu)=> {
+     await cdp.send("Network.emulateNetworkConditions",network);
+     await cdp.send("Emulation.setCPUThrottlingRate",{rate:cpu});
+     const samples=[];
+     for(let i=0;i<3;i++){
+       assert.equal((await timingPage.goto(homeUrl)).status(),200);
+       await saleLink.waitFor({state:"visible"});
+       await saleLink.evaluate(el=>{
+         window.depotTimingTap=null;
+         el.addEventListener("click",()=>{
+           window.depotTimingTap=performance.timeOrigin+performance.now();
+         },{capture:true,once:true});
+       });
+       const start=await timingPage.evaluate(()=>performance.timeOrigin+performance.now());
+       await saleLink.tap();
+       await timingPage.waitForURL(rehearsal);
+       await step.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
+       const search=step.getByRole("searchbox",{name:"Search by name or phone"});
+       const firstBuyer=step.getByRole("list",{name:"Choose a customer"}).getByRole("button").first();
+       await search.waitFor({state:"visible"});
+       await firstBuyer.waitFor({state:"visible"});
+       const end=await timingPage.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>{
+         resolve({origin:performance.timeOrigin, end:performance.timeOrigin+performance.now(), tap:window.depotTimingTap});
+       }))));
+       assert.ok(end.end>=start,"monotonic checkout timing");
+       const text="unmatched-mobile-timing-fixture";
+       // A visually present input alone is not evidence that React is handling it.
+       // Keep the interaction time separate so Playwright typing is not attributed
+       // to the navigation itself.
+       await search.fill(text);
+       await firstBuyer.waitFor({state:"hidden"});
+       const searchReady=await timingPage.evaluate(()=>performance.timeOrigin+performance.now());
+       samples.push({visibleMs:Math.round(end.end-(end.tap??start)),interactiveByMs:Math.round(searchReady-(end.tap??start)),clock:end.tap==null?"driver":"tap"});
+     }
+     console.log("DEPOTFLOW_MOBILE_SALES_TIMING "+JSON.stringify({label,cpu,network,samples}));
+   };
+   await measure("compiled loopback",{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1},1);
+   await measure("compiled mobile profile",{offline:false,latency:90,downloadThroughput:500000,uploadThroughput:125000},4);
+   assert.equal(sql("select count(*) from public.sales where business_id='"+depot+"'"),initialCount);
+ }finally{await timingPage.context().close();}
  const priceCheck=screen.getByRole("button",{name:"Check prices",exact:true});
  await priceCheck.click();
  const priceSheet=p.getByRole("dialog",{name:"Selling prices",exact:true});
