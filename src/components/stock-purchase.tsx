@@ -35,9 +35,9 @@ const backClass = "depot-flow-control -ml-3";
 type Screen = "drinks" | "empties" | "review";
 const labels = { drinks: "Drinks", empties: "Empties", review: "Review" } as const;
 
-export function StockPurchase({ businessId, ownerId, products, today, initialProduct, recent, initialAttempt, catalogue = null }: {
+export function StockPurchase({ businessId, ownerId, products, today, initialProduct, recent, initialAttempt, catalogue = null, nbAvailable = 0 }: {
   businessId: string | null; ownerId: string; products: DeliveryProduct[]; today: string;
-  initialProduct?: string; recent: DeliveryReceipt[]; initialAttempt?: DeliveryAttempt; catalogue?: CataloguePurchaseChoice[] | null;
+  nbAvailable?: number; initialProduct?: string; recent: DeliveryReceipt[]; initialAttempt?: DeliveryAttempt; catalogue?: CataloguePurchaseChoice[] | null;
 }) {
   const [firstCatalogue, setFirstCatalogue] = useState<CataloguePurchaseChoice>();
   const [entries, setEntries] = useState<DeliveryEntry[]>([]);
@@ -154,7 +154,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
 
   if (businessId && firstCatalogue?.firstPurchase) {
     return <PurchaseFirstCatalogue depotId={businessId} ownerId={ownerId} name={firstCatalogue.name} units={firstCatalogue.firstPurchase.units}
-      catalogueId={firstCatalogue.id} today={today} onBack={() => setFirstCatalogue(undefined)} />;
+      catalogueId={firstCatalogue.id} nbAvailable={firstCatalogue.id==="8c0fed6f-0241-4f32-b8fa-a35b16da2e69"?nbAvailable:0} today={today} onBack={() => setFirstCatalogue(undefined)} />;
   }
 
   const alert = message ? <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">{message}</p> : null;

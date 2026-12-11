@@ -30,6 +30,9 @@ export async function StockPurchasePage({ businessId, drink, legacy }: { busines
   const recent = value && typeof value === "object" && !Array.isArray(value) && Array.isArray(value.recent)
     ? value.recent.map(readDeliveryReceipt).filter((item): item is DeliveryReceipt => item !== null)
     : [];
+  const returned = value && typeof value === "object" && !Array.isArray(value) ? value.returnedCrateStock : null;
+  const nb = returned && typeof returned === "object" && !Array.isArray(returned) ? returned.NB : null;
+  const nbAvailable = typeof nb === "number" && Number.isSafeInteger(nb) && nb>0 ? nb : 0;
   const [products, catalogue] = typeof scope === "string" ? await Promise.all([
     purchaseProducts(db, scope, value && typeof value === "object" && !Array.isArray(value) ? value.returnedCrateStock : undefined, businessId !== null),
     !attempt && !recovery.error ? purchaseCatalogueChoices(db, businessId) : Promise.resolve(null),
@@ -48,7 +51,7 @@ export async function StockPurchasePage({ businessId, drink, legacy }: { busines
       : products.length === 0 && !catalogue?.length ? <p className="rounded-xl border bg-white p-4 text-sm">No drinks are set up for this depot yet.</p>
       : <>
         <StockPurchase businessId={businessId} ownerId={user.id} products={products} today={businessDateInLagos()}
-          initialProduct={drink} recent={recent} catalogue={catalogue} />
+          initialProduct={drink} recent={recent} catalogue={catalogue} nbAvailable={nbAvailable} />
       </>}
   </section>;
 }
