@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+SECONDS=0
 npm install --no-save --package-lock=false playwright@1.58.2
-npx playwright install chromium
+printf 'Playwright package ready in %ss\n' "$SECONDS"
+SECONDS=0
+# Both disposable suites launch with headless defaults and no browser channel.
+# Keep the pinned Chromium headless shell; do not also unpack headed Chromium.
+npx playwright install --only-shell chromium
+printf 'Chromium headless shell ready in %ss\n' "$SECONDS"
 
 # Use the runner's system libraries when the pinned browser can already render.
 probe_chromium() {

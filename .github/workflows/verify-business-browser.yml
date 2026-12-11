@@ -78,17 +78,20 @@ jobs:
         run: |
           set -euo pipefail
           browser_log="$RUNNER_TEMP/depotflow-chromium.log"
+          SECONDS=0
           # Chromium installs into the app workspace; Supabase runs in its
           # separate disposable project. Both must pass before migrations/tests.
           bash scripts/install-ci-chromium.sh >"$browser_log" 2>&1 &
           browser_pid=$!
           trap 'kill "$browser_pid" 2>/dev/null || true' EXIT
           (
+            SECONDS=0
             cd "$RUNNER_TEMP/depotflow-business-e2e"
             docker info >/dev/null
             npx --yes supabase@2.119.0 start -x storage-api,realtime,imgproxy,edge-runtime,logflare,vector,studio,postgres-meta
             npx --yes supabase@2.119.0 status -o env > "$RUNNER_TEMP/depotflow-business-status.env"
             test -s "$RUNNER_TEMP/depotflow-business-status.env"
+            printf 'Disposable Supabase ready in %ss\n' "$SECONDS"
           ) &
           database_pid=$!
           trap 'kill "$browser_pid" "$database_pid" 2>/dev/null || true' EXIT
@@ -100,7 +103,7 @@ jobs:
           echo "::group::Chromium setup"
           cat "$browser_log"
           echo "::endgroup::"
-          printf 'Database startup exit: %s; browser setup exit: %s\n' "$database_status" "$browser_status"
+          printf 'Combined preparation: %ss; database exit: %s; browser exit: %s\n' "$SECONDS" "$database_status" "$browser_status"
           (( database_status == 0 && browser_status == 0 ))
       - name: Apply migrations with explicit disposable-only cutover simulation
         shell: bash
