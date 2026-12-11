@@ -1365,6 +1365,108 @@ try{
    }
    assert.ok(!drawn.some(value => /₦-?\d+[.,]\d/.test(value)), "PNG must not draw grouped or decimal money");
    console.log("PASS: rounded line amount saved and shown on Quantity, Pick drinks, owner/public receipt and PNG. Separate deposit and split payment reconcile.");
+   // Control for basket rounding: two wholesale bottles on distinct lines
+   // must collect ₦220, but two bottles on the same line must collect ₦210.
+   const star="a7300000-0000-4000-9000-000000000041";
+   const fixtureDrinks=[
+     {id:product,name:/Goldberg/,pack:12},
+     {id:star,name:/Star Radler/,pack:20},
+   ];
+   for(const drink of fixtureDrinks) {
+     assert.equal(Number(sql(`select bottles_per_crate from public.products where id='${drink.id}' and business_id='${depot}'`)),drink.pack);
+   }
+   sql(`begin;
+     alter table public.products disable trigger legacy_scope_business_write;
+     alter table public.products disable trigger record_product_selling_price;
+     update public.products set full_crate_price=case when bottles_per_crate=12 then 1250 else 2050 end, bottle_price=null
+       where business_id='${depot}' and id in ('${product}','${star}');
+     alter table public.products enable trigger legacy_scope_business_write;
+     alter table public.products enable trigger record_product_selling_price;
+     alter table public.stock disable trigger legacy_scope_business_write;
+     update public.stock set total_bottles=40 where business_id='${depot}' and product_id in ('${product}','${star}');
+     alter table public.stock enable trigger legacy_scope_business_write;
+     commit;`);
+   const getStock=()=>fixtureDrinks.map(drink=>Number(sql(`select total_bottles from public.stock where product_id='${drink.id}' and business_id='${depot}'`)));
+   assert.deepEqual(getStock(),[40,40]);
+   for (const [quantities, lineCharges, total] of [[[1,1],[110,110],220],[[2],[210],210]]) {
+     const phone=await signIn("rehearsal-owner-a@example.test");
+     const receiptContext=await b.newContext({viewport:{width:393,height:852},isMobile:true,hasTouch:true});
+     try {
+       const inventoryBefore=getStock();
+       assert.equal((await phone.goto(app+route)).status(),200);
+       const checkout=phone.getByRole("region",{name:"Original depot checkout"});
+       await checkout.getByRole("button",{name:/No Opening Balance/}).click();
+       const picker=checkout.getByRole("list",{name:"Available drinks to choose"});
+       for(const [index,qty] of quantities.entries()) {
+         const choice=picker.getByRole("button",{name:fixtureDrinks[index].name});
+         await choice.click();
+         for(let unit=0;unit<qty;unit++) await checkout.getByRole("button",{name:"Add one wholesale bottle",exact:true}).click();
+         const charge="₦"+lineCharges[index];
+         await checkout.getByRole("status",{name:"Selected quantity"}).getByText(charge,{exact:true}).waitFor();
+         await checkout.getByRole("button",{name:"Add to sale",exact:true}).click();
+         await choice.getByText(charge,{exact:true}).waitFor();
+       }
+       await checkout.getByRole("button",{name:"Next: Empty returns"}).click();
+       await checkout.getByRole("group",{name:"Empties returned",exact:true})
+         .getByRole("button",{name:"All returned",exact:true}).click();
+       // Confirming returns already opens Payment on a small single-drink sale.
+       if(quantities.length>1) await checkout.getByRole("button",{name:"Next: Enter payment"}).click();
+       await checkout.getByRole("group",{name:"How the customer paid"}).getByRole("button",{name:"Transfer",exact:true}).click();
+       await checkout.getByRole("button",{name:"Full",exact:true}).click();
+       await checkout.getByRole("button",{name:"Review · Collect ₦"+total,exact:true}).click();
+       await checkout.getByRole("region",{name:"Sale overview"}).getByText("₦"+total,{exact:true}).waitFor();
+       const reviewLines=checkout.getByRole("region",{name:"Drinks · "+quantities.length}).getByRole("listitem");
+       assert.equal(await reviewLines.count(),quantities.length);
+       for(const [index,charge] of lineCharges.entries()) {
+         await reviewLines.filter({hasText:fixtureDrinks[index].name}).getByText("₦"+charge,{exact:true}).waitFor();
+       }
+       assert.deepEqual(getStock(),inventoryBefore,"Review must not change stock");
+       await checkout.getByRole("button",{name:"Continue to save",exact:true}).click();
+       await checkout.getByRole("button",{name:"Confirm & save sale",exact:true}).click();
+       await phone.getByRole("heading",{name:"Sale recorded",exact:true}).waitFor();
+       await phone.getByRole("link",{name:"View receipt",exact:true}).click();
+       await phone.getByRole("heading",{name:"Sale receipt",exact:true}).waitFor();
+       const saleId=new URL(phone.url()).pathname.match(/\/sales\/([0-9a-f-]{36})\/receipt$/)?.[1];
+       assert.ok(saleId);
+       const stored=JSON.parse(sql(`select json_build_array(total_amount,paid_amount,verification_token)
+         from public.sales where id='${saleId}' and business_id='${depot}'`));
+       assert.deepEqual(stored.slice(0,2),[total,total]);
+       assert.deepEqual(JSON.parse(sql(`select json_agg(json_build_array(product_id,line_total) order by product_id)
+         from public.sale_items where sale_id='${saleId}'`)),
+         lineCharges.map((charge,index)=>[fixtureDrinks[index].id,charge]).sort(([a],[b])=>a.localeCompare(b)));
+       assert.deepEqual(getStock(),inventoryBefore.map((qty,index)=>qty-(quantities[index]??0)));
+       const sharedPage=await receiptContext.newPage();
+       assert.equal((await sharedPage.goto(app+"/verify/"+stored[2])).status(),200);
+       for(const page of [phone,sharedPage]) {
+         const table=page.getByRole("table",{name:"Drinks purchased"});
+         for(const [index,charge] of lineCharges.entries()) {
+           await table.getByRole("row",{name:fixtureDrinks[index].name}).getByText("₦"+charge,{exact:true}).waitFor();
+         }
+         await page.getByText("₦"+total,{exact:true}).first().waitFor();
+       }
+       await phone.evaluate(()=>{
+         window.receiptDrawnText=[];
+         const original=CanvasRenderingContext2D.prototype.fillText;
+         CanvasRenderingContext2D.prototype.fillText=function(value,...args){
+           window.receiptDrawnText.push(value);
+           return original.call(this,value,...args);
+         };
+       });
+       const png=phone.waitForEvent("download");
+       await phone.getByRole("button",{name:/Save PNG|Save image/}).click();
+       assert.match((await png).suggestedFilename(),/\.png$/);
+       const values=await phone.evaluate(()=>window.receiptDrawnText);
+       assert.ok(values.includes("₦"+total),"PNG is missing the charged total");
+       for(const charge of new Set(lineCharges)) {
+         assert.ok(values.filter(value=>value==="₦"+charge).length>=lineCharges.filter(value=>value===charge).length,
+           "PNG is missing one or more of the charged line amounts");
+       }
+       console.log(`PASS: wholesale ${quantities.join("+")} bottle quantities collect ₦${total}, agreeing across Review, storage, both receipts and the PNG.`);
+     } finally {
+       await receiptContext.close();
+       await phone.context().close();
+     }
+   }
  }
 
 
