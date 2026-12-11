@@ -40,8 +40,8 @@ writeFileSync(trace,"",{mode:0o600,flag:"wx"});
 const tracer=fileURLToPath(new URL("./trace-disposable-sales-rpcs.mjs",import.meta.url));
 async function compare(variant) {
  const clickLoad=variant==="click-overlap";
- const expected=["read_depot_original_checkout_preflight"];
- const child=spawn(process.execPath,["--import",tracer,"node_modules/next/dist/bin/next","start","--hostname","127.0.0.1","--port","3000"],{stdio:"inherit",env:{...process.env,DEPOTFLOW_SALES_ENTRY_PREFLIGHT:"true",DEPOTFLOW_SALES_CODE_WARMUP:"false",DEPOTFLOW_SALES_CODE_ON_CLICK:String(clickLoad),DEPOTFLOW_DISPOSABLE_SALES_RPC_TRACE:trace}});
+ const expected=["check_business_deposit_sale_request","depot_original_checkout_access"];
+ const child=spawn(process.execPath,["--import",tracer,"node_modules/next/dist/bin/next","start","--hostname","127.0.0.1","--port","3000"],{stdio:"inherit",env:{...process.env,DEPOTFLOW_SALES_ENTRY_PREFLIGHT:"false",DEPOTFLOW_SALES_CODE_WARMUP:"false",DEPOTFLOW_SALES_CODE_ON_CLICK:String(clickLoad),DEPOTFLOW_DISPOSABLE_SALES_RPC_TRACE:trace}});
  let b;
  try{
   let ready=false;
@@ -59,7 +59,7 @@ async function compare(variant) {
    assert.equal(response.status(),200,"A/B probe must not redirect to sign-in");
    assert.match(await response.text(),/Who is buying\?/);
    const calls=readFileSync(trace,"utf8").slice(offset).trim().split("\n").filter(Boolean).map(JSON.parse);
-   assert.deepEqual(calls.map(x=>x.name).sort(),expected,"Sales must reuse the request-scoped layout result");
+   assert.deepEqual(calls.map(x=>x.name).sort(),expected,"Sales must use the same existing access and recovery checks in both arms");
    assert.ok(calls.every(x=>x.status===200),"Sales must not silently fall back");
    console.log("DEPOTFLOW_SALES_REQUEST_RPC_TRACE "+JSON.stringify({variant,calls}));
  } finally { await probe.dispose(); }
