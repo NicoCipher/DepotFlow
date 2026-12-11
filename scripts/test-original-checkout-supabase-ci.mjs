@@ -294,12 +294,28 @@ try{
        // A visually present input alone is not evidence that React is handling it.
        // Keep the interaction time separate so Playwright typing is not attributed
        // to the navigation itself.
-       await search.fill(text);
-       await firstBuyer.waitFor({state:"hidden"});
-       const searchReady=await timingPage.evaluate(()=>performance.timeOrigin+performance.now());
+       let attempts=0, searchReady=null;
+       // On a full navigation the input can paint before it handles typing.
+       // Clear and retype if the first event landed before hydration. A bounded
+       // unresponsive result is evidence, not an excuse to skip core assertions.
+       const expires=performance.now()+8000;
+       while(performance.now()<expires){
+         if(attempts) await search.clear({timeout:1000});
+         await search.fill(text,{timeout:1000});
+         attempts+=1;
+         try {
+           await firstBuyer.waitFor({state:"hidden",timeout:250});
+           searchReady=await timingPage.evaluate(()=>performance.timeOrigin+performance.now());
+           break;
+         } catch(error) {
+           if(error?.name!=="TimeoutError")throw error;
+         }
+       }
        timingPage.off("request",recordRequest);
        const mode=end.origin===mark.origin?"same-document":"new-document";
-       samples.push({visibleMs:Math.round(end.end-(end.tap??start)),interactiveByMs:Math.round(searchReady-(end.tap??start)),clock:end.tap==null?"driver":"tap",mode,requestTypes});
+       samples.push({visibleMs:Math.round(end.end-(end.tap??start)),
+         interactiveByMs:searchReady===null?null:Math.round(searchReady-(end.tap??start)),
+         attempts,clock:end.tap==null?"driver":"tap",mode,requestTypes});
      }
      console.log("DEPOTFLOW_MOBILE_SALES_TIMING "+JSON.stringify({label,cpu,network,cacheDisabled,samples}));
    };
