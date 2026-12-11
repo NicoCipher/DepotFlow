@@ -37,11 +37,11 @@ const rehearsal=app+route;
 const initialSales=sql("select count(*) from public.sales where business_id='"+depot+"'");
 const trace="/tmp/depot-sales-rpc-"+randomUUID()+".ndjson";
 writeFileSync(trace,"",{mode:0o600,flag:"wx"});
-const tracer=fileURLToPath(new URL("./trace-disposable-sales-rpcs.cjs",import.meta.url));
+const tracer=fileURLToPath(new URL("./trace-disposable-sales-rpcs.mjs",import.meta.url));
 async function compare(variant) {
  const enabled=variant==="combined";
  const expected=enabled?["read_depot_original_checkout_preflight"]:["check_business_deposit_sale_request","depot_original_checkout_access"];
- const child=spawn(process.execPath,["--require",tracer,"node_modules/next/dist/bin/next","start","--hostname","127.0.0.1","--port","3000"],{stdio:"inherit",env:{...process.env,DEPOTFLOW_SALES_ENTRY_PREFLIGHT:String(enabled),DEPOTFLOW_DISPOSABLE_SALES_RPC_TRACE:trace}});
+ const child=spawn(process.execPath,["--import",tracer,"node_modules/next/dist/bin/next","start","--hostname","127.0.0.1","--port","3000"],{stdio:"inherit",env:{...process.env,DEPOTFLOW_SALES_ENTRY_PREFLIGHT:String(enabled),DEPOTFLOW_DISPOSABLE_SALES_RPC_TRACE:trace}});
  let b;
  try{
   let ready=false;
@@ -88,6 +88,9 @@ async function compare(variant) {
            window.depotTimingTap=performance.timeOrigin+performance.now();
          },{capture:true,once:true});
        });
+       // Resource Timing remains on the same document across soft navigation.
+       // Clear Home's earlier entries; in-flight work is labelled pre-tap below.
+       await timingPage.evaluate(()=>performance.clearResourceTimings());
        const traceOffset=readFileSync(trace,"utf8").length;
        const start=await timingPage.evaluate(()=>performance.timeOrigin+performance.now());
        await saleLink.tap();
@@ -109,8 +112,28 @@ async function compare(variant) {
        await firstBuyer.waitFor({state:"hidden"});
        const searchReady=await timingPage.evaluate(()=>performance.timeOrigin+performance.now());
        const calls = readFileSync(trace,"utf8").slice(traceOffset).trim().split("\n").filter(Boolean).map(JSON.parse);
+       const resourcePhases=await timingPage.evaluate(({route,tap})=>{
+         if(tap===null)return null;
+         const epoch=performance.timeOrigin;
+         const groups={route:[],script:[],style:[],other:[]};
+         for(const point of performance.getEntriesByType("resource")){
+           const u=new URL(point.name);
+           if(u.origin!==location.origin)continue;
+           const group=u.pathname===route?"route":
+             /\.js$/.test(u.pathname)?"script":/\.css$/.test(u.pathname)?"style":"other";
+           if(group==="other")continue;
+           const begin=epoch+point.startTime-tap;
+           const firstByte=epoch+point.responseStart-tap;
+           const complete=epoch+point.responseEnd-tap;
+           if(complete<0)continue; // a speculative request completed before the tap
+           groups[group].push({startedMs:Math.round(begin),firstByteMs:point.responseStart?Math.round(firstByte):null,
+             completedMs:Math.round(complete),transferBytes:point.transferSize,bodyBytes:point.encodedBodySize,
+             initiator:point.initiatorType});
+         }
+         return groups;
+       },{route,tap:end.tap});
        // A real document fallback is a diagnostic outcome, not a flaky timing assertion.
-       samples.push({rpcs:calls,visibleMs:Math.round(end.end-(end.tap??start)),interactiveByMs:Math.round(searchReady-(end.tap??start)),sameDocument:end.tap!=null,clock:end.tap==null?"driver":"tap"});
+       samples.push({firstTapInContext:i===0,rpcs:calls,resourcePhases,visibleMs:Math.round(end.end-(end.tap??start)),interactiveByMs:Math.round(searchReady-(end.tap??start)),sameDocument:end.tap!=null,clock:end.tap==null?"driver":"tap"});
      }
      console.log("DEPOTFLOW_MOBILE_SALES_TIMING "+JSON.stringify({label,cpu,network,samples}));
    };

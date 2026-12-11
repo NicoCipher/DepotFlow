@@ -1,9 +1,8 @@
 // Test-only preload. Collect RPC names and elapsed times, never headers or bodies.
-'use strict';
-const { channel } = require('node:diagnostics_channel');
-const { appendFileSync } = require('node:fs');
-const { performance } = require('node:perf_hooks');
-const { dirname, resolve } = require('node:path');
+import { channel } from 'node:diagnostics_channel';
+import { appendFileSync } from 'node:fs';
+import { performance } from 'node:perf_hooks';
+import { dirname, resolve } from 'node:path';
 const file = process.env.DEPOTFLOW_DISPOSABLE_SALES_RPC_TRACE;
 if (file) {
   const origin = 'http://127.0.0.1:54321';
