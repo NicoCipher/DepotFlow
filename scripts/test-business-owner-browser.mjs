@@ -1688,6 +1688,15 @@ try {
   assert.equal(sql(`select receipt_business->>'name' from public.sales where id='${saleId}'`), owners[0].name,
     "Receipt did not capture the correct depot profile");
 
+  // Counts must be visible on the directory card before opening the account.
+  assert.equal((await page.goto(APP + `/businesses/${businessA}/customers`))?.status(), 200);
+  const owingCard = page.getByRole("link", {name:"View account for E2E Customer",exact:true});
+  const stillOwesCrates = Number(sql(`select coalesce(sum(quantity),0) from public.crate_obligations where business_id='${businessA}' and customer_id='${customerId}'`));
+  await owingCard.getByText(`${stillOwesCrates} ${stillOwesCrates===1?"crate":"crates"} owed`, {exact:true}).waitFor();
+  await owingCard.getByText("10 bottles owed", {exact:true}).waitFor();
+  assert.match(await owingCard.getAttribute("aria-describedby"), /.+/);
+  assert.equal((await ownerBPage.goto(APP + `/businesses/${businessA}/customers`))?.status(), 404);
+
   const owedPath = APP + `/businesses/${businessA}/customers/${customerId}/pay`;
   assert.equal((await page.goto(owedPath))?.status(), 200);
   const owed = page.locator("summary").filter({ hasText: "Empties owed" });
