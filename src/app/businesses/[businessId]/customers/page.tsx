@@ -158,6 +158,9 @@ export default async function BusinessCustomersPage({
           } : undefined}
           actionLabel={activeTask==="returns"?"View returns":activeTask==="payment"?"View payment account":undefined}/>) : null}
       </CustomerDirectory>
+      {!task && <Link href={`${list}/archived`} className="depot-flow-control min-h-11 gap-2 text-sm">
+        <CustomerIcon name="history" className="size-4"/> Archived customers
+      </Link>}
       <SetupNewCustomerForm key={newCustomerRequestId} businessId={businessId} requestId={newCustomerRequestId} phoneOptional={!customerLinkSchema.error} knownCustomers={result.data}/>
       {canSell && <Link href={base+"/sales"} className="primary inline-flex min-h-12 items-center justify-center gap-2">
         Record a sale <CustomerIcon name="arrow" className="size-4"/>

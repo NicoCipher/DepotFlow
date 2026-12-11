@@ -151,3 +151,42 @@ export async function editBusinessCustomer(
   revalidatePath(`${account}/edit`);
   redirect(`${account}/pay?updated=1`);
 }
+
+async function updateCustomerPreference(businessId: string, customerId: string,
+  change: "archive" | "restore" | "can-owe" | "deposit") {
+  if (!isUuid(businessId) || !isUuid(customerId)) redirect("/businesses");
+  const supabase = await createClient();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) redirect("/sign-in?next=%2Fbusinesses");
+  const { data: businesses, error: listError } = await supabase.rpc("list_my_businesses_for_setup");
+  if (listError || !businesses?.some(item => item.business_id === businessId &&
+      item.member_kind === "owner" && item.business_status === "active")) redirect("/businesses");
+  const changes = change === "archive" ? { archived_at: new Date().toISOString() } :
+    change === "restore" ? { archived_at: null } : { empties_deposit_required: change === "deposit" };
+  let request = supabase.from("customers").update(changes).eq("business_id", businessId).eq("id", customerId);
+  request = change === "restore" ? request.not("archived_at", "is", null) : request.is("archived_at", null);
+  const result = await request.select("id,business_id").maybeSingle();
+  const base = `/businesses/${businessId}`;
+  const account = `${base}/customers/${customerId}`;
+  if (result.error || result.data?.id !== customerId || result.data?.business_id !== businessId)
+    redirect(`${account}/edit?saved=failed`);
+  revalidatePath(`${base}/customers`);
+  revalidatePath(`${base}/customers/archived`);
+  revalidatePath(`${base}/sales`);
+  revalidatePath(`${account}/pay`);
+  revalidatePath(`${account}/edit`);
+  redirect(change === "archive" || change === "restore" ? `${account}/pay` : `${account}/edit?saved=terms`);
+}
+
+export async function archiveBusinessCustomer(businessId: string, customerId: string) {
+  await updateCustomerPreference(businessId, customerId, "archive");
+}
+export async function restoreBusinessCustomer(businessId: string, customerId: string) {
+  await updateCustomerPreference(businessId, customerId, "restore");
+}
+export async function allowBusinessCustomerEmpties(businessId: string, customerId: string) {
+  await updateCustomerPreference(businessId, customerId, "can-owe");
+}
+export async function requireBusinessCustomerDeposit(businessId: string, customerId: string) {
+  await updateCustomerPreference(businessId, customerId, "deposit");
+}

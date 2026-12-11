@@ -4,7 +4,7 @@ import { CustomerIcon } from "@/components/customer-icon";
 import { formatNaira } from "@/domain/products";
 
 type Identity = { name: string; phone?: string | null; subtitle?: string | null };
-type Balances = { money: number | null; crates?: number; bottles?: number; held?: number };
+type Balances = { money: number | null; crates?: number | null; bottles?: number | null; held?: number };
 type DirectoryBalances = { money?: number | null; crates?: number | null; bottles?: number | null; held?: number };
 const card = "rounded-2xl border border-stone-200 bg-white";
 
@@ -86,39 +86,35 @@ export function CustomerAccountHeader({ name, phone, subtitle, archived, manageH
   archived?: boolean; manageHref?: string; compact?: boolean;
 }) {
   const contact = phone?.replace(/[^+0-9]/g, "");
-  if (compact) return <header className="flex items-start justify-between gap-3">
-    <div className="min-w-0">
-      <h1 className="m-0 wrap-break-word text-2xl font-bold tracking-tight sm:text-3xl">{name}</h1>
-      {phone && <p className="mt-1 wrap-break-word text-sm tabular-nums text-[var(--review-muted)]">{phone}</p>}
+  return <header className="flex items-start gap-3 border-b border-[var(--rule)] pb-3">
+    <span className="depot-identity-icon grid size-10 shrink-0 place-items-center rounded-xl" aria-hidden="true">
+      <CustomerIcon name="person" className="size-5"/>
+    </span>
+    <div className="min-w-0 flex-1">
+      <h1 className={`m-0 wrap-break-word font-bold tracking-tight ${compact ? "text-2xl" : "text-2xl sm:text-3xl"}`}>{name}</h1>
+      {subtitle && <p className="mt-0.5 break-words text-sm text-[var(--review-muted)]">{subtitle}</p>}
+      {phone && <p className="mt-0.5 break-words text-sm tabular-nums text-[var(--review-muted)]">{phone}</p>}
     </div>
-    {contact && phone && <a href={`tel:${contact}`} aria-label={`Call ${name} at ${phone}`}
-      className="depot-flow-control size-11 shrink-0 justify-center rounded-xl border border-[var(--rule)] no-underline">
-      <CustomerIcon name="phone" className="size-5" />
-    </a>}
-  </header>;
-  return <header className="space-y-2">
-    <div>
-      <h1 className="m-0 wrap-break-word text-3xl font-bold tracking-tight sm:text-4xl">{name}</h1>
-      {subtitle && <p className="mt-1 wrap-break-word text-sm text-[var(--review-muted)]">{subtitle}</p>}
+    <div className="flex shrink-0 items-center gap-1">
+      {contact && <a href={`tel:${contact}`} aria-label={`Call ${name} at ${phone}`}
+        className="depot-flow-control size-11 justify-center">
+        <CustomerIcon name="phone" className="size-5"/>
+      </a>}
+      {manageHref && <Link href={manageHref} className="depot-flow-control min-h-11 gap-1 px-2 text-sm">
+        <CustomerIcon name="edit" className="size-4 shrink-0"/> Manage
+      </Link>}
+      {archived && !manageHref && <span className="px-2 text-xs font-semibold">Archived</span>}
     </div>
-    {(phone || archived || manageHref) && <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-      {contact && phone ? <a href={`tel:${contact}`} aria-label={`Call ${name} at ${phone}`}
-        className="depot-flow-control min-h-11 max-w-full gap-2 rounded-xl border border-[var(--rule)] px-3 text-sm no-underline">
-        <CustomerIcon name="phone" className="size-4 shrink-0"/><span className="min-w-0 wrap-break-word">{phone}</span>
-      </a> : phone && <span className="min-w-0 wrap-break-word text-sm text-[var(--review-muted)]">{phone}</span>}
-      {manageHref && <Link href={manageHref} className="depot-flow-control min-h-11 gap-2 rounded-xl border border-[var(--rule)] px-3 text-sm no-underline"><CustomerIcon name="edit" className="size-4 shrink-0"/> Manage</Link>}
-      {archived && <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1 text-xs font-semibold">Archived</span>}
-    </div>}
   </header>;
 }
 
-export function CustomerAccountBalances({ money, crates, bottles, attention, deposit, compact }: Balances & {
-  attention?: boolean; deposit?: number; compact?: boolean;
+export function CustomerAccountBalances({ money, crates, bottles, attention, deposit, compact, moneyUnavailable }: Balances & {
+  attention?: boolean; deposit?: number; compact?: boolean; moneyUnavailable?: boolean;
 }) {
   const tiles = [
-    { label: "Money owed", icon: "money" as const, value: money === null ? "Not recorded" : formatNaira(money), highlight: (money ?? 0) > 0 },
-    ...(crates === undefined ? [] : [{ label: "Empty crates owed", icon: "crate" as const, value: crates }]),
-    ...(bottles === undefined ? [] : [{ label: "Empty bottles owed", icon: "bottle" as const, value: bottles }]),
+    { label: "Money owed", icon: "money" as const, value: moneyUnavailable ? "Unavailable" : money === null ? "Not recorded" : formatNaira(money), highlight: (money ?? 0) > 0 },
+    ...(crates === undefined ? [] : [{ label: "Empty crates owed", icon: "crate" as const, value: crates ?? "Unavailable" }]),
+    ...(bottles === undefined ? [] : [{ label: "Empty bottles owed", icon: "bottle" as const, value: bottles ?? "Unavailable" }]),
   ];
   const oneLine = compact && tiles.length === 1 && attention === undefined && deposit === undefined;
   return <section aria-labelledby="customer-balances" className="min-w-0">
@@ -128,7 +124,7 @@ export function CustomerAccountBalances({ money, crates, bottles, attention, dep
     </div>
     <div className={`grid gap-2 ${tiles.length > 1 ? "grid-cols-2 sm:grid-cols-3" : ""}`}>
       {tiles.map((tile, i) => <div key={tile.label} data-balance-tone={"highlight" in tile && tile.highlight ? "due" : "neutral"}
-        className={`customer-account-balance min-w-0 rounded-2xl border px-4 py-3 ${oneLine ? "flex flex-wrap items-center justify-between gap-x-3 gap-y-1" : ""} ${i === 0 && tiles.length > 1 ? "col-span-2 sm:col-span-1" : ""}`}>
+        className={`customer-account-balance min-w-0 rounded-xl border px-3 py-2.5 ${oneLine ? "flex flex-wrap items-center justify-between gap-x-3 gap-y-1" : ""} ${i === 0 && tiles.length > 1 ? "col-span-2 sm:col-span-1" : ""}`}>
         <div data-balance-label className="flex items-center gap-2 text-sm font-semibold">
           <CustomerIcon name={tile.icon} className="size-4 shrink-0"/>{tile.label}
         </div>
