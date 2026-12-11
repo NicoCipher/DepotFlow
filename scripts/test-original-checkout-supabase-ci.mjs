@@ -215,6 +215,16 @@ try{
  }
  assert.equal((await p.goto(rehearsal)).status(),200);
 
+ const balanceReviewUrl=app+"/api/businesses/"+depot+"/checkout/review";
+ const balanceRequest={sessionOwnerId:owner,customerId:customer,mode:"balance"};
+ const paymentPreview=await p.request.post(balanceReviewUrl,{data:balanceRequest});
+ assert.equal(paymentPreview.status(),200);
+ assert.match(paymentPreview.headers()["cache-control"],/no-store/);
+ assert.deepEqual(await paymentPreview.json(),{businessId:depot,sessionOwnerId:owner,customerId:customer,amount:storedOpening});
+ const foreignBalance=await bPage.request.post(balanceReviewUrl,{data:balanceRequest});
+ assert.equal(foreignBalance.status(),403);
+ assert.equal("amount" in await foreignBalance.json(),false);
+
  const screen=p.getByRole("region",{name:"Original depot checkout"});
  const mobileMasthead=p.locator("[data-depot-page-brand]");
  await mobileMasthead.getByText("Disposable checkout depot",{exact:true}).waitFor();
