@@ -1,5 +1,6 @@
 "use client";
 
+import { CustomerIcon } from "@/components/customer-icon";
 import { type ReactNode, useActionState, useId, useState } from "react";
 import {
   recordBusinessCustomerPayment,
@@ -27,9 +28,9 @@ export function BusinessCustomerPaymentForm({
   return (
     <div className="space-y-3">
       <div className="relative flex flex-wrap items-center gap-2" role="group" aria-label="Customer actions">
-        <button type="button" className="primary min-h-11" aria-expanded={open} aria-controls={panelId}
+        <button type="button" className="primary inline-flex min-h-11 items-center gap-2" aria-expanded={open} aria-controls={panelId}
           disabled={pending} onClick={() => setOpen(!open)}>
-          {open ? "Hide payment form" : "Record payment"}
+          <CustomerIcon name="money" className="size-4 shrink-0"/> {open ? "Hide payment form" : "Record payment"}
         </button>
         {returnLinks}
       </div>

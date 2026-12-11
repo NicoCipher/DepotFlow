@@ -19,7 +19,7 @@ export function CustomerDirectory({
     <PageIntro eyebrow="Customer accounts" title="Customers"
       description={description ?? "Find someone, see what they owe and choose what to do next."}
       action={<Link href={addHref} className="primary inline-flex w-full items-center justify-center gap-2 sm:w-auto">
-        <CustomerIcon name="person" className="size-5"/> Add customer
+        <CustomerIcon name="person-add" className="size-5 shrink-0"/> Add customer
       </Link>}/>
     {notices}
     <div className="mb-6"><CustomerDirectorySearch path={path} query={query} clearPath={clearPath} task={task}/></div>
@@ -38,11 +38,11 @@ export function CustomerDirectory({
         <p className="mt-2 text-stone-600">
           {query ? "Try another spelling or phone number." : page > 1 ? "Go back a page to see more customers." : "Add a customer to track their money and empties in one place."}
         </p>
-        {!query && page === 1 && <Link href={addHref} className="primary mt-5">Add your first customer</Link>}
+        {!query && page === 1 && <Link href={addHref} className="primary mt-5 inline-flex min-h-11 items-center gap-2"><CustomerIcon name="person-add" className="size-4 shrink-0"/> Add your first customer</Link>}
       </div>}
     {(page>1||hasNext) && <nav aria-label="Customer pages" className="mt-6 flex flex-wrap justify-between gap-3">
-      {page>1 ? <Link href={previousHref} className="secondary">← Previous</Link> : <span/>}
-      {hasNext && <Link href={nextHref} className="secondary">Next →</Link>}
+      {page>1 ? <Link href={previousHref} className="secondary inline-flex min-h-11 items-center gap-2"><CustomerIcon name="chevron" className="size-4 rotate-180"/> Previous</Link> : <span/>}
+      {hasNext && <Link href={nextHref} className="secondary inline-flex min-h-11 items-center gap-2">Next <CustomerIcon name="chevron" className="size-4"/></Link>}
     </nav>}
   </section>;
 }

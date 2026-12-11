@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-export type CustomerIconName = "money" | "crate" | "bottle" | "history" | "phone" | "arrow" | "check" | "return" | "person" | "clipboard" | "home" | "chevron" | "attention" | "depot" | "sign-out" | "edit" | "receipt";
+export type CustomerIconName = "money" | "crate" | "bottle" | "history" | "phone" | "arrow" | "check" | "return" | "person" | "clipboard" | "home" | "chevron" | "attention" | "depot" | "sign-out" | "edit" | "receipt" | "search" | "person-add" | "archive" | "empties-return" | "deposit-return";
 
 export function CustomerIcon({ name, className = "h-5 w-5" }: { name: CustomerIconName; className?: string }) {
   const parts: Record<CustomerIconName, ReactNode> = {
@@ -21,9 +21,14 @@ export function CustomerIcon({ name, className = "h-5 w-5" }: { name: CustomerIc
     edit: <path d="m14 5 5 5M3 21l5-1 12-12a2 2 0 0 0-5-5L3 15l-1 5Z" />,
     "sign-out": <path d="M10 17l5-5-5-5m5 5H3m12-8h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4" />,
     person: <><circle cx="12" cy="8" r="4" /><path d="M4 21v-2a8 8 0 0 1 16 0v2" /></>,
+    "person-add": <><circle cx="9" cy="7" r="3.5" /><path d="M2.5 21v-2a6.5 6.5 0 0 1 13 0v2M18.5 7.5v7m-3.5-3.5h7" /></>,
+    search: <><circle cx="10.5" cy="10.5" r="5.75"/><path d="m15 15 4.5 4.5"/></>,
+    archive: <><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8m-9 4h4"/></>,
+    "empties-return": <><path d="M3 11.5h18V20H3v-8.5Zm0 3.5h18M8 15v5m8-5v5M7 8h8a3 3 0 0 0 0-6M7 8l3-3m-3 3 3 3"/></>,
+    "deposit-return": <><rect x="3" y="12" width="18" height="8" rx="1.5"/><circle cx="12" cy="16" r="1.5"/><path d="M7 8h8a3 3 0 0 0 0-6M7 8l3-3m-3 3 3 3"/></>,
   };
   return (
-    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    <svg aria-hidden="true" data-customer-icon={name} viewBox="0 0 24 24" fill="none" stroke="currentColor"
       strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className}>
       {parts[name]}
     </svg>
