@@ -2072,7 +2072,11 @@ try {
     ...olderSales.map((id, i) => [id, "2026-12-01", `2026-12-12 10:${String(i).padStart(2,"0")}:00+00`, historyBuyer, `BACKDATED-LINK-${i}`]),
     [otherSale, "2026-12-12", "2026-12-12 12:00:00+00", otherBuyer, "OTHER-CUSTOMER-LINK"],
   ];
+  const historyOwner = sql(`select user_id from private.business_memberships where business_id='${businessA}'
+    and status='active' and member_kind='owner' limit 1`);
+  assert.match(historyOwner, /^[0-9a-f-]{36}$/);
   sql(`begin;
+    select set_config('request.jwt.claim.sub','${historyOwner}',true);
     insert into public.customers(id,business_id,name,phone) values
       ('${historyBuyer}','${businessA}','E2E Linked History','08123001121'),
       ('${otherBuyer}','${businessA}','E2E Other History','08123001122');
