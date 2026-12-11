@@ -63,23 +63,29 @@ async function compare(variant) {
    assert.ok(calls.every(x=>x.status===200),"Sales must not silently fall back");
    console.log("DEPOTFLOW_SALES_REQUEST_RPC_TRACE "+JSON.stringify({variant,calls}));
  } finally { await probe.dispose(); }
+ async function testMobileEntry({entry,dwellMs,profile,network,cpu,saveData=false,repeats=1}) {
  const timingContext=await b.newContext({storageState:state,viewport:{width:393,height:852},isMobile:true,hasTouch:true,timezoneId:depotTimezone});
+ if(saveData) await timingContext.addInitScript(() => {
+   if (navigator.connection) Object.defineProperty(navigator.connection,"saveData",{configurable:true,get:()=>true});
+ });
  const timingPage=await timingContext.newPage();
  try {
    const context=timingPage.context();
    const cdp=await context.newCDPSession(timingPage);
    const nav=timingPage.getByRole("navigation",{name:"Mobile shop",exact:true});
-   const saleLink=nav.getByRole("link",{name:"Sale",exact:true});
+   const saleLink=entry==="home-button" ? timingPage.getByRole("link",{name:"Record a sale",exact:true})
+     : nav.getByRole("link",{name:"Sale",exact:true});
    const step=timingPage.getByRole("region",{name:"Original depot checkout"});
    const homeUrl=app+"/businesses/"+depot;
    const initialCount=sql("select count(*) from public.sales where business_id='"+depot+"'");
    await cdp.send("Network.enable");
    await cdp.send("Network.setCacheDisabled",{cacheDisabled:false});
-   const measure=async(label,network,cpu)=> {
+   const measure=async()=> {
+     const label=variant+":"+profile+":"+entry+":"+dwellMs;
      await cdp.send("Network.emulateNetworkConditions",network);
      await cdp.send("Emulation.setCPUThrottlingRate",{rate:cpu});
      const samples=[];
-     for(let i=0;i<3;i++){
+     for(let i=0;i<repeats;i++){
        const homeStarted=performance.now();
        assert.equal((await timingPage.goto(homeUrl)).status(),200);
        await saleLink.waitFor({state:"visible"});
@@ -88,9 +94,8 @@ async function compare(variant) {
          saveData:navigator.connection?.saveData,effectiveType:navigator.connection?.effectiveType,
          downlink:navigator.connection?.downlink,
        }));
-       // Compare both arms after the same realistic Home dwell. The third tap
-       // has no artificial wait, to catch immediate navigation regressions.
-       if(i<2) await delay(1150);
+       if (saveData) assert.equal(networkHint.saveData,true,"Save-Data setup failed");
+       if(dwellMs>0) await delay(dwellMs);
        const homeScriptBytes=await timingPage.evaluate(()=>performance.getEntriesByType("resource")
          .filter(entry=>/\.js$/.test(new URL(entry.name).pathname))
          .reduce((sum, entry)=>sum+entry.transferSize,0));
@@ -147,11 +152,19 @@ async function compare(variant) {
        // A real document fallback is a diagnostic outcome, not a flaky timing assertion.
        samples.push({firstTapInContext:i===0,homeVisibleMs,homeScriptBytes,networkHint,rpcs:calls,resourcePhases,visibleMs:Math.round(end.end-(end.tap??start)),interactiveByMs:Math.round(searchReady-(end.tap??start)),sameDocument:end.tap!=null,clock:end.tap==null?"driver":"tap"});
      }
-     console.log("DEPOTFLOW_MOBILE_SALES_TIMING "+JSON.stringify({label,cpu,network,samples}));
+     console.log("DEPOTFLOW_MOBILE_SALES_TIMING "+JSON.stringify({label,cpu,network,entry,dwellMs,saveData,samples}));
    };
-   await measure(variant+": compiled mobile profile",{offline:false,latency:90,downloadThroughput:500000,uploadThroughput:125000},4);
+   await measure();
    assert.equal(sql("select count(*) from public.sales where business_id='"+depot+"'"),initialCount);
  }finally{await timingPage.context().close();}
+ }
+ const normal={offline:false,latency:90,downloadThroughput:500000,uploadThroughput:125000};
+ const constrained={offline:false,latency:230,downloadThroughput:187500,uploadThroughput:62500};
+ // Each scenario starts from a separate browser profile and empty asset cache.
+ await testMobileEntry({entry:"home-button",dwellMs:0,profile:"normal",network:normal,cpu:4});
+ await testMobileEntry({entry:"home-button",dwellMs:1150,profile:"normal",network:normal,cpu:4});
+ await testMobileEntry({entry:"bottom-tab",dwellMs:1150,profile:"normal",network:normal,cpu:4,repeats:2});
+ await testMobileEntry({entry:"home-button",dwellMs:1150,profile:"save-data",network:constrained,cpu:4,saveData:true});
 
  }finally{
   await b?.close();
