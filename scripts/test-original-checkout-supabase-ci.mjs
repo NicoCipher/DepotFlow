@@ -445,13 +445,19 @@ try{
    await screen.getByRole("button",{name:"Paused sales "+i,exact:true}).waitFor();
  }
  await p.reload();
- const parkedUrl=p.url();
- await screen.getByRole("button",{name:"Paused sales 3",exact:true}).click();
+ const homePath=app+`/businesses/${depot}`;
+ assert.equal((await p.goto(homePath)).status(),200);
+ const homePaused=p.getByRole("link",{name:/Paused sales 3.*Resume/i});
+ await homePaused.waitFor();
+ assert.equal((await bPage.goto(homePath)).status(),404);
+ assert.equal(await bPage.getByRole("link",{name:/Paused sales/i}).count(),0);
+ await homePaused.click();
+ await p.waitForURL(homePath+"/sales?paused=1");
  await screen.getByRole("heading",{name:"Paused sales",exact:true}).waitFor();
  assert.equal(await screen.getByRole("button",{name:"Resume sale",exact:true}).count(),3);
  await screen.getByRole("button",{name:"Resume sale",exact:true}).first().click();
  await screen.getByRole("region",{name:"Current customer"}).getByText(enteredName,{exact:true}).waitFor();
- assert.equal(p.url(),parkedUrl);
+ await p.waitForURL(homePath+"/sales");
  await screen.getByRole("button",{name:"Paused sales 2",exact:true}).click();
  for (let i=2;i>0;i--) {
    await screen.getByRole("button",{name:"Cancel sale",exact:true}).first().click();
@@ -463,7 +469,11 @@ try{
  await confirmation.getByRole("button",{name:"Discard sale",exact:true}).click();
  await screen.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
  assert.equal(sql("select count(*) from public.sales where business_id='"+depot+"'"),salesBeforeDiscard);
- console.log("PASS: three depot drafts survive reload and resume without posting a sale.");
+ await p.goto(homePath);
+ await p.getByRole("link",{name:/Record a sale/i}).waitFor();
+ assert.equal(await p.getByRole("link",{name:/Paused sales/i}).count(),0);
+ await p.goto(homePath+"/sales");
+ console.log("PASS: three depot drafts survive reload, appear on the owner’s Home, and resume without posting a sale.");
 
  // Walnik's normal path: a full accepted return is the ordinary fast
  // checkout, with no custom swap form and no shortage/deposit.
@@ -920,8 +930,11 @@ try{
  await p.getByRole("heading",{name:profileName,exact:true}).waitFor();
  // Pausing payments keeps the balance section visible without exposing money.
  const balancesWhenPaused=p.getByRole("region",{name:"Current balances",exact:true});
- const pausedMoneySummary=balancesWhenPaused.locator("summary").filter({hasText:"Money owed"});
+ const pausedMoneyTile=balancesWhenPaused.locator("[data-balance-tone]").filter({hasText:"Money owed"});
+ await pausedMoneyTile.getByText("Unavailable",{exact:true}).waitFor();
+ const pausedMoneySummary=p.locator("summary").filter({hasText:"Money owed"});
  await pausedMoneySummary.getByText("Unavailable",{exact:true}).waitFor();
+ assert.equal(await pausedMoneySummary.getByText(naira(storedOpening-500),{exact:true}).count(),0);
  assert.equal(await balancesWhenPaused.getByText(naira(storedOpening-500),{exact:true}).count(),0);
  assert.equal(await p.getByRole("button",{name:"Record payment",exact:true}).count(),0);
  const accountActivity = p.getByRole("region",{name:"Recent activity",exact:true});
@@ -941,7 +954,7 @@ try{
  assert.equal((await walkin.goto(app+namedAccount)).status(),200);
  await walkin.getByRole("region",{name:"Current balances",exact:true})
    .getByText(naira(storedOpening-500),{exact:true}).waitFor();
- const due=walkin.locator('[data-balance-tone="due"]');
+ const due=walkin.getByRole("region",{name:"Current balances",exact:true}).locator('[data-balance-tone="due"]');
  await due.waitFor();
  for (const theme of ["light","dark"]) {
    const ratios=await due.evaluate((tile,theme)=>{
@@ -1095,7 +1108,9 @@ try{
  assert.equal((await half.goto(app+broughtPath)).status(),200);
  assert.equal((await bPage.goto(app+broughtPath)).status(),404);
  const moneySummary=half.locator("summary").filter({hasText:"Money owed"});
- await half.getByText("Not recorded",{exact:true}).waitFor();
+ await half.getByRole("region",{name:"Current balances",exact:true})
+   .locator("[data-balance-tone]").filter({hasText:"Money owed"}).getByText("Not recorded",{exact:true}).waitFor();
+ // A customer with no balance/history has no expandable money detail yet.
  await half.getByText("No empties owed",{exact:true}).waitFor();
  await half.getByText("Record old balance",{exact:true}).click();
  await half.getByLabel("Old balance (₦)",{exact:true}).fill("189400");

@@ -1,5 +1,5 @@
 import { readSalePayments } from "@/lib/depot/sale-payments";
-import { getDepotPageSession, readDepotPageMemberships, depotPageSalesAvailable, readDepotPageReturnAccess } from "@/lib/businesses/depot-page-session";
+import { getDepotPageSession, readDepotPageMemberships, depotPageSalesAvailable, readDepotPageReturnAccess, readPageOriginalPilotAccess } from "@/lib/businesses/depot-page-session";
 import { parseOwnerStartingStock } from "@/domain/owner-starting-stock";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -30,7 +30,7 @@ export default async function DepotHome({ params }: {
   const settingUp = depot.business_status === "setup";
   if (!settingUp) {
     const day = businessDateInLagos();
-    const [canSell, result, receiving, payment, returns, allocations] = await Promise.all([
+    const [canSell, result, receiving, payment, returns, allocations, originalAccess] = await Promise.all([
       depotPageSalesAvailable(supabase, businessId),
       supabase.from("sales").select("business_id,total_amount,paid_amount", { count: "exact" })
         .eq("business_id", businessId).eq("business_date", day)
@@ -39,6 +39,7 @@ export default async function DepotHome({ params }: {
       supabase.rpc("can_record_business_customer_payment", { p_business_id: businessId }),
       readDepotPageReturnAccess(supabase, businessId),
       readSalePayments(supabase, businessId, [], day),
+      readPageOriginalPilotAccess(supabase, businessId),
     ]);
     const rows = result.data;
     // Never pass off a capped, partial or unverified result as a daily total.
@@ -47,7 +48,7 @@ export default async function DepotHome({ params }: {
     const dayLabel = new Intl.DateTimeFormat("en-NG", {
       timeZone: "Africa/Lagos", weekday: "long", day: "numeric", month: "long",
     }).format(new Date());
-    return <DepotDashboard businessId={businessId} businessName={depot.business_name} canSell={canSell}
+    return <DepotDashboard businessId={businessId} businessName={depot.business_name} canSell={canSell} ownerId={user.id} canResume={originalAccess === "ready"}
       canSwitch={owned.length > 1} dayLabel={dayLabel} today={today}
       canReceive={!receiving.error && receiving.data === true}
       canPay={!payment.error && payment.data === true}

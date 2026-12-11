@@ -96,6 +96,7 @@ type CheckoutScreenProps = {
   scope: CheckoutDraftScope;
   initialCatalog: SaleCatalog;
   runtime: CheckoutRuntime;
+  initiallyShowPaused?: boolean;
 };
 export function CheckoutScreen(props: CheckoutScreenProps) {
   if(props.runtime.kind!==props.scope.kind) throw new Error("Checkout transport does not match the selected depot.");
@@ -103,7 +104,7 @@ export function CheckoutScreen(props: CheckoutScreenProps) {
   return <CheckoutSurface key={checkoutDraftStorage(props.scope).key} {...props} />;
 }
 
-function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
+function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false}: CheckoutScreenProps) {
   const {ownerId}=scope;
   const {refreshSaleCatalog,saveSale,recoverSale,requestSaleReview,readBalance,links}=runtime;
   const sales = useSaleDrafts(scope);
@@ -133,7 +134,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   const [depositRates,setDepositRates]=useState<CheckoutDepositRates|null>(runtime.initialDepositRates??null);
   const [message, setMessage] = useState("");
   const [notice, setNotice] = useState("");
-  const [showPausedSales, setShowPausedSales] = useState(false);
+  const [showPausedSales, setShowPausedSales] = useState(initiallyShowPaused);
   const [oldDebt, setOldDebt] = useState<{ key: string; amount: number } | null>(null);
   const [debtError, setDebtError] = useState<{ key: string; message: string } | null>(null);
   const [debtRefresh, setDebtRefresh] = useState(0);
@@ -950,18 +951,29 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
       </div>
     );
 
-  if (scope.kind === "depot" && !runtime.readOnly && showPausedSales) {
+  function closePausedSales() {
+    setShowPausedSales(false);
+    if (initiallyShowPaused) {
+      const next = new URL(window.location.href);
+      if (next.searchParams.get("paused") === "1") {
+        next.searchParams.delete("paused");
+        window.history.replaceState(null, "", next.pathname + next.search + next.hash);
+      }
+    }
+  }
+
+  if (scope.kind === "depot" && !runtime.readOnly && !saveUncertain && showPausedSales) {
     return <PausedSales ownerId={ownerId} initialCatalog={catalog} inline={{
       scope,
       refresh: refreshSaleCatalog,
       signInHref: links.signIn,
-      onBack: () => setShowPausedSales(false),
+      onBack: closePausedSales,
       onResume: fresh => {
         setCatalog(fresh);
         setCustomerQuery("");
         setMessage("");
         setNotice("");
-        setShowPausedSales(false);
+        closePausedSales();
       },
     }}/>;
   }

@@ -12,7 +12,7 @@ import { canRehearseOriginalCheckout,canWriteOriginalCheckoutRehearsal } from "@
 
 export default async function BusinessSalesPage({params,searchParams}:{
   params:Promise<{businessId:string}>;
-  searchParams:Promise<{rehearseOriginal?:string|string[];exactPricing?:string|string[]}>;
+  searchParams:Promise<{rehearseOriginal?:string|string[];exactPricing?:string|string[];paused?:string|string[]}>;
 }) {
   const {businessId}=await params;
   if(!isUuid(businessId)) notFound();
@@ -79,7 +79,7 @@ export default async function BusinessSalesPage({params,searchParams}:{
     return checkoutUnavailable("Add available drinks and a customer before recording a sale.");
   if(rehearse||pilot==="ready") return <OriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId}
     businessName={business.business_name} catalog={catalog} depositRates={depositRates}
-    allowSyntheticWrite={allowSyntheticWrite} exactPriceVersion={liveExact ?? (allowSyntheticWrite&&search.exactPricing==="1"&&process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true" ? EXACT_CHECKOUT_PRICE_VERSION : undefined)} pilot={pilot==="ready"}/>;
+    allowSyntheticWrite={allowSyntheticWrite} exactPriceVersion={liveExact ?? (allowSyntheticWrite&&search.exactPricing==="1"&&process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true" ? EXACT_CHECKOUT_PRICE_VERSION : undefined)} pilot={pilot==="ready"} initiallyShowPaused={pilot==="ready" && search.paused==="1"}/>;
 
   return <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
     <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
