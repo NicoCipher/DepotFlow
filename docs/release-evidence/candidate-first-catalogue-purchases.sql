@@ -254,8 +254,10 @@ revoke all on function private.record_first_catalogue_purchase(uuid,uuid,uuid,da
 grant execute on function private.record_first_catalogue_purchase(uuid,uuid,uuid,date,integer,integer,integer,integer),
  public.record_first_catalogue_purchase(uuid,uuid,uuid,date,integer,integer,integer,integer) to authenticated;
 -- Read capability only. A count hint or differently scoped crate never enables receiving.
+-- These RPCs take the capability row lock via can_record_business_sale.
+-- VOLATILE keeps PostgREST POST out of read-only transactions.
 create function private.first_catalogue_purchase_options(p_business_id uuid)
-returns jsonb language plpgsql stable security definer set search_path='' as $read$
+returns jsonb language plpgsql volatile security definer set search_path='' as $read$
 begin
  if p_business_id is null or not coalesce(public.can_receive_business_stock(p_business_id),false)
   or not exists(select 1 from private.business_memberships m join private.businesses b on b.id=m.business_id
@@ -273,7 +275,7 @@ begin
 end;
 $read$;
 create function public.first_catalogue_purchase_options(p_business_id uuid)
-returns jsonb language sql stable security invoker set search_path='' as $api$
+returns jsonb language sql volatile security invoker set search_path='' as $api$
  select private.first_catalogue_purchase_options(p_business_id);
 $api$;
 revoke all on function public.first_catalogue_purchase_options(uuid),
