@@ -39,9 +39,9 @@ const trace="/tmp/depot-sales-rpc-"+randomUUID()+".ndjson";
 writeFileSync(trace,"",{mode:0o600,flag:"wx"});
 const tracer=fileURLToPath(new URL("./trace-disposable-sales-rpcs.mjs",import.meta.url));
 async function compare(variant) {
- const warmup=variant==="static-warmup";
+ const clickLoad=variant==="click-overlap";
  const expected=["read_depot_original_checkout_preflight"];
- const child=spawn(process.execPath,["--import",tracer,"node_modules/next/dist/bin/next","start","--hostname","127.0.0.1","--port","3000"],{stdio:"inherit",env:{...process.env,DEPOTFLOW_SALES_ENTRY_PREFLIGHT:"true",DEPOTFLOW_SALES_CODE_WARMUP:String(warmup),DEPOTFLOW_DISPOSABLE_SALES_RPC_TRACE:trace}});
+ const child=spawn(process.execPath,["--import",tracer,"node_modules/next/dist/bin/next","start","--hostname","127.0.0.1","--port","3000"],{stdio:"inherit",env:{...process.env,DEPOTFLOW_SALES_ENTRY_PREFLIGHT:"true",DEPOTFLOW_SALES_CODE_WARMUP:"false",DEPOTFLOW_SALES_CODE_ON_CLICK:String(clickLoad),DEPOTFLOW_DISPOSABLE_SALES_RPC_TRACE:trace}});
  let b;
  try{
   let ready=false;
@@ -107,7 +107,10 @@ async function compare(variant) {
        });
        // Resource Timing remains on the same document across soft navigation.
        // Clear Home's earlier entries; in-flight work is labelled pre-tap below.
-       await timingPage.evaluate(()=>performance.clearResourceTimings());
+       await timingPage.evaluate(()=>{
+         performance.clearResourceTimings();
+         performance.clearMarks("depotflow-sales-code-activation");
+       });
        const traceOffset=readFileSync(trace,"utf8").length;
        const start=await timingPage.evaluate(()=>performance.timeOrigin+performance.now());
        await saleLink.tap();
@@ -118,7 +121,10 @@ async function compare(variant) {
        await search.waitFor({state:"visible"});
        await firstBuyer.waitFor({state:"visible"});
        const end=await timingPage.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>{
-         resolve({origin:performance.timeOrigin, end:performance.timeOrigin+performance.now(), tap:window.depotTimingTap});
+         resolve({
+           origin:performance.timeOrigin, end:performance.timeOrigin+performance.now(), tap:window.depotTimingTap,
+           activated:performance.getEntriesByName("depotflow-sales-code-activation","mark").length > 0,
+         });
        }))));
        assert.ok(end.end>=start,"monotonic checkout timing");
        const text="unmatched-mobile-timing-fixture";
@@ -150,7 +156,7 @@ async function compare(variant) {
          return groups;
        },{route,tap:end.tap});
        // A real document fallback is a diagnostic outcome, not a flaky timing assertion.
-       samples.push({firstTapInContext:i===0,homeVisibleMs,homeScriptBytes,networkHint,rpcs:calls,resourcePhases,visibleMs:Math.round(end.end-(end.tap??start)),interactiveByMs:Math.round(searchReady-(end.tap??start)),sameDocument:end.tap!=null,clock:end.tap==null?"driver":"tap"});
+       samples.push({firstTapInContext:i===0,activated:end.activated,homeVisibleMs,homeScriptBytes,networkHint,rpcs:calls,resourcePhases,visibleMs:Math.round(end.end-(end.tap??start)),interactiveByMs:Math.round(searchReady-(end.tap??start)),sameDocument:end.tap!=null,clock:end.tap==null?"driver":"tap"});
      }
      console.log("DEPOTFLOW_MOBILE_SALES_TIMING "+JSON.stringify({label,cpu,network,entry,dwellMs,saveData,samples}));
    };
@@ -172,7 +178,7 @@ async function compare(variant) {
  }
 }
 try {
- for(const variant of ["no-warmup","static-warmup","static-warmup","no-warmup"]) await compare(variant);
+ for(const variant of ["no-warmup","click-overlap","click-overlap","no-warmup"]) await compare(variant);
  assert.equal(sql("select count(*) from public.sales where business_id='"+depot+"'"),initialSales);
 }finally{unlinkSync(trace);}
 
