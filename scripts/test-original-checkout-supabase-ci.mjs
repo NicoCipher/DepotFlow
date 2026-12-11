@@ -51,7 +51,11 @@ for(const [expected,email] of [[depot,"rehearsal-owner-a@example.test"],[second,
 }
 let before=Number(sql("select count(*) from public.sales where business_id='"+depot+"'"));
 const route="/businesses/"+depot+"/sales";
-const child=spawn(process.execPath,["node_modules/next/dist/bin/next","dev","--hostname","127.0.0.1","--port","3000"],{stdio:"inherit",env:process.env});
+// This draft runs the same disposable sign-in and checkout assertions on an
+// optimized build, where Next link prefetching and browser cache headers match
+// deployment semantics. All loopback-only safety assertions above still apply.
+execFileSync(process.execPath,["node_modules/next/dist/bin/next","build"],{stdio:"inherit",env:process.env});
+const child=spawn(process.execPath,["node_modules/next/dist/bin/next","start","--hostname","127.0.0.1","--port","3000"],{stdio:"inherit",env:process.env});
 let b;
 try{
  let ready=false;
@@ -320,9 +324,9 @@ try{
      console.log("DEPOTFLOW_MOBILE_SALES_TIMING "+JSON.stringify({label,cpu,network,cacheDisabled,samples}));
    };
    const mobileNetwork={offline:false,latency:90,downloadThroughput:500000,uploadThroughput:125000};
-   await measure("compiled loopback",{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1},1,true);
-   await measure("compiled mobile profile, cache disabled",mobileNetwork,4,true);
-   await measure("compiled mobile profile, normal cache",mobileNetwork,4,false);
+   await measure("optimized loopback",{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1},1,true);
+   await measure("optimized mobile profile, cache disabled",mobileNetwork,4,true);
+   await measure("optimized mobile profile, normal cache",mobileNetwork,4,false);
    assert.equal(sql("select count(*) from public.sales where business_id='"+depot+"'"),initialCount);
  }finally{await timingPage.context().close();}
  const priceCheck=screen.getByRole("button",{name:"Check prices",exact:true});
