@@ -1705,6 +1705,50 @@ try {
   await page.getByRole("region", { name: "Bottles owed", exact: true }).getByText("E2E return bottle", { exact: true }).waitFor();
   assert.equal(await page.getByRole("region", { name: "Bottles owed", exact: true }).getByText("10", { exact: true }).count(), 1);
   assert.equal((await ownerBPage.goto(owedPath))?.status(), 404, "Owner B cannot see Owner A's customer empties");
+
+  // Customer management must exist on the shared depot account, not only
+  // the original shop. Exercise actual save and unrelated ledger isolation.
+  const manage = page.getByRole("link", {name:"Manage", exact:true});
+  const editPath = owedPath.replace(/\/pay$/, "/edit");
+  assert.equal(new URL(await manage.getAttribute("href"), APP).href, editPath);
+  await manage.click();
+  await page.getByRole("heading", {name:"Manage Customer"}).waitFor();
+  const foreignEdit = await ownerBPage.goto(editPath);
+  assert.equal(foreignEdit?.status(), 404);
+  await page.getByRole("textbox", {name:"Name", exact:true}).fill("E2E Customer Updated");
+  await page.getByRole("button", {name:"Save changes", exact:true}).click();
+  await page.getByRole("status").filter({hasText:"Customer details saved."}).waitFor();
+  assert.equal(sql(`select name from public.customers where id='${customerId}' and business_id='${businessA}'`), "E2E Customer Updated");
+  assert.equal(sql(`select amount from public.money_owed where customer_id='${customerId}'`), "5000");
+  assert.equal(sql(`select quantity from public.bottle_obligations where customer_id='${customerId}'`), "10");
+  assert.equal(sql(`select receipt_customer_name from public.sales where id='${saleId}'`), "E2E Customer");
+  await page.getByRole("link", {name:"Manage", exact:true}).click();
+  await page.getByRole("textbox", {name:"Name", exact:true}).fill("E2E Customer");
+  await page.getByRole("button", {name:"Save changes", exact:true}).click();
+  await page.getByRole("status").filter({hasText:"Customer details saved."}).waitFor();
+
+  const balances = page.getByRole("region", {name:"Current balances", exact:true});
+  await balances.getByText("Empty crates owed", {exact:true}).waitFor();
+  await balances.getByText("Empty bottles owed", {exact:true}).waitFor();
+  await page.getByRole("link", {name:"Manage", exact:true}).click();
+  await page.getByRole("button", {name:"Deposit required", exact:true}).click();
+  await page.getByRole("status").filter({hasText:"Empties terms saved."}).waitFor();
+  assert.equal(sql(`select empties_deposit_required from public.customers where id='${customerId}'`), "t");
+  await page.getByRole("button", {name:"Can owe empties", exact:true}).click();
+  await page.getByRole("button", {name:"Can owe empties", exact:true, pressed:true}).waitFor();
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", {name:"Archive Customer", exact:true}).click();
+  await page.getByText(/Archived\. History stays available/).waitFor();
+  assert.equal(await page.getByRole("button", {name:"Record payment",exact:true}).count(), 0);
+  const archiveUrl = APP + `/businesses/${businessA}/customers/archived`;
+  assert.equal((await ownerBPage.goto(archiveUrl))?.status(), 404);
+  assert.equal((await page.goto(archiveUrl))?.status(), 200);
+  await page.getByRole("link", {name:"View account for E2E Customer",exact:true}).click();
+  await page.getByRole("link", {name:"Manage",exact:true}).click();
+  await page.getByRole("button", {name:"Restore Customer",exact:true}).click();
+  await page.getByRole("heading", {name:"E2E Customer",exact:true}).waitFor();
+  assert.equal(sql(`select archived_at is null from public.customers where id='${customerId}'`), "t");
+  console.log("PASS: owner can manage their customer without changing money, empties or the old receipt.");
   const deniedReceipt = await ownerBPage.goto(APP + `/businesses/${businessA}/sales/${saleId}/receipt`);
   assert.equal(deniedReceipt?.status(), 404, "Owner B direct access to Owner A's receipt must return 404");
 

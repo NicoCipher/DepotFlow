@@ -1,4 +1,5 @@
-import { CustomerAccountActivity, CustomerAccountBalances, CustomerAccountHeader, CustomerActivityRow } from "@/components/customer-account-ui";
+import { CustomerAccountActivity, CustomerAccountBalances, CustomerActivityRow } from "@/components/customer-account-ui";
+import { CustomerAccountPage } from "@/components/customer-account-page";
 import Link from "next/link";
 import { releaseHeldEmpties } from "./held-actions";
 import { SuccessToast } from "@/components/success-toast";
@@ -92,26 +93,17 @@ export default async function CustomerPage({
   const activityLink = "/activity?customer=" + encodeURIComponent(id);
 
   return (
-    <div className="pb-8">
-      {success && <SuccessToast message={success} />}
-      <Link className="quiet-link inline-flex min-h-11 items-center text-sm" href="/customers">
-        <CustomerIcon name="chevron" className="size-4 rotate-180"/> All customers
-      </Link>
-
-      <CustomerAccountHeader name={customer.name} phone={customer.phone} subtitle={customer.business_name}
-        archived={archived} manageHref={"/customers/" + id + "/edit"}/>
-      <CustomerAccountBalances money={moneyOwed} crates={crateCount} bottles={bottleCount}
-        deposit={depositHeld} attention={attentionNeeded}/>
-
-      <section aria-labelledby="customer-next-steps" className="mt-7 rounded-2xl border border-stone-200 bg-white p-4 sm:p-5">
+    <CustomerAccountPage customer={{ name: customer.name, phone: customer.phone, subtitle: customer.business_name,
+      archived, address: customer.address }} listHref="/customers" manageHref={`/customers/${id}/edit`}
+      notice={success && <SuccessToast message={success}/>}
+      summary={<CustomerAccountBalances money={moneyOwed} crates={crateCount} bottles={bottleCount}
+        deposit={depositHeld} attention={attentionNeeded}/>}
+      actions={
+      <section aria-labelledby="customer-next-steps" className="rounded-xl border border-stone-200 bg-white p-3 sm:p-4">
         <h2 id="customer-next-steps" className="text-xl font-semibold">
-          {archived ? "Customer archived" : "What to do next"}
+          Customer actions
         </h2>
-        {archived ? (
-          <p className="mt-2 text-sm leading-6 text-stone-600">
-            This account is archived. You can still review its balances and history. Use Manage to restore the customer before recording new activity.
-          </p>
-        ) : attentionNeeded ? (
+        {attentionNeeded ? (
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             {moneyOwed > 0 && (
               <Link href={"/customers/" + id + "/pay"}
@@ -155,7 +147,8 @@ export default async function CustomerPage({
         )}
       </section>
 
-      <div className="mt-8 grid items-start gap-7 lg:grid-cols-[minmax(0,1.35fr)_minmax(18rem,0.85fr)]">
+      }
+      history={
         <CustomerAccountActivity description="Sales, payments and returned empties, newest first."
           emptyTitle="No activity recorded yet" emptyDetail="Saved sales, payments and empties returns will appear here."
           moreHref={feed.items.length ? activityLink : undefined}>
@@ -175,7 +168,8 @@ export default async function CustomerPage({
           }) : null}
         </CustomerAccountActivity>
 
-        <div className="min-w-0 space-y-4">
+      }
+      details={<>
           <section aria-labelledby="empties-detail" className="rounded-2xl border border-stone-200 bg-white p-4 sm:p-5">
             <h2 id="empties-detail" className="text-lg font-semibold">Empty crates and empty bottles still owed</h2>
             <p className="mt-1 text-sm text-stone-600">Keep each empty crate and empty bottle type separate when recording a return.</p>
@@ -254,17 +248,7 @@ export default async function CustomerPage({
             </section>
           )}
 
-          {customer.address && (
-            <details className="group rounded-2xl border border-stone-200 bg-white px-4 py-2">
-              <summary className="flex min-h-11 cursor-pointer items-center justify-between font-semibold">
-                Address
-                <span className="text-lg text-stone-500 group-open:rotate-45" aria-hidden="true">+</span>
-              </summary>
-              <p className="pb-3 whitespace-pre-line break-words text-sm text-stone-700">{customer.address}</p>
-            </details>
-          )}
-        </div>
-      </div>
-    </div>
+      </>}
+    />
   );
 }

@@ -27,10 +27,16 @@ export function CustomerForm({
   onCancel,
   onCheckoutBusyChange,
   knownCustomers,
+  editAction,
+  editCancelHref,
+  phoneOptional = false,
 }: {
   id: string;
   initialValues: CustomerValues;
   editing?: boolean;
+  editAction?: (id: string, previous: CustomerFormState, form: FormData) => Promise<CustomerFormState>;
+  editCancelHref?: string;
+  phoneOptional?: boolean;
   onCreated?: (id: string) => Promise<void>;
   onCancel?: () => void;
   onCheckoutBusyChange?: (busy: boolean) => void;
@@ -53,7 +59,7 @@ export function CustomerForm({
         ? previous
         : await (
             editing
-              ? editCustomer
+              ? (editAction ?? editCustomer)
               : onCreated
                 ? addCustomerForSale
                 : addCustomer
@@ -106,7 +112,7 @@ export function CustomerForm({
           return;
         }
         setChangedSinceSubmit(false);
-        const checked = validateCustomer(values);
+        const checked = validateCustomer(values, { phoneOptional });
         setClientErrors(checked.errors);
         if (!checked.valid) event.preventDefault();
       }}
@@ -119,7 +125,7 @@ export function CustomerForm({
       {(() => {
         const fields = [
           ["name", "Name", 120, true, "name"],
-          ["phone", "Phone", 40, true, "tel"],
+          ["phone", "Phone", 40, !phoneOptional, "tel"],
           [
             "business_name",
             "Business name (optional)",
@@ -218,7 +224,7 @@ export function CustomerForm({
       ) : (
         <Link
           className="depot-flow-control"
-          href={editing ? `/customers/${id}` : "/customers"}
+          href={editing ? (editCancelHref ?? `/customers/${id}`) : "/customers"}
         >
           Cancel
         </Link>
