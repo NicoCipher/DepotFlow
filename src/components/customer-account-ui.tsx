@@ -28,14 +28,14 @@ export function CustomerDirectoryCard({ name, phone, subtitle, href, balances, a
         <span className="min-w-0">
           <strong className="block break-words text-lg leading-6 text-stone-950">{name}</strong>
           {subtitle && <span className="mt-1 block break-words text-sm text-stone-600">{subtitle}</span>}
-          {phone && <span className="mt-1 block text-sm text-stone-500">{phone}</span>}
+          {phone && <span className="mt-1 flex min-w-0 items-center gap-1.5 text-sm tabular-nums text-stone-500"><CustomerIcon name="phone" className="size-3.5 shrink-0"/><span className="wrap-break-word">{phone}</span></span>}
         </span>
         {attention !== undefined && <Attention value={attention}/>}
       </span>
       {balances && <>
         <span className="mt-4 grid grid-cols-2 gap-3 border-t border-stone-100 pt-3">
           <span className="col-span-2">
-            <span className="block text-xs font-medium text-stone-500">Money owed</span>
+            <span className="flex items-center gap-2 text-xs font-medium text-stone-500"><CustomerIcon name="money" className="size-4 shrink-0"/> Money owed</span>
             <span className={`mt-0.5 block break-words text-xl font-bold tabular-nums ${(balances.money ?? 0) > 0 ? "text-amber-950" : "text-stone-900"}`}>
               {balances.money === null ? "Not recorded" : formatNaira(balances.money)}
             </span>
@@ -85,7 +85,7 @@ export function CustomerAccountHeader({ name, phone, subtitle, archived, manageH
         className="depot-flow-control min-h-11 max-w-full gap-2 rounded-xl border border-[var(--rule)] px-3 text-sm no-underline">
         <CustomerIcon name="phone" className="size-4 shrink-0"/><span className="min-w-0 wrap-break-word">{phone}</span>
       </a> : phone && <span className="min-w-0 wrap-break-word text-sm text-[var(--review-muted)]">{phone}</span>}
-      {manageHref && <Link href={manageHref} className="depot-flow-control min-h-11 rounded-xl border border-[var(--rule)] px-3 text-sm no-underline">Manage</Link>}
+      {manageHref && <Link href={manageHref} className="depot-flow-control min-h-11 gap-2 rounded-xl border border-[var(--rule)] px-3 text-sm no-underline"><CustomerIcon name="edit" className="size-4 shrink-0"/> Manage</Link>}
       {archived && <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1 text-xs font-semibold">Archived</span>}
     </div>}
   </header>;
@@ -149,15 +149,16 @@ export function CustomerReturnActions({returnPath, canReturnEmpties, canReturnDe
   return canReturnEmpties && canReturnDeposits ? (
     <details className="group/returns">
       <summary className="secondary inline-flex min-h-11 cursor-pointer list-none items-center gap-2 [&::-webkit-details-marker]:hidden">
-        Returns <CustomerIcon name="chevron" className="size-4 rotate-90 group-open/returns:-rotate-90"/>
+        <CustomerIcon name="return" className="size-4 shrink-0"/> Returns <CustomerIcon name="chevron" className="size-4 rotate-90 group-open/returns:-rotate-90"/>
       </summary>
       <div className={`absolute top-full z-10 mt-1 w-44 rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-1 shadow-lg ${alignEnd ? "right-0" : "left-0"}`}>
-        <Link className="depot-flow-control flex min-h-11 rounded-lg px-3 text-sm" href={`${returnPath}/receive`}>Return empties</Link>
-        <Link className="depot-flow-control flex min-h-11 rounded-lg px-3 text-sm" href={returnPath}>Deposit returns</Link>
+        <Link className="depot-flow-control flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm" href={`${returnPath}/receive`}><CustomerIcon name="empties-return" className="size-4 shrink-0"/> Return empties</Link>
+        <Link className="depot-flow-control flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm" href={returnPath}><CustomerIcon name="deposit-return" className="size-4 shrink-0"/> Deposit returns</Link>
       </div>
     </details>
   ) : (canReturnEmpties || canReturnDeposits) ? (
-    <Link className="secondary inline-flex min-h-11 items-center" href={canReturnEmpties ? `${returnPath}/receive` : returnPath}>
+    <Link className="secondary inline-flex min-h-11 items-center gap-2" href={canReturnEmpties ? `${returnPath}/receive` : returnPath}>
+      <CustomerIcon name={canReturnEmpties ? "empties-return" : "deposit-return"} className="size-4 shrink-0"/>
       {canReturnEmpties ? "Return empties" : "Deposit returns"}
     </Link>
   ) : null;
@@ -187,8 +188,8 @@ export function CustomerAccountActivity({ description, moreHref, notice, emptyTi
 export function CustomerActivityRow({ kind, label, title, metadata, amount, href, compact }: {
   kind: string; label: string; title: string; metadata: ReactNode; amount?: ReactNode; href?: string | null; compact?: boolean;
 }) {
+  const icon = kind === "sale" ? "receipt" : kind === "payment" ? "money" : kind === "opening" ? "clipboard" : kind === "empties" ? "empties-return" : "history";
   if (compact) {
-    const icon = kind === "sale" ? "receipt" : kind === "payment" ? "money" : kind === "opening" ? "clipboard" : "return";
     const rowClass = "grid min-h-16 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 px-3 py-2.5 no-underline";
     const contents = <>
       <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-soft)] text-[var(--foreground)]">
@@ -212,7 +213,7 @@ export function CustomerActivityRow({ kind, label, title, metadata, amount, href
   const className = "group flex min-h-20 items-start gap-3 px-4 py-4 no-underline";
   const content = <>
     <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-900">
-      <CustomerIcon name={kind === "payment" ? "money" : kind === "empties" ? "return" : "history"} className="h-5 w-5"/>
+      <CustomerIcon name={icon} className="h-5 w-5"/>
     </span>
     <span className="min-w-0 flex-1">
       <span className="block text-xs font-semibold text-emerald-900">{label}</span>

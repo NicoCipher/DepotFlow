@@ -1,4 +1,5 @@
 import { CustomerDirectoryCard } from "@/components/customer-account-ui";
+import { CustomerIcon } from "@/components/customer-icon";
 import { CustomerDirectory } from "@/components/customer-directory";
 import { customerHasOutstanding } from "@/domain/customer-overview";
 import Link from "next/link";
@@ -53,8 +54,8 @@ export default async function CustomersPage({
               balances={{ money, crates, bottles, held }} attention={customerHasOutstanding(money, crates, bottles, held)}/>;
           }) : null}
       </CustomerDirectory>
-      <Link href="/customers/archived" className="quiet-link mt-6 inline-flex text-sm">
-        View archived customers
+      <Link href="/customers/archived" className="quiet-link mt-4 inline-flex min-h-11 items-center gap-2 text-sm">
+        <CustomerIcon name="archive" className="size-4 shrink-0"/> View archived customers
       </Link>
     </div>
   );

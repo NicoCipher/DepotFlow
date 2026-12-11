@@ -1,3 +1,4 @@
+import { CustomerIcon } from "@/components/customer-icon";
 import { customerEmptiesRpc } from "@/lib/depot/customer-empties-access";
 import { Suspense } from "react";
 import { DepotCustomerEmptiesOwed } from "@/components/depot-customer-empties-owed";
@@ -119,7 +120,7 @@ export default async function BusinessCustomerPaymentPage({
   return (
     <section className="mx-auto w-full max-w-xl space-y-4 pb-8">
       <Link href={`/businesses/${businessId}/customers`} className="depot-flow-control">
-        ← Customers
+        <CustomerIcon name="chevron" className="size-4 rotate-180"/> Customers
       </Link>
       <CustomerAccountHeader name={customerResult.data.name} phone={customerResult.data.phone} compact/>
       <section aria-label="Current balances" className="space-y-2">

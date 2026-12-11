@@ -95,7 +95,7 @@ export default async function CustomerPage({
     <div className="pb-8">
       {success && <SuccessToast message={success} />}
       <Link className="quiet-link inline-flex min-h-11 items-center text-sm" href="/customers">
-        ← All customers
+        <CustomerIcon name="chevron" className="size-4 rotate-180"/> All customers
       </Link>
 
       <CustomerAccountHeader name={customer.name} phone={customer.phone} subtitle={customer.business_name}
@@ -127,7 +127,7 @@ export default async function CustomerPage({
             {hasEmpties && (
               <Link href={"/customers/" + id + "/return-empties"}
                 className="flex min-h-20 items-center gap-3 rounded-xl border border-stone-300 bg-stone-50 p-4 text-emerald-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-900">
-                <CustomerIcon name="return" className="h-6 w-6 shrink-0" />
+                <CustomerIcon name="empties-return" className="h-6 w-6 shrink-0" />
                 <span className="min-w-0 flex-1">
                   <strong className="block">Record empty returns</strong>
                   <span className="mt-1 block text-sm text-stone-600">{crateCount} {crateCount === 1 ? "empty crate" : "empty crates"} · {bottleCount} {bottleCount === 1 ? "empty bottle" : "empty bottles"} owed</span>
@@ -138,7 +138,7 @@ export default async function CustomerPage({
             {heldRows.length > 0 && (
               <a href="#held-empties"
                 className="flex min-h-20 items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-900">
-                <CustomerIcon name="bottle" className="h-6 w-6 shrink-0" />
+                <CustomerIcon name="attention" className="h-6 w-6 shrink-0" />
                 <span className="min-w-0 flex-1">
                   <strong className="block">Check different empties held here</strong>
                   <span className="mt-1 block text-sm">{heldRows.length} {heldRows.length === 1 ? "held entry" : "held entries"} to resolve</span>

@@ -661,6 +661,17 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
       if (suffix === "/customers") {
         await page.getByRole("heading",{name:"Your customers",exact:true}).waitFor();
         assert.equal(await page.getByRole("link",{name:"Depot Home",exact:true}).count(),0);
+        const directory = page.getByRole("region",{name:"Customer list",exact:true});
+        const addCustomer = directory.getByRole("link",{name:"Add customer",exact:true});
+        await addCustomer.locator('svg[data-customer-icon="person-add"][aria-hidden="true"]').waitFor();
+        await directory.getByRole("search",{name:"Find a customer",exact:true})
+          .locator('svg[data-customer-icon="search"][aria-hidden="true"]').waitFor();
+        const customerCard = directory.getByRole("link",{name:"View account for E2E opening customer",exact:true});
+        await customerCard.waitFor();
+        if (await customerCard.getByText("Money owed",{exact:true}).count()) {
+          await customerCard.locator('svg[data-customer-icon="money"][aria-hidden="true"]').waitFor();
+        }
+        assert.match(await customerCard.getAttribute("href"), /\/customers\/[0-9a-f-]{36}\/pay$/);
       }
       const homeLink=page.getByRole("navigation",{name:/^(Mobile shop|Shop)$/}).getByRole("link",{name:"Home",exact:true}).filter({visible:true});
       assert.equal(await homeLink.getAttribute("href"),depot);
