@@ -48,6 +48,12 @@ export function PurchaseFirstCatalogue({depotId,ownerId,catalogueId,name,units,t
         const result=await saveFirstCataloguePurchase(request);
         if(result.state==="saved"){
           localStorage.removeItem(key);setReceipt(result.receipt);setRequest(undefined);setError("");
+        }else if(result.state==="rejected"){
+          // A confirmed no-write validation rejection may be edited. Unknown
+          // outcomes keep the exact original request for receipt recovery.
+          if(localStorage.getItem(key)===JSON.stringify(request)) localStorage.removeItem(key);
+          setDate(request.receivedOn);setCrates(String(request.crates));setCost(String(request.cost));setNone(true);
+          setRequest(undefined);setStarted(false);setError(result.message);
         }else{setError(result.message);}
       }catch{setError("The purchase may have saved. Check this same purchase again before entering another.");}
       finally{busy.current=false;}
@@ -56,7 +62,7 @@ export function PurchaseFirstCatalogue({depotId,ownerId,catalogueId,name,units,t
   if(receipt)return <section role="status" className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
     <h2 className="text-lg font-extrabold">Purchase saved</h2>
     <p>{receipt.lines[0].crates*(receipt.lines[0].bottlesPerCrate??units)} {name} bottles added · {deliveryMoney(receipt.total)}</p>
-    <p className="text-sm">Not available for sale until you set a selling price.</p>
+    <p className="text-sm">This drink is available in Stock, but Sales isn’t enabled for it yet.</p>
     <button className="depot-flow-control" type="button" onClick={onBack}>Back to drinks</button>
   </section>;
   if(request)return <section className="space-y-3 rounded-xl border border-[var(--rule)] p-4">
@@ -69,7 +75,7 @@ export function PurchaseFirstCatalogue({depotId,ownerId,catalogueId,name,units,t
   </section>;
   return <form className="space-y-3 rounded-xl border border-[var(--rule)] p-4" onSubmit={e=>{
     e.preventDefault(); if(!loaded||!n||!c||!none)return;
-    setRequest({depotId,ownerId,catalogueId,requestId:crypto.randomUUID(),receivedOn:date,crates:n,cost:c,expectedUnits:units,fullEmptiesOut:0});
+    setError("");setRequest({depotId,ownerId,catalogueId,requestId:crypto.randomUUID(),receivedOn:date,crates:n,cost:c,expectedUnits:units,fullEmptiesOut:0});
   }}>
     <button className="depot-flow-control" type="button" onClick={onBack}>Back to drinks</button>
     <h2 className="text-xl font-extrabold">{name}</h2>
