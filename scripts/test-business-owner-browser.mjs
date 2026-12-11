@@ -2051,6 +2051,58 @@ try {
   console.log("PASS: clean depot saved exact Goldberg stock and empties before price; only one SKU finalized and no sales opened.");
   await guideContext.close();
   sql("update private.depot_preprice_gate set enabled=false where singleton");
+  // The walk-in release is separately staged from base migrations. Reuse the
+  // exact production table/FKs/policy for this disposable read-only rehearsal.
+  if (sql("select to_regclass('public.walk_in_sale_customers') is not null") === "f") {
+    const staged = readFileSync("docs/release-evidence/candidate-walk-in-customer-link.sql", "utf8");
+    const start = staged.indexOf("create table public.walk_in_sale_customers");
+    const end = staged.indexOf("create function private.attach_walk_in_sale_customer");
+    assert.ok(start >= 0 && end > start, "Missing released walk-in association DDL");
+    sql(staged.slice(start, end));
+  }
+  sql("notify pgrst, 'reload schema'");
+  const historyBuyer = randomUUID();
+  const otherBuyer = randomUUID();
+  const wantedSale = randomUUID();
+  const excludedSale = randomUUID();
+  const olderSales = Array.from({length: 10}, () => randomUUID());
+  const otherSale = randomUUID();
+  const historyRows = [
+    [wantedSale, "2026-12-10", "2026-12-11 10:00:00+00", historyBuyer, "RECENT-LINKED"],
+    ...olderSales.map((id, i) => [id, "2026-12-01", `2026-12-12 10:${String(i).padStart(2,"0")}:00+00`, historyBuyer, `BACKDATED-LINK-${i}`]),
+    [otherSale, "2026-12-12", "2026-12-12 12:00:00+00", otherBuyer, "OTHER-CUSTOMER-LINK"],
+  ];
+  sql(`begin;
+    insert into public.customers(id,business_id,name,phone) values
+      ('${historyBuyer}','${businessA}','E2E Linked History','08123001121'),
+      ('${otherBuyer}','${businessA}','E2E Other History','08123001122');
+    alter table public.sales disable trigger legacy_scope_business_write;
+    alter table public.sales disable trigger capture_sale_business;
+    insert into public.sales(id,business_id,customer_id,total_amount,paid_amount,business_date,
+      receipt_status, receipt_number,receipt_customer_name,receipt_customer_name_source,receipt_business)
+    values ${[...historyRows,[excludedSale,"2026-12-14",null,null,"UNLINKED-SALE"]].map(([id, day,,, label]) =>
+      `('${id}','${businessA}',null,100,100,'${day}','valid','DF-${label}','Walk-in customer','captured','{"name":"Synthetic Depot"}')`).join(",")};
+    set constraints all immediate;
+    alter table public.sales enable trigger capture_sale_business;
+    alter table public.sales enable trigger legacy_scope_business_write;
+    insert into public.walk_in_sale_customers (business_id,sale_id,customer_id,linked_by,linked_at)
+    select '${businessA}', sale_id, buyer_id, actor.user_id, linked_at
+    from (values ${historyRows.map(([id,,linkedAt,buyer]) =>
+      `('${id}'::uuid,'${buyer}'::uuid,'${linkedAt}'::timestamptz)`).join(",")}) as fixture(sale_id,buyer_id,linked_at)
+    cross join (select user_id from private.business_memberships where business_id='${businessA}' and status='active'
+      and member_kind='owner' limit 1) actor;
+    commit;`);
+  const historyPath = APP + `/businesses/${businessA}/customers/${historyBuyer}/pay`;
+  const history = await page.goto(historyPath);
+  assert.equal(history?.status(), 200);
+  const linkedReceipt = page.locator(`a[href="/businesses/${businessA}/sales/${wantedSale}/receipt"]`);
+  await linkedReceipt.waitFor({timeout: 10000});
+  assert.equal(await linkedReceipt.count(), 1, "A linked sale must appear once");
+  for (const id of [otherSale, excludedSale]) {
+    assert.equal(await page.locator(`a[href="/businesses/${businessA}/sales/${id}/receipt"]`).count(),0);
+  }
+  assert.equal((await ownerBPage.goto(historyPath))?.status(), 404);
+  console.log("PASS: recent linked customer sales follow business dates without showing another customer's sales.");
   await openingContext.close();
   await ownerBContext.close();
 } finally {

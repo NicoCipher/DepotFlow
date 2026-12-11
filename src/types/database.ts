@@ -328,7 +328,15 @@ export type Database = {
         Row: { business_id: string; sale_id: string; customer_id: string; linked_by: string; linked_at: string }
         Insert: never
         Update: never
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "walk_in_sale_customers_business_id_sale_id_fkey"
+            columns: ["business_id", "sale_id"]
+            isOneToOne: true
+            referencedRelation: "sales"
+            referencedColumns: ["business_id", "id"]
+          },
+        ]
       }
       deposits: {
         Row: {
