@@ -1,4 +1,5 @@
 import { getDepotPageSession, readDepotPageMemberships, depotPageSalesAvailable } from "@/lib/businesses/depot-page-session";
+import { readPurchaseVisibleStock } from "@/domain/purchase-stock-rollout";
 import { StockOverview } from "@/components/stock-overview";
 import { currentProductImage } from "@/domain/product-images";
 import { readOnHandEmpties } from "@/lib/depot/on-hand-empties";
@@ -46,10 +47,10 @@ export default async function NewDepotStockPage({
   if (business.business_status === "active") {
     const [{ data: canReceive }, products, empties, canSell, familyResult] = await Promise.all([
       supabase.rpc("can_receive_business_stock", { p_business_id: businessId }),
-      supabase.from("products")
-        .select("id,business_id,name,size,image_url,purchase_only,bottles_returnable,bottles_per_crate,stock!stock_product_id_fkey(total_bottles),product_catalogue(image_path)")
-        .eq("business_id", businessId).or("is_active.eq.true,purchase_only.eq.true")
-        .order("name").order("id"),
+      readPurchaseVisibleStock(include => supabase.from("products")
+        .select("id,business_id,name,size,image_url,is_active,bottles_returnable,bottles_per_crate,stock!stock_product_id_fkey(total_bottles),product_catalogue(image_path)")
+        .eq("business_id", businessId).or(include ? "is_active.eq.true,purchase_only.eq.true" : "is_active.eq.true")
+        .order("name").order("id"), true),
       readOnHandEmpties(supabase, businessId),
       depotPageSalesAvailable(supabase, businessId),
       brewerySurplusRpc(supabase)("owner_brewery_surplus_empty_stock", { p_business_id: businessId, p_include_returns: false }),
@@ -60,7 +61,7 @@ export default async function NewDepotStockPage({
     const prefix = `/businesses/${businessId}`;
     const family = familyResult.error ? null : parseBrewerySurplusRead(familyResult.data);
     const drinks = (products.data ?? []).map(p => ({ id: p.id, name: p.name, size: p.size, image: currentProductImage(p),
-      stock: p.stock?.total_bottles ?? null, purchaseOnly: p.purchase_only, units: p.bottles_per_crate, returnable: p.bottles_returnable,
+      stock: p.stock?.total_bottles ?? null, purchaseOnly: p.is_active === false, units: p.bottles_per_crate, returnable: p.bottles_returnable,
       receive: canReceive ? `${prefix}/stock/receive?drink=${p.id}` : undefined }));
     return <StockOverview name={business.business_name} drinks={drinks} drinkCount={drinks.length}
       complete={family?.totals ?? null} crates={empties.crates} bottles={empties.bottles}

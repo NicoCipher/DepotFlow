@@ -1,4 +1,5 @@
 import "server-only";
+import { readPurchaseVisibleStock } from "@/domain/purchase-stock-rollout";
 import { parseBreweryCounts, type Brewery } from "@/domain/brewery-surplus-empty-stock";
 
 import { catalogueImageUrl, currentProductImage } from "@/domain/product-images";
@@ -9,14 +10,14 @@ import type { createClient } from "@/lib/supabase/server";
 export async function purchaseProducts(db: Awaited<ReturnType<typeof createClient>>, scope: string, returnedStock?: unknown, includePurchaseOnly = false): Promise<DeliveryProduct[]> {
   const returned = parseBreweryCounts(returnedStock);
   const [inventory, empties, bottles] = await Promise.all([
-    db.from("products")
-      .select("id,name,size,image_url,catalogue_product_id,purchase_only,bottles_per_crate,bottles_returnable,bottle_type,crate_type_id,product_catalogue(image_path),crate_types!products_crate_type_id_fkey(name,pocket_count,empty_family),stock!stock_product_id_fkey(total_bottles)")
+    readPurchaseVisibleStock(include => db.from("products")
+      .select("id,name,size,image_url,catalogue_product_id,is_active,bottles_per_crate,bottles_returnable,bottle_type,crate_type_id,product_catalogue(image_path),crate_types!products_crate_type_id_fkey(name,pocket_count,empty_family),stock!stock_product_id_fkey(total_bottles)")
       .eq("business_id", scope)
-      .or(includePurchaseOnly ? "is_active.eq.true,purchase_only.eq.true" : "is_active.eq.true").order("name").order("id"),
+      .or(include ? "is_active.eq.true,purchase_only.eq.true" : "is_active.eq.true").order("name").order("id"), includePurchaseOnly),
     db.from("empty_crate_stock").select("crate_type_id,quantity,crate_types!empty_crate_stock_crate_type_id_fkey(name,pocket_count,empty_family)").eq("business_id", scope),
     db.from("empty_bottle_stock").select("bottle_type,quantity").eq("business_id", scope),
   ]);
-  if (inventory.error || empties.error || bottles.error) throw new Error("Couldn’t load the drinks and empty crates for this depot.");
+  if (inventory.error || !inventory.data || empties.error || bottles.error) throw new Error("Couldn’t load the drinks and empty crates for this depot.");
   const counts = new Map(empties.data.map(row => [row.crate_type_id, row.quantity]));
   const looseCounts = new Map(bottles.data.map(row => [row.bottle_type, row.quantity]));
   return inventory.data
@@ -34,12 +35,12 @@ export async function purchaseProducts(db: Awaited<ReturnType<typeof createClien
       }) : [];
       const alternative = matches.length === 1 ? matches[0] : undefined;
       return ({
-      id: p.id, purchaseOnly: p.purchase_only === true, catalogueId: p.catalogue_product_id, name: [p.name, p.size].filter(Boolean).join(" "), image: currentProductImage(p),
+      id: p.id, purchaseOnly: p.is_active === false, catalogueId: p.catalogue_product_id, name: [p.name, p.size].filter(Boolean).join(" "), image: currentProductImage(p),
       crateTypeId: p.crate_type_id, crateName: p.crate_types?.name ?? "Matching empties", bottlesPerCrate: p.bottles_per_crate,
       stock: p.stock?.total_bottles ?? 0, empties: counts.get(p.crate_type_id) ?? 0, returnable: p.bottles_returnable,
-      brewery: returned && p.bottles_returnable && !p.purchase_only ? brewery : undefined,
+      brewery: returned && p.bottles_returnable && p.is_active ? brewery : undefined,
       compatibleEmpty: alternative?.crate_types ? { id: alternative.crate_type_id, name: alternative.crate_types.name, before: alternative.quantity } : undefined,
-      returnedSets: returned && brewery && !p.purchase_only ? returned[brewery] ?? 0 : 0,
+      returnedSets: returned && brewery && p.is_active ? returned[brewery] ?? 0 : 0,
       bottleType: p.bottle_type, emptyBottles: p.bottle_type ? looseCounts.get(p.bottle_type) ?? 0 : 0,
       });
     });
