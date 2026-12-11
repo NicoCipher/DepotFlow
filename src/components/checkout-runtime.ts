@@ -11,7 +11,7 @@ import type { CheckoutDepositRates } from "@/domain/checkout-deposit";
 
 type CheckoutSaveResponse=Awaited<ReturnType<typeof saveSale>> |
   {recovered:{saleId:string;newlySaved?:boolean};error?:undefined} |
-  {error:string;code:"sale_not_saved"|"save_uncertain"};
+  {error:string;code:"sale_not_saved"|"save_uncertain";canCloseMissingRequest?:true};
 
 export type CheckoutRuntime = {
   kind: "shop" | "depot";
@@ -26,6 +26,8 @@ export type CheckoutRuntime = {
   initialDepositRates?:CheckoutDepositRates|null;
   saveSale(requestId:string,draft:Parameters<typeof saveSale>[1],confirmed:ConfirmedDepotPayment):Promise<CheckoutSaveResponse>;
   recoverSale(requestId:string,draft:Parameters<typeof saveSale>[1]):Promise<CheckoutSaveResponse>;
+  /** Optional explicit close; the existing request is checked and fenced atomically. */
+  closeMissingSale?(requestId:string):Promise<CheckoutSaveResponse>;
   splitEnabled: boolean;
   multiEnabled: boolean;
   links: {

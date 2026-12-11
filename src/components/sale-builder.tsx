@@ -133,6 +133,9 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const [catalog, setCatalog] = useState(initialCatalog);
   const [depositRates,setDepositRates]=useState<CheckoutDepositRates|null>(runtime.initialDepositRates??null);
   const [message, setMessage] = useState("");
+  const [missingReceiptFor, setMissingReceiptFor] = useState<string | null>(null);
+  const [confirmCloseFor, setConfirmCloseFor] = useState<string | null>(null);
+  const closingReceipt = useRef(false);
   const [notice, setNotice] = useState("");
   const [showPausedSales, setShowPausedSales] = useState(initiallyShowPaused);
   const [oldDebt, setOldDebt] = useState<{ key: string; amount: number } | null>(null);
@@ -2489,6 +2492,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                     return;
                   }
 
+                  setMissingReceiptFor(null);
+                  setConfirmCloseFor(null);
                   let response: Awaited<ReturnType<typeof recoverSale>>;
                   try {
                     // Never re-run a split financial write while its original
@@ -2516,6 +2521,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
 
                   if (response.error) {
                     if (response.code === "save_uncertain") {
+                      if (saveUncertain && "canCloseMissingRequest" in response &&
+                          response.canCloseMissingRequest === true) setMissingReceiptFor(requestId);
                       setMessage(response.error);
                       return;
                     }
@@ -2603,6 +2610,48 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                     ? "Confirm & save sale"
                     : "Confirm sale details"}
               </button>
+              )}
+              {saveUncertain && runtime.closeMissingSale && missingReceiptFor &&
+                sales.state.active?.id === missingReceiptFor && (
+                confirmCloseFor === missingReceiptFor ? <div className="mt-2 space-y-1" role="group" aria-label="Close unsaved attempt">
+                  <p className="text-sm">If this sale already saved, you’ll get its receipt. Otherwise the old attempt will close and you can try again.</p>
+                  <button type="button" className="secondary min-h-11 w-full"
+                    disabled={pending} onClick={() => {
+                      const close = runtime.closeMissingSale;
+                      const id = missingReceiptFor;
+                      if (!close || closingReceipt.current || pending ||
+                          !sales.state.active?.saveUncertain || sales.state.active.id !== id) return;
+                      closingReceipt.current = true;
+                      setConfirmCloseFor(null);
+                      setMissingReceiptFor(null);
+                      startTransition(async () => {
+                        try {
+                          const result = await close(id);
+                          if ("recovered" in result && result.recovered) {
+                            setRecoveredReceipt(result.recovered);
+                            if (!await sales.complete(id)) setMessage(saleSaveUncertainMessage);
+                          } else if ("code" in result && result.code === "sale_not_saved") {
+                            if (!await sales.restartAfterConfirmedNonSave(id)) {
+                              setMessage("The old attempt was closed, but this device couldn’t unlock the sale. Tap Check Sale again.");
+                              return;
+                            }
+                            setConfirmedSaveKey(null);
+                            setVerifiedId(null);
+                            setMessage("This sale wasn’t saved. Review it and try again. If you already took payment, don’t collect it twice.");
+                          } else {
+                            setMessage(result.error || saleSaveUncertainMessage);
+                          }
+                        } catch {
+                          setMessage(saleSaveUncertainMessage);
+                        } finally {
+                          closingReceipt.current = false;
+                        }
+                      });
+                    }}>Confirm close if not saved</button>
+                  <button type="button" className="depot-flow-control min-h-11 w-full"
+                    disabled={pending} onClick={() => setConfirmCloseFor(null)}>Keep checking</button>
+                </div> : <button type="button" className="depot-flow-control mt-1 min-h-11 w-full"
+                  disabled={pending} onClick={() => setConfirmCloseFor(missingReceiptFor)}>Close if not saved</button>
               )}
               {!saveUncertain && (
                 <>
