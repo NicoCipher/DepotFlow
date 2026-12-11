@@ -1067,6 +1067,10 @@ export type Database = {
       }
     }
     Functions: {
+      read_depot_original_checkout_preflight: {
+        Args: { p_business_id: string; p_session_owner_id: string };
+        Returns: string;
+      };
       stock_delivery_attempt: {
         Args: { p_business_id: string | null; p_request_id?: string; p_received_on?: string; p_lines?: Json }
         Returns: Json

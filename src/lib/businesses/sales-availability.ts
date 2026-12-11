@@ -1,5 +1,7 @@
 import "server-only";
 
+import { resolveOriginalSalesPreflight } from "@/domain/depot-sales-preflight";
+
 import { randomUUID } from "node:crypto";
 import { EXACT_CHECKOUT_PRICE_VERSION, LEGACY_BASKET_PRICE_VERSION, type ExactCheckoutPriceVersion } from "@/domain/exact-checkout-review";
 import type { createClient } from "@/lib/supabase/server";
@@ -69,4 +71,22 @@ export async function readDepotCheckoutPriceVersion(client:SupabaseClient,busine
   if(error.code==="PGRST202" || error.code==="42883")
     return await readExactDepotCheckout(client,businessId) ? LEGACY_BASKET_PRICE_VERSION : null;
   return null;
+}
+
+
+// Scoped to request-cached page availability, never the write/recovery actions.
+// Leave off until the additive, compatible RPC is verified on the same database.
+export function readOriginalPagePreflight(
+  client: SupabaseClient,
+  businessId: string,
+  sessionOwnerId: string,
+) {
+  return resolveOriginalSalesPreflight(
+    process.env.DEPOTFLOW_SALES_ENTRY_PREFLIGHT === "true",
+    () => client.rpc("read_depot_original_checkout_preflight", {
+      p_business_id: businessId,
+      p_session_owner_id: sessionOwnerId,
+    }),
+    () => readDepotOriginalPilotAccess(client, businessId),
+  );
 }

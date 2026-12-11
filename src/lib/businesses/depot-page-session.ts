@@ -2,7 +2,7 @@ import "server-only";
 
 import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
-import { depotSalesReadiness, readDepotOriginalPilotAccess } from "@/lib/businesses/sales-availability";
+import { depotSalesReadiness, readOriginalPagePreflight } from "@/lib/businesses/sales-availability";
 
 type DepotClient = Awaited<ReturnType<typeof createClient>>;
 
@@ -23,7 +23,11 @@ export const getDepotPageSession = cache(async () => {
 export const readDepotPageMemberships = cache(async (client: DepotClient) =>
   client.rpc("list_my_businesses_for_setup"));
 
-export const readPageOriginalPilotAccess = cache(readDepotOriginalPilotAccess);
+export const readPageOriginalPilotAccess = cache(async (client: DepotClient, businessId: string) => {
+  const { supabase, user, authError } = await getDepotPageSession();
+  if (authError || !user || supabase !== client) return "unavailable" as const;
+  return readOriginalPagePreflight(client, businessId, user.id);
+});
 export const readPageSalesReadiness = cache(depotSalesReadiness);
 
 export const depotPageSalesAvailable = cache(async (client: DepotClient, businessId: string) => {
@@ -34,3 +38,4 @@ export const depotPageSalesAvailable = cache(async (client: DepotClient, busines
 
 export const readDepotPageReturnAccess = cache(async (client: DepotClient, businessId: string) =>
   client.rpc("can_view_customer_deposit_returns", { p_business_id: businessId }));
+

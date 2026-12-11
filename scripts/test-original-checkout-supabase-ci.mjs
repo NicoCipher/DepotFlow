@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
+import { compareDisposableMobileSales } from "./compare-disposable-mobile-sales.mjs";
 const api="http://127.0.0.1:54321",app="http://127.0.0.1:3000",db="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 assert.equal(process.env.GITHUB_ACTIONS,"true");
 assert.equal(process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,"I_VERIFY_SYNTHETIC_WRITES_ONLY");
@@ -51,7 +52,27 @@ for(const [expected,email] of [[depot,"rehearsal-owner-a@example.test"],[second,
 }
 let before=Number(sql("select count(*) from public.sales where business_id='"+depot+"'"));
 const route="/businesses/"+depot+"/sales";
-const child=spawn(process.execPath,["node_modules/next/dist/bin/next","dev","--hostname","127.0.0.1","--port","3000"],{stdio:"inherit",env:process.env});
+const mobileExperiment=process.env.DEPOTFLOW_COMPARE_DISPOSABLE_SALES==="true";
+if(mobileExperiment){
+ const actor=(await clients.get(depot).auth.getUser()).data.user?.id;
+ assert.match(actor??"",/^[0-9a-f-]{36}$/);
+ const gate=sql("select enabled from private.full_checkout_pilot where singleton and business_id='"+depot+"'");
+ assert.match(gate,/^[tf]$/);
+ try {
+   sql("update private.full_checkout_pilot set enabled=true where singleton and business_id='"+depot+"'");
+   const actual=await clients.get(depot).rpc("read_depot_original_checkout_preflight",{p_business_id:depot,p_session_owner_id:actor});
+   assert.ifError(actual.error);
+   assert.equal(actual.data,"ready");
+   const denied=await clients.get(second).rpc("read_depot_original_checkout_preflight",{p_business_id:depot,p_session_owner_id:actor});
+   assert.ifError(denied.error);
+   assert.equal(denied.data,"unavailable");
+   execFileSync(process.execPath,["node_modules/next/dist/bin/next","build"],{stdio:"inherit",env:process.env});
+   await compareDisposableMobileSales({sql,depot,password});
+ } finally {
+   sql("update private.full_checkout_pilot set enabled="+(gate==="t"?"true":"false")+" where singleton and business_id='"+depot+"'");
+ }
+}
+const child=spawn(process.execPath,["node_modules/next/dist/bin/next",mobileExperiment?"start":"dev","--hostname","127.0.0.1","--port","3000"],{stdio:"inherit",env:{...process.env,...(mobileExperiment?{DEPOTFLOW_SALES_ENTRY_PREFLIGHT:"true"}:{})}});
 let b;
 try{
  let ready=false;
