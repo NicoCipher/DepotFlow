@@ -930,8 +930,11 @@ try{
  await p.getByRole("heading",{name:profileName,exact:true}).waitFor();
  // Pausing payments keeps the balance section visible without exposing money.
  const balancesWhenPaused=p.getByRole("region",{name:"Current balances",exact:true});
- const pausedMoneySummary=balancesWhenPaused.locator("summary").filter({hasText:"Money owed"});
+ const pausedMoneyTile=balancesWhenPaused.locator("[data-balance-tone]").filter({hasText:"Money owed"});
+ await pausedMoneyTile.getByText("Unavailable",{exact:true}).waitFor();
+ const pausedMoneySummary=p.locator("summary").filter({hasText:"Money owed"});
  await pausedMoneySummary.getByText("Unavailable",{exact:true}).waitFor();
+ assert.equal(await pausedMoneySummary.getByText(naira(storedOpening-500),{exact:true}).count(),0);
  assert.equal(await balancesWhenPaused.getByText(naira(storedOpening-500),{exact:true}).count(),0);
  assert.equal(await p.getByRole("button",{name:"Record payment",exact:true}).count(),0);
  const accountActivity = p.getByRole("region",{name:"Recent activity",exact:true});
@@ -951,7 +954,7 @@ try{
  assert.equal((await walkin.goto(app+namedAccount)).status(),200);
  await walkin.getByRole("region",{name:"Current balances",exact:true})
    .getByText(naira(storedOpening-500),{exact:true}).waitFor();
- const due=walkin.locator('[data-balance-tone="due"]');
+ const due=walkin.getByRole("region",{name:"Current balances",exact:true}).locator('[data-balance-tone="due"]');
  await due.waitFor();
  for (const theme of ["light","dark"]) {
    const ratios=await due.evaluate((tile,theme)=>{
@@ -1105,7 +1108,9 @@ try{
  assert.equal((await half.goto(app+broughtPath)).status(),200);
  assert.equal((await bPage.goto(app+broughtPath)).status(),404);
  const moneySummary=half.locator("summary").filter({hasText:"Money owed"});
- await half.getByText("Not recorded",{exact:true}).waitFor();
+ await half.getByRole("region",{name:"Current balances",exact:true})
+   .locator("[data-balance-tone]").filter({hasText:"Money owed"}).getByText("Not recorded",{exact:true}).waitFor();
+ await moneySummary.getByText("Not recorded",{exact:true}).waitFor();
  await half.getByText("No empties owed",{exact:true}).waitFor();
  await half.getByText("Record old balance",{exact:true}).click();
  await half.getByLabel("Old balance (₦)",{exact:true}).fill("189400");
