@@ -25,6 +25,11 @@
   --review-muted: #b6c6b9;
 }
 
+/* Keep the warm canvas on Home only; dark mode and other pages keep their existing backgrounds. */
+:root:not([data-theme="dark"]):has([data-shop-home]) {
+  --background: #f3f2ee;
+}
+
 /* Theme preference is resolved on <html> before the app hydrates. */
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
