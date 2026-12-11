@@ -216,14 +216,27 @@ try{
  assert.equal((await p.goto(rehearsal)).status(),200);
 
  const balanceReviewUrl=app+"/api/businesses/"+depot+"/checkout/review";
- const balanceRequest={sessionOwnerId:owner,customerId:customer,mode:"balance"};
+ // GoTrue creates fresh auth identities and the fixture reassigns memberships above.
+ const previewIdentity=await clients.get(depot).auth.getUser();
+ assert.ifError(previewIdentity.error);
+ assert.ok(previewIdentity.data.user?.id);
+ const previewOwnerId=previewIdentity.data.user.id;
+ const balanceRequest={sessionOwnerId:previewOwnerId,customerId:customer,mode:"balance"};
  const paymentPreview=await p.request.post(balanceReviewUrl,{data:balanceRequest});
- assert.equal(paymentPreview.status(),200);
+ assert.equal(paymentPreview.status(),200,await paymentPreview.text());
  assert.match(paymentPreview.headers()["cache-control"],/no-store/);
- assert.deepEqual(await paymentPreview.json(),{businessId:depot,sessionOwnerId:owner,customerId:customer,amount:storedOpening});
+ assert.deepEqual(await paymentPreview.json(),{businessId:depot,sessionOwnerId:previewOwnerId,customerId:customer,amount:storedOpening});
  const foreignBalance=await bPage.request.post(balanceReviewUrl,{data:balanceRequest});
  assert.equal(foreignBalance.status(),403);
  assert.equal("amount" in await foreignBalance.json(),false);
+ const foreignIdentity=await clients.get(second).auth.getUser();
+ assert.ifError(foreignIdentity.error);
+ assert.ok(foreignIdentity.data.user?.id);
+ const wrongDepotBalance=await bPage.request.post(balanceReviewUrl,{
+  data:{...balanceRequest,sessionOwnerId:foreignIdentity.data.user.id},
+ });
+ assert.equal(wrongDepotBalance.status(),403);
+ assert.equal("amount" in await wrongDepotBalance.json(),false);
 
  const screen=p.getByRole("region",{name:"Original depot checkout"});
  const mobileMasthead=p.locator("[data-depot-page-brand]");
