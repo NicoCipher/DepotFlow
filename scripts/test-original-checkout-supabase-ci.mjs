@@ -445,13 +445,19 @@ try{
    await screen.getByRole("button",{name:"Paused sales "+i,exact:true}).waitFor();
  }
  await p.reload();
- const parkedUrl=p.url();
- await screen.getByRole("button",{name:"Paused sales 3",exact:true}).click();
+ const homePath=app+`/businesses/${depot}`;
+ assert.equal((await p.goto(homePath)).status(),200);
+ const homePaused=p.getByRole("link",{name:/Paused sales 3.*Resume/i});
+ await homePaused.waitFor();
+ assert.equal((await bPage.goto(homePath)).status(),404);
+ assert.equal(await bPage.getByRole("link",{name:/Paused sales/i}).count(),0);
+ await homePaused.click();
+ await p.waitForURL(homePath+"/sales?paused=1");
  await screen.getByRole("heading",{name:"Paused sales",exact:true}).waitFor();
  assert.equal(await screen.getByRole("button",{name:"Resume sale",exact:true}).count(),3);
  await screen.getByRole("button",{name:"Resume sale",exact:true}).first().click();
  await screen.getByRole("region",{name:"Current customer"}).getByText(enteredName,{exact:true}).waitFor();
- assert.equal(p.url(),parkedUrl);
+ await p.waitForURL(homePath+"/sales");
  await screen.getByRole("button",{name:"Paused sales 2",exact:true}).click();
  for (let i=2;i>0;i--) {
    await screen.getByRole("button",{name:"Cancel sale",exact:true}).first().click();
@@ -463,7 +469,11 @@ try{
  await confirmation.getByRole("button",{name:"Discard sale",exact:true}).click();
  await screen.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
  assert.equal(sql("select count(*) from public.sales where business_id='"+depot+"'"),salesBeforeDiscard);
- console.log("PASS: three depot drafts survive reload and resume without posting a sale.");
+ await p.goto(homePath);
+ await p.getByRole("link",{name:/Record a sale/i}).waitFor();
+ assert.equal(await p.getByRole("link",{name:/Paused sales/i}).count(),0);
+ await p.goto(homePath+"/sales");
+ console.log("PASS: three depot drafts survive reload, appear on the owner’s Home, and resume without posting a sale.");
 
  // Walnik's normal path: a full accepted return is the ordinary fast
  // checkout, with no custom swap form and no shortage/deposit.
