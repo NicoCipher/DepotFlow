@@ -258,8 +258,8 @@ try{
    const homeUrl=app+"/businesses/"+depot;
    const initialCount=sql("select count(*) from public.sales where business_id='"+depot+"'");
    await cdp.send("Network.enable");
-   await cdp.send("Network.setCacheDisabled",{cacheDisabled:true});
-   const measure=async(label,network,cpu)=> {
+   const measure=async(label,network,cpu,cacheDisabled)=> {
+     await cdp.send("Network.setCacheDisabled",{cacheDisabled});
      await cdp.send("Network.emulateNetworkConditions",network);
      await cdp.send("Emulation.setCPUThrottlingRate",{rate:cpu});
      const samples=[];
@@ -272,7 +272,13 @@ try{
            window.depotTimingTap=performance.timeOrigin+performance.now();
          },{capture:true,once:true});
        });
-       const start=await timingPage.evaluate(()=>performance.timeOrigin+performance.now());
+       const requestTypes=[];
+       const recordRequest=request=>{
+         if(new URL(request.url()).pathname===route)requestTypes.push(request.isNavigationRequest()?"document":request.resourceType());
+       };
+       timingPage.on("request",recordRequest);
+       const mark=await timingPage.evaluate(()=>({started:performance.timeOrigin+performance.now(),origin:performance.timeOrigin}));
+       const start=mark.started;
        await saleLink.tap();
        await timingPage.waitForURL(rehearsal);
        await step.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
@@ -291,12 +297,16 @@ try{
        await search.fill(text);
        await firstBuyer.waitFor({state:"hidden"});
        const searchReady=await timingPage.evaluate(()=>performance.timeOrigin+performance.now());
-       samples.push({visibleMs:Math.round(end.end-(end.tap??start)),interactiveByMs:Math.round(searchReady-(end.tap??start)),clock:end.tap==null?"driver":"tap"});
+       timingPage.off("request",recordRequest);
+       const mode=end.origin===mark.origin?"same-document":"new-document";
+       samples.push({visibleMs:Math.round(end.end-(end.tap??start)),interactiveByMs:Math.round(searchReady-(end.tap??start)),clock:end.tap==null?"driver":"tap",mode,requestTypes});
      }
-     console.log("DEPOTFLOW_MOBILE_SALES_TIMING "+JSON.stringify({label,cpu,network,samples}));
+     console.log("DEPOTFLOW_MOBILE_SALES_TIMING "+JSON.stringify({label,cpu,network,cacheDisabled,samples}));
    };
-   await measure("compiled loopback",{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1},1);
-   await measure("compiled mobile profile",{offline:false,latency:90,downloadThroughput:500000,uploadThroughput:125000},4);
+   const mobileNetwork={offline:false,latency:90,downloadThroughput:500000,uploadThroughput:125000};
+   await measure("compiled loopback",{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1},1,true);
+   await measure("compiled mobile profile, cache disabled",mobileNetwork,4,true);
+   await measure("compiled mobile profile, normal cache",mobileNetwork,4,false);
    assert.equal(sql("select count(*) from public.sales where business_id='"+depot+"'"),initialCount);
  }finally{await timingPage.context().close();}
  const priceCheck=screen.getByRole("button",{name:"Check prices",exact:true});
