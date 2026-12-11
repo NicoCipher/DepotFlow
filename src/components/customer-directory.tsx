@@ -3,7 +3,6 @@ import type { ReactNode } from "react";
 import { CustomerDirectorySearch } from "@/components/customer-directory-search";
 import { CustomerDirectoryCards } from "@/components/customer-account-ui";
 import { CustomerIcon } from "@/components/customer-icon";
-import { PageIntro } from "@/components/page-intro";
 
 export function CustomerDirectory({
   path, query, total, page, hasNext, previousHref, nextHref, addHref, task, description,
@@ -16,21 +15,22 @@ export function CustomerDirectory({
 }) {
   const clearPath = task ? `${path}?${new URLSearchParams({task})}` : path;
   return <section aria-label="Customer list" data-customer-directory>
-    <PageIntro eyebrow="Customer accounts" title="Customers"
-      description={description ?? "Find someone, see what they owe and choose what to do next."}
-      action={<Link href={addHref} className="primary inline-flex w-full items-center justify-center gap-2 sm:w-auto">
-        <CustomerIcon name="person-add" className="size-5 shrink-0"/> Add customer
-      </Link>}/>
-    {notices}
-    <div className="mb-4 sm:mb-6"><CustomerDirectorySearch path={path} query={query} clearPath={clearPath} task={task}/></div>
-    <div className="mb-2.5 flex flex-wrap items-end justify-between gap-2">
-      <div>
-        <h2 className="text-lg font-semibold text-stone-950">{query ? "Search results" : "Your customers"}</h2>
-        <p className="text-sm text-stone-600">
-          {total} {query ? "matching" : "active"} {total === 1 ? "customer" : "customers"}
-        </p>
+    <header className="mb-3 sm:mb-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <h1 className="m-0 min-w-0 text-2xl font-bold tracking-tight sm:text-3xl">Customers</h1>
+        <Link href={addHref} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-emerald-900 no-underline hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-800">
+          <CustomerIcon name="person-add" className="size-5 shrink-0"/> Add customer
+        </Link>
       </div>
-      <span className="text-xs font-medium text-stone-500">Sorted by name</span>
+      {description && <p className="mt-1 text-sm text-stone-600">{description}</p>}
+    </header>
+    {notices}
+    <div className="mb-3 sm:mb-4"><CustomerDirectorySearch path={path} query={query} clearPath={clearPath} task={task}/></div>
+    <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-3">
+      <h2 className="text-sm font-semibold text-stone-800">{query ? "Search results" : "Your customers"}</h2>
+      <p className="text-xs text-stone-600">
+        {total} {query ? "matching" : "active"}
+      </p>
     </div>
     {children ? <CustomerDirectoryCards>{children}</CustomerDirectoryCards> :
       <div className="rounded-2xl border border-dashed border-stone-300 bg-white px-5 py-9">
