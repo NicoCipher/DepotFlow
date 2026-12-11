@@ -651,8 +651,13 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
       assert.equal(await sale.count(), allowed ? 1 : 0, label + " must follow the depot’s sales gate");
       if (allowed) assert.equal(await sale.getAttribute("href"), depot + "/sales");
       else if (suffix === "/customers") await page.getByText("E2E opening customer", { exact: true }).waitFor();
-      else await page.getByRole("list", { name: "Drinks on hand" }).getByRole("listitem")
-        .filter({ hasText: "Goldberg" }).getByText("2 crates + 3 bottles", { exact: true }).waitFor();
+      else {
+        const goldberg = page.getByRole("list", { name: "Drinks on hand" }).getByRole("listitem")
+          .filter({ has: page.getByRole("heading", { name: "Goldberg", exact: true }) });
+        // The stock row stacks the crate count and the loose-bottle count on separate lines.
+        await goldberg.getByText("2 crates", { exact: true }).waitFor();
+        await goldberg.getByText("+ 3 bottles", { exact: true }).waitFor();
+      }
       if (suffix === "/customers") {
         await page.getByRole("heading",{name:"Your customers",exact:true}).waitFor();
         assert.equal(await page.getByRole("link",{name:"Depot Home",exact:true}).count(),0);
