@@ -3,7 +3,7 @@ import { readPurchaseVisibleStock } from "@/domain/purchase-stock-rollout";
 import { parseBreweryCounts, type Brewery } from "@/domain/brewery-surplus-empty-stock";
 
 import { catalogueImageUrl, currentProductImage } from "@/domain/product-images";
-import { canExchangeIdentifiedIBCrates, type DeliveryProduct } from "@/domain/stock-deliveries";
+import { canExchangeIdentifiedIBCrates, canUsePurchaseOnlyNbPool, type DeliveryProduct } from "@/domain/stock-deliveries";
 import type { CataloguePurchaseChoice } from "@/domain/purchase-catalogue";
 import type { createClient } from "@/lib/supabase/server";
 
@@ -11,7 +11,7 @@ export async function purchaseProducts(db: Awaited<ReturnType<typeof createClien
   const returned = parseBreweryCounts(returnedStock);
   const [inventory, empties, bottles] = await Promise.all([
     readPurchaseVisibleStock(include => db.from("products")
-      .select("id,name,size,image_url,catalogue_product_id,is_active,bottles_per_crate,bottles_returnable,bottle_type,crate_type_id,product_catalogue(image_path),crate_types!products_crate_type_id_fkey(name,pocket_count,empty_family),stock!stock_product_id_fkey(total_bottles)")
+      .select("id,name,size,image_url,catalogue_product_id,is_active,bottles_per_crate,bottles_returnable,bottle_type,crate_type_id,product_catalogue(image_path),crate_types!products_crate_type_id_fkey(name,pocket_count,empty_family,variant,is_legacy),stock!stock_product_id_fkey(total_bottles)")
       .eq("business_id", scope)
       .or(include ? "is_active.eq.true,purchase_only.eq.true" : "is_active.eq.true").order("name").order("id"), includePurchaseOnly),
     db.from("empty_crate_stock").select("crate_type_id,quantity,crate_types!empty_crate_stock_crate_type_id_fkey(name,pocket_count,empty_family)").eq("business_id", scope),
@@ -26,6 +26,10 @@ export async function purchaseProducts(db: Awaited<ReturnType<typeof createClien
       const brewery: Brewery | undefined = family === "NB" ? "NB" :
         family === "International Breweries" ? "IB" : family === "Guinness" ? "GN" : undefined;
       const crate = p.crate_types;
+      const canUsePool = p.is_active || Boolean(crate && canUsePurchaseOnlyNbPool({
+        catalogueId:p.catalogue_product_id,purchaseOnly:p.is_active===false,units:p.bottles_per_crate,returnable:p.bottles_returnable,
+        family:crate.empty_family,pockets:crate.pocket_count,variant:crate.variant,legacy:crate.is_legacy,
+      }));
       const matches = returned && crate && p.bottles_returnable ? empties.data.filter(row => {
         const other = row.crate_types;
         return !!other && canExchangeIdentifiedIBCrates(
@@ -38,9 +42,9 @@ export async function purchaseProducts(db: Awaited<ReturnType<typeof createClien
       id: p.id, purchaseOnly: p.is_active === false, catalogueId: p.catalogue_product_id, name: [p.name, p.size].filter(Boolean).join(" "), image: currentProductImage(p),
       crateTypeId: p.crate_type_id, crateName: p.crate_types?.name ?? "Matching empties", bottlesPerCrate: p.bottles_per_crate,
       stock: p.stock?.total_bottles ?? 0, empties: counts.get(p.crate_type_id) ?? 0, returnable: p.bottles_returnable,
-      brewery: returned && p.bottles_returnable && p.is_active ? brewery : undefined,
+      brewery: returned && p.bottles_returnable && canUsePool ? brewery : undefined,
       compatibleEmpty: alternative?.crate_types ? { id: alternative.crate_type_id, name: alternative.crate_types.name, before: alternative.quantity } : undefined,
-      returnedSets: returned && brewery && p.is_active ? returned[brewery] ?? 0 : 0,
+      returnedSets: returned && brewery && canUsePool ? returned[brewery] ?? 0 : 0,
       bottleType: p.bottle_type, emptyBottles: p.bottle_type ? looseCounts.get(p.bottle_type) ?? 0 : 0,
       });
     });
