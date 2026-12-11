@@ -2060,6 +2060,13 @@ try {
     assert.ok(start >= 0 && end > start, "Missing released walk-in association DDL");
     sql(staged.slice(start, end));
   }
+  const walkInDDL = readFileSync("docs/release-evidence/candidate-walk-in-sale.sql", "utf8");
+  const nullableStart = walkInDDL.indexOf("alter table public.sales alter column customer_id drop not null;");
+  const nullableEnd = walkInDDL.indexOf("create table private.walk_in_sale_context");
+  assert.ok(nullableStart >= 0 && nullableEnd > nullableStart, "Missing released paid walk-in shape");
+  if (sql("select is_nullable from information_schema.columns where table_schema='public' and table_name='sales' and column_name='customer_id'") === "NO") {
+    sql(walkInDDL.slice(nullableStart, nullableEnd));
+  }
   sql("notify pgrst, 'reload schema'");
   const historyBuyer = randomUUID();
   const otherBuyer = randomUUID();
