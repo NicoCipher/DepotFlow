@@ -10,6 +10,8 @@ on:
       - "src/components/sale-builder.tsx"
       - "docs/release-evidence/candidate-exact-*.sql"
       - "docs/release-evidence/candidate-tenant-exact-sale-writer.sql"
+      - "docs/release-evidence/candidate-walk-in-sale.sql"
+      - "supabase/tests/business-browser/verify_walk_in_exact_price_order.sql"
 permissions:
   contents: read
 
