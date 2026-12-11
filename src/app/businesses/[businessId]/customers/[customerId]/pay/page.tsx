@@ -21,8 +21,10 @@ function lagosBusinessDate() {
 
 export default async function BusinessCustomerPaymentPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ businessId: string; customerId: string }>;
+  searchParams: Promise<{ updated?: string }>;
 }) {
   const { businessId, customerId } = await params;
   if (!isUuid(businessId) || !isUuid(customerId)) notFound();
@@ -114,7 +116,9 @@ export default async function BusinessCustomerPaymentPage({
   const moneyHistoryMissing = Boolean(direct.error || payments.error || openingAccess.error || priorEntry?.error);
   const canReturnDeposits = returns.data === true && !returns.error;
   const showPayment = paymentAvailable && owed !== null && owed > 0;
-  const returnPath = `/businesses/${businessId}/customers/${customerId}/returns`;
+  const accountPath = `/businesses/${businessId}/customers/${customerId}`;
+  const returnPath = `${accountPath}/returns`;
+  const { updated } = await searchParams;
   const returnLinks = <CustomerReturnActions returnPath={returnPath} canReturnEmpties={canReturnEmpties}
     canReturnDeposits={canReturnDeposits} alignEnd={showPayment}/>;
   return (
@@ -122,7 +126,9 @@ export default async function BusinessCustomerPaymentPage({
       <Link href={`/businesses/${businessId}/customers`} className="depot-flow-control">
         <CustomerIcon name="chevron" className="size-4 rotate-180"/> Customers
       </Link>
-      <CustomerAccountHeader name={customerResult.data.name} phone={customerResult.data.phone} compact/>
+      <CustomerAccountHeader name={customerResult.data.name} phone={customerResult.data.phone}
+        manageHref={`${accountPath}/edit`} compact/>
+      {updated === "1" && <p role="status" className="text-sm font-semibold text-emerald-800">Customer details saved.</p>}
       <section aria-label="Current balances" className="space-y-2">
         {paymentAvailable && !balanceFailed ? <CustomerBalanceDetail icon="money" label="Money owed" tone={(owed ?? 0) > 0 ? "due" : "neutral"}
           value={owed === null ? "Not recorded" : formatNaira(owed)}>
