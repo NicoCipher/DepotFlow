@@ -84,6 +84,15 @@ export async function saveOriginalDepotPilotSale(scope:SharedScope,requestId:str
   return runOriginalSale(scope,requestId,draft,confirmed,confirmed?.exactPricing===true);
 }
 
+/** User-confirmed close of an unsaved request. The database checks for an
+ * existing receipt under the writer lock before recording the fence. */
+export async function closeMissingOriginalDepotPilotSale(scope:SharedScope,requestId:string) {
+  try {
+    const access=await originalPilotAccess(scope);
+    if(access!=="ready"&&access!=="paused") return sharedCheckoutRecovery({kind:"unavailable"});
+    return sharedCheckoutRecovery(await checkBusinessSale({...scope,requestId,close:true}));
+  } catch { return sharedCheckoutRecovery({kind:"unavailable"}); }
+}
 export async function recoverOriginalDepotPilotSale(scope:SharedScope,requestId:string) {
   const access=await originalPilotAccess(scope);
   if(access!=="ready"&&access!=="paused")
