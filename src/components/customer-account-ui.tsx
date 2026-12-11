@@ -22,7 +22,7 @@ function Attention({ value }: { value: boolean }) {
 const balanceAccents = {
   money: { icon: "bg-amber-50 text-amber-800", value: "text-amber-950" },
   crate: { icon: "bg-emerald-50 text-emerald-800", value: "text-emerald-950" },
-  bottle: { icon: "bg-sky-50 text-sky-800", value: "text-sky-950" },
+  bottle: { icon: "bg-sky-50 text-sky-800", value: "text-sky-800" },
 };
 
 function DirectoryOwedBalance({ value, kind }: { value: number | null; kind: keyof typeof balanceAccents }) {
