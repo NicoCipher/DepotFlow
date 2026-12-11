@@ -30,7 +30,10 @@ export function CustomerDirectoryCard({ name, phone, subtitle, href, balances, a
       <span className="flex items-start gap-2">
         <span className="flex min-w-0 flex-1 flex-wrap items-start justify-between gap-x-2 gap-y-1">
           <span className="min-w-0 max-w-full">
-            <strong className="block wrap-break-word text-base leading-5 text-stone-950 sm:text-lg sm:leading-6">{name}</strong>
+            <span className="flex min-w-0 items-start gap-1.5">
+              <CustomerIcon name="person" className="mt-0.5 size-4 shrink-0 text-stone-500 sm:mt-1"/>
+              <strong className="min-w-0 wrap-break-word text-base leading-5 text-stone-950 sm:text-lg sm:leading-6">{name}</strong>
+            </span>
             {subtitle && <span className="mt-0.5 block wrap-break-word text-xs text-stone-600 sm:text-sm">{subtitle}</span>}
             {phone && <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs tabular-nums text-stone-500 sm:text-sm">
               <CustomerIcon name="phone" className="size-3.5 shrink-0"/><span className="wrap-break-word">{phone}</span>
