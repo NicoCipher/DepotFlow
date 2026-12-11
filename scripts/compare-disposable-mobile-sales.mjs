@@ -39,9 +39,9 @@ const trace="/tmp/depot-sales-rpc-"+randomUUID()+".ndjson";
 writeFileSync(trace,"",{mode:0o600,flag:"wx"});
 const tracer=fileURLToPath(new URL("./trace-disposable-sales-rpcs.mjs",import.meta.url));
 async function compare(variant) {
- const enabled=variant==="combined";
- const expected=enabled?["read_depot_original_checkout_preflight"]:["check_business_deposit_sale_request","depot_original_checkout_access"];
- const child=spawn(process.execPath,["--import",tracer,"node_modules/next/dist/bin/next","start","--hostname","127.0.0.1","--port","3000"],{stdio:"inherit",env:{...process.env,DEPOTFLOW_SALES_ENTRY_PREFLIGHT:String(enabled),DEPOTFLOW_DISPOSABLE_SALES_RPC_TRACE:trace}});
+ const warmup=variant==="static-warmup";
+ const expected=["read_depot_original_checkout_preflight"];
+ const child=spawn(process.execPath,["--import",tracer,"node_modules/next/dist/bin/next","start","--hostname","127.0.0.1","--port","3000"],{stdio:"inherit",env:{...process.env,DEPOTFLOW_SALES_ENTRY_PREFLIGHT:"true",DEPOTFLOW_SALES_CODE_WARMUP:String(warmup),DEPOTFLOW_DISPOSABLE_SALES_RPC_TRACE:trace}});
  let b;
  try{
   let ready=false;
@@ -80,8 +80,20 @@ async function compare(variant) {
      await cdp.send("Emulation.setCPUThrottlingRate",{rate:cpu});
      const samples=[];
      for(let i=0;i<3;i++){
+       const homeStarted=performance.now();
        assert.equal((await timingPage.goto(homeUrl)).status(),200);
        await saleLink.waitFor({state:"visible"});
+       const homeVisibleMs=Math.round(performance.now()-homeStarted);
+       const networkHint=await timingPage.evaluate(()=>({
+         saveData:navigator.connection?.saveData,effectiveType:navigator.connection?.effectiveType,
+         downlink:navigator.connection?.downlink,
+       }));
+       // Compare both arms after the same realistic Home dwell. The third tap
+       // has no artificial wait, to catch immediate navigation regressions.
+       if(i<2) await delay(1150);
+       const homeScriptBytes=await timingPage.evaluate(()=>performance.getEntriesByType("resource")
+         .filter(entry=>/\.js$/.test(new URL(entry.name).pathname))
+         .reduce((sum, entry)=>sum+entry.transferSize,0));
        await saleLink.evaluate(el=>{
          window.depotTimingTap=null;
          el.addEventListener("click",()=>{
@@ -133,7 +145,7 @@ async function compare(variant) {
          return groups;
        },{route,tap:end.tap});
        // A real document fallback is a diagnostic outcome, not a flaky timing assertion.
-       samples.push({firstTapInContext:i===0,rpcs:calls,resourcePhases,visibleMs:Math.round(end.end-(end.tap??start)),interactiveByMs:Math.round(searchReady-(end.tap??start)),sameDocument:end.tap!=null,clock:end.tap==null?"driver":"tap"});
+       samples.push({firstTapInContext:i===0,homeVisibleMs,homeScriptBytes,networkHint,rpcs:calls,resourcePhases,visibleMs:Math.round(end.end-(end.tap??start)),interactiveByMs:Math.round(searchReady-(end.tap??start)),sameDocument:end.tap!=null,clock:end.tap==null?"driver":"tap"});
      }
      console.log("DEPOTFLOW_MOBILE_SALES_TIMING "+JSON.stringify({label,cpu,network,samples}));
    };
@@ -147,7 +159,7 @@ async function compare(variant) {
  }
 }
 try {
- for(const variant of ["legacy","combined","combined","legacy"]) await compare(variant);
+ for(const variant of ["no-warmup","static-warmup","static-warmup","no-warmup"]) await compare(variant);
  assert.equal(sql("select count(*) from public.sales where business_id='"+depot+"'"),initialSales);
 }finally{unlinkSync(trace);}
 

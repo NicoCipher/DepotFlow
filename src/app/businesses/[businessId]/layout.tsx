@@ -23,7 +23,7 @@ export default async function DepotShopLayout({ children, params }: {
   ]);
   const base = `/businesses/${businessId}`;
   return <div className="active-depot-shop flex min-w-0 flex-1 flex-col">
-    <ShopNavigation depot={{ base, canSell, canViewReturns: !returns.error && returns.data === true }}/>
+    <ShopNavigation depot={{ base, canSell, warmSalesCode: process.env.DEPOTFLOW_SALES_CODE_WARMUP === "true", canViewReturns: !returns.error && returns.data === true }}/>
     <ShopPageFrame depot depotBrand={{ homePath: base, name: business.business_name }}>{children}</ShopPageFrame>
   </div>;
 }

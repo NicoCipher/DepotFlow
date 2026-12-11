@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect } from "react";
+import { mayWarmSalesCode } from "@/domain/sales-code-warmup";
 import { usePathname } from "next/navigation";
 import { signOut } from "@/app/sign-in/actions";
 import { ThemeSelect } from "@/components/theme-select";
@@ -103,11 +105,42 @@ function NavigationIcon({
   );
 }
 
+let warmingSalesCode: Promise<unknown> | undefined;
+
+function useOptionalSalesCodeWarmup(allowed: boolean) {
+  useEffect(() => {
+    if (!allowed || !("requestIdleCallback" in window)) return;
+    const qualifies = () => mayWarmSalesCode({
+      allowed, visible: document.visibilityState === "visible",
+      mobile: window.matchMedia("(max-width: 639px)").matches,
+      connection: (navigator as Navigator & {connection?: {saveData?: boolean; effectiveType?: string; downlink?: number}}).connection,
+    });
+    if (!qualifies()) return;
+    let idle: number | undefined;
+    const timer = window.setTimeout(() => {
+      idle = window.requestIdleCallback(() => {
+        if (qualifies() && !warmingSalesCode) {
+          // Load static client code only. No route prefetch, customer records
+          // or pricing request; a failed warmup never changes navigation.
+          warmingSalesCode = import("@/components/sale-builder").catch(() => {
+            warmingSalesCode = undefined;
+          });
+        }
+      });
+    }, 550);
+    return () => {
+      window.clearTimeout(timer);
+      if (idle !== undefined) window.cancelIdleCallback(idle);
+    };
+  }, [allowed]);
+}
+
 export function ShopNavigation({ depot }: {
-  depot?: { base: string; canSell: boolean; canViewReturns: boolean };
+  depot?: { base: string; canSell: boolean; canViewReturns: boolean; warmSalesCode?: boolean };
 } = {}) {
   const pathname = usePathname();
   const root = depot?.base ?? "/";
+  useOptionalSalesCodeWarmup(Boolean(depot?.warmSalesCode && depot.canSell && pathname === depot.base));
   const primary = sections.map(item => ({ ...item, href: depot ? ({
     Home: depot.base, "Record Sale": depot.canSell ? depot.base + "/sales" : null,
     Records: depot.base + "/records", Customers: depot.base + "/customers", Stock: depot.base + "/stock",
