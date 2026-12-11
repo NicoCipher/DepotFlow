@@ -22,8 +22,8 @@ export function CustomerDirectory({
         <CustomerIcon name="person-add" className="size-5 shrink-0"/> Add customer
       </Link>}/>
     {notices}
-    <div className="mb-6"><CustomerDirectorySearch path={path} query={query} clearPath={clearPath} task={task}/></div>
-    <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
+    <div className="mb-4 sm:mb-6"><CustomerDirectorySearch path={path} query={query} clearPath={clearPath} task={task}/></div>
+    <div className="mb-2.5 flex flex-wrap items-end justify-between gap-2">
       <div>
         <h2 className="text-lg font-semibold text-stone-950">{query ? "Search results" : "Your customers"}</h2>
         <p className="text-sm text-stone-600">

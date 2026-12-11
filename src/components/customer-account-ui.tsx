@@ -9,7 +9,7 @@ type DirectoryBalances = { money?: number | null; crates?: number | null; bottle
 const card = "rounded-2xl border border-stone-200 bg-white";
 
 export function CustomerDirectoryCards({ children }: { children: ReactNode }) {
-  return <ul className="grid gap-2 sm:gap-3 md:grid-cols-2 xl:grid-cols-3">{children}</ul>;
+  return <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-2 sm:gap-3">{children}</ul>;
 }
 
 function Attention({ value }: { value: boolean }) {
@@ -26,7 +26,7 @@ export function CustomerDirectoryCard({ name, phone, subtitle, href, balances, a
   return <li>
     <Link href={href} aria-label={`${actionLabel ?? "View account"} for ${name}`}
       aria-describedby={balances ? balancesId : undefined}
-      className={`@container group flex min-h-12 h-full flex-col gap-2.5 ${card} px-3.5 py-3 no-underline transition-colors hover:border-emerald-400 hover:bg-emerald-50/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-800 sm:px-4 sm:py-3.5`}>
+      className={`@container group flex min-h-12 h-full flex-col gap-1.5 ${card} px-3 py-2.5 no-underline transition-colors hover:border-emerald-400 hover:bg-emerald-50/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-800 sm:px-4 sm:py-3`}>
       <span className="flex items-start gap-2">
         <span className="flex min-w-0 flex-1 flex-wrap items-start justify-between gap-x-2 gap-y-1">
           <span className="min-w-0 max-w-full">
@@ -41,10 +41,11 @@ export function CustomerDirectoryCard({ name, phone, subtitle, href, balances, a
         <CustomerIcon name="chevron" className="mt-0.5 size-4 shrink-0 self-start text-stone-500 transition-transform group-hover:translate-x-0.5 group-hover:text-emerald-900"/>
       </span>
       {balances && <>
-        <span id={balancesId} className="grid grid-cols-2 gap-x-2.5 gap-y-1.5 border-t border-stone-100 pt-2 @min-[365px]:grid-cols-3">
-          {balances.money !== undefined && <span className="col-span-2 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 @min-[365px]:col-span-1">
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-stone-500"><CustomerIcon name="money" className="size-3.5 shrink-0"/> Money owed</span>
-            <strong className={`min-w-0 wrap-break-word text-sm tabular-nums ${(balances.money ?? 0) > 0 ? "text-amber-950" : "text-stone-900"}`}>
+        <span id={balancesId} className="flex flex-wrap items-start gap-x-2 gap-y-0.5">
+          {balances.money !== undefined && <span className="flex min-w-0 max-w-full items-start gap-1.5 text-xs leading-5 sm:text-sm">
+            <CustomerIcon name="money" className="mt-0.5 size-4 shrink-0 text-stone-500"/>
+            <span className="sr-only @min-[355px]:not-sr-only @min-[355px]:text-stone-500">Money owed</span>
+            <strong className={`min-w-0 wrap-break-word tabular-nums ${(balances.money ?? 0) > 0 ? "text-amber-950" : "text-stone-900"}`}>
               {balances.money === null ? "Not recorded" : formatNaira(balances.money)}
             </strong>
           </span>}
