@@ -981,6 +981,201 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     }}/>;
   }
 
+  const saveOrCheckControl = !runtime.readOnly && (
+    <button
+                type="button"
+                className="primary w-full"
+                disabled={reviewSaveBlocked}
+              onClick={() => {
+                startTransition(async () => {
+                  const activeDraftId = sales.state.active?.id;
+                  if (runtime.readOnly || !activeDraftId || reviewSaveBlocked) return;
+
+                  const requestId =
+                    await sales.ensureRequestId(activeDraftId);
+                  if (!requestId) {
+                    setMessage(
+                      sales.error ||
+                        "Could not prepare this sale for saving. Your sale is still here.",
+                    );
+                    return;
+                  }
+
+                  // Persist uncertainty before the request leaves the device.
+                  // If the tab closes or the response is lost, reopening the
+                  // draft stays locked to this same request ID.
+                  if (!(await sales.setSaveUncertain(requestId, true))) {
+                    setMessage(
+                      "Could not prepare this sale for safe saving. Your sale is still here.",
+                    );
+                    return;
+                  }
+
+                  setMissingReceiptFor(null);
+                  setConfirmCloseFor(null);
+                  let response: Awaited<ReturnType<typeof recoverSale>>;
+                  try {
+                    // Never re-run a split financial write while its original
+                    // outcome is uncertain, even if the feature flag is still on.
+                    // Reconcile the saved request under its advisory lock.
+                    response = saveUncertain
+                      ? await recoverSale(requestId,draft)
+                      : await saveSale(requestId,draft,{
+                        ...(exactPricing?{exactPricing:true,exactPriceVersion}:{}),
+                        ...(typeof oldDebtAmount==="number"?{previousBalance:oldDebtAmount}:{}),
+                        ...(confirmedDeposit?{deposit:confirmedDeposit}:{}),
+                      });
+                  } catch {
+                    setMessage(saleSaveUncertainMessage);
+                    return;
+                  }
+
+                  if ("recovered" in response && response.recovered) {
+                    setRecoveredReceipt(response.recovered);
+                    // If the browser cannot clear local storage, the original
+                    // receipt is still available; the request stays locked.
+                    if (!(await sales.complete(requestId))) setMessage(sales.error || saleSaveUncertainMessage);
+                    return;
+                  }
+
+                  if (response.error) {
+                    if (response.code === "save_uncertain") {
+                      if (saveUncertain && "canCloseMissingRequest" in response &&
+                          response.canCloseMissingRequest === true) setMissingReceiptFor(requestId);
+                      setMessage(response.error);
+                      return;
+                    }
+                    if (response.code === "sale_not_saved") {
+                      // The database fenced the original ID against late
+                      // writes. Rotate the draft ID before unlocking it.
+                      // Never unlock the old request, even if device storage
+                      // cannot be updated right now.
+                      if (!(await sales.restartAfterConfirmedNonSave(requestId))) {
+                        setMessage(sales.error ||
+                          "This sale was not saved, but the draft could not be unlocked. Keep it open and tap Check Sale again.");
+                        return;
+                      }
+                      setConfirmedSaveKey(null);
+                      setVerifiedId(null);
+                      setMessage(response.error);
+                      return;
+                    }
+
+                    // These responses are definitive: the sale did not commit.
+                    await sales.setSaveUncertain(requestId, false);
+
+                    if (response.code === "session_expired") {
+                      setSessionExpired(true);
+                      setMessage(saleSessionExpiredMessage);
+                      return;
+                    }
+
+                    if (response.code === "empties_changed") {
+                      // The server checked the latest product/empty setup before
+                      // starting the sale transaction. Keep the unfinished sale,
+                      // discard the old confirmation, and require fresh catalog
+                      // details before the operator can confirm it again.
+                      const moved = await sales.update({
+                        step: "empties",
+                        emptiesV2: { ...draft.emptiesV2, confirmedAllReturned: null },
+                      });
+                      if (!moved) {
+                        setMessage(sales.error || "Could not update the sale on this device. Try again.");
+                        return;
+                      }
+                      setVerifiedId(null);
+                      setCheckAttempt((n) => n + 1);
+                      setMessage(response.error);
+                      return;
+                    }
+
+                    if (response.code === "customer_unavailable") {
+                      try {
+                        const refreshed = await refreshSaleCatalog();
+                        if (!("error" in refreshed)) {
+                          setCatalog(refreshed.catalog);
+                          await sales.update({ step: "customer" });
+                        } else if (refreshed.code === "session_expired") {
+                          setSessionExpired(true);
+                          setMessage(saleSessionExpiredMessage);
+                          return;
+                        }
+                      } catch {
+                        // The draft stays intact. The customer screen will
+                        // refresh again when the sale is reopened.
+                      }
+                    }
+                    setMessage(response.error ?? saleNetworkMessage);
+                    return;
+                  }
+
+                  if ("result" in response && response.result) {
+                    if (await sales.complete(requestId))
+                      setSaved({
+                        ...response.result,
+                        name: customer?.name ?? "Customer",
+                      });
+                  }
+                });
+              }}
+            >
+              {pending
+                ? saveUncertain
+                  ? "Checking…"
+                  : "Saving…"
+                : saveUncertain
+                  ? "Check Sale"
+                  : finalSaveConfirmed
+                    ? "Confirm & save sale"
+                    : "Confirm sale details"}
+              </button>
+  );
+
+  const closeMissingSaleControl = (
+    saveUncertain && runtime.closeMissingSale && missingReceiptFor &&
+                sales.state.active?.id === missingReceiptFor && (
+                confirmCloseFor === missingReceiptFor ? <div className="mt-2 space-y-1" role="group" aria-label="Close unsaved attempt">
+                  <p className="text-sm">If this sale already saved, you’ll get its receipt. Otherwise the old attempt will close and you can try again.</p>
+                  <button type="button" className="secondary min-h-11 w-full"
+                    disabled={pending} onClick={() => {
+                      const close = runtime.closeMissingSale;
+                      const id = missingReceiptFor;
+                      if (!close || closingReceipt.current || pending ||
+                          !sales.state.active?.saveUncertain || sales.state.active.id !== id) return;
+                      closingReceipt.current = true;
+                      setConfirmCloseFor(null);
+                      setMissingReceiptFor(null);
+                      startTransition(async () => {
+                        try {
+                          const result = await close(id);
+                          if ("recovered" in result && result.recovered) {
+                            setRecoveredReceipt(result.recovered);
+                            if (!await sales.complete(id)) setMessage(saleSaveUncertainMessage);
+                          } else if ("code" in result && result.code === "sale_not_saved") {
+                            if (!await sales.restartAfterConfirmedNonSave(id)) {
+                              setMessage("The old attempt was closed, but this device couldn’t unlock the sale. Tap Check Sale again.");
+                              return;
+                            }
+                            setConfirmedSaveKey(null);
+                            setVerifiedId(null);
+                            setMessage("This sale wasn’t saved. Review it and try again. If you already took payment, don’t collect it twice.");
+                          } else {
+                            setMessage(result.error || saleSaveUncertainMessage);
+                          }
+                        } catch {
+                          setMessage(saleSaveUncertainMessage);
+                        } finally {
+                          closingReceipt.current = false;
+                        }
+                      });
+                    }}>Confirm close if not saved</button>
+                  <button type="button" className="depot-flow-control min-h-11 w-full"
+                    disabled={pending} onClick={() => setConfirmCloseFor(null)}>Keep checking</button>
+                </div> : <button type="button" className="depot-flow-control mt-1 min-h-11 w-full"
+                  disabled={pending} onClick={() => setConfirmCloseFor(missingReceiptFor)}>Close if not saved</button>
+              )
+  );
+
   return (
     <>
       {!ready && !sessionExpired && (
@@ -1087,9 +1282,13 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
           </section>
         )}
         {saveUncertain && saleHasWork && (
-          <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-            The save may have completed. Use Check Sale before pausing or cancelling.
-          </p>
+          <section aria-label="Check interrupted sale" className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-950">
+            <p className="text-sm">DepotFlow couldn’t confirm if this sale saved. Check this attempt before recording it again.</p>
+            {step === "review" && <>
+              {saveOrCheckControl}
+              {closeMissingSaleControl}
+            </>}
+          </section>
         )}
         {confirmCancel && !saveUncertain && (
               <div id="cancel-sale-panel" role="group" aria-labelledby="cancel-sale-question" className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-3">
@@ -2462,197 +2661,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                   <p className="mt-1 text-xs text-stone-700">Confirm to update stock, payment and customer balance.</p>
                 </div>
               )}
-            {!runtime.readOnly && (saveUncertain || finalSaveConfirmed) && (
-              <button
-                type="button"
-                className="primary w-full"
-                disabled={reviewSaveBlocked}
-              onClick={() => {
-                startTransition(async () => {
-                  const activeDraftId = sales.state.active?.id;
-                  if (runtime.readOnly || !activeDraftId || reviewSaveBlocked) return;
-
-                  const requestId =
-                    await sales.ensureRequestId(activeDraftId);
-                  if (!requestId) {
-                    setMessage(
-                      sales.error ||
-                        "Could not prepare this sale for saving. Your sale is still here.",
-                    );
-                    return;
-                  }
-
-                  // Persist uncertainty before the request leaves the device.
-                  // If the tab closes or the response is lost, reopening the
-                  // draft stays locked to this same request ID.
-                  if (!(await sales.setSaveUncertain(requestId, true))) {
-                    setMessage(
-                      "Could not prepare this sale for safe saving. Your sale is still here.",
-                    );
-                    return;
-                  }
-
-                  setMissingReceiptFor(null);
-                  setConfirmCloseFor(null);
-                  let response: Awaited<ReturnType<typeof recoverSale>>;
-                  try {
-                    // Never re-run a split financial write while its original
-                    // outcome is uncertain, even if the feature flag is still on.
-                    // Reconcile the saved request under its advisory lock.
-                    response = saveUncertain
-                      ? await recoverSale(requestId,draft)
-                      : await saveSale(requestId,draft,{
-                        ...(exactPricing?{exactPricing:true,exactPriceVersion}:{}),
-                        ...(typeof oldDebtAmount==="number"?{previousBalance:oldDebtAmount}:{}),
-                        ...(confirmedDeposit?{deposit:confirmedDeposit}:{}),
-                      });
-                  } catch {
-                    setMessage(saleSaveUncertainMessage);
-                    return;
-                  }
-
-                  if ("recovered" in response && response.recovered) {
-                    setRecoveredReceipt(response.recovered);
-                    // If the browser cannot clear local storage, the original
-                    // receipt is still available; the request stays locked.
-                    if (!(await sales.complete(requestId))) setMessage(sales.error || saleSaveUncertainMessage);
-                    return;
-                  }
-
-                  if (response.error) {
-                    if (response.code === "save_uncertain") {
-                      if (saveUncertain && "canCloseMissingRequest" in response &&
-                          response.canCloseMissingRequest === true) setMissingReceiptFor(requestId);
-                      setMessage(response.error);
-                      return;
-                    }
-                    if (response.code === "sale_not_saved") {
-                      // The database fenced the original ID against late
-                      // writes. Rotate the draft ID before unlocking it.
-                      // Never unlock the old request, even if device storage
-                      // cannot be updated right now.
-                      if (!(await sales.restartAfterConfirmedNonSave(requestId))) {
-                        setMessage(sales.error ||
-                          "This sale was not saved, but the draft could not be unlocked. Keep it open and tap Check Sale again.");
-                        return;
-                      }
-                      setConfirmedSaveKey(null);
-                      setVerifiedId(null);
-                      setMessage(response.error);
-                      return;
-                    }
-
-                    // These responses are definitive: the sale did not commit.
-                    await sales.setSaveUncertain(requestId, false);
-
-                    if (response.code === "session_expired") {
-                      setSessionExpired(true);
-                      setMessage(saleSessionExpiredMessage);
-                      return;
-                    }
-
-                    if (response.code === "empties_changed") {
-                      // The server checked the latest product/empty setup before
-                      // starting the sale transaction. Keep the unfinished sale,
-                      // discard the old confirmation, and require fresh catalog
-                      // details before the operator can confirm it again.
-                      const moved = await sales.update({
-                        step: "empties",
-                        emptiesV2: { ...draft.emptiesV2, confirmedAllReturned: null },
-                      });
-                      if (!moved) {
-                        setMessage(sales.error || "Could not update the sale on this device. Try again.");
-                        return;
-                      }
-                      setVerifiedId(null);
-                      setCheckAttempt((n) => n + 1);
-                      setMessage(response.error);
-                      return;
-                    }
-
-                    if (response.code === "customer_unavailable") {
-                      try {
-                        const refreshed = await refreshSaleCatalog();
-                        if (!("error" in refreshed)) {
-                          setCatalog(refreshed.catalog);
-                          await sales.update({ step: "customer" });
-                        } else if (refreshed.code === "session_expired") {
-                          setSessionExpired(true);
-                          setMessage(saleSessionExpiredMessage);
-                          return;
-                        }
-                      } catch {
-                        // The draft stays intact. The customer screen will
-                        // refresh again when the sale is reopened.
-                      }
-                    }
-                    setMessage(response.error ?? saleNetworkMessage);
-                    return;
-                  }
-
-                  if ("result" in response && response.result) {
-                    if (await sales.complete(requestId))
-                      setSaved({
-                        ...response.result,
-                        name: customer?.name ?? "Customer",
-                      });
-                  }
-                });
-              }}
-            >
-              {pending
-                ? saveUncertain
-                  ? "Checking…"
-                  : "Saving…"
-                : saveUncertain
-                  ? "Check Sale"
-                  : finalSaveConfirmed
-                    ? "Confirm & save sale"
-                    : "Confirm sale details"}
-              </button>
-              )}
-              {saveUncertain && runtime.closeMissingSale && missingReceiptFor &&
-                sales.state.active?.id === missingReceiptFor && (
-                confirmCloseFor === missingReceiptFor ? <div className="mt-2 space-y-1" role="group" aria-label="Close unsaved attempt">
-                  <p className="text-sm">If this sale already saved, you’ll get its receipt. Otherwise the old attempt will close and you can try again.</p>
-                  <button type="button" className="secondary min-h-11 w-full"
-                    disabled={pending} onClick={() => {
-                      const close = runtime.closeMissingSale;
-                      const id = missingReceiptFor;
-                      if (!close || closingReceipt.current || pending ||
-                          !sales.state.active?.saveUncertain || sales.state.active.id !== id) return;
-                      closingReceipt.current = true;
-                      setConfirmCloseFor(null);
-                      setMissingReceiptFor(null);
-                      startTransition(async () => {
-                        try {
-                          const result = await close(id);
-                          if ("recovered" in result && result.recovered) {
-                            setRecoveredReceipt(result.recovered);
-                            if (!await sales.complete(id)) setMessage(saleSaveUncertainMessage);
-                          } else if ("code" in result && result.code === "sale_not_saved") {
-                            if (!await sales.restartAfterConfirmedNonSave(id)) {
-                              setMessage("The old attempt was closed, but this device couldn’t unlock the sale. Tap Check Sale again.");
-                              return;
-                            }
-                            setConfirmedSaveKey(null);
-                            setVerifiedId(null);
-                            setMessage("This sale wasn’t saved. Review it and try again. If you already took payment, don’t collect it twice.");
-                          } else {
-                            setMessage(result.error || saleSaveUncertainMessage);
-                          }
-                        } catch {
-                          setMessage(saleSaveUncertainMessage);
-                        } finally {
-                          closingReceipt.current = false;
-                        }
-                      });
-                    }}>Confirm close if not saved</button>
-                  <button type="button" className="depot-flow-control min-h-11 w-full"
-                    disabled={pending} onClick={() => setConfirmCloseFor(null)}>Keep checking</button>
-                </div> : <button type="button" className="depot-flow-control mt-1 min-h-11 w-full"
-                  disabled={pending} onClick={() => setConfirmCloseFor(missingReceiptFor)}>Close if not saved</button>
-              )}
+              {!saveUncertain && finalSaveConfirmed && saveOrCheckControl}
               {!saveUncertain && (
                 <>
                   {!runtime.readOnly && <button
