@@ -8,7 +8,7 @@ export function CustomerDirectorySearch({path,query,clearPath=path,task}:{path:s
    <span className="flex min-w-[10rem] flex-1 items-center gap-2">
      <CustomerIcon name="search" className="size-5 shrink-0 text-[var(--review-muted)]"/>
      <input key={query} id="customer-directory-search" name="q" type="search" maxLength={120} defaultValue={query}
-       placeholder="Search name or phone" className="min-h-11 min-w-0 flex-1"/>
+       placeholder="Name or phone" className="min-h-11 min-w-0 flex-1"/>
    </span>
    <button type="submit" className="secondary shrink-0">Search</button>
    {query&&<Link href={clearPath} className="depot-flow-control">Clear search</Link>}
