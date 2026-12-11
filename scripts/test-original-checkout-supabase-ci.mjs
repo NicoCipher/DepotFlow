@@ -1407,7 +1407,8 @@ try{
          await choice.getByText(charge,{exact:true}).waitFor();
        }
        await checkout.getByRole("button",{name:"Next: Empty returns"}).click();
-       await checkout.getByRole("button",{name:/Yes, all empty returns received/}).click();
+       await checkout.getByRole("group",{name:"Empties returned",exact:true})
+         .getByRole("button",{name:"All returned",exact:true}).click();
        // Confirming returns already opens Payment on a small single-drink sale.
        if(quantities.length>1) await checkout.getByRole("button",{name:"Next: Enter payment"}).click();
        await checkout.getByRole("group",{name:"How the customer paid"}).getByRole("button",{name:"Transfer",exact:true}).click();
