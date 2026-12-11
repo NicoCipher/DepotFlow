@@ -314,6 +314,7 @@ export type SaleDraft = {
     decisions?: { productId: string; kind: "crate" | "bottle"; returnedType: string; quantity: string; decision: "accept" | "hold" }[];
     mode: "exact" | "actual";
     confirmedAllReturned?: string | null;
+    nothingReturned?: true;
     cratesTaken: Record<string, string>;
     returnedCrates: Record<string, string>;
     returnedBottles: Record<string, string>;
@@ -365,6 +366,7 @@ export function changeSaleCustomer(draft: SaleDraft, customerId: string): Partia
     emptiesV2: {
       ...draft.emptiesV2,
       mode: "exact",
+      nothingReturned: undefined,
       confirmedAllReturned: null,
       decisions: [],
       returnedCrates: {},
@@ -540,6 +542,7 @@ export function readSaleDraft(raw: string | null): SaleDraft {
             : legacyNeedsReentry
               ? "actual"
               : "exact",
+        ...(rawEmpties.mode === "actual" && rawEmpties.nothingReturned === true ? { nothingReturned: true } : {}),
         decisions: Array.isArray(rawEmpties.decisions) && rawEmpties.decisions.length <= 1000 && rawEmpties.decisions.every((entry: unknown) => {
           if (!entry || typeof entry !== "object") return false;
           const row = entry as Record<string, unknown>;

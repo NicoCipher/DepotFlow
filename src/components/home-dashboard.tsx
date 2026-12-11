@@ -242,7 +242,7 @@ export function DepotDashboard({ businessId, businessName, dayLabel, canSell, ca
 }) {
   const base = `/businesses/${businessId}`;
   const targets: HomeTargets = {
-    receive: canReceive ? { href: `${base}/stock#receive-stock`, note: "Choose a drink to receive" } : { reason: "Not available yet" },
+    receive: canReceive ? { href: `${base}/stock/receive`, note: "Record a purchase" } : { reason: "Not available yet" },
     payment: canPay ? { href: `${base}/customers?task=payment` } : { reason: "Not available yet" },
     count: { reason: "Not ready yet" },
     empties: canReturn ? { href: `${base}/customers?task=returns`, note: "Find returns from deposit sales" } : { reason: "Not available yet" },

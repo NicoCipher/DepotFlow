@@ -11,6 +11,7 @@ export type EmptiesV2State = {
   decisions?: SaleDraft["emptiesV2"]["decisions"];
   mode: "exact" | "actual";
   confirmedAllReturned?: string | null;
+  nothingReturned?: true;
   cratesTaken: Record<string, string>;
   returnedCrates: Record<string, string>;
   returnedBottles: Record<string, string>;
@@ -110,6 +111,19 @@ export function noBottlesReturnedState(
       : [],
     returnedCrates,
     returnedBottles,
+  };
+}
+
+/** Nothing came back; what physically left the depot stays unchanged. */
+export function nothingReturnedState(state: EmptiesV2State): EmptiesV2State {
+  return {
+    ...state,
+    mode: "actual",
+    nothingReturned: true,
+    confirmedAllReturned: null,
+    returnedCrates: {},
+    returnedBottles: {},
+    decisions: [],
   };
 }
 

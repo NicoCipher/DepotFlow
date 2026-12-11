@@ -1,3 +1,8 @@
+import { randomUUID } from "node:crypto";
+import { businessDateInLagos } from "@/domain/opening-business-date";
+import { readSalePayments } from "@/lib/depot/sale-payments";
+import { salePaymentStatus } from "@/domain/depot-sale-payments";
+import { SalePaymentForm } from "./sale-payment-form";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import QRCode from "qrcode";
@@ -120,7 +125,15 @@ export default async function BusinessSaleReceiptPage({
     (rounding != null && !Number.isInteger(rounding.adjustmentKobo / 100));
   const adjustment = rounding?.adjustmentKobo ? formatSaleTicketNaira(rounding.adjustmentKobo / 100) : null;
   const date = formatBusinessDate(sale.business_date ?? sale.created_at.slice(0, 10));
+  const receiptHasCustomer = !voided && sale.receipt_status === "valid" && sale.customer_id !== null && unpaid;
+  const [allocations, access] = receiptHasCustomer ? await Promise.all([
+    readSalePayments(supabase, businessId, [saleId], null, saleId),
+    supabase.rpc("can_record_business_customer_payment", { p_business_id: businessId }),
+  ]) : [null, null];
+  const later = allocations?.data?.paidLater[saleId] ?? 0;
+  const settled = salePaymentStatus(sale.total_amount, collected, later);
   const paymentStatus = voided ? "Voided"
+    : later > 0 ? settled.remaining === 0 ? "Paid in full" : "Partly paid"
     : account ? account.cd > 0 ? "Customer balance outstanding" : "Paid in full"
     : collected === 0 ? "Payment pending" : unpaid ? "Partly paid" : "Paid in full";
 
@@ -170,6 +183,18 @@ export default async function BusinessSaleReceiptPage({
       </section>}
       {deposit && <DepositReceiptSummary formatAmount={formatSaleTicketNaira} payment={deposit} voided={sale.receipt_status==="voided"} empties={empties} />}
       {account&&<AccountReceiptSummary formatAmount={formatSaleTicketNaira} account={account} voided={sale.receipt_status==="voided"} />}
+      {allocations?.failed && <p role="status" className="text-sm">Later payments couldn’t load. The original checkout is shown.</p>}
+      {later > 0 && <section aria-label="Payment after checkout" className="rounded-2xl border border-[var(--rule)] px-4 py-3 text-sm">
+        <h2 className="font-extrabold">Payment after checkout</h2>
+        <dl className="mt-2 space-y-2">
+          <div className="flex justify-between gap-3"><dt>Paid later</dt><dd className="font-bold">{formatSaleTicketNaira(later)}</dd></div>
+          <div className="flex justify-between gap-3"><dt>Still due on this sale</dt><dd className="font-bold">{formatSaleTicketNaira(settled.remaining)}</dd></div>
+        </dl>
+        <p className="mt-2 text-[var(--review-muted)]">The shared receipt still shows what was paid at checkout.</p>
+      </section>}
+      {allocations?.data && access?.data === true && !access.error && settled.remaining >= 1 && sale.business_date &&
+        <SalePaymentForm depot={businessId} sale={saleId} request={randomUUID()} saleDay={sale.business_date}
+          today={businessDateInLagos()} remaining={settled.remaining} offers={allocations.data.offers} />}
       {!shareAllowed && <p role="status" className="rounded-xl border border-[var(--rule)] p-4 text-sm">Sharing is unavailable until the payment can be verified on the customer’s copy.</p>}
       {shareAllowed && <section aria-label="Receipt sharing" className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] p-3 sm:p-4"><ShareReceipt
         url={url}

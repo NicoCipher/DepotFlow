@@ -1,0 +1,429 @@
+"use client";
+
+import Link from "next/link";
+import { breweryLabels } from "@/domain/brewery-surplus-empty-stock";
+import { useState, useTransition } from "react";
+import { CustomerIcon } from "@/components/customer-icon";
+import { ProductImage } from "@/components/product-image";
+import { SaleIcon } from "@/components/sale-icon";
+import { completeBreweryChoices, deliveryMoney, positiveWhole, purchaseCount, purchaseLineCost, purchaseQuantity, reviewDelivery, type DeliveryAttempt, type DeliveryEntry, type DeliveryProduct, type DeliveryReceipt } from "@/domain/stock-deliveries";
+import { dismissStockPurchase, resumeStockPurchase, reviewStockPurchase, saveStockDelivery, type DeliverySave } from "@/lib/depot/delivery-actions";
+
+type Review = ReturnType<typeof reviewDelivery>;
+const panel = "rounded-2xl border border-stone-200 bg-white p-4 sm:p-5";
+
+function Receipt({ receipt }: { receipt: DeliveryReceipt }) {
+  return <details className="rounded-xl border border-stone-200 bg-white px-3">
+    <summary className="flex min-h-12 cursor-pointer items-center justify-between gap-3 text-sm font-semibold">
+      <span>{receipt.receivedOn} · {receipt.lines.length} {receipt.lines.length === 1 ? "drink" : "drinks"}</span>
+      <span>{deliveryMoney(receipt.total)}</span>
+    </summary>
+    <ul className="divide-y divide-stone-100">
+      {receipt.lines.map(line => <li key={line.productId} className="flex justify-between gap-2 py-3 text-sm">
+        <span>{line.name}{line.alternateCratesOut ? <span className="block text-xs text-stone-600">{line.alternateCratesOut} × {line.alternateCrateName} out</span> : null}{line.breweryReturnsOut ? <span className="block text-xs text-stone-600">{line.breweryReturnsOut} complete brewery sets out</span> : null}<span className="block text-stone-600">{purchaseQuantity(line.crates, line.looseBottles ?? 0, line.bottlesPerCrate ?? 1, line.returnable)} · {deliveryMoney(line.costPerCrate)}/{line.returnable === false ? "pack" : "crate"}</span>{((line.extraCratesOut ?? 0) > 0 || (line.emptyBottlesOut ?? 0) > 0) && <span className="block text-xs text-stone-600">{[line.extraCratesOut ? `${line.extraCratesOut} empty crates` : "", line.emptyBottlesOut ? `${line.emptyBottlesOut} loose empties` : ""].filter(Boolean).join(" + ")} out</span>}</span>
+        <strong className="shrink-0">{deliveryMoney(line.subtotal)}</strong>
+      </li>)}
+    </ul>
+  </details>;
+}
+
+const blank = (productId: string): DeliveryEntry => ({ productId, crates: "", cost: "" });
+const rowClass = "flex min-h-14 w-full items-center gap-3 border-b border-[var(--rule)] py-2 text-left";
+const backClass = "depot-flow-control -ml-3";
+type Screen = "drinks" | "empties" | "review";
+const labels = { drinks: "Drinks", empties: "Empties", review: "Review" } as const;
+
+export function StockPurchase({ businessId, ownerId, products, today, initialProduct, recent, initialAttempt }: {
+  businessId: string | null; ownerId: string; products: DeliveryProduct[]; today: string;
+  initialProduct?: string; recent: DeliveryReceipt[]; initialAttempt?: DeliveryAttempt;
+}) {
+  const [entries, setEntries] = useState<DeliveryEntry[]>([]);
+  const [edit, setEdit] = useState<DeliveryEntry | null>(() =>
+    initialProduct && products.some(p => p.id === initialProduct) ? blank(initialProduct) : null);
+  const [screen, setScreen] = useState<Screen>("drinks");
+  const [date, setDate] = useState(today);
+  const [query, setQuery] = useState("");
+  const [showAll, setShowAll] = useState(false);
+  const [editEmpties, setEditEmpties] = useState<string[]>([]);
+  const [verified, setVerified] = useState<Review>();
+  const [requestId, setRequestId] = useState<string>();
+  const [message, setMessage] = useState("");
+  const [result, setResult] = useState<DeliverySave | undefined>(() =>
+    initialAttempt?.receipt ? { state: "saved", receipt: initialAttempt.receipt } : undefined);
+  const [pending, start] = useTransition();
+  const productsById = new Map(products.map(product => [product.id, product]));
+  const active = edit ? productsById.get(edit.productId) : undefined;
+  const entered = new Map(entries.map(e => [e.productId, e]));
+  function entryQuantity(entry: DeliveryEntry, product: DeliveryProduct) {
+    return purchaseQuantity(Number(entry.crates), entry.loose ?? 0, product.bottlesPerCrate, product.returnable);
+  }
+  const totals = entries.reduce((sum, entry) =>
+    sum + purchaseLineCost(Number(entry.crates), entry.loose ?? 0,
+      productsById.get(entry.productId)?.bottlesPerCrate ?? 1, Number(entry.cost)), 0);
+  const matches = products.filter(p => query.trim().toLowerCase().split(/\s+/).every(word => p.name.toLowerCase().includes(word)));
+  const keep = result?.state === "unconfirmed";
+  const base = businessId ? `/businesses/${businessId}` : "";
+
+  function move(next: Screen) {
+    setMessage("");
+    setScreen(next);
+    window.scrollTo(0, 0);
+  }
+  function changeDrink(id: string) {
+    setEdit(entered.get(id) ?? blank(id));
+    setMessage("");
+    window.scrollTo(0, 0);
+  }
+  function startReview() {
+    if (!entries.length || pending) return;
+    setMessage("");
+    start(async () => {
+      const answer = await reviewStockPurchase(businessId, ownerId, entries, true)
+        .catch(() => ({ message: "Couldn’t check the empties. Try again." }));
+      if ("message" in answer) { setMessage(answer.message); return; }
+      setVerified(answer.draft);
+      setRequestId(undefined);
+      setResult(undefined);
+      move("empties");
+    });
+  }
+  function save() {
+    if (!verified || !requestId || pending) return;
+    start(async () => {
+      const response = await saveStockDelivery(businessId, ownerId, requestId, date, verified.lines)
+        .catch((): DeliverySave => ({ state: "unconfirmed", message: "Couldn’t confirm the save. Retry this same purchase." }));
+      setResult(previous => previous?.state === "unconfirmed" && response.state !== "saved"
+        ? { state: "unconfirmed", message: response.message }
+        : response);
+      if (response.state === "saved") window.scrollTo(0, 0);
+    });
+  }
+  function clearAttempt(id: string, saved: boolean) {
+    setMessage("");
+    start(async () => {
+      const cleared = await dismissStockPurchase(businessId, id, saved).catch(() => false);
+      if (cleared) {
+        window.location.assign(`${base}/stock/receive`);
+      } else {
+        setMessage("Couldn’t close this purchase. Reload to check it before starting another.");
+      }
+    });
+  }
+
+  if (result?.state === "saved") return <div className="space-y-4">
+    <section className={panel} role="status">
+      <h2 className="flex items-center gap-2 text-xl font-bold"><CustomerIcon name="check" className="size-6 text-emerald-800" /> Purchase saved</h2>
+      <p className="mt-1 mb-4 text-sm text-stone-600">Drinks added to stock.</p>
+      <Receipt receipt={result.receipt} />
+    </section>
+    {message && <p role="alert" className="text-sm text-amber-900">{message}</p>}
+    <button type="button" disabled={pending} onClick={() => clearAttempt(result.receipt.id, true)}
+      className="primary min-h-12 w-full">Record another purchase</button>
+  </div>;
+
+  if (initialAttempt) return <section className={panel}>
+    <h2 className="text-xl font-extrabold">Finish your last purchase</h2>
+    <p className="mt-1 mb-3 text-sm text-stone-600">The save wasn’t confirmed. Continue this purchase instead of entering it again.</p>
+    {result?.message && <p role="alert" className="mb-3 rounded-lg bg-amber-50 p-2 text-sm text-amber-950">{result.message}</p>}
+    {message && <p role="alert" className="mb-3 text-sm text-amber-900">{message}</p>}
+    <p className="mb-3 text-sm font-semibold">Purchase date: {initialAttempt.receivedOn}</p>
+    <button type="button" disabled={pending} className="primary min-h-12 w-full"
+      onClick={() => {
+        if (result?.state === "rejected") { clearAttempt(initialAttempt.requestId, false); return; }
+        start(async () => setResult(await resumeStockPurchase(businessId, initialAttempt.requestId)
+          .catch((): DeliverySave => ({ state: "unconfirmed", message: "Couldn’t check the purchase. Try again." }))));
+      }}>
+      {pending ? "Checking…" : result?.state === "rejected" ? "Discard and review again" : "Continue purchase"}
+    </button>
+  </section>;
+
+  const alert = message ? <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">{message}</p> : null;
+  const tabs = <ol aria-label="Purchase progress" className="grid grid-cols-3 gap-2 text-center text-xs font-bold">
+    {Object.entries(labels).map(([key, label]) =>
+      <li key={key} aria-current={screen === key ? "step" : undefined}
+        className={`rounded-lg border px-2 py-2 ${screen === key ? "border-emerald-200 bg-emerald-50 text-emerald-950" : "border-[var(--rule)] text-stone-600"}`}>{label}</li>)}
+  </ol>;
+
+  if (edit && active) {
+    const loose = edit.loose ?? 0;
+    const count = purchaseCount(edit.crates, loose, active);
+    const cost = positiveWhole(edit.cost, 999999999);
+    const subtotal = count !== null && cost !== null ? purchaseLineCost(count, loose, active.bottlesPerCrate, cost) : null;
+    return <div className="space-y-3">
+      <section className={panel}>
+        <button type="button" className={backClass} onClick={() => { setEdit(null); setMessage(""); }}>
+          <CustomerIcon name="chevron" className="size-4 rotate-180" /> Back to drinks
+        </button>
+        <div className="mb-4 mt-2 flex items-center gap-3">
+          <span className="size-12 shrink-0 overflow-hidden rounded-xl"><ProductImage name={active.name} src={active.image} /></span>
+          <div><h2 className="text-xl font-extrabold">{active.name}</h2><p className="text-xs text-stone-600">{active.bottlesPerCrate} per {active.returnable ? "crate" : "pack"}</p></div>
+        </div>
+        <form className="space-y-3" onSubmit={event => {
+          event.preventDefault();
+          if (subtotal === null || subtotal > 999999999999) {
+            setMessage("Enter a valid quantity and cost.");
+            return;
+          }
+          setEntries(items => items.some(item => item.productId === edit.productId)
+            ? items.map(item => item.productId === edit.productId ? edit : item) : [...items, edit]);
+          setEdit(null); setQuery(""); setMessage(""); window.scrollTo(0, 0);
+        }}>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="text-sm font-semibold">{active.returnable ? "Full crates" : "Packs received"}<input className="mt-1 w-full" value={edit.crates} placeholder="0" inputMode="numeric"
+              maxLength={10} pattern="[0-9]*" onChange={e => setEdit({ ...edit, crates: e.target.value })} /></label>
+            <label className="text-sm font-semibold">{active.returnable ? "Cost per crate (₦)" : "Cost per pack (₦)"}<input className="mt-1 w-full" value={edit.cost} required inputMode="numeric"
+              maxLength={9} pattern="[0-9]+" onChange={e => setEdit({ ...edit, cost: e.target.value })} /></label>
+          </div>
+          {active.returnable && active.bottlesPerCrate % 2 === 0 && <fieldset>
+            <legend className="mb-1.5 text-sm font-semibold">Part of a crate</legend>
+            <div className="flex gap-1.5">
+              {["None", "¼", "½", "¾"].map((label, index) => {
+                const bottles = active.bottlesPerCrate * index / 4;
+                if (!Number.isInteger(bottles)) return null;
+                const selected = loose === bottles;
+                return <button key={label} type="button" aria-pressed={selected}
+                  aria-label={index ? `${label} crate, ${bottles} bottles` : "No part crate"}
+                  onClick={() => { setEdit({ ...edit, loose: bottles, ...(bottles ? {} : { outCrates: "", outBottles: "" }) }); setMessage(""); }}
+                  className={`min-h-11 flex-1 rounded-lg border px-1 text-sm font-semibold ${selected ? "border-emerald-200 bg-emerald-50 text-emerald-950" : "border-stone-200 bg-white text-stone-700"}`}>
+                  <span className={index ? "text-xl leading-none" : undefined}>{label}</span>
+                </button>;
+              })}
+            </div>
+          </fieldset>}
+          {subtotal !== null && subtotal <= 999999999999 && <div className="flex items-center justify-between gap-3 rounded-xl bg-emerald-50 px-3 py-2.5 text-sm text-emerald-950" aria-live="polite">
+            <span><strong>{entryQuantity(edit, active)}</strong>{loose > 0 && <span className="block text-xs">{Number(edit.crates) * active.bottlesPerCrate + loose} bottles</span>}</span>
+            <strong className="tabular-nums">{deliveryMoney(subtotal)}</strong>
+          </div>}
+          {alert}
+          <button type="submit" disabled={subtotal === null || subtotal > 999999999999} className="primary min-h-12 w-full">{entered.has(edit.productId) ? "Update drink" : "Add to purchase"}</button>
+          {entered.has(edit.productId) && <button type="button" className="secondary min-h-11 w-full"
+            onClick={() => { setEntries(items => items.filter(item => item.productId !== edit.productId)); setEdit(null); setMessage(""); }}>Remove drink</button>}
+        </form>
+      </section>
+    </div>;
+  }
+
+  function confirmEmpties() {
+    if (pending) return;
+    setMessage("");
+    start(async () => {
+      const answer = await reviewStockPurchase(businessId, ownerId, entries)
+        .catch(() => ({ message: "Couldn’t check the empties. Try again." }));
+      if ("message" in answer) { setMessage(answer.message); return; }
+      setVerified(answer.draft);
+      setRequestId(crypto.randomUUID());
+      move("review");
+    });
+  }
+  function changeOut(id: string, values: { outCrates?: string; outBottles?: string; returnedOut?: string; swapOut?: string }) {
+    setEntries(lines => lines.map(line => line.productId === id ? { ...line, ...values } : line));
+    setMessage("");
+  }
+
+  let emptyView = verified;
+  let emptyInputMessage = "";
+  if (screen === "empties" && verified) {
+    try { emptyView = reviewDelivery(entries, verified.items.map(item => item.product), true); }
+    catch (error) { emptyInputMessage = error instanceof Error ? error.message : "Check the empty counts."; }
+  }
+  const emptiesShort = emptyView?.empties.reduce((sum, item) => sum + Math.max(0, item.used - item.before), 0) ?? 0;
+  const breweryChoices = emptyView ? completeBreweryChoices(emptyView.items) : [];
+  const canResolveWithChoice = !emptyInputMessage && breweryChoices.some(group => group.canUseAll && group.selected < group.required);
+  function chooseBrewery(group: (typeof breweryChoices)[number], clear = false) {
+    if (!clear && !group.canUseAll) return;
+    setEntries(lines => lines.map(line => Object.hasOwn(group.quantities, line.productId)
+      ? { ...line, returnedOut: clear ? "" : String(group.quantities[line.productId]) }
+      : line));
+    setMessage("");
+  }
+  if (screen === "empties" && emptyView) return <div className="space-y-4">
+    <div aria-label="Purchase progress" className="flex items-center gap-2 text-xs font-semibold text-stone-600">
+      <span className="text-emerald-900">2 of 3</span><span aria-hidden="true">·</span><span>Empties</span>
+    </div>
+    <section>
+      <h2 className="text-xl font-extrabold">What went out?</h2>
+      {emptyInputMessage ? <p className="mt-2 text-sm font-semibold text-amber-900" role="status">{emptyInputMessage}</p> :
+        emptiesShort > 0 && !canResolveWithChoice && <p className="mt-2 text-sm font-semibold text-amber-900" role="status">{emptiesShort} still needed</p>}
+      {breweryChoices.length > 0 && <div className="mt-3 space-y-2">
+        {breweryChoices.map(group => <section key={group.brewery} aria-label={group.label}
+          className="rounded-xl border border-[var(--rule)] bg-[var(--surface-soft)] p-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+            <h3 className="text-sm font-extrabold">{group.label}</h3>
+            <p className="text-xs font-semibold tabular-nums">{group.available - group.selected} {group.selected ? "left after purchase" : "complete sets available"}</p>
+          </div>
+          {group.selected > 0 && <p className="mt-1 text-sm font-semibold" aria-live="polite">{group.selected} complete sets out</p>}
+          {group.canUseAll && group.selected < group.required && <>
+            <p className="mt-1 text-xs text-[var(--review-muted)]">Confirm the supplier took {group.required} complete sets.</p>
+            <button type="button" disabled={pending || !!emptyInputMessage} className="primary mt-2 min-h-11 w-full"
+              onClick={() => chooseBrewery(group)}>Use {group.required} complete sets</button>
+          </>}
+          {group.selected > 0 && <button type="button" disabled={pending} className="mt-1 min-h-9 text-xs font-semibold"
+            onClick={() => chooseBrewery(group, true)}>Clear this selection</button>}
+        </section>)}
+      </div>}
+      {!emptyInputMessage && !canResolveWithChoice && emptyView.empties.some(item => item.used > 0) && <ul className="mt-1 divide-y divide-[var(--rule)]" aria-label="Full crate exchanges">
+        {emptyView.empties.filter(item => item.used > 0).map(item => <li key={item.id} className="flex items-center gap-3 py-3">
+          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-800"><CustomerIcon name="crate" className="size-5" /></span>
+          <span className="min-w-0 flex-1"><strong className="block">{item.name}</strong>
+            <span className="text-sm text-stone-600">{item.before} available</span>
+          </span>
+          <strong className="shrink-0">{Math.min(item.before, item.used)} out
+            {item.used > item.before && <span className="block text-xs text-amber-800">{item.used - item.before} short</span>}
+          </strong>
+        </li>)}
+      </ul>}
+      {(breweryChoices.length > 0 || emptyView.items.some(({ product, crates }) => (product.compatibleEmpty?.before ?? 0) > 0 && crates > 0)) && <details className="mt-3 rounded-xl border border-[var(--rule)] px-3">
+        <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold">Sent a different mix?</summary>
+        <div className="pb-3">
+      {emptyView.items.filter(({ product, crates }) => product.returnable && product.brewery && (product.returnedSets ?? 0) > 0 && crates > 0).map(({ product }) => (
+        <label key={product.id} className="mt-3 block rounded-xl border border-stone-200 p-3 text-sm font-semibold">
+          {product.name}: complete brewery sets sent
+          <span className="mt-1 block text-xs font-normal text-stone-600">
+            {product.returnedSets} {breweryLabels[product.brewery!]} sets available across all drinks. Enter only complete sets the supplier accepted.
+          </span>
+          <input className="mt-2 w-full" inputMode="numeric" placeholder="0" maxLength={10}
+            value={entered.get(product.id)?.returnedOut ?? ""} onChange={e => changeOut(product.id, { returnedOut: e.target.value })} />
+        </label>
+      ))}
+      {emptyView.items.filter(({ product, crates }) => (product.compatibleEmpty?.before ?? 0) > 0 && crates > 0).map(({ product }) => (
+        <label key={product.id} className="mt-3 block rounded-xl border border-stone-200 p-3 text-sm font-semibold">
+          {product.name}: {product.compatibleEmpty!.name} empties sent
+          <span className="mt-1 block text-xs font-normal text-stone-600">
+            {product.compatibleEmpty!.before} available. Enter only complete sets the supplier accepted.
+          </span>
+          <input className="mt-2 w-full" inputMode="numeric" placeholder="0" maxLength={10}
+            value={entered.get(product.id)?.swapOut ?? ""} onChange={e => changeOut(product.id, { swapOut: e.target.value })} />
+        </label>
+      ))}
+        </div>
+      </details>}
+      {!emptyInputMessage && emptyView.loose === 0 && emptyView.empties.length === 0 && <p className="mt-1 text-sm text-stone-600">No empties going out.</p>}
+      {emptyView.items.filter(item => item.loose > 0).map(({ product, crates, loose }) => {
+        const open = editEmpties.includes(product.id);
+        const line = entered.get(product.id);
+        return <div key={product.id} className="mt-3 space-y-3 border-b border-stone-200 pb-3">
+          <div className="flex items-center gap-2.5">
+            <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-stone-100 text-emerald-900">
+              <CustomerIcon name="crate" className="size-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <strong className="block text-sm">{product.name}</strong>
+              <span className="text-xs text-stone-600">{purchaseQuantity(0, loose, product.bottlesPerCrate)}{crates ? " extra" : ""}</span>
+            </div>
+          </div>
+          <div className="inline-flex max-w-full items-center gap-1 rounded-xl bg-stone-100 p-1" role="group" aria-label={`What went out for ${product.name}?`}>
+            <button type="button" className={`min-h-10 rounded-lg px-4 text-sm font-semibold ${!open ? "bg-white text-emerald-950 shadow-sm" : "text-stone-600"}`}
+              aria-pressed={!open} onClick={() => { setEditEmpties(visible => visible.filter(id => id !== product.id)); changeOut(product.id, { outCrates: "", outBottles: "" }); }}>
+              None
+            </button>
+            <button type="button" className={`min-h-10 rounded-lg px-4 text-sm font-semibold ${open ? "bg-white text-emerald-950 shadow-sm" : "text-stone-600"}`}
+              aria-pressed={open} onClick={() => setEditEmpties(visible => visible.includes(product.id) ? visible : [...visible, product.id])}>
+              Enter counts
+            </button>
+          </div>
+          {open && <div className="grid grid-cols-2 gap-3">
+            <label className="text-xs font-semibold">{crates ? "Extra empty crates" : "Empty crates"}
+              <input className="mt-1 w-full" inputMode="numeric" placeholder="0" maxLength={10} value={line?.outCrates ?? ""}
+                onChange={e => changeOut(product.id, { outCrates: e.target.value })} />
+            </label>
+            <label className="text-xs font-semibold">Loose empty bottles
+              <input className="mt-1 w-full" inputMode="numeric" placeholder="0" maxLength={10} value={line?.outBottles ?? ""}
+                onChange={e => changeOut(product.id, { outBottles: e.target.value })} />
+            </label>
+          </div>}
+        </div>;
+      })}
+    </section>
+    {alert}
+    <div className="sticky sale-sticky-actions z-10 flex gap-2 rounded-xl bg-[var(--surface)] py-2">
+      <button type="button" className="secondary min-h-12 min-w-12" aria-label="Back" disabled={pending} onClick={() => move("drinks")}>
+        <CustomerIcon name="chevron" className="size-4 rotate-180" />
+      </button>
+      <button type="button" className="primary min-h-12 flex-1" disabled={pending} onClick={confirmEmpties}>{pending ? "Checking…" : "Review purchase"}</button>
+    </div>
+  </div>;
+
+  if (screen === "review" && verified) return <div className="space-y-4">{tabs}
+    <form className={panel} onSubmit={event => { event.preventDefault(); save(); }}>
+      <label className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm font-semibold">
+        Purchase date <input type="date" required value={date} max={today} min="0001-01-01" disabled={pending || keep}
+          onChange={e => setDate(e.target.value)} />
+      </label>
+      <ul className="divide-y divide-[var(--rule)]">
+        {verified.items.map(({ product, crates, loose, cost, subtotal, returnedOut, swapOut }) => <li key={product.id} className="flex justify-between gap-3 py-3">
+          <div className="min-w-0"><strong className="block">{product.name}</strong><p className="text-sm text-stone-600">{purchaseQuantity(crates, loose, product.bottlesPerCrate, product.returnable)} · {deliveryMoney(cost)}/{product.returnable ? "crate" : "pack"}</p>
+            {(swapOut > 0 || returnedOut > 0) && <p className="text-xs text-stone-600">
+              {[swapOut ? `${swapOut} × ${product.compatibleEmpty!.name}` : "",
+                returnedOut ? `${returnedOut} returned ${returnedOut === 1 ? "set" : "sets"}` : ""].filter(Boolean).join(" + ")} out
+            </p>}
+          </div>
+          <strong className="shrink-0 tabular-nums">{deliveryMoney(subtotal)}</strong>
+        </li>)}
+      </ul>
+      <div className="my-3 flex items-baseline justify-between gap-2 rounded-xl bg-emerald-50 px-3 py-3 text-emerald-950">
+        <span className="text-sm font-semibold">Total cost</span><strong className="text-xl tabular-nums">{deliveryMoney(verified.total)}</strong>
+      </div>
+      <p className="mb-4 text-sm text-stone-600">{[verified.crates ? `${verified.crates} crates in` : "", verified.packs ? `${verified.packs} packs in` : "", verified.loose ? `${verified.loose} loose bottles in` : "", verified.cratesOut ? `${verified.cratesOut} ${verified.lines.some(line => line.alternate_crates_out) ? "identified" : "matching"} empties out` : "", verified.returnsOut ? `${verified.returnsOut} returned ${verified.returnsOut === 1 ? "set" : "sets"} out` : "", verified.bottlesOut ? `${verified.bottlesOut} loose empties out` : "", !verified.cratesOut && !verified.returnsOut && !verified.bottlesOut ? "No empties out" : ""].filter(Boolean).join(" · ")}</p>
+      {result?.message && <p className="mb-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-950" role="alert">{result.message}</p>}
+      {keep && <>
+        <p className="mb-2 break-all text-xs text-stone-600">Purchase reference: {requestId}</p>
+        <Link href="/sign-in?next=%2Fbusinesses" target="_blank" rel="noopener noreferrer" className="quiet-link mb-3 inline-block text-sm">Sign in in a new tab</Link>
+      </>}
+      <div className="flex gap-2">
+        <button type="button" className="secondary min-h-12" disabled={pending || keep}
+          onClick={() => move(result?.state === "rejected" ? "drinks" : "empties")}>{result?.state === "rejected" ? "Check again" : "Back"}</button>
+        <button type="submit" className="primary min-h-12 flex-1" disabled={pending || result?.state === "rejected"}>
+          {pending ? "Saving…" : keep ? "Retry same purchase" : "Save purchase"}
+        </button>
+      </div>
+    </form>
+  </div>;
+
+  return <div className="space-y-3">{tabs}
+    {entries.length > 0 && <details className="rounded-xl border border-emerald-200 bg-emerald-50 px-3">
+      <summary className="flex min-h-11 cursor-pointer items-center gap-2 text-sm text-emerald-950">
+        <CustomerIcon name="crate" className="size-4 shrink-0" /><strong>This purchase</strong>
+        <span className="mr-auto">{entries.length} {entries.length === 1 ? "drink" : "drinks"}</span>
+        <strong className="tabular-nums">{deliveryMoney(totals)}</strong><CustomerIcon name="chevron" className="size-4 rotate-90" />
+      </summary>
+      {entries.map(item => <button type="button" key={item.productId}
+        className="flex min-h-11 w-full items-center gap-2 border-t border-emerald-200 text-left text-sm" onClick={() => changeDrink(item.productId)}>
+        <span className="min-w-0 flex-1 font-semibold">{productsById.get(item.productId)?.name}</span><span>{productsById.has(item.productId) ? entryQuantity(item, productsById.get(item.productId)!) : ""}</span><SaleIcon name="edit" className="size-4 shrink-0" />
+      </button>)}
+    </details>}
+    <section aria-label="Pick drinks">
+      <h2 className="mb-2 text-xl font-extrabold">Pick drinks</h2>
+      <label className="relative block">
+        <SaleIcon name="search" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-stone-500" />
+        <input type="search" aria-label="Find a drink" placeholder="Find a drink" value={query} className="min-h-11 w-full pl-9"
+          onChange={e => { setQuery(e.target.value); setShowAll(false); }} />
+      </label>
+      <ul className="mt-2" aria-label="Drinks available for purchase">
+        {matches.slice(0, showAll ? undefined : 8).map(product => <li key={product.id}>
+          <button type="button" className={rowClass}
+            disabled={pending || (!entered.has(product.id) && entries.length >= 50)} onClick={() => changeDrink(product.id)}>
+            <span className="size-9 shrink-0 overflow-hidden rounded-lg"><ProductImage name={product.name} src={product.image} /></span>
+            <span className="min-w-0 flex-1"><strong className="block text-sm">{product.name}</strong>
+              <span className="text-xs text-stone-600">{entered.has(product.id) ? `${entryQuantity(entered.get(product.id)!, product)} added` : `${product.bottlesPerCrate} per ${product.returnable ? "crate" : "pack"}${product.stock === 0 ? " · Out of stock" : ""}`}</span>
+            </span>
+            <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-900">
+              <SaleIcon name={entered.has(product.id) ? "edit" : "plus"} className="size-4" />
+            </span>
+          </button>
+        </li>)}
+      </ul>
+      {matches.length === 0 && <p className="py-3 text-sm text-stone-600">No matching drinks.</p>}
+      {matches.length > 8 && !showAll && <button type="button" className="depot-flow-control" onClick={() => setShowAll(true)}>Show all drinks</button>}
+    </section>
+    {alert}
+    <div className="sticky sale-sticky-actions z-10 rounded-xl bg-[var(--surface)] py-2">
+      <button type="button" className="primary min-h-12 w-full" disabled={!entries.length || pending} onClick={startReview}>
+        {pending ? "Checking empties…" : "Next: Empties"}
+      </button>
+    </div>
+    {recent.length > 0 && <details className={panel}>
+      <summary className="cursor-pointer text-base font-extrabold">Purchase history</summary>
+      <div className="mt-3 space-y-2">{recent.map(receipt => <Receipt key={receipt.id} receipt={receipt} />)}</div>
+    </details>}
+  </div>;
+}

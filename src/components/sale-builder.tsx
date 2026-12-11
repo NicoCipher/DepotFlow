@@ -416,6 +416,10 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
     if (desiredMode === "retail" && mode === "wholesale")
       setMessage("This drink has no retail bottle price. Check the wholesale price before adding it.");
   }
+  // Leaving the quantity screen never changes a line already in the sale.
+  function backToDrinks() {
+    update({ step: "drinks", editingId: "", crates: "0", fraction: 0, eighths: 0, bottles: "0" });
+  }
   function requestQuantityMode(next: "wholesale" | "retail") {
     if (next === pricingMode) return;
     if (Number(draft.crates) > 0 || Number(draft.bottles) > 0 || draft.fraction > 0 || (draft.eighths ?? 0) > 0) {
@@ -462,9 +466,11 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
     if (amount > 0 && !canIncreaseQuantity(field)) return;
     update({ [field]: String(next) });
   }
+  const hasSelectedQuantity = Number(draft.crates) > 0 || Number(draft.bottles) > 0 ||
+    draft.fraction > 0 || (draft.eighths ?? 0) > 0;
   let preview: ReturnType<typeof priceQuantity> | undefined;
   let quantityError = "";
-  if (product && !cratesInputError && !bottlesInputError)
+  if (product && hasSelectedQuantity && !cratesInputError && !bottlesInputError)
     try {
       preview = priceSelection(product, quantity());
     } catch (error) {
@@ -1534,7 +1540,10 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   const editing = draft.lines.some((line) => line.productId === product.id);
                   const amount = (roundPerLine ? formatWholeNaira : formatNaira)(priceSelection(product, selected).lineTotal);
                   startTransition(async () => {
-                    if (await sales.update({ lines, step: "drinks" })) {
+                    if (await sales.update({
+                      lines, step: "drinks", editingId: "",
+                      ...(editing ? {} : { productQuery: "" }),
+                    })) {
                       setMessage("");
                       setCancelDraftId(null);
                       setNotice(product.name + " " + saleQuantityLabel(selected) + (editing ? " updated" : " added to this sale") + " · " + amount);
@@ -1736,9 +1745,9 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 <button
                   type="button"
                   className="secondary !min-h-11 shrink-0 !px-3 !py-2"
-                  onClick={() => update({ step: "drinks" })}
+                  onClick={backToDrinks}
                 >
-                  Back
+                  Back to drinks
                 </button>
                 <button type="submit" className="primary !min-h-11 min-w-0 flex-1 !py-2" disabled={!preview}>
                   {draft.lines.some((l) => l.productId === product.id)
@@ -1754,7 +1763,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
             <p>This drink is no longer available.</p>
             <button
               className="secondary w-full"
-              onClick={() => update({ step: "drinks" })}
+              onClick={backToDrinks}
             >
               Back to drinks
             </button>

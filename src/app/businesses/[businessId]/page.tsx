@@ -1,3 +1,4 @@
+import { readSalePayments } from "@/lib/depot/sale-payments";
 import { getDepotPageSession, readDepotPageMemberships, depotPageSalesAvailable, readDepotPageReturnAccess } from "@/lib/businesses/depot-page-session";
 import { parseOwnerStartingStock } from "@/domain/owner-starting-stock";
 import Link from "next/link";
@@ -28,18 +29,21 @@ export default async function DepotHome({ params }: {
   const base = `/businesses/${businessId}`;
   const settingUp = depot.business_status === "setup";
   if (!settingUp) {
-    const [canSell, result, receiving, payment, returns] = await Promise.all([
+    const day = businessDateInLagos();
+    const [canSell, result, receiving, payment, returns, allocations] = await Promise.all([
       depotPageSalesAvailable(supabase, businessId),
       supabase.from("sales").select("business_id,total_amount,paid_amount", { count: "exact" })
-        .eq("business_id", businessId).eq("business_date", businessDateInLagos())
+        .eq("business_id", businessId).eq("business_date", day)
         .eq("receipt_status", "valid").limit(1000),
       supabase.rpc("can_receive_business_stock", { p_business_id: businessId }),
       supabase.rpc("can_record_business_customer_payment", { p_business_id: businessId }),
       readDepotPageReturnAccess(supabase, businessId),
+      readSalePayments(supabase, businessId, [], day),
     ]);
     const rows = result.data;
     // Never pass off a capped, partial or unverified result as a daily total.
-    const today = result.error ? null : summarizeDepotSalesDay(businessId, rows, result.count);
+    const checkout = result.error || allocations.failed ? null : summarizeDepotSalesDay(businessId, rows, result.count);
+    const today = checkout ? { ...checkout, paid: (Math.round(checkout.paid * 100) + (allocations.data?.dayAmount ?? 0) * 100) / 100 } : null;
     const dayLabel = new Intl.DateTimeFormat("en-NG", {
       timeZone: "Africa/Lagos", weekday: "long", day: "numeric", month: "long",
     }).format(new Date());

@@ -163,7 +163,7 @@ export function RecordHistoryRow({ item, navigable = true, combinedAmountLabel, 
                 {view.compactPaidSale ? <>
                   <span className="sr-only">Paid in full</span><span aria-hidden="true">Paid</span>
                   {compactMethod && <span className="ml-1">· {compactMethod}</span>}
-                </> : view.combined && item.checkout_balance !== null && item.checkout_balance > 0
+                </> : view.combined && !view.paidLater && item.checkout_balance !== null && item.checkout_balance > 0
                   ? `Balance after ${formatNaira(item.checkout_balance)}`
                   : view.status}
               </span>}

@@ -12,6 +12,7 @@ try {
 await go("supabase/tests/bootstrap.sql");
 await go("supabase/tests/fixtures/bootstrap_storage_for_history.sql");
 for(const file of fs.readdirSync("supabase/migrations").filter(f=>f.endsWith(".sql")).sort()){
+ if(file==="20261210133000_stock_deliveries_with_cost.sql") continue; // Install after frozen checkout candidates.
  if(file.startsWith("20261030100000")) await go("supabase/tests/fixtures/tenant_client_maintenance_acl_before.sql");
  if(file.startsWith("20261018112000")) await db.exec("alter table auth.users owner to supabase_auth_admin; grant usage on schema auth to supabase_auth_admin");
  if(file.startsWith("20261018124000")) await db.exec("update private.legacy_creation_cutover_gate set authorized=true,authorized_at=now() where singleton; begin; set local depotflow.legacy_creation_cutover_attempt='confirmed'");
@@ -176,6 +177,17 @@ await go("docs/release-evidence/candidate-pilot-money-brought-forward.sql");
 await go("supabase/tests/business-browser/verify_pilot_money_brought_forward.sql");
 console.log("PASS: active scoped customer opening is atomic, retry-safe and not a sale or payment.");
 await go("docs/release-evidence/candidate-scoped-pilot-stock-receiving.sql");
+await go("supabase/migrations/20261210133000_stock_deliveries_with_cost.sql");
 await go("supabase/tests/business-browser/verify_scoped_pilot_stock_receiving.sql");
 console.log("PASS: scoped historical receiving adds 72 bottles, uses three exact empties, and replays once.");
+await go("docs/release-evidence/candidate-customer-empty-intake.sql");
+await go("docs/release-evidence/candidate-fix-empty-intake-grouping.sql");
+await go("docs/release-evidence/candidate-brewery-surplus-empty-stock.sql");
+await go("docs/release-evidence/candidate-owner-agreed-empty-settlement.sql");
+await go("docs/release-evidence/candidate-brewery-returns-purchases.sql");
+await go("supabase/tests/business-browser/verify_brewery_returns_purchases.sql");
+console.log("PASS: all brewery returns are posted once and can be spent explicitly in tenant purchases.");
+await go("docs/release-evidence/candidate-opening-brewery-stock-carry-forward.sql");
+await go("supabase/tests/business-browser/verify_opening_brewery_stock_carry_forward.sql");
+console.log("PASS: confirmed opening sets carry forward once by brewery; loose, stale and oversized records are excluded.");
 } finally {await db.close();}
