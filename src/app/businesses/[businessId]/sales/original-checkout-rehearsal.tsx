@@ -10,22 +10,24 @@ import type { CheckoutRuntime } from "@/components/checkout-runtime";
 import { requestSharedDepotBalance,requestSharedDepotReview } from "@/domain/shared-depot-review";
 import type { SaleCatalog } from "@/domain/sale-builder";
 import type { CheckoutDepositRates } from "@/domain/checkout-deposit";
-import { saveOriginalCheckoutRehearsal,recoverOriginalCheckoutRehearsal,saveOriginalDepotPilotSale,recoverOriginalDepotPilotSale,closeMissingOriginalDepotPilotSale } from "./shared-checkout-actions";
+import { saveOriginalCheckoutRehearsal,recoverOriginalCheckoutRehearsal,saveOriginalDepotPilotSale,recoverOriginalDepotPilotSale,closeMissingOriginalDepotPilotSale,saveOriginalPackingRehearsal,recoverOriginalPackingRehearsal } from "./shared-checkout-actions";
 
-export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite,pilot=false,exactPriceVersion,initiallyShowPaused=false,packingPreviewOptions}:{
-  businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;depositRates:CheckoutDepositRates|null;allowSyntheticWrite:boolean;pilot?:boolean;exactPriceVersion?:ExactCheckoutPriceVersion|null;initiallyShowPaused?:boolean;packingPreviewOptions?:CheckoutRuntime["packingPreviewOptions"];
+export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite,pilot=false,exactPriceVersion,initiallyShowPaused=false,packingPreviewOptions,packingRehearsal=false}:{
+  businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;depositRates:CheckoutDepositRates|null;allowSyntheticWrite:boolean;pilot?:boolean;exactPriceVersion?:ExactCheckoutPriceVersion|null;initiallyShowPaused?:boolean;packingPreviewOptions?:CheckoutRuntime["packingPreviewOptions"];packingRehearsal?:boolean;
 }) {
   const runtime=useMemo<CheckoutRuntime>(()=>{
     const scope={businessId,sessionOwnerId};
     const root=`/businesses/${businessId}`;
     const canWrite=pilot||allowSyntheticWrite;
+    const packingFixture=packingRehearsal && allowSyntheticWrite && !pilot;
     const save=pilot?saveOriginalDepotPilotSale:saveOriginalCheckoutRehearsal;
     const recover=pilot?recoverOriginalDepotPilotSale:recoverOriginalCheckoutRehearsal;
     const noWrite=async()=>{throw new Error("This rehearsal cannot record or recover a sale.");};
     return {
       kind:"depot",
       // Only the synthetic signed-in Data API may provide these choices.
-      packingPreviewOptions:allowSyntheticWrite && !pilot ? packingPreviewOptions : undefined,
+      packingPreviewOptions:packingFixture ? packingPreviewOptions : undefined,
+      packingSaveAvailable:packingFixture && Boolean(packingPreviewOptions?.length),
       readOnly:!canWrite,
       exactPricing:canWrite&&Boolean(exactPriceVersion),
       exactPriceVersion: exactPriceVersion ?? undefined,
@@ -47,8 +49,14 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
           return {error:"Could not check the recorded previous balance.",code:"debt_unavailable"};
         return {catalog:snapshot.catalog,amount:snapshot.previousBalance.state==="recorded"?snapshot.previousBalance.amount:0,depositRates:snapshot.depositRates};
       },
-      saveSale:canWrite ? (requestId,draft,confirmed)=>save(scope,requestId,draft,confirmed) : noWrite,
-      recoverSale:canWrite ? requestId=>recover(scope,requestId) : noWrite,
+      saveSale:canWrite ? (requestId,draft,confirmed)=>draft.packing===undefined
+        ? save(scope,requestId,draft,confirmed)
+        : packingFixture && packingPreviewOptions?.length ? saveOriginalPackingRehearsal(scope,requestId,draft,confirmed) : noWrite()
+        : noWrite,
+      recoverSale:canWrite ? (requestId,draft)=>draft.packing===undefined
+        ? recover(scope,requestId)
+        : packingFixture ? recoverOriginalPackingRehearsal(scope,requestId,draft) : noWrite()
+        : noWrite,
       closeMissingSale:pilot ? requestId=>closeMissingOriginalDepotPilotSale(scope,requestId) : undefined,
       splitEnabled:canWrite,
       multiEnabled:canWrite,
@@ -60,7 +68,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
         customers:`${root}/customers`,
       },
     };
-  },[businessId,sessionOwnerId,depositRates,allowSyntheticWrite,pilot,exactPriceVersion,packingPreviewOptions]);
+  },[businessId,sessionOwnerId,depositRates,allowSyntheticWrite,pilot,exactPriceVersion,packingPreviewOptions,packingRehearsal]);
   return <section aria-label={pilot?"Original depot checkout":"Original checkout rehearsal"}>
     {pilot ? <>
       <nav aria-label="Depot shortcuts" className="mb-2 hidden flex-wrap gap-x-2 gap-y-1 sm:flex">

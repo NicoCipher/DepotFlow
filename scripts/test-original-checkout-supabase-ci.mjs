@@ -1631,6 +1631,57 @@ try{
      sql(`update private.packing_checkout_gate set enabled=true where business_id='${depot}'`);
    }
    console.log("PASS: signed-in GoTrue API saves and replays one no-deposit crate sale and recovers its receipt after pause.");
+   // A separate fixture crate, not a duplicate of the previous sale.
+   sql(`update private.packing_bare_crate_stock set quantity=1 where business_id='${depot}' and crate_type_id='${fixtureCrate.id}'`);
+   const actualPhone=await signIn("rehearsal-owner-a@example.test");
+   try {
+     const mobileCount=Number(sql(`select count(*) from public.sales where business_id='${depot}'`));
+     const mobileStock=getStock();
+     const salePath=app+"/businesses/"+depot+"/sales?rehearseOriginal=1&exactPricing=1&packCrate=1";
+     assert.equal((await actualPhone.goto(salePath)).status(),200);
+     const mobile=actualPhone.getByRole("region",{name:"Original checkout rehearsal"});
+     await mobile.getByRole("button",{name:/No Opening Balance/}).click();
+     await mobile.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:fixtureDrinks[0].name}).click();
+     await mobile.getByRole("button",{name:"Add one wholesale bottle",exact:true}).click();
+     await mobile.getByRole("button",{name:"Add to sale",exact:true}).click();
+     await mobile.getByRole("button",{name:"Next: Empty returns"}).click();
+     await mobile.getByRole("button",{name:"Taking a crate?",exact:true}).click();
+     await mobile.getByRole("button",{name:"Add one "+fixtureCrate.label,exact:true}).click();
+     await mobile.getByRole("button",{name:"Taking 1 crate",exact:true}).waitFor();
+     await mobile.getByRole("group",{name:"Empties returned",exact:true}).getByRole("button",{name:"All returned",exact:true}).click();
+     await mobile.getByRole("group",{name:"How the customer paid"}).getByRole("button",{name:"Cash",exact:true}).click();
+     await mobile.getByRole("button",{name:"Full",exact:true}).click();
+     await mobile.getByRole("button",{name:"Review · Collect ₦110",exact:true}).click();
+     await mobile.getByText("Carry crates: 1",{exact:true}).waitFor();
+     await mobile.getByRole("button",{name:"Continue to save",exact:true}).click();
+     let packingDropped=false;
+     await actualPhone.route(url=>url.pathname===route,async intercepted=>{
+       const req=intercepted.request();
+       if(packingDropped || req.method()!=="POST" || !req.headers()["next-action"]) return intercepted.continue();
+       packingDropped=true;
+       const res=await intercepted.fetch();
+       assert.equal(res.status(),200);
+       await intercepted.abort();
+     });
+     const lost=actualPhone.waitForEvent("requestfailed",{predicate:req=>
+       new URL(req.url()).pathname===route && req.method()==="POST" && Boolean(req.headers()["next-action"])});
+     await mobile.getByRole("button",{name:"Confirm & save sale",exact:true}).click();
+     await lost;
+     await mobile.getByRole("button",{name:"Check Sale",exact:true}).waitFor();
+     assert.equal(Number(sql(`select count(*) from public.sales where business_id='${depot}'`)),mobileCount+1);
+     assert.deepEqual(getStock(),[mobileStock[0]-1,mobileStock[1]]);
+     assert.equal(sql(`select quantity from private.packing_bare_crate_stock where business_id='${depot}' and crate_type_id='${fixtureCrate.id}'`),"0");
+     await actualPhone.reload();
+     await mobile.getByRole("button",{name:"Check Sale",exact:true}).click();
+     await actualPhone.getByRole("heading",{name:"Sale recorded",exact:true}).waitFor();
+     const link=actualPhone.getByRole("link",{name:"View receipt",exact:true});
+     const receipt=await link.getAttribute("href");
+     assert.match(receipt,/\/sales\/[0-9a-f-]{36}\/receipt$/);
+     const receiptId=receipt.split("/").at(-2);
+     assert.equal(sql(`select count(*) from private.packing_crate_loans where business_id='${depot}' and sale_id='${receiptId}' and issued=1 and deposit_per_crate=0`),"1");
+     assert.equal(Number(sql(`select count(*) from public.sales where business_id='${depot}'`)),mobileCount+1);
+     console.log("PASS: mobile Confirm & save issues one crate; after lost response and reload Check Sale opens that same original receipt.");
+   } finally { await actualPhone.context().close(); }
  }
 
 

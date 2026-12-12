@@ -2469,8 +2469,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                   <p className="mt-1 text-xs text-stone-700">Confirm to update stock, payment and customer balance.</p>
                 </div>
               )}
-            {runtime.packingPreviewOptions && draft.packing !== undefined && !saveUncertain && (
-              <p role="status" className="mb-2 text-sm text-amber-900">Test carry crate selected. This preview can’t save a crate sale.</p>
+            {runtime.packingSaveAvailable && typeof draft.packing==="object" && !saveUncertain && (
+              <p role="status" className="mb-2 text-sm font-semibold">Carry crates: {draft.packing.selected.reduce((n,row)=>n+row.quantity,0)}</p>
             )}
             {!runtime.readOnly && (saveUncertain || finalSaveConfirmed) && (
               <button
@@ -2481,7 +2481,9 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 startTransition(async () => {
                   const activeDraftId = sales.state.active?.id;
                   if (runtime.readOnly || !activeDraftId || reviewSaveBlocked) return;
-                  if (!saveUncertain && draft.packing !== undefined) {
+                  if (!saveUncertain && draft.packing !== undefined && (!runtime.packingSaveAvailable ||
+                      draft.packing==="needs_review" || customer?.empties_deposit_required!==false ||
+                      draft.paymentMode!=="single" || Number(draft.oldDebtPaid)>0)) {
                     setMessage(packingSaveNeedsReview);
                     return;
                   }
