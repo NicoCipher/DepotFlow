@@ -955,7 +955,7 @@ try{
  assert.equal((await walkin.goto(app+namedAccount)).status(),200);
  await walkin.getByRole("region",{name:"Current balances",exact:true})
    .getByText(naira(storedOpening-500),{exact:true}).waitFor();
- assert.equal(await walkin.getByText("Money owed",{exact:true}).count(),1,"Only the at-a-glance balance should appear");
+ assert.equal(await walkin.getByText("Money owed",{exact:true}).filter({visible:true}).count(),1,"Only the at-a-glance balance should appear");
  const due=walkin.getByRole("region",{name:"Current balances",exact:true}).locator('[data-balance-tone="due"]');
  await due.waitFor();
  for (const theme of ["light","dark"]) {
