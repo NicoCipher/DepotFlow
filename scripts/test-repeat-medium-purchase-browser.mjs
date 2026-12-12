@@ -434,7 +434,7 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await page.getByRole("button",{name:"Add to purchase",exact:true}).click();
   await page.getByRole("button",{name:"Next: Empties",exact:true}).click();
   await page.getByRole("button",{name:"None sent",exact:true}).click();
-  await page.getByText("No empties out",{exact:true}).waitFor();
+  await page.getByText(/crates? in · No empties out$/).waitFor();
   await save.click();
   await page.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor();
   const noOut=await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot});
