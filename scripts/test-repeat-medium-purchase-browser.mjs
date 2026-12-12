@@ -394,7 +394,8 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await page.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor();
   const afterGroups=await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot});
   assert.ifError(afterGroups.error);
-  assert.equal(afterGroups.data.returnedCrateStock.NB,beforeGroups.data.returnedCrateStock.NB-2);
+  assert.ok(beforeGroups.data.returnedCrateStock.NB>=2,"The fixture must have returned NB sets before the purchase");
+  assert.equal(afterGroups.data.returnedCrateStock.NB??0,beforeGroups.data.returnedCrateStock.NB-2);
   assert.equal(afterGroups.data.returnedCrateStock.GN,1);
   assert.equal(exactCounts(),exactBefore,"Pooled counts must not spend identified crates.");
   assert.equal(readStock(sql),120);
@@ -421,5 +422,29 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   assert.deepEqual((await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot})).data.recent,
     afterGroups.data.recent,"Reopening Records must not rewrite the receipt.");
   console.log("PASS: Android saves actual partial counts for two breweries as one receipt without using identified crates.");
+
+  await page.getByRole("link",{name:"Record purchase",exact:true}).click();
+  await page.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Record another purchase",exact:true}).click();
+  await search.waitFor();
+  await search.fill("Medium Heineken");
+  await drinks.getByRole("button",{name:/^Medium Heineken.*20 per crate/i}).click();
+  await page.getByLabel("Full crates",{exact:true}).fill("1");
+  await page.getByLabel("Cost per crate (₦)",{exact:true}).fill("18700");
+  await page.getByRole("button",{name:"Add to purchase",exact:true}).click();
+  await page.getByRole("button",{name:"Next: Empties",exact:true}).click();
+  await page.getByRole("button",{name:"None sent",exact:true}).click();
+  await page.getByText("No empties out",{exact:true}).waitFor();
+  await save.click();
+  await page.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor();
+  const noOut=await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot});
+  assert.ifError(noOut.error);
+  assert.deepEqual(noOut.data.returnedCrateStock,afterGroups.data.returnedCrateStock);
+  assert.equal(exactCounts(),exactBefore);
+  assert.equal(readStock(sql),140);
+  const newNone=noOut.data.recent.find(r=>!afterGroups.data.recent.some(old=>old.id===r.id));
+  assert.ok(newNone&&newNone.lines.length===1&&newNone.lines[0].fullCratesOut===0);
+  console.log("PASS: None sent saves a full-crate purchase without deducting any empties.");
+
 
 }
