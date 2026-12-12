@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { breweryLabels } from "@/domain/brewery-surplus-empty-stock";
 import { useEffect, useState, useTransition } from "react";
-import { classifyCataloguePurchaseChoices, firstCataloguePurchaseKey, purchaseCatalogueMatches, purchasePackageLabel, type CataloguePurchaseChoice } from "@/domain/purchase-catalogue";
+import { purchaseOnlyNbPoolIdentity, classifyCataloguePurchaseChoices, firstCataloguePurchaseKey, purchaseCatalogueMatches, purchasePackageLabel, type CataloguePurchaseChoice } from "@/domain/purchase-catalogue";
 import { CustomerIcon } from "@/components/customer-icon";
 import { PurchaseFirstCatalogue } from "@/components/purchase-first-catalogue";
 import { ProductImage } from "@/components/product-image";
@@ -158,7 +158,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
 
   if (businessId && firstCatalogue?.firstPurchase) {
     return <PurchaseFirstCatalogue depotId={businessId} ownerId={ownerId} name={firstCatalogue.name} units={firstCatalogue.firstPurchase.units} packKind={firstCatalogue.firstPurchase.packKind}
-      catalogueId={firstCatalogue.id} nbAvailable={firstCatalogue.id==="8c0fed6f-0241-4f32-b8fa-a35b16da2e69"?nbAvailable:0} today={today} onBack={() => setFirstCatalogue(undefined)} />;
+      catalogueId={firstCatalogue.id} nbAvailable={purchaseOnlyNbPoolIdentity(firstCatalogue.id, firstCatalogue.firstPurchase.units) ? nbAvailable : 0} today={today} onBack={() => setFirstCatalogue(undefined)} />;
   }
 
   const alert = message ? <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">{message}</p> : null;

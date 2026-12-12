@@ -19,3 +19,11 @@ test("a repeat delivery defaults to zero out and verifies explicit pooled emptie
   assert.equal(line.expected_brewery_returns,3);
   assert.equal(line.expected_empties,0);
 });
+
+test("only canonical Tiger qualifies for the NB pool, not a similarly sized crate",()=>{
+  const tiger = {...medium, catalogueId:"2293e9e3-f9a3-4216-940d-07a644710868", variant:"nb-tiger20"};
+  assert.equal(canUsePurchaseOnlyNbPool(tiger),true);
+  for(const changes of [{variant:medium.variant},{pockets:12},{family:"Guinness"},
+    {catalogueId:medium.catalogueId},{legacy:true},{returnable:false},{units:24}])
+    assert.equal(canUsePurchaseOnlyNbPool({...tiger,...changes}),false);
+});

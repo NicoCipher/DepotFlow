@@ -25,7 +25,10 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
       "brewery-returns-purchases", "opening-brewery-stock-carry-forward",
       "first-catalogue-purchases", "first-catalogue-linked-returns",
       "first-medium-nb-pool-purchase", "repeat-medium-nb-purchases", "depotflow-sealed-pack-purchases",
+      "depotflow-complete-family-purchase-policy", "depotflow-tiger-family-purchases",
     ].map(name => `docs/release-evidence/candidate-${name}.sql`),
+    "supabase/tests/business-browser/verify_depotflow_complete_family_purchase_policy.sql",
+    "supabase/tests/business-browser/verify_tiger_family_purchases.sql",
     "supabase/tests/business-browser/seed_repeat_medium_purchase_browser.sql",
     "supabase/tests/business-browser/verify_depotflow_sealed_pack_purchases.sql",
   ];
@@ -152,4 +155,30 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await page.reload();
   assert.deepEqual(await proof(60,poolBefore-1),withCans,"Sealed purchase was duplicated on reload");
   console.log("PASS: real Android-sized first sealed Amstel purchase writes one receipt, adds 48 cans and uses zero empties.");
+  await search.waitFor();
+  await search.fill("Tiger");
+  await drinks.getByRole("button",{name:/^Tiger.*20 per crate/i}).click();
+  await page.getByRole("heading",{name:"Tiger",exact:true}).waitFor();
+  await page.getByLabel("Crates received",{exact:true}).fill("1");
+  await page.getByLabel("Cost per crate (₦)",{exact:true}).fill("15600");
+  await page.getByRole("radio",{name:"NB returned sets",exact:true}).check();
+  await page.getByRole("button",{name:"Review purchase",exact:true}).click();
+  await page.getByRole("heading",{name:"Review Tiger purchase",exact:true}).waitFor();
+  await page.getByText(/1 NB returned sets out/).waitFor();
+  assert.deepEqual(await proof(60,poolBefore-1),withCans,"Tiger review must not consume empties");
+  await page.getByRole("button",{name:"Save purchase",exact:true}).click();
+  await page.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor();
+  await page.getByText(/20 bottles of Tiger added/).waitFor();
+  const tigerFirst=await proof(60,poolBefore-2);
+  const tigerReceipt=tigerFirst.find(r=>!withCans.some(prior=>prior.id===r.id));
+  assert.equal(tigerFirst.length,withCans.length+1);
+  assert.equal(tigerReceipt.total,15600);
+  assert.equal(tigerReceipt.lines[0].breweryReturnsOut,1);
+  assert.equal(tigerReceipt.lines[0].bottlesPerCrate,20);
+  assert.equal(sql(`select s.total_bottles from public.stock s join public.products p on p.id=s.product_id
+    where p.id='${tigerReceipt.lines[0].productId}' and p.purchase_only and not p.is_active`),"20");
+  await page.reload();
+  assert.deepEqual(await proof(60,poolBefore-2),tigerFirst,"Tiger reload duplicated the first receipt");
+  console.log("PASS: Android Tiger first purchase adds 20 bottles and one receipt, spends one NB set once and leaves Sales disabled.");
+
 }
