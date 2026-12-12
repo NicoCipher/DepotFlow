@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
-import { isSealedPurchaseKind, type SealedPurchaseKind } from "@/domain/purchase-catalogue";
+import { isSealedPurchaseKind, purchaseOnlyNbPoolIdentity, type SealedPurchaseKind } from "@/domain/purchase-catalogue";
 import { isUuid } from "@/domain/ids";
 import { readDeliveryReceipt, type DeliveryReceipt } from "@/domain/stock-deliveries";
 
@@ -15,9 +15,9 @@ export async function saveFirstCataloguePurchase(input: FirstCataloguePurchase):
   { state: "saved"; receipt: DeliveryReceipt } | { state: "unknown" | "rejected"; message: string }
 > {
   const isNb=input.expectedNbReturns!==undefined;
-  if(isNb && (input.catalogueId!=="8c0fed6f-0241-4f32-b8fa-a35b16da2e69" ||
+  if(isNb && (!purchaseOnlyNbPoolIdentity(input.catalogueId,input.expectedUnits) ||
     !Number.isSafeInteger(input.expectedNbReturns) || input.crates>(input.expectedNbReturns??0) ||
-    input.fullEmptiesOut!==input.crates || input.expectedUnits!==20)) {
+    input.fullEmptiesOut!==input.crates)) {
     return {state:"rejected",message:"Check the NB empties and crates received."};
   }
   if ((input.packKind !== undefined && (!isSealedPurchaseKind(input.packKind) || isNb)) ||
