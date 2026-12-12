@@ -283,7 +283,9 @@ revoke all on function private.canonical_packing_selection(jsonb)
 
 create function private.save_named_sale_with_no_deposit_packing(p_business uuid, p_request uuid,
   p_customer uuid, p_date date, p_paid numeric, p_method text, p_lines jsonb, p_returned_crates jsonb,
-  p_returned_bottles jsonb, p_packing jsonb)
+  p_returned_bottles jsonb, p_packing jsonb,
+  p_empties_revision bigint default null,p_empties_received integer default null,p_empties_method text default null,
+  p_tenders jsonb default null,p_opening_balance integer default null,p_paid_old integer default null,p_old_method text default null)
 returns jsonb language plpgsql set search_path = ''
 as $body$
 declare
@@ -295,12 +297,21 @@ declare
   v_sale uuid;
   v_result jsonb;
   v_uncrated bigint;
+  v_ordinary_deposit boolean;
+  v_old_payment boolean;
 begin
   if p_business is null or p_request is null or p_customer is null
     or jsonb_typeof(p_packing) is distinct from 'array' then
     raise exception 'Choose a named customer and packing crates' using errcode = '22023';
   end if;
   v_ordered := private.canonical_packing_selection(p_packing);
+  v_ordinary_deposit := p_empties_revision is not null or p_empties_received is not null or p_empties_method is not null;
+  v_old_payment := p_opening_balance is not null or p_paid_old is not null or p_old_method is not null;
+  if p_method is null or (p_method='mixed') is distinct from (p_tenders is not null)
+    or (v_old_payment and (p_opening_balance is null or p_paid_old is null or p_old_method is null))
+    or (v_ordinary_deposit and (p_empties_revision is null or p_empties_received is null or p_empties_method is null))
+  then raise exception 'Review the drinks and previous-balance payments' using errcode='22023'; end if;
+
 
   -- This is the same lock as the underlying ordinary sale path. The existing
   -- writer still rechecks authorization and the original entire drink payload.
@@ -310,19 +321,30 @@ begin
     if v_prior.customer_id is distinct from p_customer or v_prior.selection is distinct from v_ordered then
       raise exception 'Packing details changed on an existing sale' using errcode = '22023';
     end if;
-    v_result := public.save_business_sale_v2(p_business,p_request,p_customer,p_date,p_paid,p_method,p_lines,
-      p_returned_crates,p_returned_bottles);
-    if (v_result->>'id')::uuid is distinct from v_prior.sale_id then
-      raise exception 'Packing sale receipt changed' using errcode = '23514';
-    end if;
-    return v_result || jsonb_build_object('packing',private.packing_crates_for_receipt(p_business,v_prior.sale_id));
-  end if;
-  if exists(select 1 from public.sales where business_id=p_business and request_id=p_request) then
+  elsif exists(select 1 from public.sales where business_id=p_business and request_id=p_request) then
     raise exception 'Cannot add packing crates to a posted sale' using errcode = '22023';
   end if;
 
-  v_result := public.save_business_sale_v2(p_business,p_request,p_customer,p_date,p_paid,p_method,p_lines,
-    p_returned_crates,p_returned_bottles);
+  if v_old_payment then
+    v_result := public.save_business_sale_with_previous_balance(p_business,p_request,p_customer,p_date,p_paid,p_method,
+      p_lines,p_returned_crates,p_returned_bottles,p_opening_balance,p_paid_old,p_old_method,p_tenders,
+      p_empties_revision,p_empties_received,p_empties_method);
+  elsif p_tenders is not null then
+    v_result := public.save_business_split_sale(p_business,p_request,p_customer,p_date,p_paid,
+      p_lines,p_returned_crates,p_returned_bottles,p_tenders,p_empties_revision,p_empties_received,p_empties_method);
+  elsif v_ordinary_deposit then
+    v_result := public.save_business_sale_with_deposit(p_business,p_request,p_customer,p_date,p_paid,p_method,
+      p_lines,p_returned_crates,p_returned_bottles,p_empties_revision,p_empties_received,p_empties_method);
+  else
+    v_result := public.save_business_sale_v2(p_business,p_request,p_customer,p_date,p_paid,p_method,
+      p_lines,p_returned_crates,p_returned_bottles);
+  end if;
+  if v_prior.sale_id is not null then
+    if (v_result->>'id')::uuid is distinct from v_prior.sale_id then
+      raise exception 'Packing sale receipt changed' using errcode='23514';
+    end if;
+    return v_result || jsonb_build_object('packing',private.packing_crates_for_receipt(p_business,v_prior.sale_id));
+  end if;
   v_sale := (v_result->>'id')::uuid;
   perform 1 from public.sales where business_id=p_business and id=v_sale and request_id=p_request and customer_id=p_customer;
   if not found then raise exception 'Packing sale receipt unavailable' using errcode = '23514'; end if;
@@ -355,6 +377,6 @@ begin
   return v_result || jsonb_build_object('packing',private.packing_crates_for_receipt(p_business,v_sale));
 end;
 $body$;
-revoke all on function private.save_named_sale_with_no_deposit_packing(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb,jsonb)
+revoke all on function private.save_named_sale_with_no_deposit_packing(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb,jsonb,bigint,integer,text,jsonb,integer,integer,text)
   from public, anon, authenticated, service_role;
 commit;

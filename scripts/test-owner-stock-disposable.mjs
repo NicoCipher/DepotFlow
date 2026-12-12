@@ -241,4 +241,6 @@ await go("docs/release-evidence/verify-packing-refund-record.sql");
 console.log("PASS: owner records packing refund once without moving stock or money; transfer evidence cannot be reused.");
 await go("docs/release-evidence/verify-packing-checkout-options.sql");
 console.log("PASS: packing options default off and exclude unverified stock.");
+await go("docs/release-evidence/verify-no-deposit-packing-tenders.sql");
+console.log("PASS: no-deposit carry crate preserves mixed tenders and prior balance.");
 } finally {await db.close();}

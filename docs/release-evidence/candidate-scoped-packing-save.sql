@@ -17,17 +17,20 @@ revoke all on function private.lock_packing_checkout_scope(uuid) from public,ano
 
 create function private.save_scoped_no_deposit_packing(
  p_business uuid,p_request uuid,p_customer uuid,p_date date,p_paid numeric,p_method text,
- p_lines jsonb,p_returned_crates jsonb,p_returned_bottles jsonb,p_packing jsonb
+ p_lines jsonb,p_returned_crates jsonb,p_returned_bottles jsonb,p_packing jsonb,
+ p_empties_revision bigint default null,p_empties_received integer default null,p_empties_method text default null,
+ p_tenders jsonb default null,p_opening_balance integer default null,p_paid_old integer default null,p_old_method text default null
 ) returns jsonb language plpgsql volatile set search_path='' as $save$
 begin
  -- The packing lock protects this entire sale, including its stock writes.
  -- After a pause, callers must use the separate receipt lookup.
  perform private.lock_packing_checkout_scope(p_business);
  return private.save_named_sale_with_no_deposit_packing(p_business,p_request,p_customer,p_date,p_paid,p_method,
-  p_lines,p_returned_crates,p_returned_bottles,p_packing);
+  p_lines,p_returned_crates,p_returned_bottles,p_packing,
+  p_empties_revision,p_empties_received,p_empties_method,p_tenders,p_opening_balance,p_paid_old,p_old_method);
 end
 $save$;
-revoke all on function private.save_scoped_no_deposit_packing(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb,jsonb)
+revoke all on function private.save_scoped_no_deposit_packing(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb,jsonb,bigint,integer,text,jsonb,integer,integer,text)
  from public,anon,authenticated,service_role;
 
 create function private.save_scoped_paid_packing(
