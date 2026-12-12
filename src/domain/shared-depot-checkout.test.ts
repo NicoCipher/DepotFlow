@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { prepareSharedDepotSale, readDepotSaleQuantity, sharedDepotReceiptPath } from "./shared-depot-checkout.ts";
+import { prepareDisposablePackingSale, prepareSharedDepotSale, readDepotSaleQuantity, sharedDepotReceiptPath } from "./shared-depot-checkout.ts";
 import { emptySaleDraft, type SaleDraft } from "./sale-builder.ts";
 
 const id=(suffix:number)=>"a7300000-0000-4000-9000-"+String(suffix).padStart(12,"0");
@@ -128,4 +128,18 @@ test("the original depot adapter keeps the rounded quote and wholesale mode in t
   assert.equal(exact.lines[0].priceVersion,"exact-naira10-per-line-v4");
   assert.equal(prepareSharedDepotSale(scope,request,snapshot,{}).lines[0].quotedTotalKobo,undefined);
   assert.throws(()=>prepareSharedDepotSale(scope,request,{...snapshot,lines:[{...rounded,priceMode:undefined}]},{},true),/reopen each drink/i);
+});
+
+test("disposable carry-crate save keeps exact price and named selection in a distinct lane",()=>{
+ const d=draft({
+  packing:{customerId:id(6),selected:[{crateTypeId:id(5),quantity:1}]},
+  lines:[{...recipe,priceMode:"wholesale",quantity:{crates:0,fraction:0,bottles:1}}],paid:"400",
+ });
+ const confirmed={exactPricing:true,exactPriceVersion:"exact-naira10-per-line-v4" as const};
+ const out=prepareDisposablePackingSale(scope,request,d,confirmed);
+ assert.deepEqual(out.selection,[{crateTypeId:id(5),quantity:1}]);
+ assert.equal(out.input.lines[0].quotedTotalKobo,"40000");
+ assert.throws(()=>prepareSharedDepotSale(scope,request,d,confirmed,true),/carry crate/);
+ assert.throws(()=>prepareDisposablePackingSale(scope,request,d,{}),/carry crate/);
+ assert.throws(()=>prepareDisposablePackingSale(scope,request,d,{...confirmed,deposit:{method:"cash",revision:1,amount:100}}),/single payment/);
 });

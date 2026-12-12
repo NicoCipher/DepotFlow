@@ -32,3 +32,16 @@ export function readPackingSaleDraft(value: unknown, customerId: string): Packin
   }
   return {customerId,selected};
 }
+
+/** Do not report success from a drink-only, extra, or deposit-bearing receipt. */
+export function matchesNoDepositPackingReceipt(value:unknown,selected:readonly PackingSelection[]):boolean {
+ if (!Array.isArray(value) || value.length!==selected.length || !selected.length) return false;
+ const quantities=new Map(selected.map(row=>[row.crateTypeId,row.quantity]));
+ if (quantities.size!==selected.length) return false;
+ for (const row of value) {
+   if (!record(row) || typeof row.crateTypeId!=="string" || !quantities.has(row.crateTypeId)
+     || row.quantity!==quantities.get(row.crateTypeId) || row.depositTotal!==0) return false;
+   quantities.delete(row.crateTypeId);
+ }
+ return quantities.size===0;
+}

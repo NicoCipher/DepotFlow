@@ -1,4 +1,4 @@
-import { packingSaveNeedsReview } from "./packing-sale-draft.ts";
+import { packingSaveNeedsReview, readPackingSaleDraft } from "./packing-sale-draft.ts";
 import { isUuid } from "./ids.ts";
 import { allocateMultiTender } from "./multi-tenders.ts";
 import { allocateSplitTender, MAX_TENDER_NAIRA } from "./sale-tenders.ts";
@@ -135,4 +135,19 @@ export function prepareSharedDepotSale(
 export function sharedDepotReceiptPath(businessId:string,saleId:string) {
   if(!isUuid(businessId)||!isUuid(saleId)) throw new Error("The depot receipt could not be verified.");
   return `/businesses/${businessId}/sales/${saleId}/receipt`;
+}
+
+/** The fixture has one deliberately narrow write path. It cannot downgrade a
+ * selected crate to an ordinary drink sale or ignore a payment field. */
+export function prepareDisposablePackingSale(
+ scope: {businessId:string;sessionOwnerId:string}, requestId:string, draft:SaleDraft,
+ confirmed:ConfirmedDepotPayment,
+) {
+ const packing=readPackingSaleDraft(draft.packing,draft.customerId);
+ if (!packing || packing==="needs_review" || confirmed?.exactPricing!==true)
+   throw new Error(packingSaveNeedsReview);
+ const input=prepareSharedDepotSale(scope,requestId,{...draft,packing:undefined},confirmed,true);
+ if (input.paymentMethod==="mixed" || input.previous || input.deposit)
+   throw new Error("This test allows a single payment without a deposit or previous balance.");
+ return {input,selection:packing.selected};
 }

@@ -1,11 +1,13 @@
 "use server";
 
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { matchesNoDepositPackingReceipt, readPackingSaleDraft } from "@/domain/packing-sale-draft";
 import { LEGACY_BASKET_PRICE_VERSION } from "@/domain/exact-checkout-review";
-import { prepareSharedDepotSale, sharedDepotReceiptPath, type ConfirmedDepotPayment } from "@/domain/shared-depot-checkout";
+import { prepareDisposablePackingSale, prepareSharedDepotSale, sharedDepotReceiptPath, type ConfirmedDepotPayment } from "@/domain/shared-depot-checkout";
 import { canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
 import { sharedCheckoutRecovery } from "@/domain/shared-depot-recovery";
 import type { SaleDraft } from "@/domain/sale-builder";
-import { checkBusinessSale, saveBusinessSale } from "./actions";
+import { checkBusinessSale, saveBusinessSale, saveDisposableBusinessPackingSale } from "./actions";
 import { createClient } from "@/lib/supabase/server";
 import { readDepotOriginalPilotAccess } from "@/lib/businesses/sales-availability";
 import { isUuid } from "@/domain/ids";
@@ -98,4 +100,34 @@ export async function recoverOriginalDepotPilotSale(scope:SharedScope,requestId:
   if(access!=="ready"&&access!=="paused")
     return sharedCheckoutRecovery({kind:"unavailable"});
   return recoverSharedDepotSaleForOriginal(scope,requestId);
+}
+
+/** A selected carry crate never falls through to the ordinary writer. */
+export async function saveOriginalPackingRehearsal(scope:SharedScope,requestId:string,draft:SaleDraft,confirmed:ConfirmedDepotPayment) {
+  if (!canWriteRehearsal(scope?.businessId)) return sharedCheckoutRecovery({kind:"unavailable"});
+  let payload:ReturnType<typeof prepareDisposablePackingSale>;
+  try { payload=prepareDisposablePackingSale(scope,requestId,draft,confirmed); }
+  catch { return sharedCheckoutRecovery({kind:"unavailable"}); }
+  const result=await saveDisposableBusinessPackingSale(payload.input,payload.selection);
+  if (result.kind==="saved") return {recovered:{saleId:result.sale.id,newlySaved:true}} as const;
+  if (result.kind==="rejected") return {error:result.message,code:"sale_not_saved"} as const;
+  return {error:result.message,code:"save_uncertain"} as const;
+}
+
+export async function recoverOriginalPackingRehearsal(scope:SharedScope,requestId:string,draft:SaleDraft) {
+  if (!canWriteRehearsal(scope?.businessId)||!isUuid(requestId)||!isUuid(scope?.sessionOwnerId))
+    return sharedCheckoutRecovery({kind:"unavailable"});
+  const packing=readPackingSaleDraft(draft.packing,draft.customerId);
+  if (!packing||packing==="needs_review") return sharedCheckoutRecovery({kind:"unavailable"});
+  const supabase=await createClient();
+  const {data:{user},error}=await supabase.auth.getUser();
+  if (error||user?.id!==scope.sessionOwnerId) return sharedCheckoutRecovery({kind:"unavailable"});
+  const result=await (supabase as SupabaseClient).rpc("disposable_packing_check",{p_business:scope.businessId,p_request:requestId});
+  const receipt=result.data;
+  if (result.error||!receipt||typeof receipt!=="object"||Array.isArray(receipt))
+    return sharedCheckoutRecovery({kind:"unavailable"});
+  if (receipt.status==="saved"&&typeof receipt.saleId==="string"&&matchesNoDepositPackingReceipt(receipt.packing,packing.selected))
+    return sharedCheckoutRecovery({kind:"saved",saleId:receipt.saleId});
+  if (receipt.status==="closed") return sharedCheckoutRecovery({kind:"closed"});
+  return sharedCheckoutRecovery({kind:"unavailable"});
 }

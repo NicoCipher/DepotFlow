@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readSaleDraft, emptySaleDraft, changeSaleCustomer, saleSaveConfirmationKey } from "./sale-builder.ts";
 import { updateActiveSale, parkActiveSale, readSaleDrafts, emptySaleDrafts } from "./sale-drafts.ts";
+import { matchesNoDepositPackingReceipt } from "./packing-sale-draft.ts";
 import { prepareSharedDepotSale } from "./shared-depot-checkout.ts";
 
 const id = (n:string)=>`a7300000-0000-4000-9000-${n.padStart(12,"0")}`;
@@ -27,4 +28,11 @@ test("invalid, duplicate or cross-customer data never becomes a drinks-only draf
  }
  assert.throws(()=>prepareSharedDepotSale({businessId:id("6"),sessionOwnerId:id("7")},id("8"),draft,{}),/carry crate/);
  assert.equal(readSaleDraft(JSON.stringify({...draft,packing:undefined})).packing,undefined);
+});
+
+test("no-deposit recovery accepts only the exact one-time crate selection",()=>{
+ const line={...packing.selected[0],depositTotal:0};
+ assert.equal(matchesNoDepositPackingReceipt([line],packing.selected),true);
+ for(const wrong of [undefined,[],[{...line,quantity:2}],[{...line,depositTotal:10}],[line,line]])
+  assert.equal(matchesNoDepositPackingReceipt(wrong,packing.selected),false);
 });
