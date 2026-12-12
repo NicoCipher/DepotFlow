@@ -173,3 +173,20 @@ test("offer the Medium Heineken NB shortcut at zero but never select it automati
   assert.equal(mediumNbQuickSelection(medium,2,1,0),null);
   assert.equal(mediumNbQuickSelection({...medium,catalogueId:"other-nb"},2,0,0),null);
 });
+
+test("a first drink and stocked drink share the exact empty crate count on one review", () => {
+  const ice = { ...trophy, id: "0-new", firstCatalogueId: "published-ice", name: "Big Ice", stock: 0, empties: 3, purchaseOnly: true };
+  const stocked = { ...trophy, empties: 3 };
+  const cart = [{ productId: ice.id, crates: "1", cost: "16850" },
+    { productId: stocked.id, crates: "2", cost: "9300" }];
+  assert.throws(() => reviewDelivery(cart, [ice, stocked]), /how many full empties went out for Big Ice/);
+  assert.equal(reviewDelivery(cart, [ice, stocked], true).total, 35450);
+  const missingStockedOut = [{ ...cart[0], fullCratesOut: "1" }, cart[1]];
+  assert.throws(() => reviewDelivery(missingStockedOut, [ice, stocked]), /how many full empties went out for Trophy/);
+  const sent = [missingStockedOut[0], { ...cart[1], fullCratesOut: "2" }];
+  const reviewed = reviewDelivery(sent, [ice, stocked]);
+  assert.equal(reviewed.total, 35450);
+  assert.equal(reviewed.cratesOut, 3);
+  assert.deepEqual(reviewed.lines.map(l => [l.catalogue_id, l.expected_empties]), [["published-ice", 3], [undefined, 2]]);
+  assert.throws(() => reviewDelivery(sent, [{ ...ice, crateTypeId: null }, stocked]), /Check what went out/);
+});
