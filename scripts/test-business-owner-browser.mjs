@@ -1709,15 +1709,26 @@ try {
   const owedPath = APP + `/businesses/${businessA}/customers/${customerId}/pay`;
   assert.equal((await page.goto(owedPath))?.status(), 200);
   const overview = page.getByRole("region", {name:"Current balances", exact:true});
-  const owed = overview.locator("summary").filter({ hasText: "Empty bottles owed" });
+  const owed = overview.getByRole("button",{name:/^Empty bottles owed/});
+  const crateTile=overview.locator("[data-balance-tone]").filter({hasText:"Empty crates owed"});
+  const height=async el=>Math.round((await el.boundingBox()).height);
   await owed.getByText("Empty bottles owed", { exact: true }).waitFor();
+  await crateTile.waitFor();
+  const closedHeights=await Promise.all([height(owed),height(crateTile)]);
   await owed.click();
+  const bottleBreakdown=overview.getByRole("region",{name:"Empty bottles owed breakdown",exact:true});
+  await bottleBreakdown.waitFor();
+  assert.deepEqual(await Promise.all([height(owed),height(crateTile)]),closedHeights,"Opening bottles must not resize either card");
+  assert.ok((await bottleBreakdown.boundingBox()).width > (await owed.boundingBox()).width,"Breakdown must use the whole row, not the bottle tile");
   await page.getByRole("region", { name: "Bottles owed", exact: true }).getByText("E2E return bottle", { exact: true }).waitFor();
   assert.equal(await page.getByRole("region", { name: "Bottles owed", exact: true }).getByText("10", { exact: true }).count(), 1);
   assert.equal(await page.getByText("Empties owed", {exact:true}).filter({visible:true}).count(),0);
   assert.equal(await page.getByText("Money owed", {exact:true}).filter({visible:true}).count(),1);
+  await owed.click();
+  assert.equal(await owed.getAttribute("aria-expanded"),"false");
+  await bottleBreakdown.waitFor({state:"hidden"});
   if (stillOwesCrates > 0) {
-    await overview.locator("summary").filter({hasText:"Empty crates owed"}).click();
+    await overview.getByRole("button",{name:/^Empty crates owed/}).click();
     await overview.getByRole("region",{name:"Crates owed",exact:true}).waitFor();
   }
   assert.equal((await ownerBPage.goto(owedPath))?.status(), 404, "Owner B cannot see Owner A's customer empties");
