@@ -229,4 +229,7 @@ await go("docs/release-evidence/verify-combined-packing-deposits.sql");
 console.log("PASS: distinct ordinary and packing deposits commit together or both roll back; recovery and retry preserve each amount.");
 await go("docs/release-evidence/verify-packing-split-and-old-balance.sql");
 console.log("PASS: split drink tender, previous balance, and both deposit receipts save and recover atomically.");
+await go("docs/release-evidence/candidate-owner-packing-return.sql");
+await go("docs/release-evidence/verify-owner-packing-return.sql");
+console.log("PASS: owner packing return restores one crate and records refund due without paying it.");
 } finally {await db.close();}
