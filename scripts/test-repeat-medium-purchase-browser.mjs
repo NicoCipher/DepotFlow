@@ -252,7 +252,33 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   assert.equal(readStock(sql),60,"An unpriced drink must still be in current stock.");
   assert.equal((await page.goto(depotHome)).status(),200);
   const attention=page.getByRole("region",{name:"Needs attention",exact:true});
-  await attention.getByRole("link",{name:/Set selling prices/}).click();
+  // This rehearsal signs in a new phone context. Seed only that exact signed-in
+  // user's synthetic draft; the earlier checkout test separately covers real pause.
+  await attention.getByRole("link",{name:/^Needs attention: Set selling prices/}).waitFor();
+  const fixtureOwner=await ownerClient.auth.getUser();
+  assert.ifError(fixtureOwner.error);
+  const draftOwner=fixtureOwner.data.user?.id;
+  assert.match(draftOwner??"",/^[a-f0-9-]{36}$/i);
+  const draftKey="depotflow:depot-sale-drafts:v1:"+encodeURIComponent(draftOwner)+":"+encodeURIComponent(depot);
+  await page.evaluate((key)=>{
+    localStorage.setItem(key,JSON.stringify({version:2,active:null,paused:[{
+      id:"attention-browser-fixture",pausedAt:new Date().toISOString(),
+      draft:{step:"drinks",fraction:0,eighths:0,customerId:"fixture",editingId:"",crates:"0",bottles:"0",customerQuery:"",productQuery:"",lines:[]}
+    }]}));
+    window.dispatchEvent(new Event("depotflow-sale-drafts"));
+  },draftKey);
+  const quickPrice=attention.getByRole("link",{name:/^Set prices:/});
+  await quickPrice.waitFor();
+  const summary=attention.locator("summary");
+  const stripBounds=await summary.boundingBox();
+  const quickActionsBounds=await page.getByRole("heading",{name:"Quick actions",exact:true}).boundingBox();
+  assert.ok(stripBounds&&quickActionsBounds&&stripBounds.y<quickActionsBounds.y);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+  await summary.press("Enter");
+  await attention.getByRole("link",{name:/Paused sales/}).waitFor();
+  await summary.press("Enter");
+  assert.equal(await attention.getByRole("link",{name:/Paused sales/}).count(),0);
+  await quickPrice.click();
   await page.getByRole("heading",{name:"Set selling prices",exact:true}).waitFor();
   const priceItem=page.getByRole("listitem").filter({hasText:"Medium Heineken"});
   const field=priceItem.getByLabel("New crate price (₦)",{exact:true});

@@ -448,7 +448,7 @@ try{
  await p.reload();
  const homePath=app+`/businesses/${depot}`;
  assert.equal((await p.goto(homePath)).status(),200);
- const homePaused=p.getByRole("link",{name:/Paused sales 3.*Resume/i});
+ const homePaused=p.getByRole("region",{name:"Needs attention",exact:true}).getByRole("link",{name:/Paused sales.*3 sales to finish/i});
  await homePaused.waitFor();
  assert.equal((await bPage.goto(homePath)).status(),404);
  assert.equal(await bPage.getByRole("link",{name:/Paused sales/i}).count(),0);
