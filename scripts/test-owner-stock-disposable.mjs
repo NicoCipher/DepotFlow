@@ -205,4 +205,13 @@ await go("supabase/tests/business-browser/verify_first_medium_nb_pool_purchase.s
 await go("docs/release-evidence/candidate-repeat-medium-nb-purchases.sql");
 await go("supabase/tests/business-browser/verify_repeat_medium_nb_purchases.sql");
 console.log("PASS: exact Medium NB SQL preserves repeat receipts, stock, stale checks and depot isolation");
+
+for (const name of [
+  "exact-checkout-kobo-quote", "exact-sale-line-precision", "exact-receipt-rounding",
+  "tenant-exact-sale-writer", "exact-checkout-pilot-capability", "exact-per-line-cutover",
+  "walk-in-exact-price-order",
+]) await go("docs/release-evidence/candidate-"+name+".sql");
+await go("docs/release-evidence/candidate-packing-crate-ledger.sql");
+await go("docs/release-evidence/verify-packing-scoped-v4.sql");
+console.log("PASS: scoped v4 named packing saves exactly once with original receipt and rolls back on shortage.");
 } finally {await db.close();}
