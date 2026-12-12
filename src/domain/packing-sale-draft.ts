@@ -45,3 +45,18 @@ export function matchesNoDepositPackingReceipt(value:unknown,selected:readonly P
  }
  return quantities.size===0;
 }
+
+export function readTestNoDepositPackingItems(value:unknown): {id:string;name:string;quantity:number}[] | null {
+ if (!Array.isArray(value) || value.length>20) return null;
+ const seen=new Set<string>();
+ const result:{id:string;name:string;quantity:number}[]=[];
+ for(const row of value) {
+   if (!record(row)||typeof row.crateTypeId!=="string"||!isUuid(row.crateTypeId)||seen.has(row.crateTypeId)
+     ||typeof row.name!=="string"||!row.name.trim()||row.name.length>150
+     ||typeof row.quantity!=="number"||!Number.isSafeInteger(row.quantity)||row.quantity<1
+     ||row.depositTotal!==0) return null;
+   seen.add(row.crateTypeId);
+   result.push({id:row.crateTypeId,name:row.name,quantity:row.quantity});
+ }
+ return result;
+}

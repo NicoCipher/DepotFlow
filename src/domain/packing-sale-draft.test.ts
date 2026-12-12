@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readSaleDraft, emptySaleDraft, changeSaleCustomer, saleSaveConfirmationKey } from "./sale-builder.ts";
 import { updateActiveSale, parkActiveSale, readSaleDrafts, emptySaleDrafts } from "./sale-drafts.ts";
-import { matchesNoDepositPackingReceipt } from "./packing-sale-draft.ts";
+import { matchesNoDepositPackingReceipt, readTestNoDepositPackingItems } from "./packing-sale-draft.ts";
 import { prepareSharedDepotSale } from "./shared-depot-checkout.ts";
 
 const id = (n:string)=>`a7300000-0000-4000-9000-${n.padStart(12,"0")}`;
@@ -35,4 +35,13 @@ test("no-deposit recovery accepts only the exact one-time crate selection",()=>{
  assert.equal(matchesNoDepositPackingReceipt([line],packing.selected),true);
  for(const wrong of [undefined,[],[{...line,quantity:2}],[{...line,depositTotal:10}],[line,line]])
   assert.equal(matchesNoDepositPackingReceipt(wrong,packing.selected),false);
+});
+
+test("test receipt prints only exact named crate lines and rejects paid or duplicate rows",()=>{
+ const [{crateTypeId,quantity}]=packing.selected;
+ const line={crateTypeId,name:"NB carry crate",quantity,depositTotal:0};
+ assert.deepEqual(readTestNoDepositPackingItems([line]),[{id:crateTypeId,name:line.name,quantity}]);
+ assert.deepEqual(readTestNoDepositPackingItems([]),[]);
+ for(const bad of [[line,line],[{...line,depositTotal:100}],[{...line,name:""}],[{...line,quantity:0}]])
+   assert.equal(readTestNoDepositPackingItems(bad),null);
 });

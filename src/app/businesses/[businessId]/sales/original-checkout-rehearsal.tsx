@@ -62,7 +62,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
       multiEnabled:canWrite,
       links:{
         signIn:`/sign-in?next=${encodeURIComponent(root+"/sales")}`,
-        receipt:id=>`${root}/sales/${id}/receipt`,
+        receipt:id=>`${root}/sales/${id}/receipt${packingFixture?"?packing=1":""}`,
         customer:id=>`${root}/customers/${id}`,
         product:()=>`${root}/drinks`,
         customers:`${root}/customers`,
