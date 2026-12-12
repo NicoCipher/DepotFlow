@@ -34,3 +34,7 @@ If a physical review proves a bare crate is already included in typed stock, mov
 If an opening reserve item was never posted, do not subtract from a different typed row. The existing owner-reviewed opening handoff and bare-crate reconciliation establish provenance and one-time source IDs. Integrate with one shared consumption record before letting either destination post an unlinked reserve. Ambiguous or already-consumed sources must stay unavailable. Neither an old receipt nor a positive crate count alone verifies available bare stock.
 
 Run the lock fixture with `node scripts/test-packing-crate-race.mjs` and locally installed `embedded-postgres@17.12.0-beta.19`. It creates a temporary loopback server and confirms actual lock contention before permitting either transaction to finish; it does not accept an external database URL.
+
+### Keep the issued receipt stable
+
+The scoped packing receipt lines now read the originally issued quantity, crate name and crate-only deposit from the loan snapshot. Renaming the stock type or returning the crate does not change the issued lines. No packing loan produces an empty list, not a change to the existing drink receipt. Neither the private routine nor the ledger is exposed to API roles. The future receipt route must place these lines alongside, not inside, drink charges, after authorizing the exact sale.

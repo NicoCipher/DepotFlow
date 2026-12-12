@@ -31,14 +31,14 @@ try {
     create role authenticated;
     create role service_role;
     create table public.customers(business_id uuid not null, id uuid primary key, unique(business_id,id));
-    create table public.crate_types(business_id uuid not null, id uuid primary key, unique(business_id,id));
+    create table public.crate_types(business_id uuid not null, id uuid primary key, name text not null default 'Packing crate', unique(business_id,id));
     create table public.sales(business_id uuid not null, id uuid primary key, customer_id uuid not null, unique(business_id,id));
     create table public.empty_crate_stock(business_id uuid not null, crate_type_id uuid not null,
       quantity integer not null check(quantity>=0), primary key(business_id,crate_type_id),
       foreign key(business_id,crate_type_id) references public.crate_types(business_id,id));
   `);
   await observer.query(await readFile(new URL("../docs/release-evidence/candidate-packing-crate-ledger.sql",import.meta.url),"utf8"));
-  await observer.query("insert into public.crate_types values ($1,$2),($1,$3)",[depot,crate1,crate2]);
+  await observer.query("insert into public.crate_types(business_id,id) values ($1,$2),($1,$3)",[depot,crate1,crate2]);
   await observer.query("insert into public.empty_crate_stock values ($1,$2,1),($1,$3,1)",[depot,crate1,crate2]);
   const classify = (c, crate, review) => c.query(
     "select * from private.reclassify_packing_bare_crates($1,$2,$3,1,1)",[depot,review,crate]);

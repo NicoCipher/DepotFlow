@@ -14,7 +14,7 @@ try {
     create role authenticated;
     create role service_role;
     create table public.customers(business_id uuid not null, id uuid primary key, unique(business_id,id));
-    create table public.crate_types(business_id uuid not null, id uuid primary key, unique(business_id,id));
+    create table public.crate_types(business_id uuid not null, id uuid primary key, name text not null default 'Packing crate', unique(business_id,id));
     create table public.empty_crate_stock(business_id uuid not null, crate_type_id uuid not null,
       quantity integer not null check(quantity >= 0), primary key(business_id,crate_type_id),
       foreign key(business_id,crate_type_id) references public.crate_types(business_id,id));
@@ -23,7 +23,7 @@ try {
   `);
   await db.exec(await readFile(candidate, "utf8"));
   await db.query("insert into public.customers values ($1,$2),($3,$4)", [a,c,b,d]);
-  await db.query("insert into public.crate_types values ($1,$2),($3,$4)", [a,t,b,u]);
+  await db.query("insert into public.crate_types(business_id,id) values ($1,$2),($3,$4)", [a,t,b,u]);
   await db.query("insert into public.sales values ($1,$2,$3),($1,$4,$3),($5,$6,$7)", [a,s,c,v,b,w,d]);
   await db.query("insert into private.packing_bare_crate_stock values ($1,$2,3),($3,$4,9)", [a,t,b,u]);
   const issue = (args) => db.query("select * from private.issue_packing_crate($1,$2,$3,$4,$5,$6)",args);
@@ -34,9 +34,16 @@ try {
   assert.equal((await issue(initial)).rows[0].issued, 2);
   assert.equal(await stock(a,t),1);
   await assert.rejects(issue([a,s,c,t,1,1200]), /issue changed/);
-  await assert.rejects(issue([a,v,c,u,1,0]), /Not enough verified bare crates/);
+  await assert.rejects(issue([a,v,c,u,1,0]), /Packing crate type is unavailable/);
   await assert.rejects(issue([a,v,c,t,2,0]), /Not enough verified bare crates/);
   await assert.rejects(issue([b,s,d,u,1,0]), /Packing sale not found/);
+  const receipt = async (business, sale) => (await db.query("select private.packing_crates_for_receipt($1,$2) as items",[business,sale])).rows[0].items;
+  const initialReceipt = [{crateTypeId:t,name:"Packing crate",quantity:2,depositPerCrate:1200,depositTotal:2400}];
+  assert.deepEqual(await receipt(a,s),initialReceipt);
+  assert.deepEqual(await receipt(b,s),[]);
+  assert.deepEqual(await receipt(a,v),[]);
+  await db.query("update public.crate_types set name='Renamed' where business_id=$1 and id=$2",[a,t]);
+  assert.deepEqual(await receipt(a,s),initialReceipt);
   const partial = [a,r,s,c,t,1];
   const first = (await intake(partial)).rows[0];
   assert.equal(first.refund_eligible,1200);
@@ -46,9 +53,11 @@ try {
   await assert.rejects(intake([b,n,s,d,u,1]), /Packing loan not found/);
   await assert.rejects(intake([a,n,s,d,t,1]), /Packing loan not found/);
   await intake([a,n,s,c,t,1]);
+  assert.deepEqual(await receipt(a,s),initialReceipt);
   await assert.rejects(intake([a,z,s,c,t,1]), /still owed/);
   assert.equal(await stock(a,t),3);
   await issue([a,v,c,t,1,0]);
+  assert.deepEqual(await receipt(a,v),[{crateTypeId:t,name:"Renamed",quantity:1,depositPerCrate:0,depositTotal:0}]);
   assert.equal((await intake([a,z,v,c,t,1])).rows[0].refund_eligible,0);
   assert.equal(await stock(a,t),3);
   assert.equal(await stock(b,u),9);
@@ -79,8 +88,9 @@ try {
   const grants = await db.query(`select role, has_table_privilege(role,'private.packing_crate_loans','select') as can_read,
     has_function_privilege(role, 'private.issue_packing_crate(uuid,uuid,uuid,uuid,integer,integer)','execute') as can_issue,
     has_function_privilege(role, 'private.return_packing_crate(uuid,uuid,uuid,uuid,uuid,integer)','execute') as can_return,
-    has_function_privilege(role, 'private.reclassify_packing_bare_crates(uuid,uuid,uuid,integer,integer)','execute') as can_reclassify
+    has_function_privilege(role, 'private.reclassify_packing_bare_crates(uuid,uuid,uuid,integer,integer)','execute') as can_reclassify,
+    has_function_privilege(role, 'private.packing_crates_for_receipt(uuid,uuid)','execute') as can_read_receipt
     from (values ('anon'), ('authenticated'), ('service_role')) as roles(role)`);
-  assert.ok(grants.rows.every(x=>!x.can_read&&!x.can_issue&&!x.can_return&&!x.can_reclassify));
-  console.log("Packing ledger: exact stock, no/paid deposits, partial return, retries, rollback, depot isolation, no double counting, and private access passed.");
+  assert.ok(grants.rows.every(x=>!x.can_read&&!x.can_issue&&!x.can_return&&!x.can_reclassify&&!x.can_read_receipt));
+  console.log("Packing ledger: exact stock, no/paid deposits, partial return, retries, rollback, depot isolation, no double counting, immutable receipt lines, and private access passed.");
 } finally { await db.close(); }

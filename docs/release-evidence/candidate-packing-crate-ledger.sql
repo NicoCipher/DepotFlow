@@ -17,6 +17,7 @@ create table private.packing_crate_loans (
   sale_id uuid not null,
   crate_type_id uuid not null,
   customer_id uuid not null,
+  crate_label text not null check (btrim(crate_label) <> ''),
   issued integer not null check (issued > 0),
   returned integer not null default 0 check (returned >= 0 and returned <= issued),
   deposit_per_crate integer not null check (deposit_per_crate >= 0),
@@ -57,7 +58,9 @@ create function private.issue_packing_crate(p_business uuid, p_sale uuid, p_cust
   p_type uuid, p_quantity integer, p_deposit integer)
 returns private.packing_crate_loans language plpgsql set search_path = ''
 as $body$
-declare v_loan private.packing_crate_loans;
+declare
+  v_loan private.packing_crate_loans;
+  v_label text;
 begin
   if p_business is null or p_sale is null or p_customer is null or p_type is null
     or p_quantity is null or p_quantity <= 0 or p_deposit is null or p_deposit < 0
@@ -77,11 +80,15 @@ begin
     return v_loan;
   end if;
 
+  select t.name into v_label from public.crate_types t where t.business_id = p_business and t.id = p_type;
+  if v_label is null or btrim(v_label) = '' then
+    raise exception 'Packing crate type is unavailable' using errcode = '22023';
+  end if;
   update private.packing_bare_crate_stock set quantity = quantity - p_quantity
     where business_id = p_business and crate_type_id = p_type and quantity >= p_quantity;
   if not found then raise exception 'Not enough verified bare crates' using errcode = '22023'; end if;
-  insert into private.packing_crate_loans(business_id, sale_id, crate_type_id, customer_id, issued, deposit_per_crate)
-    values(p_business, p_sale, p_type, p_customer, p_quantity, p_deposit) returning * into v_loan;
+  insert into private.packing_crate_loans(business_id, sale_id, crate_type_id, customer_id, crate_label, issued, deposit_per_crate)
+    values(p_business, p_sale, p_type, p_customer, v_label, p_quantity, p_deposit) returning * into v_loan;
   return v_loan;
 end;
 $body$;
@@ -187,4 +194,18 @@ end;
 $body$;
 revoke all on function private.reclassify_packing_bare_crates(uuid,uuid,uuid,integer,integer)
   from public, anon, authenticated, service_role;
+-- Original issue facts only. A return or current catalogue rename must not
+-- rewrite the issued receipt. The future outer receipt reader must authorize
+-- access to the exact sale before it calls this private invoker routine.
+create function private.packing_crates_for_receipt(p_business uuid, p_sale uuid)
+returns jsonb language sql stable set search_path = ''
+as $body$
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'crateTypeId', crate_type_id, 'name', crate_label, 'quantity', issued,
+    'depositPerCrate', deposit_per_crate, 'depositTotal', issued::bigint * deposit_per_crate
+  ) order by crate_type_id), '[]'::jsonb)
+  from private.packing_crate_loans
+  where business_id = p_business and sale_id = p_sale;
+$body$;
+revoke all on function private.packing_crates_for_receipt(uuid,uuid) from public, anon, authenticated, service_role;
 commit;
