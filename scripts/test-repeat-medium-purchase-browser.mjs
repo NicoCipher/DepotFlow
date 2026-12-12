@@ -155,7 +155,7 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   const receiptDate=after[0].receivedOn;
   const poolIntake=await ownerClient.rpc("record_customer_empty_intake",{
     p_business_id:depot,p_customer_id:"a7300000-0000-4000-9000-000000000051",p_request_id:crypto.randomUUID(),
-    p_business_date:receiptDate,p_complete:[{brewery:"GN",quantity:1}],p_bare:[],p_loose:[],p_credits:[]
+    p_business_date:receiptDate,p_complete:[{brewery:"GN",quantity:2}],p_bare:[],p_loose:[],p_credits:[]
   });
   assert.ifError(poolIntake.error);
   await page.getByRole("button",{name:"Record another purchase",exact:true}).click();
@@ -241,7 +241,7 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await page.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor();
   assert.deepEqual(await proof(60,poolBefore-1),withCans,"Mixed purchase was duplicated on reload");
   const gnAfter=(await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot})).data?.returnedCrateStock?.GN??0;
-  assert.equal(gnAfter,0,"The one declared complete Guinness return must be deducted once.");
+  assert.equal(gnAfter,1,"The one declared complete Guinness return must be deducted once.");
   assert.equal(sql(`select quantity from public.empty_crate_stock where crate_type_id='${gn}'`),"2");
   console.log("PASS: one Android purchase adds Big Ice, sealed Amstel and a stocked returnable; one declared complete Guinness return leaves once, and retry after a lost response recovers the same receipt.");
   const depotHome = `${base}/businesses/${depot}`;
@@ -313,5 +313,40 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   assert.deepEqual((await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot})).data.recent,withCans,
     "Viewing old and mixed receipts must not change the ledger.");
   console.log("PASS: one exact mixed receipt reopened in Android Records; older receipts distinguish unknown empties from zero.");
+
+  // This is a genuinely new receipt, not another click on the previous save.
+  // Big Ice is still unpriced and must not be made saleable by receiving it.
+  await page.getByRole("link",{name:"Record purchase",exact:true}).click();
+  await page.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Record another purchase",exact:true}).click();
+  await search.waitFor();
+  await search.fill("Big Ice");
+  await drinks.getByRole("button",{name:/^Big Ice.*12 per crate/i}).click();
+  await page.getByLabel("Full crates",{exact:true}).fill("1");
+  await page.getByLabel("Cost per crate (₦)",{exact:true}).fill("16900");
+  await page.getByRole("button",{name:"Add to purchase",exact:true}).click();
+  await page.getByRole("button",{name:"Next: Empties",exact:true}).click();
+  await page.getByLabel("Big Ice · Full empties sent",{exact:true}).fill("1");
+  await page.getByRole("button",{name:"Use 1 complete set",exact:true}).click();
+  await page.getByRole("button",{name:"Review purchase",exact:true}).click();
+  await save.click();
+  await page.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor();
+  const again=await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot});
+  assert.ifError(again.error);
+  assert.equal(again.data?.returnedCrateStock?.GN??0,0);
+  const repeat=again.data.recent.find(r=>!withCans.some(before=>before.id===r.id));
+  assert.ok(repeat && repeat.id!==mixed.id && repeat.total===16900);
+  assert.equal(repeat.lines.length,1);
+  assert.equal(repeat.lines[0].productId,ice.productId);
+  assert.equal(repeat.lines[0].breweryReturnsOut,1);
+  assert.deepEqual(again.data.recent.find(r=>r.id===mixed.id),mixed,"Repeat receipt must not modify the first.");
+  assert.equal(sql(`select quantity from public.empty_crate_stock where crate_type_id='${gn}'`),"2");
+  assert.equal(sql(`select s.total_bottles from public.stock s join public.products p on p.id=s.product_id
+    where p.id='${ice.productId}' and p.purchase_only and not p.is_active and p.full_crate_price=0`),"24");
+  await page.reload();
+  const replay=await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot});
+  assert.ifError(replay.error);
+  assert.deepEqual(replay.data.recent,again.data.recent,"Reload must not create another receipt.");
+  console.log("PASS: a second actual Big Ice receipt spends one complete return without enabling sales or changing exact crates.");
 
 }
