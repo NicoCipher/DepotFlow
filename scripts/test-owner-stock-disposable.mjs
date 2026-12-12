@@ -214,4 +214,7 @@ for (const name of [
 await go("docs/release-evidence/candidate-packing-crate-ledger.sql");
 await go("docs/release-evidence/verify-packing-scoped-v4.sql");
 console.log("PASS: scoped v4 named packing saves exactly once with original receipt and rolls back on shortage.");
+await go("docs/release-evidence/candidate-packing-deposit-quote.sql");
+await go("docs/release-evidence/verify-packing-deposit-quote.sql");
+console.log("PASS: packing quote uses exact owner crate-only rates; stale, changed, and forged terms are rejected.");
 } finally {await db.close();}

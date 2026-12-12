@@ -245,24 +245,14 @@ create table private.packing_sale_requests (
 alter table private.packing_sale_requests enable row level security;
 revoke all on private.packing_sale_requests from public, anon, authenticated, service_role;
 
-create function private.save_named_sale_with_no_deposit_packing(p_business uuid, p_request uuid,
-  p_customer uuid, p_date date, p_paid numeric, p_method text, p_lines jsonb, p_returned_crates jsonb,
-  p_returned_bottles jsonb, p_packing jsonb)
-returns jsonb language plpgsql set search_path = ''
-as $body$
-declare
-  v_entry jsonb;
-  v_type uuid;
-  v_qty integer;
-  v_ordered jsonb;
-  v_prior private.packing_sale_requests;
-  v_sale uuid;
-  v_result jsonb;
-  v_uncrated bigint;
+-- Both quoting and checkout must use exactly the same physical selection.
+create function private.canonical_packing_selection(p_packing jsonb)
+returns jsonb language plpgsql immutable set search_path = ''
+as $selection$
+declare v_entry jsonb; v_ordered jsonb;
 begin
-  if p_business is null or p_request is null or p_customer is null
-    or jsonb_typeof(p_packing) is distinct from 'array' then
-    raise exception 'Choose a named customer and packing crates' using errcode = '22023';
+  if jsonb_typeof(p_packing) is distinct from 'array' then
+    raise exception 'Review the packing crate selection' using errcode = '22023';
   end if;
   if jsonb_array_length(p_packing) not between 1 and 50 then
     raise exception 'Review the packing crate selection' using errcode = '22023';
@@ -284,6 +274,33 @@ begin
   select jsonb_agg(jsonb_build_object('crateTypeId',(e->>'crateTypeId')::uuid,
     'quantity',(e->>'quantity')::integer) order by (e->>'crateTypeId')::uuid)
     into v_ordered from jsonb_array_elements(p_packing) e;
+
+  return v_ordered;
+end;
+$selection$;
+revoke all on function private.canonical_packing_selection(jsonb)
+  from public, anon, authenticated, service_role;
+
+create function private.save_named_sale_with_no_deposit_packing(p_business uuid, p_request uuid,
+  p_customer uuid, p_date date, p_paid numeric, p_method text, p_lines jsonb, p_returned_crates jsonb,
+  p_returned_bottles jsonb, p_packing jsonb)
+returns jsonb language plpgsql set search_path = ''
+as $body$
+declare
+  v_entry jsonb;
+  v_type uuid;
+  v_qty integer;
+  v_ordered jsonb;
+  v_prior private.packing_sale_requests;
+  v_sale uuid;
+  v_result jsonb;
+  v_uncrated bigint;
+begin
+  if p_business is null or p_request is null or p_customer is null
+    or jsonb_typeof(p_packing) is distinct from 'array' then
+    raise exception 'Choose a named customer and packing crates' using errcode = '22023';
+  end if;
+  v_ordered := private.canonical_packing_selection(p_packing);
 
   -- This is the same lock as the underlying ordinary sale path. The existing
   -- writer still rechecks authorization and the original entire drink payload.
