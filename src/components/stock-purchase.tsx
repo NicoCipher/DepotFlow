@@ -383,7 +383,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
             className="w-20! text-right tabular-nums" value={entry?.fullCratesOut ?? ""}
             onChange={e => changeOut(product.id, { fullCratesOut: e.target.value, returnedOut: "", swapOut: "" })}
             />
-          {product.firstCatalogueId && product.brewery==="GN" && (product.returnedSets ?? 0)>0 && fullOut>0 && <small className="col-span-2 text-[var(--review-muted)]">
+          {product.purchaseOnly && product.brewery==="GN" && (product.returnedSets ?? 0)>0 && fullOut>0 && <small className="col-span-2 text-[var(--review-muted)]">
             If you sent complete Guinness returns instead of matching crates, choose that source below.
           </small>}
           {shortcut && <button type="button" className="depot-flow-control col-span-2 justify-self-start px-0 font-semibold"
