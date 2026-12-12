@@ -282,6 +282,19 @@ export function applyPooledPurchaseCounts(entries: DeliveryEntry[], items: Purch
   });
 }
 
+export function purchaseReceiptBreweryTotals(lines: DeliveryReceipt["lines"]) {
+  const counts = new Map<Brewery, number>();
+  for (const { brewery, breweryReturnsOut } of lines) {
+    if (!brewery || !Object.hasOwn(breweryLabels, brewery) || !breweryReturnsOut) continue;
+    counts.set(brewery, (counts.get(brewery) ?? 0) + breweryReturnsOut);
+  }
+  return Object.keys(breweryLabels).flatMap(key => {
+    const brewery = key as Brewery;
+    const used = counts.get(brewery);
+    return used ? [{ brewery, name: breweryLabels[brewery], used }] : [];
+  });
+}
+
 export function readDeliveryReceipt(value: unknown): DeliveryReceipt | null {
   if (!value || typeof value !== "object") return null;
   const r = value as DeliveryReceipt;

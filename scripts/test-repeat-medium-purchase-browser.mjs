@@ -312,7 +312,8 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await saved.locator("summary").click();
   await saved.getByText("Amstel Can",{exact:true}).waitFor();
   await saved.getByText("Big Ice",{exact:true}).waitFor();
-  await saved.getByText("1 full empties out",{exact:true}).waitFor();
+  await saved.getByRole("list",{name:"Complete sets sent",exact:true})
+    .getByRole("listitem").filter({hasText:/Guinness.*1 complete set out/}).waitFor();
   await saved.getByText("No full empties sent",{exact:true}).waitFor();
   assert.equal(await saved.getByText("Full empties not itemized on this receipt",{exact:true}).count(),0);
   assert.equal(await saved.getByText(`Reference: ${recovered.data.requestId}`,{exact:true}).count(),1);
@@ -404,6 +405,21 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await page.reload();
   assert.deepEqual((await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot})).data.recent,
     afterGroups.data.recent,"Reload must not post the two-brewery purchase again.");
+  const onReceipt=page.getByRole("status").getByRole("list",{name:"Complete sets sent",exact:true});
+  await page.getByRole("status").locator("details > summary").click();
+  await onReceipt.getByRole("listitem").filter({hasText:/Nigerian Breweries.*2 complete sets out/}).waitFor();
+  assert.equal(await onReceipt.getByRole("listitem").count(),2);
+  assert.equal((await page.goto(`${depotHome}/records`)).status(),200);
+  await page.getByRole("link",{name:"Purchases",exact:true}).click();
+  const recorded=page.getByLabel("Saved purchase receipts").locator("details").filter({hasText:grouped.id});
+  await recorded.locator("summary").click();
+  const outgoing=recorded.getByRole("list",{name:"Complete sets sent",exact:true});
+  await outgoing.getByRole("listitem").filter({hasText:/Nigerian Breweries.*2 complete sets out/}).waitFor();
+  await outgoing.getByRole("listitem").filter({hasText:/Guinness.*1 complete set out/}).waitFor();
+  assert.equal(await outgoing.getByRole("listitem").count(),2);
+  assert.equal(await recorded.getByText(/returned sets used|matching full empt/).count(),0);
+  assert.deepEqual((await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot})).data.recent,
+    afterGroups.data.recent,"Reopening Records must not rewrite the receipt.");
   console.log("PASS: Android saves actual partial counts for two breweries as one receipt without using identified crates.");
 
 }

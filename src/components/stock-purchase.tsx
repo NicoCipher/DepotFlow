@@ -6,9 +6,10 @@ import { useEffect, useState, useTransition } from "react";
 import { classifyCataloguePurchaseChoices, firstCataloguePurchaseKey, purchaseCatalogueMatches, purchasePackageLabel, type CataloguePurchaseChoice } from "@/domain/purchase-catalogue";
 import { CustomerIcon } from "@/components/customer-icon";
 import { PurchaseFirstCatalogue } from "@/components/purchase-first-catalogue";
+import { PurchaseBreweryEmpties } from "@/components/purchase-brewery-empties";
 import { ProductImage } from "@/components/product-image";
 import { SaleIcon } from "@/components/sale-icon";
-import { applyPooledPurchaseCounts, pooledPurchaseGroups, completeBreweryChoices, deliveryMoney, mediumNbQuickSelection, plannedPurchaseProducts, positiveWhole, purchaseCount, purchaseLineCost, purchaseQuantity, reviewDelivery, type DeliveryAttempt, type DeliveryEntry, type DeliveryProduct, type DeliveryReceipt } from "@/domain/stock-deliveries";
+import { applyPooledPurchaseCounts, pooledPurchaseGroups, completeBreweryChoices, deliveryMoney, mediumNbQuickSelection, plannedPurchaseProducts, positiveWhole, purchaseCount, purchaseLineCost, purchaseReceiptBreweryTotals, purchaseQuantity, reviewDelivery, type DeliveryAttempt, type DeliveryEntry, type DeliveryProduct, type DeliveryReceipt } from "@/domain/stock-deliveries";
 import { dismissStockPurchase, resumeStockPurchase, reviewStockPurchase, saveStockDelivery, type DeliverySave } from "@/lib/depot/delivery-actions";
 
 type Review = ReturnType<typeof reviewDelivery>;
@@ -22,10 +23,11 @@ function Receipt({ receipt }: { receipt: DeliveryReceipt }) {
     </summary>
     <ul className="divide-y divide-stone-100">
       {receipt.lines.map(line => <li key={line.productId} className="flex justify-between gap-2 py-3 text-sm">
-        <span>{line.name}{line.alternateCratesOut ? <span className="block text-xs text-stone-600">{line.alternateCratesOut} × {line.alternateCrateName} out</span> : null}{line.breweryReturnsOut ? <span className="block text-xs text-stone-600">{line.breweryReturnsOut} complete brewery sets out</span> : null}<span className="block text-stone-600">{purchaseQuantity(line.crates, line.looseBottles ?? 0, line.bottlesPerCrate ?? 1, line.returnable, line.packKind)} · {deliveryMoney(line.costPerCrate)}/{line.packKind ? purchasePackageLabel(line.packKind) : line.returnable === false ? "pack" : "crate"}</span>{((line.extraCratesOut ?? 0) > 0 || (line.emptyBottlesOut ?? 0) > 0) && <span className="block text-xs text-stone-600">{[line.extraCratesOut ? `${line.extraCratesOut} empty crates` : "", line.emptyBottlesOut ? `${line.emptyBottlesOut} loose empties` : ""].filter(Boolean).join(" + ")} out</span>}</span>
+        <span>{line.name}{line.alternateCratesOut ? <span className="block text-xs text-stone-600">{line.alternateCratesOut} × {line.alternateCrateName} out</span> : null}<span className="block text-stone-600">{purchaseQuantity(line.crates, line.looseBottles ?? 0, line.bottlesPerCrate ?? 1, line.returnable, line.packKind)} · {deliveryMoney(line.costPerCrate)}/{line.packKind ? purchasePackageLabel(line.packKind) : line.returnable === false ? "pack" : "crate"}</span>{((line.extraCratesOut ?? 0) > 0 || (line.emptyBottlesOut ?? 0) > 0) && <span className="block text-xs text-stone-600">{[line.extraCratesOut ? `${line.extraCratesOut} empty crates` : "", line.emptyBottlesOut ? `${line.emptyBottlesOut} loose empties` : ""].filter(Boolean).join(" + ")} out</span>}</span>
         <strong className="shrink-0">{deliveryMoney(line.subtotal)}</strong>
       </li>)}
     </ul>
+    <PurchaseBreweryEmpties groups={purchaseReceiptBreweryTotals(receipt.lines)} />
   </details>;
 }
 
@@ -292,6 +294,8 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
   const fullReturnable = verified?.items.filter(({ product, crates }) => product.returnable && crates > 0) ?? [];
   const matchingCount = fullReturnable.reduce((count, { crates }) => count + crates, 0);
   const pooledGroups = pooledPurchaseGroups(fullReturnable);
+  const willReplaceDetails = entries.some(line => Number(line.outCrates) > 0 || Number(line.outBottles) > 0 ||
+    Number(line.swapOut) > 0 || (Number(line.fullCratesOut) || 0) > (Number(line.returnedOut) || 0));
   function confirmPooledEmpties() {
     if (!verified) return;
     try {
@@ -362,7 +366,10 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
               className="w-20! text-right tabular-nums" value={pooledCounts[group.brewery] ?? ""}
               onChange={event => { const value = event.target.value; setPooledCounts(current => ({ ...current, [group.brewery]: value })); setMessage(""); }} />
           </label>)}
-          <button type="button" className="primary mt-2 min-h-11 w-full" disabled={pending} onClick={confirmPooledEmpties}>Review sets sent</button>
+          {willReplaceDetails && <p className="text-xs font-semibold text-amber-900">This replaces matching crates and loose empties you entered. Keep them in Enter empties sent if they also went out.</p>}
+          <button type="button" className="primary mt-2 min-h-11 w-full" disabled={pending} onClick={confirmPooledEmpties}>
+            {willReplaceDetails ? "Replace detailed counts and review" : "Review sets sent"}
+          </button>
         </details>}
         <button type="button" disabled={pending} className="depot-flow-control min-h-11" onClick={() => { setEmptiesDetails(true); setMessage(""); }}>
           <CustomerIcon name="chevron" className="size-4" /> Enter empties sent
@@ -511,11 +518,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
           <strong className="shrink-0 tabular-nums">{deliveryMoney(subtotal)}</strong>
         </li>)}
       </ul>
-      {pooledReview && <ul aria-label="Complete sets sent" className="mt-3 border-t border-[var(--rule)] pt-2 text-sm">
-        {verified.returnedEmpties.map(group => <li key={group.brewery} className="flex justify-between gap-2">
-          <span>{group.name}</span><strong>{group.used} complete {group.used === 1 ? "set" : "sets"} out</strong>
-        </li>)}
-      </ul>}
+      {pooledReview && <PurchaseBreweryEmpties groups={verified.returnedEmpties} />}
       <div className="my-3 flex items-baseline justify-between gap-2 rounded-xl bg-emerald-50 px-3 py-3 text-emerald-950">
         <span className="text-sm font-semibold">Total cost</span><strong className="text-xl tabular-nums">{deliveryMoney(verified.total)}</strong>
       </div>
