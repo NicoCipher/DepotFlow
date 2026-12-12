@@ -319,7 +319,11 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
           <CustomerIcon name="chevron" className="size-4" /> Enter empties sent
         </button>
       </div> : <>
-      {businessId && <p className="mt-1 text-sm text-[var(--review-muted)]">Enter 0 only where none went out.</p>}
+      {businessId && <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3">
+        <p className="text-sm text-[var(--review-muted)]">Enter 0 only where none went out.</p>
+        <button type="button" disabled={pending} className="depot-flow-control min-h-11"
+          onClick={() => { setEmptiesDetails(false); setMessage(""); }}>Change empties choice</button>
+      </div>}
       {businessId && emptyView.items.filter(({ product, crates }) => product.returnable && crates > 0).map(({ product, crates, fullOut }) => {
         const entry = entered.get(product.id);
         const reservedNbSets = breweryChoices.find(group => group.brewery === "NB")?.selected ?? 0;
