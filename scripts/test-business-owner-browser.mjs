@@ -1065,11 +1065,13 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     'movements', (select count(*) from public.stock_movements where business_id='${businessId}' and product_id='${openingProductId}' and movement_type='receive'),
     'requests', (select count(*) from private.business_receiving_requests where business_id='${businessId}' and product_id='${openingProductId}')
   )`));
-  const verifyReview = async (tab, { fill = true, choice = "matching", restoredDraft = false } = {}) => {
+  const verifyReview = async (tab, { fill = true, choice = "matching" } = {}) => {
     if (fill) {
       await tab.getByLabel("Full crates", { exact: true }).fill("1");
       await tab.getByLabel("Cost per crate (₦)", { exact: true }).fill("6000");
-      await tab.getByRole("button", { name: restoredDraft ? "Update drink" : "Add to purchase", exact: true }).click();
+      // A prior rehearsal or same-profile tab can have staged this same drink.
+      // Both routes must still create a fresh, independent stock review.
+      await tab.getByRole("button", { name: /^(Add to purchase|Update drink)$/ }).click();
     }
     await tab.getByRole("button", { name: "Next: Empties" }).click();
     if (choice === "retained") {
@@ -1089,8 +1091,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     assert.deepEqual(receiptSnapshot(), opening);
     for (const tab of [receiving, otherReceiving]) {
       assert.equal((await tab.goto(receiveURL))?.status(), 200);
-      // Both tabs share this owner/depot draft, but must independently verify before saving.
-      await verifyReview(tab, { restoredDraft: tab === otherReceiving });
+      await verifyReview(tab);
     }
     assert.deepEqual(receiptSnapshot(), opening, "Neither review should post stock");
     await otherReceiving.getByRole("button", { name: "Save purchase" }).click();
