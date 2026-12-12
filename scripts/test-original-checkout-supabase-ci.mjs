@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
+import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
 const api="http://127.0.0.1:54321",app="http://127.0.0.1:3000",db="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 assert.equal(process.env.GITHUB_ACTIONS,"true");
 assert.equal(process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,"I_VERIFY_SYNTHETIC_WRITES_ONLY");
@@ -1517,6 +1518,12 @@ try{
 
 
 
+ // Run after the original checkout assertions so the purchase fixtures don't
+ // change those historical baselines. Use the same real GoTrue session and phone viewport.
+ const medium = await signIn("rehearsal-owner-a@example.test");
+ try {
+   await verifyRepeatMediumBrowser({page:medium,sql,ownerClient:clients.get(depot)});
+ } finally { await medium.context().close(); }
 }finally{
  if(b) await b.close();
  child.kill();

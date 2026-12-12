@@ -1,6 +1,15 @@
 import { breweryLabels, type Brewery } from "./brewery-surplus-empty-stock.ts";
 
 export type CompatibleEmpty = { id: string; name: string; before: number };
+export function canUsePurchaseOnlyNbPool(product: {
+  catalogueId: string | null; purchaseOnly: boolean; units: number; returnable: boolean;
+  family: string | null; pockets: number | null; variant: string | null; legacy: boolean;
+}): boolean {
+  return product.catalogueId === "8c0fed6f-0241-4f32-b8fa-a35b16da2e69" &&
+    product.purchaseOnly && product.returnable && product.units === 20 &&
+    product.family === "NB" && product.pockets === 20 &&
+    product.variant === "medium-heineken20" && !product.legacy;
+}
 export function canExchangeIdentifiedIBCrates(
   target: { name: string | null; family: string | null; pockets: number | null },
   source: { name: string | null; family: string | null; pockets: number | null },

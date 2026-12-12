@@ -1,0 +1,112 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
+
+const base = "http://127.0.0.1:3000";
+const api = "http://127.0.0.1:54321";
+const dbUrl = "postgresql://postgres:postgres@127.0.0.1:54322/postgres";
+const depot = "a7300000-0000-4000-9000-000000000001";
+const mediumSku = "8c0fed6f-0241-4f32-b8fa-a35b16da2e69";
+const where = `p.business_id='${depot}' AND p.catalogue_product_id='${mediumSku}'`;
+const route = `${base}/businesses/${depot}/stock/receive`;
+const readStock = sql => Number(sql(`select s.total_bottles from public.stock s join public.products p on (p.id,p.business_id)=(s.product_id,s.business_id) where ${where}`));
+
+export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
+  assert.equal(process.env.GITHUB_ACTIONS, "true");
+  assert.equal(process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE, "I_VERIFY_SYNTHETIC_WRITES_ONLY");
+  assert.equal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY, "I_VERIFY_DISPOSABLE_LOOPBACK_ONLY");
+  assert.equal(process.env.NEXT_PUBLIC_SUPABASE_URL, api);
+  assert.equal(process.env.API_URL, api);
+  assert.equal(process.env.DB_URL, dbUrl);
+  const fixtureFiles = [
+    ...[
+      "customer-empty-intake", "fix-empty-intake-grouping",
+      "brewery-surplus-empty-stock", "owner-agreed-empty-settlement",
+      "brewery-returns-purchases", "opening-brewery-stock-carry-forward",
+      "first-catalogue-purchases", "first-catalogue-linked-returns",
+      "first-medium-nb-pool-purchase", "repeat-medium-nb-purchases",
+    ].map(name => `docs/release-evidence/candidate-${name}.sql`),
+    "supabase/tests/business-browser/seed_repeat_medium_purchase_browser.sql",
+  ];
+  for (const file of fixtureFiles) {
+    execFileSync("psql", [dbUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-f", file], {stdio:"inherit"});
+  }
+  sql("notify pgrst, 'reload schema'");
+  let poolBefore;
+  for (let i=0; i<15; i++) {
+    const read = await ownerClient.rpc("stock_delivery_overview", {p_business_id:depot});
+    assert.ifError(read.error);
+    if (Number.isInteger(read.data?.returnedCrateStock?.NB) && read.data.recent?.some(r => r.total===36700)) {
+      poolBefore = read.data.returnedCrateStock.NB;
+      break;
+    }
+    await delay(350);
+  }
+  assert.ok(Number.isInteger(poolBefore) && poolBefore>=3, "Missing the committed first purchase or NB pool");
+  const proof = async (bottles, pool) => {
+    assert.equal(readStock(sql), bottles);
+    const current = await ownerClient.rpc("stock_delivery_overview", {p_business_id:depot});
+    assert.ifError(current.error);
+    assert.equal(current.data?.businessId, depot);
+    assert.equal(current.data?.returnedCrateStock?.NB, pool);
+    assert.equal(sql(`select p.purchase_only and not p.is_active from public.products p where ${where}`), "t");
+    return current.data.recent;
+  };
+  const initial = await proof(40, poolBefore);
+  assert.ok(initial.some(r => r.total===36700 && r.lines.some(l => l.breweryReturnsOut===2)));
+  assert.equal((await page.goto(route)).status(), 200);
+  assert.equal(new URL(page.url()).origin, base);
+  await page.getByRole("heading", {name:"Record purchase",exact:true}).waitFor();
+  // The ordinary purchase earlier in this job left a saved recovery entry.
+  // Close it through the owner UI, not a SQL reset or an unsafe retry.
+  const prior = await ownerClient.rpc("stock_delivery_attempt", {p_business_id:depot});
+  assert.ifError(prior.error);
+  assert.ok(prior.data?.receipt?.total === 8200 &&
+    initial.some(r => r.id === prior.data.requestId && r.total === 8200),
+    "Expected the existing signed-in ordinary purchase receipt before opening a new purchase");
+  await page.getByRole("heading", {name:"Purchase saved",exact:true}).waitFor({timeout:10000});
+  const search = page.getByRole("searchbox", {name:"Find a drink",exact:true});
+  await page.getByRole("button", {name:"Record another purchase",exact:true}).click();
+  try {
+    await search.waitFor({timeout:10000});
+  } catch (error) {
+    const heading = (await page.getByRole("heading").allTextContents()).join(" | ");
+    throw new Error("Purchase picker did not open after closing the saved receipt. Headings: "+heading,{cause:error});
+  }
+  const cleared = await ownerClient.rpc("stock_delivery_attempt", {p_business_id:depot});
+  assert.ifError(cleared.error);
+  assert.equal(cleared.data,null,"Closing the saved receipt should only dismiss its recovery entry");
+  assert.deepEqual(await proof(40,poolBefore),initial,"Opening a new purchase must not change receipts or stock");
+  await search.fill("Medium Heineken");
+  const drinks = page.getByRole("list",{name:"Drinks available for purchase",exact:true});
+  await drinks.getByRole("button",{name:/Medium Heineken.*20 per crate/i}).click();
+  await page.getByLabel("Full crates",{exact:true}).fill("1");
+  await page.getByLabel("Cost per crate (₦)",{exact:true}).fill("18500");
+  await page.getByRole("button",{name:"Add to purchase",exact:true}).click();
+  await page.getByRole("button",{name:"Next: Empties",exact:true}).click();
+  const sent=page.getByLabel("Medium Heineken · Full empties sent",{exact:true});
+  await sent.waitFor();
+  assert.equal(await sent.inputValue(),"0");
+  await sent.fill("1");
+  await page.getByRole("button",{name:"Use 1 complete sets",exact:true}).click();
+  await page.getByText("1 complete sets out",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Review purchase",exact:true}).click();
+  const save=page.getByRole("button",{name:"Save purchase",exact:true});
+  await save.waitFor();
+  assert.deepEqual(await proof(40,poolBefore),initial,"Review must not write a purchase");
+  await save.click();
+  await page.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor();
+  const after=await proof(60,poolBefore-1);
+  const beforeIds=new Set(initial.map(x=>x.id));
+  const added=after.filter(x=>!beforeIds.has(x.id));
+  assert.equal(added.length,1);
+  assert.equal(added[0].total,18500);
+  assert.equal(added[0].lines.length,1);
+  assert.equal(added[0].lines[0].name,"Medium Heineken");
+  assert.equal(added[0].lines[0].breweryReturnsOut,1);
+  assert.equal(added[0].lines[0].bottlesPerCrate,20);
+  assert.ok(after.some(x=>x.total===36700 && beforeIds.has(x.id)),"First receipt was overwritten");
+  await page.reload();
+  assert.deepEqual(await proof(60,poolBefore-1),after,"Reload must not post the purchase a second time");
+  console.log("PASS: real Android-sized repeat Medium purchase creates exactly one receipt, adds 20 bottles, debits one NB set, and preserves the first receipt.");
+}
