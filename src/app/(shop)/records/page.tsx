@@ -1,3 +1,4 @@
+import { PurchaseRecordsLink } from "@/components/purchase-records-page";
 import Link from "next/link";
 import { requireOwner } from "@/lib/auth/owner";
 import { RecordsFilterPanel } from "@/components/records-filter-panel";
@@ -60,7 +61,8 @@ export default async function RecordsPage({
     <div className="space-y-5 pb-10">
       <RecordsHeader description="Every sale, payment and empties return, easy to find." saleHref="/record-sale"/>
 
-      <RecordsSearch path="/records" saleHref="/record-sale" query={query} fields={{...(kind!=="all"?{kind}:{}),...(method!=="all"?{method}:{}),range,
+      <PurchaseRecordsLink recordsPath="/records"/>
+    <RecordsSearch path="/records" saleHref="/record-sale" query={query} fields={{...(kind!=="all"?{kind}:{}),...(method!=="all"?{method}:{}),range,
         ...(customDates?{from:dates.from,to:dates.to}:{})}}>
         <RecordsFilterPanel key={JSON.stringify({kind,method,range,from:dates.from,to:dates.to,query})} kind={kind} method={method} range={range} query={query}
           from={dates.from} to={dates.to} customDates={customDates}/>

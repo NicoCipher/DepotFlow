@@ -32,6 +32,8 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
     "docs/release-evidence/candidate-owner-first-crate-price.sql",
     "docs/release-evidence/candidate-depotflow-first-purchase-shared-crate.sql",
     "supabase/tests/business-browser/verify_new_depot_first_purchase_shared_crate.sql",
+    "docs/release-evidence/candidate-owner-purchase-records.sql",
+    "supabase/tests/business-browser/verify_owner_purchase_records.sql",
   ];
   for (const file of fixtureFiles) {
     execFileSync("psql", [dbUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-f", file], {stdio:"inherit"});
@@ -179,5 +181,17 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   assert.deepEqual(afterPrice.data.recent,withCans,"Setting the selling price changed existing receipts.");
   assert.equal(readStock(sql),60,"Setting the selling price changed physical stock.");
   console.log("PASS: Android Home links to first selling price; unpriced Stock is visible; saving clears notice without changing stock or receipts.");
+
+  assert.equal((await page.goto(`${depotHome}/records`)).status(),200);
+  await page.getByRole("link",{name:"Purchases",exact:true}).click();
+  await page.getByRole("heading",{name:"Purchases",exact:true}).waitFor();
+  const history=page.getByLabel("Saved purchase receipts");
+  const saved=history.locator("details").filter({hasText:canReceipt.id});
+  await saved.locator("summary").click();
+  await saved.getByText("Amstel Can",{exact:true}).waitFor();
+  await saved.getByText(/2 cartons.*14,000/).waitFor();
+  assert.equal((await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot})).data.recent.length,withCans.length,
+    "Viewing a receipt must not change the purchase ledger.");
+  console.log("PASS: Android Records → Purchases opens the saved dated receipt and preserves ledger.");
 
 }
