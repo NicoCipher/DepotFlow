@@ -1524,6 +1524,7 @@ try{
      "packing-checkout-recovery","packing-checkout-options","scoped-packing-save","review-scoped-packing"])
      execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","docs/release-evidence/candidate-"+name+".sql"],{stdio:"inherit"});
    execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","supabase/tests/business-browser/install_disposable_packing_review.sql"],{stdio:"inherit"});
+   execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","supabase/tests/business-browser/install_disposable_packing_save.sql"],{stdio:"inherit"});
    const packingOwner=await own.auth.getUser();
    assert.ifError(packingOwner.error);
    const packingActor=packingOwner.data.user.id;
@@ -1588,6 +1589,48 @@ try{
      assert.equal(sql(`select count(*) from public.sales where business_id='${depot}'`),beforePackingSales);
      console.log("PASS: on signed-in mobile, the optional carry crate starts collapsed, persists through reload, and never posts a sale.");
    } finally { await packingPhone.context().close(); }
+   const beforePackingStock=getStock();
+   const beforePackingCrates=Number(sql(`select quantity from private.packing_bare_crate_stock where business_id='${depot}' and crate_type_id='${fixtureCrate.id}'`));
+   const reviewedLine=JSON.parse(sql(`select jsonb_build_object(
+     'productId',p.id,'mode','wholesale','priceVersion','exact-naira10-per-line-v4','quotedTotalKobo','11000',
+     'quantity',jsonb_build_object('crates',0,'fraction',0,'bottles',1),
+     'expected',jsonb_build_object('full',p.full_crate_price,'half',p.half_crate_price,'quarter',p.quarter_crate_price,
+       'bottle',p.bottle_price,'size',p.bottles_per_crate,'crate',p.crate_type_id,'returnable',p.bottles_returnable,
+       'bottleType',p.bottle_type,'stock',s.total_bottles),'cratesTaken',0,'returnedCrates',0,'returnedBottles',1)
+     from public.products p join public.stock s on (p.business_id,p.id)=(s.business_id,s.product_id)
+     where p.id='${fixtureDrinks[0].id}' and p.business_id='${depot}'`));
+   const packingRequest={
+     p_business:depot,p_request:randomUUID(),p_customer:noOpeningCustomer,p_date:reportDay(),
+     p_paid:110,p_method:"cash",p_lines:[reviewedLine],p_returned_crates:[],
+     p_returned_bottles:[{bottleType:reviewedLine.expected.bottleType,quantity:1}],
+     p_selection:[{crateTypeId:fixtureCrate.id,quantity:1}],
+   };
+   const packingSave=(client,payload=packingRequest)=>client.rpc("disposable_save_no_deposit_packing",payload);
+   assert.equal((await packingSave(foreign)).error?.code,"42501");
+   assert.deepEqual(getStock(),beforePackingStock);
+   const savedPacking=await packingSave(own);
+   assert.ifError(savedPacking.error);
+   assert.equal(savedPacking.data.total,110);
+   assert.equal(savedPacking.data.packing[0].quantity,1);
+   assert.equal(savedPacking.data.packing[0].depositTotal,0);
+   const replayedPacking=await packingSave(own);
+   assert.ifError(replayedPacking.error);
+   assert.deepEqual(replayedPacking.data,savedPacking.data);
+   assert.deepEqual(getStock(),[beforePackingStock[0]-1,beforePackingStock[1]]);
+   assert.equal(Number(sql(`select quantity from private.packing_bare_crate_stock where business_id='${depot}' and crate_type_id='${fixtureCrate.id}'`)),beforePackingCrates-1);
+   sql(`update private.packing_checkout_gate set enabled=false where business_id='${depot}'`);
+   try {
+     assert.equal((await packingSave(own)).error?.code,"42501");
+     const afterPause=await own.rpc("disposable_packing_check",{p_business:depot,p_request:packingRequest.p_request});
+     assert.ifError(afterPause.error);
+     assert.equal(afterPause.data.status,"saved");
+     assert.equal(afterPause.data.saleId,savedPacking.data.id);
+     assert.deepEqual(afterPause.data.packing,savedPacking.data.packing);
+     assert.equal(sql(`select count(*) from public.sales where business_id='${depot}' and request_id='${packingRequest.p_request}'`),"1");
+   } finally {
+     sql(`update private.packing_checkout_gate set enabled=true where business_id='${depot}'`);
+   }
+   console.log("PASS: signed-in GoTrue API saves and replays one no-deposit crate sale and recovers its receipt after pause.");
  }
 
 

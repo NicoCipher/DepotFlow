@@ -249,4 +249,7 @@ console.log("PASS: packing review quotes actual crate-only terms or zero without
 await go("supabase/tests/business-browser/install_disposable_packing_review.sql");
 await go("supabase/tests/business-browser/verify_disposable_packing_review.sql");
 console.log("PASS: armed synthetic actor can review and recover with no other client privileges.");
+await go("supabase/tests/business-browser/install_disposable_packing_save.sql");
+await go("supabase/tests/business-browser/verify_disposable_packing_save_acl.sql");
+console.log("PASS: disposable carry-crate save blocks unrelated role access.");
 } finally {await db.close();}
