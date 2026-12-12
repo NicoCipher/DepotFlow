@@ -1,7 +1,7 @@
 -- Candidate only. Records an owner-confirmed crate-only payment with a new
 -- named drinks sale, without changing drink revenue or the normal deposit lane.
 -- Existing ordinary bottle/crate deposits may coexist in their own ledger.
--- Split drink tender and previous-balance payments are still separate.
+-- Split drink tenders and previous-balance payments use the existing writers.
 -- No external payment, public checkout grants, refunds or activation.
 begin;
 create table private.packing_deposit_receipts (
@@ -28,7 +28,8 @@ create function private.save_named_sale_with_paid_packing(
   p_lines jsonb,p_returned_crates jsonb,p_returned_bottles jsonb,p_packing jsonb,
   p_revision bigint,p_received integer,p_deposit_method text,
   p_empties_revision bigint default null,p_empties_received integer default null,
-  p_empties_method text default null
+  p_empties_method text default null,p_tenders jsonb default null,
+  p_opening_balance integer default null,p_paid_old integer default null,p_old_method text default null
 ) returns jsonb language plpgsql volatile set search_path = ''
 as $paid_packing$
 declare
@@ -41,6 +42,7 @@ declare
   v_line jsonb;
   v_uncrated bigint;
   v_ordinary_deposit boolean;
+  v_old_payment boolean;
 begin
   if v_actor is null or not exists(
     select 1 from private.business_memberships m where m.business_id=p_business and m.user_id=v_actor
@@ -57,6 +59,10 @@ begin
       or p_empties_method is null or p_empties_method not in ('cash','transfer','pos')) then
     raise exception 'Review the separate empties deposit' using errcode='22023';
   end if;
+  v_old_payment := p_opening_balance is not null or p_paid_old is not null or p_old_method is not null;
+  if p_method is null or (p_method='mixed') is distinct from (p_tenders is not null)
+    or (v_old_payment and (p_opening_balance is null or p_paid_old is null or p_old_method is null))
+  then raise exception 'Review the drinks and previous-balance payments' using errcode='22023'; end if;
   v_selection := private.canonical_packing_selection(p_packing);
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_business::text||':'||p_request::text,0));
   select * into v_saved from private.packing_deposit_receipts where business_id=p_business and request_id=p_request;
@@ -70,7 +76,14 @@ begin
   -- The canonical underlying writer checks the named sale, exact totals,
   -- authorization, stock and ordinary deposit. It also checks the original
   -- request and ordinary receipt on replay. No duplicate debt/tender writer.
-  if v_ordinary_deposit then
+  if v_old_payment then
+    v_result := public.save_business_sale_with_previous_balance(p_business,p_request,p_customer,p_date,p_paid,p_method,
+      p_lines,p_returned_crates,p_returned_bottles,p_opening_balance,p_paid_old,p_old_method,p_tenders,
+      p_empties_revision,p_empties_received,p_empties_method);
+  elsif p_tenders is not null then
+    v_result := public.save_business_split_sale(p_business,p_request,p_customer,p_date,p_paid,
+      p_lines,p_returned_crates,p_returned_bottles,p_tenders,p_empties_revision,p_empties_received,p_empties_method);
+  elsif v_ordinary_deposit then
     v_result := public.save_business_sale_with_deposit(p_business,p_request,p_customer,p_date,p_paid,p_method,
       p_lines,p_returned_crates,p_returned_bottles,p_empties_revision,p_empties_received,p_empties_method);
   else
@@ -105,6 +118,6 @@ begin
     'packingDeposit',jsonb_build_object('amount',p_received,'method',p_deposit_method,'termsRevision',p_revision));
 end;
 $paid_packing$;
-revoke all on function private.save_named_sale_with_paid_packing(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb,jsonb,bigint,integer,text,bigint,integer,text)
+revoke all on function private.save_named_sale_with_paid_packing(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb,jsonb,bigint,integer,text,bigint,integer,text,jsonb,integer,integer,text)
  from public,anon,authenticated,service_role;
 commit;

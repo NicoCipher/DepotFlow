@@ -10,6 +10,7 @@ declare
   v_paid private.packing_deposit_receipts%rowtype;
   v_unpaid private.packing_sale_requests%rowtype;
   v_items jsonb;
+  v_tenders jsonb;
 begin
   -- This performs the existing owner/depot check and serializes against
   -- the original writer. A paused depot can still recover a posted receipt.
@@ -28,6 +29,11 @@ begin
   v_items := private.packing_crates_for_receipt(p_business,v_sale);
   if v_items='[]'::jsonb then
     raise exception 'Saved packing receipt has no issued crates' using errcode='23514';
+  end if;
+  select jsonb_agg(jsonb_build_object('method',method,'amount',sale_amount) order by method)
+    into v_tenders from public.sale_tender_legs where sale_id=v_sale and sale_amount>0;
+  if v_tenders is not null then
+    v_status := v_status || jsonb_build_object('tenders',v_tenders);
   end if;
   if v_paid.sale_id is not null then
     return v_status || jsonb_build_object('packing',v_items,'packingDeposit',jsonb_build_object(

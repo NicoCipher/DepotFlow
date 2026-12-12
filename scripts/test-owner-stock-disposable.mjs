@@ -227,4 +227,6 @@ console.log("PASS: separate Check Sale request recovers paid packing while pause
 console.log("PASS: scoped paid packing records a separate tender exactly once, never adds to drink revenue or customer debt.");
 await go("docs/release-evidence/verify-combined-packing-deposits.sql");
 console.log("PASS: distinct ordinary and packing deposits commit together or both roll back; recovery and retry preserve each amount.");
+await go("docs/release-evidence/verify-packing-split-and-old-balance.sql");
+console.log("PASS: split drink tender, previous balance, and both deposit receipts save and recover atomically.");
 } finally {await db.close();}
