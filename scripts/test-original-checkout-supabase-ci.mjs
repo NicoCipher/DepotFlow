@@ -1129,10 +1129,10 @@ try{
  await half.getByRole("region",{name:"Recent activity"}).getByRole("listitem")
    .filter({hasText:"Opening balance"}).getByText("₦189,400",{exact:true}).waitFor();
  await moneySummary.filter({hasText:"₦189,400"}).click();
- await half.locator("details[open]").filter({has:moneySummary})
-   .getByText("Recent changes, not a full statement.",{exact:true}).waitFor();
- await half.locator("details[open]").filter({has:moneySummary})
-   .getByText("₦189,400",{exact:true}).last().waitFor();
+ const expandedMoney=moneySummary.locator("..");
+ await expandedMoney.getByText("Recent changes, not a full statement.",{exact:true}).waitFor();
+ assert.notEqual(await expandedMoney.getAttribute("open"),null);
+ await expandedMoney.getByText("₦189,400",{exact:true}).last().waitFor();
  assert.equal(await half.getByText("Record old balance",{exact:true}).count(),0);
  assert.equal(sql("select amount from public.money_owed where business_id='"+depot+"' and customer_id='"+savedCustomerId+"'"),"189400");
  assert.equal(counters(),beforeOpening);
