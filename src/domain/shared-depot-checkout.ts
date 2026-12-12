@@ -1,3 +1,4 @@
+import { packingSaveNeedsReview } from "./packing-sale-draft.ts";
 import { isUuid } from "./ids.ts";
 import { allocateMultiTender } from "./multi-tenders.ts";
 import { allocateSplitTender, MAX_TENDER_NAIRA } from "./sale-tenders.ts";
@@ -55,6 +56,7 @@ export function prepareSharedDepotSale(
   confirmed: ConfirmedDepotPayment,
   exactPricing=false,
 ) {
+  if (draft.packing !== undefined) throw new Error(packingSaveNeedsReview);
   const {businessId,sessionOwnerId}=scope;
   if (![businessId,sessionOwnerId,requestId].every(isUuid) || (draft.customerId !== WALK_IN && !isUuid(draft.customerId)))
     throw new Error("Choose the depot and customer again.");

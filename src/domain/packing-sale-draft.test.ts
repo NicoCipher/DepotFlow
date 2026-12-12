@@ -1,0 +1,30 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { readSaleDraft, emptySaleDraft, changeSaleCustomer, saleSaveConfirmationKey } from "./sale-builder.ts";
+import { updateActiveSale, parkActiveSale, readSaleDrafts, emptySaleDrafts } from "./sale-drafts.ts";
+import { prepareSharedDepotSale } from "./shared-depot-checkout.ts";
+
+const id = (n:string)=>`a7300000-0000-4000-9000-${n.padStart(12,"0")}`;
+const customerId = id("1");
+const packing = {customerId,selected:[{crateTypeId:id("2"),quantity:1}]};
+const draft = {...emptySaleDraft,customerId,packing,step:"review" as const};
+
+test("crate selection survives park and reload but does not follow a customer change",()=>{
+ const active=updateActiveSale(emptySaleDrafts,null,draft,id("3"));
+ const parked=parkActiveSale(active,id("3"),"2026-12-12T21:00:00Z");
+ assert.deepEqual(readSaleDrafts(JSON.stringify(parked)).paused[0].draft.packing,packing);
+ assert.deepEqual(readSaleDraft(JSON.stringify(draft)).packing,packing);
+ assert.equal(changeSaleCustomer(draft,id("4")).packing,undefined);
+ assert.notEqual(saleSaveConfirmationKey(draft,0,100),saleSaveConfirmationKey({...draft,packing:undefined},0,100));
+});
+test("invalid, duplicate or cross-customer data never becomes a drinks-only draft",()=>{
+ const corrupt=[{...packing,customerId:id("5")},{...packing,selected:[...packing.selected,...packing.selected]},null];
+ for(const value of corrupt){
+  const restored=readSaleDraft(JSON.stringify({...draft,packing:value}));
+  assert.equal(restored.customerId,customerId);
+  assert.equal(restored.packing,"needs_review");
+  assert.throws(()=>prepareSharedDepotSale({businessId:id("6"),sessionOwnerId:id("7")},id("8"),restored,{}),/carry crate/);
+ }
+ assert.throws(()=>prepareSharedDepotSale({businessId:id("6"),sessionOwnerId:id("7")},id("8"),draft,{}),/carry crate/);
+ assert.equal(readSaleDraft(JSON.stringify({...draft,packing:undefined})).packing,undefined);
+});

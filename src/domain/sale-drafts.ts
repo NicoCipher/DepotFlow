@@ -1,3 +1,4 @@
+import { readPackingSaleDraft } from "./packing-sale-draft.ts";
 import { isUuid } from "./ids.ts";
 import { paymentMethods, type MultiMethodAmounts } from "./multi-tenders.ts";
 import type { SaleTenderMethod } from "./sale-tenders.ts";
@@ -130,8 +131,11 @@ export function readSaleDrafts(raw: string | null): SaleDrafts {
 function cleanDraft(draft: SaleDraft): SaleDraft {
   // Preserve existing valid quantities and empties exactly; old saved drafts
   // predate the separate previous-debt payment field.
+  const {packing: rawPacking,...rest}=draft;
+  const packing=readPackingSaleDraft(rawPacking,draft.customerId);
   return {
-    ...draft,
+    ...rest,
+    ...(packing===undefined?{}:{packing}),
     oldDebtPaid: typeof draft.oldDebtPaid === "string" ? draft.oldDebtPaid : "0",
     paymentMode: draft.paymentMode === "split" ? "split" : draft.paymentMode === "multi" ? "multi" : "single",
     multiMethods: Array.isArray(draft.multiMethods) && draft.multiMethods.length <= 3 &&

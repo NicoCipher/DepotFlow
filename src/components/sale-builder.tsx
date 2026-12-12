@@ -1,4 +1,6 @@
 "use client";
+
+import { packingSaveNeedsReview } from "@/domain/packing-sale-draft";
 import { SetupNewCustomerForm } from "@/components/setup-new-customer-form";
 import { WALK_IN, walkInPaymentMessage } from "@/domain/walk-in-sale";
 import Link from "next/link";
@@ -2471,6 +2473,10 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 startTransition(async () => {
                   const activeDraftId = sales.state.active?.id;
                   if (runtime.readOnly || !activeDraftId || reviewSaveBlocked) return;
+                  if (!saveUncertain && draft.packing !== undefined) {
+                    setMessage(packingSaveNeedsReview);
+                    return;
+                  }
 
                   const requestId =
                     await sales.ensureRequestId(activeDraftId);
