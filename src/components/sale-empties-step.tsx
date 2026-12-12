@@ -310,6 +310,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
 
   return (
     <>
+      {packing && <PackingCrateChoice {...packing} named={packingNamed} loose={packingLoose}/>}
       <section aria-labelledby="empties-choice-heading" className="space-y-2">
         <h2 id="empties-choice-heading" className="sr-only">What came back?</h2>
         {expected && (
@@ -958,7 +959,6 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
         {businessId && scopedDepositIssue.canOpenPrices && <Link href={`/businesses/${businessId}/deposit-prices`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-white px-3 text-sm font-bold text-[#104e3a] no-underline">Open deposit prices <SaleIcon name="arrow" className="size-4"/></Link>}
         {scopedDepositIssue.canOpenPrices && refreshDepositPrices && <button type="button" onClick={refreshDepositPrices} className="ml-2 inline-flex min-h-11 items-center rounded-lg px-2 text-sm font-bold">Refresh prices</button>}
       </section>}
-      {packing && <PackingCrateChoice {...packing} named={packingNamed} loose={packingLoose}/>}
       <div className="sale-sticky-actions sticky z-10 -mx-4 flex items-center gap-2 border-t border-stone-200 bg-background px-4 py-2 sm:mx-0 sm:px-0">
         <button
           type="button"

@@ -20,6 +20,7 @@ export type CheckoutRuntime = {
   /** Current exact checkout is available only in the isolated rehearsal. */
   exactPricing?: boolean;
   exactPriceVersion?: ExactCheckoutPriceVersion;
+  packingPreviewOptions?: ReadonlyArray<import("@/domain/packing-crate-selection").PackingOption>;
   refreshSaleCatalog: typeof refreshSaleCatalog;
   readBalance(customerId: string, signal: AbortSignal): Promise<Response>;
   requestSaleReview(customerId:string,signal?:AbortSignal):Promise<SaleReviewResult & {depositRates?:CheckoutDepositRates|null}>;

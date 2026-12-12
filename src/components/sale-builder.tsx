@@ -1792,6 +1792,11 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
             catalog={catalog}
             update={update}
             onBack={() => update({ step: "drinks" })}
+            packing={runtime.packingPreviewOptions ? {
+              options:runtime.packingPreviewOptions,
+              selected:typeof draft.packing==="object" ? draft.packing.selected : [],
+              onChange:selected=>update({ packing:selected.length ? {customerId:draft.customerId,selected} : undefined }),
+            } : undefined}
             {...(scope.kind==="depot" ? {
               businessId:scope.businessId,
               allowDepositCheckout:(match:ReturnType<typeof matchSaleEmpties>)=>checkoutDeposit(
@@ -2464,6 +2469,9 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                   <p className="mt-1 text-xs text-stone-700">Confirm to update stock, payment and customer balance.</p>
                 </div>
               )}
+            {runtime.packingPreviewOptions && draft.packing !== undefined && !saveUncertain && (
+              <p role="status" className="mb-2 text-sm text-amber-900">Test carry crate selected. This preview can’t save a crate sale.</p>
+            )}
             {!runtime.readOnly && (saveUncertain || finalSaveConfirmed) && (
               <button
                 type="button"

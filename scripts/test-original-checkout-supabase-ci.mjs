@@ -205,7 +205,7 @@ try{
    assert.equal(pausedCap.data,false);
    assert.equal((await p.goto(app+profilePath)).status(),200);
    await p.getByRole("heading",{name:profileName,exact:true}).waitFor();
-   const pausedMoney=p.locator("summary").filter({hasText:"Money owed"});
+   const pausedMoney=p.getByRole("region",{name:"Current balances",exact:true}).getByRole("button",{name:/^Money owed/});
    await pausedMoney.getByText("Unavailable",{exact:true}).waitFor();
    await pausedMoney.click();
    await p.getByText("Money balances aren’t available for this depot yet.",{exact:true}).waitFor();
@@ -933,7 +933,7 @@ try{
  const balancesWhenPaused=p.getByRole("region",{name:"Current balances",exact:true});
  const pausedMoneyTile=balancesWhenPaused.locator("[data-balance-tone]").filter({hasText:"Money owed"});
  await pausedMoneyTile.getByText("Unavailable",{exact:true}).waitFor();
- const pausedMoneySummary=p.locator("summary").filter({hasText:"Money owed"});
+ const pausedMoneySummary=balancesWhenPaused.getByRole("button",{name:/^Money owed/});
  await pausedMoneySummary.getByText("Unavailable",{exact:true}).waitFor();
  assert.equal(await pausedMoneySummary.getByText(naira(storedOpening-500),{exact:true}).count(),0);
  assert.equal(await balancesWhenPaused.getByText(naira(storedOpening-500),{exact:true}).count(),0);
@@ -955,6 +955,7 @@ try{
  assert.equal((await walkin.goto(app+namedAccount)).status(),200);
  await walkin.getByRole("region",{name:"Current balances",exact:true})
    .getByText(naira(storedOpening-500),{exact:true}).waitFor();
+ assert.equal(await walkin.getByText("Money owed",{exact:true}).filter({visible:true}).count(),1,"Only the at-a-glance balance should appear");
  const due=walkin.getByRole("region",{name:"Current balances",exact:true}).locator('[data-balance-tone="due"]');
  await due.waitFor();
  for (const theme of ["light","dark"]) {
@@ -1108,11 +1109,14 @@ try{
  const beforeOpening=counters();
  assert.equal((await half.goto(app+broughtPath)).status(),200);
  assert.equal((await bPage.goto(app+broughtPath)).status(),404);
- const moneySummary=half.locator("summary").filter({hasText:"Money owed"});
+ const moneySummary=half.getByRole("region",{name:"Current balances",exact:true}).getByRole("button",{name:/^Money owed/});
  await half.getByRole("region",{name:"Current balances",exact:true})
    .locator("[data-balance-tone]").filter({hasText:"Money owed"}).getByText("Not recorded",{exact:true}).waitFor();
  // A customer with no balance/history has no expandable money detail yet.
- await half.getByText("No empties owed",{exact:true}).waitFor();
+ const emptyTiles = half.getByRole("region",{name:"Current balances",exact:true});
+ for (const label of ["Empty crates owed","Empty bottles owed"]) {
+   await emptyTiles.locator("[data-balance-tone]").filter({hasText:label}).getByText("0",{exact:true}).waitFor();
+ }
  await half.getByText("Record old balance",{exact:true}).click();
  await half.getByLabel("Old balance (₦)",{exact:true}).fill("189400");
  await half.getByLabel("Balance date",{exact:true}).fill(combined.business_date);
@@ -1125,10 +1129,10 @@ try{
  await half.getByRole("region",{name:"Recent activity"}).getByRole("listitem")
    .filter({hasText:"Opening balance"}).getByText("₦189,400",{exact:true}).waitFor();
  await moneySummary.filter({hasText:"₦189,400"}).click();
- await half.locator("details[open]").filter({has:moneySummary})
-   .getByText("Recent changes, not a full statement.",{exact:true}).waitFor();
- await half.locator("details[open]").filter({has:moneySummary})
-   .getByText("₦189,400",{exact:true}).last().waitFor();
+ const expandedMoney=half.getByRole("region",{name:"Money owed breakdown",exact:true});
+ await expandedMoney.getByText("Recent changes, not a full statement.",{exact:true}).waitFor();
+ assert.equal(await moneySummary.getAttribute("aria-expanded"),"true");
+ await expandedMoney.getByText("₦189,400",{exact:true}).last().waitFor();
  assert.equal(await half.getByText("Record old balance",{exact:true}).count(),0);
  assert.equal(sql("select amount from public.money_owed where business_id='"+depot+"' and customer_id='"+savedCustomerId+"'"),"189400");
  assert.equal(counters(),beforeOpening);
@@ -1515,6 +1519,33 @@ try{
        await phone.context().close();
      }
    }
+   const packingPhone=await signIn("rehearsal-owner-a@example.test");
+   try {
+     const beforePackingSales=sql(`select count(*) from public.sales where business_id='${depot}'`);
+     const packingRoute="/businesses/"+depot+"/sales?rehearseOriginal=1&exactPricing=1&packCrate=1";
+     assert.equal((await packingPhone.goto(app+packingRoute)).status(),200);
+     const checkout=packingPhone.getByRole("region",{name:"Original checkout rehearsal"});
+     await checkout.getByRole("button",{name:/No Opening Balance/}).click();
+     const picker=checkout.getByRole("list",{name:"Available drinks to choose"});
+     await picker.getByRole("button",{name:fixtureDrinks[0].name}).click();
+     await checkout.getByRole("button",{name:"Add one wholesale bottle",exact:true}).click();
+     await checkout.getByRole("button",{name:"Add to sale",exact:true}).click();
+     await checkout.getByRole("button",{name:"Next: Empty returns"}).click();
+     const toggle=checkout.getByRole("button",{name:"Taking a crate?",exact:true});
+     await toggle.waitFor();
+     await assertActionInView(toggle);
+     const one=checkout.getByRole("button",{name:"Add one Test carry crate",exact:true});
+     assert.equal(await one.isVisible(),false,"Packing is collapsed for ordinary checkout");
+     await toggle.click();
+     await one.click();
+     assert.equal(await one.isEnabled(),false,"Do not offer an unverified extra crate");
+     await packingPhone.reload();
+     await checkout.getByRole("button",{name:"Taking 1 crate",exact:true}).waitFor();
+     await checkout.getByRole("button",{name:"Remove one Test carry crate",exact:true}).click();
+     await toggle.waitFor();
+     assert.equal(sql(`select count(*) from public.sales where business_id='${depot}'`),beforePackingSales);
+     console.log("PASS: on signed-in mobile, the optional carry crate starts collapsed, persists through reload, and never posts a sale.");
+   } finally { await packingPhone.context().close(); }
  }
 
 
