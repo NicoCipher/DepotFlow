@@ -8,7 +8,7 @@ import { CustomerIcon } from "@/components/customer-icon";
 import { PurchaseFirstCatalogue } from "@/components/purchase-first-catalogue";
 import { ProductImage } from "@/components/product-image";
 import { SaleIcon } from "@/components/sale-icon";
-import { completeBreweryChoices, deliveryMoney, positiveWhole, purchaseCount, purchaseLineCost, purchaseQuantity, reviewDelivery, type DeliveryAttempt, type DeliveryEntry, type DeliveryProduct, type DeliveryReceipt } from "@/domain/stock-deliveries";
+import { completeBreweryChoices, deliveryMoney, mediumNbQuickSelection, positiveWhole, purchaseCount, purchaseLineCost, purchaseQuantity, reviewDelivery, type DeliveryAttempt, type DeliveryEntry, type DeliveryProduct, type DeliveryReceipt } from "@/domain/stock-deliveries";
 import { dismissStockPurchase, resumeStockPurchase, reviewStockPurchase, saveStockDelivery, type DeliverySave } from "@/lib/depot/delivery-actions";
 
 type Review = ReturnType<typeof reviewDelivery>;
@@ -266,8 +266,10 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
     </div>
     <section>
       <h2 className="text-xl font-extrabold">What went out?</h2>
-      {businessId && emptyView.items.filter(({ product, crates }) => product.returnable && crates > 0).map(({ product, crates }) => {
+      {businessId && emptyView.items.filter(({ product, crates }) => product.returnable && crates > 0).map(({ product, crates, fullOut }) => {
         const entry = entered.get(product.id);
+        const reservedNbSets = breweryChoices.find(group => group.brewery === "NB")?.selected ?? 0;
+        const shortcut = !emptyInputMessage && mediumNbQuickSelection(product, crates, fullOut, reservedNbSets);
         return <div key={product.id} className="mt-2 grid grid-cols-[1fr_auto] items-center gap-x-3 border-b border-[var(--rule)] pb-2">
           <label className="mb-0 text-sm font-semibold" htmlFor={`purchase-out-${product.id}`}>{product.name} · Full empties sent</label>
           <input id={`purchase-out-${product.id}`} inputMode="numeric" maxLength={10} disabled={pending}
@@ -275,6 +277,10 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
             onChange={e => changeOut(product.id, { fullCratesOut: e.target.value, returnedOut: "", swapOut: "" })}
             onBlur={e => { if (e.target.value === "") changeOut(product.id, { fullCratesOut: String(product.purchaseOnly ? 0 : crates) }); }} />
           <small className="col-span-2 text-stone-600">Enter 0 if you didn’t send any full empties.</small>
+          {shortcut && <button type="button" className="depot-flow-control col-span-2 justify-self-start px-0 font-semibold"
+            disabled={pending} onClick={() => changeOut(product.id, shortcut)}>
+            <CustomerIcon name="crate" className="size-4" /> Use {crates} complete NB {crates === 1 ? "set" : "sets"}
+          </button>}
         </div>;
       })}
       {emptyInputMessage ? <p className="mt-2 text-sm font-semibold text-amber-900" role="status">{emptyInputMessage}</p> :

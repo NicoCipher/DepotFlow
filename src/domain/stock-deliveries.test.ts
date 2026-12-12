@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { completeBreweryChoices, positiveWhole, readDeliveryReceipt, reviewDelivery, type DeliveryProduct } from "./stock-deliveries.ts";
+import { completeBreweryChoices, mediumNbQuickSelection, positiveWhole, readDeliveryReceipt, reviewDelivery, type DeliveryProduct } from "./stock-deliveries.ts";
 
 const trophy = { id: "a", name: "Trophy", image: null, crateTypeId: "12", crateName: "International Breweries 12",
   bottlesPerCrate: 12, stock: 7, empties: 23, returnable: true } satisfies DeliveryProduct;
@@ -154,4 +154,22 @@ test("sealed packs carry no crate and never consume an empties balance", () => {
   for (const malformed of [{ ...line, returnable: true }, { ...line, fullCratesOut: 0 }, { ...line, emptyBottlesOut: 1 }]) {
     assert.equal(readDeliveryReceipt({ ...receipt, lines:[malformed] }), null);
   }
+});
+
+test("offer the Medium Heineken NB shortcut at zero but never select it automatically", () => {
+  const medium = {...trophy, catalogueId:"8c0fed6f-0241-4f32-b8fa-a35b16da2e69",
+    crateTypeId:"medium-20",bottlesPerCrate:20,purchaseOnly:true,brewery:"NB" as const,returnedSets:4,empties:0};
+  const line = {productId: medium.id, crates:"2", cost:"18000"};
+  const before = reviewDelivery([line],[medium]);
+  assert.equal(before.lines[0].full_crates_out,0);
+  assert.equal(before.lines[0].brewery_returns_out,undefined);
+  const quick = mediumNbQuickSelection(medium,2,0,2);
+  assert.deepEqual(quick,{fullCratesOut:"2",returnedOut:"2",swapOut:""});
+  const after = reviewDelivery([{...line,...quick}],[medium]);
+  assert.equal(after.lines[0].brewery_returns_out,2);
+  assert.equal(after.lines[0].expected_brewery_returns,4);
+  assert.equal(after.lines[0].expected_empties,0);
+  assert.equal(mediumNbQuickSelection(medium,2,0,3),null);
+  assert.equal(mediumNbQuickSelection(medium,2,1,0),null);
+  assert.equal(mediumNbQuickSelection({...medium,catalogueId:"other-nb"},2,0,0),null);
 });

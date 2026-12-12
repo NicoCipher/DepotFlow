@@ -105,9 +105,9 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   const sent=page.getByLabel("Medium Heineken · Full empties sent",{exact:true});
   await sent.waitFor();
   assert.equal(await sent.inputValue(),"0");
-  await sent.fill("1");
-  await page.getByRole("button",{name:"Use 1 complete sets",exact:true}).click();
+  await page.getByRole("button",{name:"Use 1 complete NB set",exact:true}).click();
   await page.getByText("1 complete sets out",{exact:true}).waitFor();
+  assert.equal(await sent.inputValue(),"1");
   await page.getByRole("button",{name:"Review purchase",exact:true}).click();
   const save=page.getByRole("button",{name:"Save purchase",exact:true});
   await save.waitFor();

@@ -11,6 +11,20 @@ export function canUsePurchaseOnlyNbPool(product: {
     product.family === "NB" && product.pockets === 20 &&
     product.variant === "medium-heineken20" && !product.legacy;
 }
+/** Offer an explicit shortcut only for the released purchase-only Medium NB rule. */
+export function mediumNbQuickSelection(
+  product: Pick<DeliveryProduct, "catalogueId" | "purchaseOnly" | "returnable" | "brewery" | "returnedSets">,
+  crates: number,
+  fullOut: number,
+  reservedNbSets: number,
+) {
+  if (product.catalogueId !== "8c0fed6f-0241-4f32-b8fa-a35b16da2e69" ||
+      !product.purchaseOnly || !product.returnable || product.brewery !== "NB" ||
+      fullOut !== 0 || !Number.isSafeInteger(crates) || crates <= 0 ||
+      !Number.isSafeInteger(reservedNbSets) || reservedNbSets < 0 ||
+      !Number.isSafeInteger(product.returnedSets) || (product.returnedSets ?? 0) - reservedNbSets < crates) return null;
+  return { fullCratesOut: String(crates), returnedOut: String(crates), swapOut: "" };
+}
 export function canExchangeIdentifiedIBCrates(
   target: { name: string | null; family: string | null; pockets: number | null },
   source: { name: string | null; family: string | null; pockets: number | null },
