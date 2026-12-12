@@ -218,10 +218,14 @@ await go("docs/release-evidence/candidate-packing-deposit-quote.sql");
 await go("docs/release-evidence/verify-packing-deposit-quote.sql");
 console.log("PASS: packing quote uses exact owner crate-only rates; stale, changed, and forged terms are rejected.");
 await go("docs/release-evidence/candidate-paid-packing-checkout.sql");
+await go("docs/release-evidence/candidate-packing-checkout-recovery.sql");
+await go("docs/release-evidence/candidate-packing-checkout-options.sql");
+await go("docs/release-evidence/candidate-scoped-packing-save.sql");
+await go("docs/release-evidence/verify-scoped-packing-save.sql");
+console.log("PASS: packing save honors the scoped pause and can recover the original receipt.");
 const packingPaidFixture=fs.readFileSync("docs/release-evidence/verify-paid-packing-checkout.sql","utf8");
 if (!/\nrollback;\s*$/.test(packingPaidFixture)) throw new Error("Paid packing fixture must roll back by default");
 await db.exec(packingPaidFixture.replace(/\nrollback;\s*$/, "\ncommit;"));
-await go("docs/release-evidence/candidate-packing-checkout-recovery.sql");
 await go("docs/release-evidence/verify-packing-checkout-recovery.sql");
 console.log("PASS: separate Check Sale request recovers paid packing while paused without saving again or exposing another depot.");
 console.log("PASS: scoped paid packing records a separate tender exactly once, never adds to drink revenue or customer debt.");
@@ -235,7 +239,6 @@ console.log("PASS: owner packing return restores one crate and records refund du
 await go("docs/release-evidence/candidate-packing-refund-record.sql");
 await go("docs/release-evidence/verify-packing-refund-record.sql");
 console.log("PASS: owner records packing refund once without moving stock or money; transfer evidence cannot be reused.");
-await go("docs/release-evidence/candidate-packing-checkout-options.sql");
 await go("docs/release-evidence/verify-packing-checkout-options.sql");
 console.log("PASS: packing options default off and exclude unverified stock.");
 } finally {await db.close();}
