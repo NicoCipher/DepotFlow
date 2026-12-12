@@ -1072,8 +1072,13 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
       await tab.getByRole("button", { name: "Add to purchase" }).click();
     }
     await tab.getByRole("button", { name: "Next: Empties" }).click();
-    await tab.getByRole("heading", { name: "Did you send empties?" }).waitFor();
-    await tab.getByRole("button", { name: "Sent 1 matching crate", exact: true }).click();
+    if (fill) {
+      await tab.getByRole("heading", { name: "Did you send empties?" }).waitFor();
+      await tab.getByRole("button", { name: "Sent 1 matching crate", exact: true }).click();
+    } else {
+      await tab.getByRole("heading", { name: "What went out?", exact: true }).waitFor();
+      await tab.getByRole("button", { name: "Review purchase", exact: true }).click();
+    }
     await tab.getByRole("button", { name: "Save purchase" }).waitFor();
   };
   sql("update private.business_receiving_gate set enabled=true where singleton");

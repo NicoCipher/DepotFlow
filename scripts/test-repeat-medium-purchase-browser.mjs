@@ -119,15 +119,15 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   assert.deepEqual(await proof(40,poolBefore),initial,"A quick choice only prepares the review");
   await page.getByRole("button",{name:"Back",exact:true}).click();
   await page.getByRole("button",{name:"Sent 1 complete Nigerian Breweries set",exact:true}).click();
-  await page.getByText(/1 returned set out/).waitFor();
+  await page.getByText("1 returned set out",{exact:true}).waitFor();
   await page.getByRole("button",{name:"Back",exact:true}).click();
   await page.getByRole("button",{name:"None sent",exact:true}).click();
   await page.getByText(/No empties out/).waitFor();
-  assert.equal(await page.getByText(/1 returned set out/).count(),0);
+  assert.equal(await page.getByText("1 returned set out",{exact:true}).count(),0);
   assert.deepEqual(await proof(40,poolBefore),initial,"Changing the source on review must not spend empties");
   await page.getByRole("button",{name:"Back",exact:true}).click();
   await page.getByRole("button",{name:"Sent 1 complete Nigerian Breweries set",exact:true}).click();
-  await page.getByText(/1 returned set out/).waitFor();
+  await page.getByText("1 returned set out",{exact:true}).waitFor();
   const save=page.getByRole("button",{name:"Save purchase",exact:true});
   await save.waitFor();
   assert.deepEqual(await proof(40,poolBefore),initial,"Review must not write a purchase");
