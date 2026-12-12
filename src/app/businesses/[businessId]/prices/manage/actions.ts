@@ -1,6 +1,7 @@
 "use server";
 
 import { notFound, redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
 import { isUuid } from "@/domain/ids";
 import { parseDepotPriceInput, parseExpectedDepotPrice } from "@/domain/depot-crate-selling-prices";
 import { createClient } from "@/lib/supabase/server";
@@ -13,6 +14,7 @@ export async function saveCrateSellingPrice(businessId: string, productId: strin
   const finish = (status: string): never => {
     const params = new URLSearchParams({ status });
     if (query) params.set("q", query);
+    if (form.get("pending") === "1") params.set("pending", "1");
     redirect(path + "?" + params.toString());
   };
   const nextPrice = parseDepotPriceInput(form.get("price"));
@@ -36,5 +38,7 @@ export async function saveCrateSellingPrice(businessId: string, productId: strin
   if (error?.code === "40001") return finish("stale");
   if (error?.code === "22023") return finish("invalid");
   if (error) return finish("unknown");
+  const base = "/businesses/" + businessId;
+  for (const target of [base, path, base + "/stock", base + "/sales"]) revalidatePath(target);
   return finish("saved");
 }

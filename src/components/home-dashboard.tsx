@@ -236,9 +236,9 @@ function ShopHomeLayout({ dayLabel, shopName, headerAction, sale, money,
   );
 }
 
-export function DepotDashboard({ businessId, businessName, ownerId, canResume, dayLabel, canSell, canSwitch, today, canReceive, canPay, canReturn }: {
+export function DepotDashboard({ businessId, businessName, ownerId, canResume, dayLabel, canSell, canSwitch, today, canReceive, canPay, canReturn, firstPriceCount = 0 }: {
   businessId: string; businessName: string; ownerId: string; canResume: boolean; dayLabel: string; canSell: boolean; canSwitch: boolean; today: TodaySales | null;
-  canReceive: boolean; canPay: boolean; canReturn: boolean;
+  canReceive: boolean; canPay: boolean; canReturn: boolean; firstPriceCount?: number;
 }) {
   const base = `/businesses/${businessId}`;
   const targets: HomeTargets = {
@@ -254,6 +254,14 @@ export function DepotDashboard({ businessId, businessName, ownerId, canResume, d
     money={{ recordsHref: `${base}/records?range=today`, recordsLabel: "View sales",
       title: "Today’s sales", paidLabel: "Paid for drinks", compact: true,
       paidDescription: "Drink payments only. Excludes deposits and old debt.", snapshot: today }}
+    attention={firstPriceCount > 0 ? <section aria-labelledby="attention-heading">
+      <h2 id="attention-heading" className="mb-3 text-lg font-extrabold tracking-tight sm:text-xl">Needs attention</h2>
+      <div className="overflow-hidden rounded-2xl border border-amber-200">
+        <AttentionRow href={`${base}/prices/manage?pending=1`} icon="warning" warm title="Set selling prices"
+          description="These drinks are in Stock and won’t show in Sales until priced."
+          value={`${firstPriceCount} ${firstPriceCount === 1 ? "drink" : "drinks"}`}/>
+      </div>
+    </section> : undefined}
     targets={targets} navigation={{ Customers: `${base}/customers`, Stock: `${base}/stock`,
       Records: `${base}/records`, "Deposit prices": `${base}/deposit-prices` }}/>;
 }

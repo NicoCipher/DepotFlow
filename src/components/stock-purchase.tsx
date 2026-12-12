@@ -81,8 +81,14 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
         const draft = parsePurchaseDraft(localStorage.getItem(draftKey));
         if (draft) {
           const currentIds = new Set(products.map(product => product.id));
-          setEntries(draft.entries.filter(line => currentIds.has(line.productId)));
-          setEdit(draft.edit && currentIds.has(draft.edit.productId) ? draft.edit : null);
+          const carry = draft.entries.filter(line => currentIds.has(line.productId));
+          setEntries(carry);
+          if (initialProduct && currentIds.has(initialProduct)) {
+            setEdit(draft.edit?.productId === initialProduct ? draft.edit :
+              carry.find(line => line.productId === initialProduct) ?? blank(initialProduct));
+          } else {
+            setEdit(draft.edit && currentIds.has(draft.edit.productId) ? draft.edit : null);
+          }
           setDate(draft.date <= today ? draft.date : today);
           setRestored(true);
         }
@@ -101,7 +107,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
       setLoadedDraftKey(draftKey);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [businessId, catalogue, draftKey, initialAttempt, loadedDraftKey, ownerId, products, today]);
+  }, [businessId, catalogue, draftKey, initialAttempt, initialProduct, loadedDraftKey, ownerId, products, today]);
   useEffect(() => {
     if (initialAttempt || loadedDraftKey !== draftKey || result?.state === "unconfirmed") return;
     try {
@@ -191,6 +197,8 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
       {pending ? "Checking…" : result?.state === "rejected" ? "Discard and review again" : "Continue purchase"}
     </button>
   </section>;
+
+  if (loadedDraftKey !== draftKey) return <p role="status" className="text-sm text-[var(--review-muted)]">Opening purchase…</p>;
 
   if (businessId && firstCatalogue?.firstPurchase) {
     return <PurchaseFirstCatalogue depotId={businessId} ownerId={ownerId} name={firstCatalogue.name} units={firstCatalogue.firstPurchase.units} packKind={firstCatalogue.firstPurchase.packKind}

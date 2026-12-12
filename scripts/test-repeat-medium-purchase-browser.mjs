@@ -28,6 +28,8 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
     ].map(name => `docs/release-evidence/candidate-${name}.sql`),
     "supabase/tests/business-browser/seed_repeat_medium_purchase_browser.sql",
     "supabase/tests/business-browser/verify_depotflow_sealed_pack_purchases.sql",
+    "docs/release-evidence/candidate-owner-depot-crate-selling-prices.sql",
+    "docs/release-evidence/candidate-owner-first-crate-price.sql",
   ];
   for (const file of fixtureFiles) {
     execFileSync("psql", [dbUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-f", file], {stdio:"inherit"});
@@ -166,4 +168,28 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await search.waitFor();
   assert.deepEqual(await proof(60,poolBefore-1),withCans,"Sealed purchase was duplicated on reload");
   console.log("PASS: real Android-sized first sealed Amstel purchase writes one receipt, adds 48 cans and uses zero empties.");
+  const depotHome = `${base}/businesses/${depot}`;
+  assert.equal((await page.goto(`${depotHome}/stock`)).status(),200);
+  const stockItem=page.getByRole("list",{name:"Drinks on hand",exact:true})
+    .getByRole("listitem").filter({has:page.getByRole("heading",{name:"Medium Heineken",exact:true})});
+  await stockItem.getByRole("link",{name:"Set selling price for Medium Heineken",exact:true}).waitFor();
+  assert.equal(readStock(sql),60,"An unpriced drink must still be in current stock.");
+  assert.equal((await page.goto(depotHome)).status(),200);
+  const attention=page.getByRole("region",{name:"Needs attention",exact:true});
+  await attention.getByRole("link",{name:/Set selling prices/}).click();
+  await page.getByRole("heading",{name:"Set selling prices",exact:true}).waitFor();
+  const priceItem=page.getByRole("listitem").filter({hasText:"Medium Heineken"});
+  const field=priceItem.getByLabel("New crate price (₦)",{exact:true});
+  if (!(await field.isVisible())) await priceItem.locator("summary").click();
+  await field.fill("19000");
+  await priceItem.getByRole("button",{name:"Save price",exact:true}).click();
+  await page.getByText("Selling price saved.",{exact:true}).waitFor();
+  assert.equal(await priceItem.count(),0,"Saving the first price should remove the item from attention.");
+  assert.equal(sql(`select p.is_active and not p.purchase_only and p.full_crate_price=19000 from public.products p where ${where}`),"t");
+  const afterPrice=await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot});
+  assert.ifError(afterPrice.error);
+  assert.deepEqual(afterPrice.data.recent,withCans,"Setting the selling price changed existing receipts.");
+  assert.equal(readStock(sql),60,"Setting the selling price changed physical stock.");
+  console.log("PASS: Android Home links to first selling price; unpriced Stock is visible; saving clears notice without changing stock or receipts.");
+
 }
