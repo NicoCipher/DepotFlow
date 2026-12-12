@@ -8,7 +8,7 @@ import { CustomerIcon } from "@/components/customer-icon";
 import { PurchaseFirstCatalogue } from "@/components/purchase-first-catalogue";
 import { ProductImage } from "@/components/product-image";
 import { SaleIcon } from "@/components/sale-icon";
-import { completeBreweryChoices, deliveryMoney, mediumNbQuickSelection, positiveWhole, purchaseCount, purchaseLineCost, purchaseQuantity, reviewDelivery, type DeliveryAttempt, type DeliveryEntry, type DeliveryProduct, type DeliveryReceipt } from "@/domain/stock-deliveries";
+import { completeBreweryChoices, deliveryMoney, mediumNbQuickSelection, plannedPurchaseProducts, positiveWhole, purchaseCount, purchaseLineCost, purchaseQuantity, reviewDelivery, type DeliveryAttempt, type DeliveryEntry, type DeliveryProduct, type DeliveryReceipt } from "@/domain/stock-deliveries";
 import { dismissStockPurchase, resumeStockPurchase, reviewStockPurchase, saveStockDelivery, type DeliverySave } from "@/lib/depot/delivery-actions";
 
 type Review = ReturnType<typeof reviewDelivery>;
@@ -54,17 +54,18 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
   const [result, setResult] = useState<DeliverySave | undefined>(() =>
     initialAttempt?.receipt ? { state: "saved", receipt: initialAttempt.receipt } : undefined);
   const [pending, start] = useTransition();
-  const productsById = new Map(products.map(product => [product.id, product]));
+  const planned = plannedPurchaseProducts(catalogue);
+  const productsById = new Map([...products, ...planned].map(product => [product.id, product]));
   const active = edit ? productsById.get(edit.productId) : undefined;
   const entered = new Map(entries.map(e => [e.productId, e]));
   function entryQuantity(entry: DeliveryEntry, product: DeliveryProduct) {
-    return purchaseQuantity(Number(entry.crates), entry.loose ?? 0, product.bottlesPerCrate, product.returnable);
+    return purchaseQuantity(Number(entry.crates), entry.loose ?? 0, product.bottlesPerCrate, product.returnable, product.packKind);
   }
   const totals = entries.reduce((sum, entry) =>
     sum + purchaseLineCost(Number(entry.crates), entry.loose ?? 0,
       productsById.get(entry.productId)?.bottlesPerCrate ?? 1, Number(entry.cost)), 0);
-  const matches = products.filter(p => purchaseCatalogueMatches(p.name, query));
-  const { first, unavailable } = classifyCataloguePurchaseChoices(catalogue ?? [], products, query, businessId !== null);
+  const matches = [...products, ...planned].filter(p => purchaseCatalogueMatches(p.name, query));
+  const { first, unavailable } = classifyCataloguePurchaseChoices(catalogue ?? [], [...products, ...planned], query, businessId !== null);
   const rowLimit = showAll ? undefined : 8;
   const visibleProducts = matches.slice(0, rowLimit);
   // A searched first-purchase match must not be buried below the browse limit.
@@ -180,7 +181,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
         </button>
         <div className="mb-4 mt-2 flex items-center gap-3">
           <span className="size-12 shrink-0 overflow-hidden rounded-xl"><ProductImage name={active.name} src={active.image} /></span>
-          <div><h2 className="text-xl font-extrabold">{active.name}</h2><p className="text-xs text-stone-600">{active.bottlesPerCrate} per {active.returnable ? "crate" : "pack"}</p></div>
+          <div><h2 className="text-xl font-extrabold">{active.name}</h2><p className="text-xs text-stone-600">{active.bottlesPerCrate} per {active.returnable ? "crate" : purchasePackageLabel(active.packKind ?? "pack_bottles")}</p></div>
         </div>
         <form className="space-y-3" onSubmit={event => {
           event.preventDefault();
@@ -193,12 +194,12 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
           setEdit(null); setQuery(""); setMessage(""); window.scrollTo(0, 0);
         }}>
           <div className="grid grid-cols-2 gap-3">
-            <label className="text-sm font-semibold">{active.returnable ? "Full crates" : "Packs received"}<input className="mt-1 w-full" value={edit.crates} placeholder="0" inputMode="numeric"
+            <label className="text-sm font-semibold">{active.returnable ? "Full crates" : active.packKind === "carton_cans" ? "Cartons received" : "Packs received"}<input className="mt-1 w-full" value={edit.crates} placeholder="0" inputMode="numeric"
               maxLength={10} pattern="[0-9]*" onChange={e => setEdit({ ...edit, crates: e.target.value })} /></label>
-            <label className="text-sm font-semibold">{active.returnable ? "Cost per crate (₦)" : "Cost per pack (₦)"}<input className="mt-1 w-full" value={edit.cost} required inputMode="numeric"
+            <label className="text-sm font-semibold">{active.returnable ? "Cost per crate (₦)" : active.packKind === "carton_cans" ? "Cost per carton (₦)" : "Cost per pack (₦)"}<input className="mt-1 w-full" value={edit.cost} required inputMode="numeric"
               maxLength={9} pattern="[0-9]+" onChange={e => setEdit({ ...edit, cost: e.target.value })} /></label>
           </div>
-          {active.returnable && active.bottlesPerCrate % 2 === 0 && <fieldset>
+          {active.returnable && !active.firstCatalogueId && active.bottlesPerCrate % 2 === 0 && <fieldset>
             <legend className="mb-1.5 text-sm font-semibold">Part of a crate</legend>
             <div className="flex gap-1.5">
               {["None", "¼", "½", "¾"].map((label, index) => {
@@ -273,9 +274,9 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
         return <div key={product.id} className="mt-2 grid grid-cols-[1fr_auto] items-center gap-x-3 border-b border-[var(--rule)] pb-2">
           <label className="mb-0 text-sm font-semibold" htmlFor={`purchase-out-${product.id}`}>{product.name} · Full empties sent</label>
           <input id={`purchase-out-${product.id}`} inputMode="numeric" maxLength={10} disabled={pending}
-            className="w-20! text-right tabular-nums" value={entry?.fullCratesOut ?? String(product.purchaseOnly ? 0 : crates)}
+            className="w-20! text-right tabular-nums" value={entry?.fullCratesOut ?? (product.firstCatalogueId ? "" : String(product.purchaseOnly ? 0 : crates))}
             onChange={e => changeOut(product.id, { fullCratesOut: e.target.value, returnedOut: "", swapOut: "" })}
-            onBlur={e => { if (e.target.value === "") changeOut(product.id, { fullCratesOut: String(product.purchaseOnly ? 0 : crates) }); }} />
+            onBlur={e => { if (e.target.value === "" && !product.firstCatalogueId) changeOut(product.id, { fullCratesOut: String(product.purchaseOnly ? 0 : crates) }); }} />
           <small className="col-span-2 text-stone-600">Enter 0 if you didn’t send any full empties.</small>
           {shortcut && <button type="button" className="depot-flow-control col-span-2 justify-self-start px-0 font-semibold"
             disabled={pending} onClick={() => changeOut(product.id, shortcut)}>
@@ -392,7 +393,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
       </label>
       <ul className="divide-y divide-[var(--rule)]">
         {verified.items.map(({ product, crates, loose, cost, subtotal, returnedOut, swapOut }) => <li key={product.id} className="flex justify-between gap-3 py-3">
-          <div className="min-w-0"><strong className="block">{product.name}</strong><p className="text-sm text-stone-600">{purchaseQuantity(crates, loose, product.bottlesPerCrate, product.returnable)} · {deliveryMoney(cost)}/{product.returnable ? "crate" : "pack"}</p>
+          <div className="min-w-0"><strong className="block">{product.name}</strong><p className="text-sm text-stone-600">{purchaseQuantity(crates, loose, product.bottlesPerCrate, product.returnable, product.packKind)} · {deliveryMoney(cost)}/{product.returnable ? "crate" : purchasePackageLabel(product.packKind ?? "pack_bottles")}</p>
             {(swapOut > 0 || returnedOut > 0) && <p className="text-xs text-stone-600">
               {[swapOut ? `${swapOut} × ${product.compatibleEmpty!.name}` : "",
                 returnedOut ? `${returnedOut} returned ${returnedOut === 1 ? "set" : "sets"}` : ""].filter(Boolean).join(" + ")} out
@@ -445,7 +446,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
             disabled={pending || (!entered.has(product.id) && entries.length >= 50)} onClick={() => changeDrink(product.id)}>
             <span aria-hidden="true" className="size-9 shrink-0 overflow-hidden rounded-lg"><ProductImage name={product.name} src={product.image} /></span>
             <span className="min-w-0 flex-1"><strong className="block text-sm">{product.name}</strong>
-              <span className="text-xs text-stone-600">{entered.has(product.id) ? `${entryQuantity(entered.get(product.id)!, product)} added` : `${product.bottlesPerCrate} per ${product.returnable ? "crate" : "pack"}${product.stock === 0 ? " · Out of stock" : ""}`}</span>
+              <span className="text-xs text-stone-600">{entered.has(product.id) ? `${entryQuantity(entered.get(product.id)!, product)} added` : `${product.bottlesPerCrate} per ${product.returnable ? "crate" : purchasePackageLabel(product.packKind ?? "pack_bottles")}${product.firstCatalogueId ? "" : product.stock === 0 ? " · Out of stock" : ""}`}</span>
             </span>
             <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-900">
               <SaleIcon name={entered.has(product.id) ? "edit" : "plus"} className="size-4" />
