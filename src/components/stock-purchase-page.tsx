@@ -45,13 +45,13 @@ export async function StockPurchasePage({ businessId, drink, legacy }: { busines
     <header className="space-y-1">
       <h1 className="text-2xl font-extrabold text-stone-950">Record purchase</h1>
     </header>
-    {attempt ? <StockPurchase businessId={businessId} ownerId={user.id} products={products} today={businessDateInLagos()}
+    {attempt ? <StockPurchase key={user.id + ":" + scope} businessId={businessId} ownerId={user.id} products={products} today={businessDateInLagos()}
       recent={recent} initialAttempt={attempt} /> : recovery.error && typeof scope === "string"
       ? <p className="rounded-xl border bg-white p-4 text-sm">Couldn’t check for an unfinished purchase. Reload before entering it again.</p>
       : typeof scope !== "string" ? <p className="rounded-xl border bg-white p-4 text-sm">Purchases aren’t available for this depot yet.</p>
       : products.length === 0 && !catalogue?.length ? <p className="rounded-xl border bg-white p-4 text-sm">No drinks are set up for this depot yet.</p>
       : <>
-        <StockPurchase businessId={businessId} ownerId={user.id} products={products} today={businessDateInLagos()}
+        <StockPurchase key={user.id + ":" + scope} businessId={businessId} ownerId={user.id} products={products} today={businessDateInLagos()}
           initialProduct={drink} recent={recent} catalogue={catalogue} nbAvailable={nbAvailable} />
       </>}
   </section>;

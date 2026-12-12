@@ -4,15 +4,17 @@ import {useRouter} from "next/navigation";
 import {useEffect,useRef,useState,useTransition} from "react";
 import {saveFirstCataloguePurchase,type FirstCataloguePurchase} from "@/lib/depot/first-catalogue-purchase";
 import {firstCataloguePurchaseKey,purchasePackageLabel,type SealedPurchaseKind} from "@/domain/purchase-catalogue";
+import {parseFirstPackDraft} from "@/domain/purchase-draft";
 import {deliveryMoney,positiveWhole,type DeliveryReceipt} from "@/domain/stock-deliveries";
 
-export function PurchaseFirstCatalogue({depotId,ownerId,catalogueId,name,units,today,packKind,nbAvailable=0,onBack}:{
-  depotId:string;ownerId:string;catalogueId:string;name:string;units:number;today:string;packKind?:SealedPurchaseKind;nbAvailable?:number;onBack:()=>void;
+export function PurchaseFirstCatalogue({depotId,ownerId,catalogueId,name,units,today,packKind,nbAvailable=0,onBack,onSaved}:{
+  depotId:string;ownerId:string;catalogueId:string;name:string;units:number;today:string;packKind?:SealedPurchaseKind;nbAvailable?:number;onBack:()=>void;onSaved:()=>void;
 }){
   const router=useRouter();
   const packLabel=purchasePackageLabel(packKind);
   const unitLabel=packKind==="carton_cans"?"cans":"bottles";
   const key=firstCataloguePurchaseKey(ownerId,depotId,catalogueId);
+  const draftKey = key + ":draft";
   const [date,setDate]=useState(today);
   const [crates,setCrates]=useState("");
   const [cost,setCost]=useState("");
@@ -32,12 +34,25 @@ export function PurchaseFirstCatalogue({depotId,ownerId,catalogueId,name,units,t
           const raw:FirstCataloguePurchase=JSON.parse(stored);
           if(raw.depotId!==depotId||raw.ownerId!==ownerId||raw.catalogueId!==catalogueId) throw Error("Wrong scope");
           setRequest(raw);setStarted(true);
+        } else {
+          const draft=parseFirstPackDraft(localStorage.getItem(draftKey));
+          if(draft){
+            setDate(draft.date<=today?draft.date:today);setCrates(draft.crates);
+            setCost(draft.cost);setEmptySource(draft.emptySource);
+          }
         }
         setLoaded(true);
       }catch{setError("This browser cannot safely check a pending purchase. Open Purchase history before trying again.");}
     },0);
     return ()=>window.clearTimeout(timer);
-  },[key,depotId,ownerId,catalogueId]);
+  },[key,draftKey,depotId,ownerId,catalogueId,today]);
+  useEffect(()=>{
+    if(!loaded||started||receipt)return;
+    try{
+      if(!crates&&!cost&&!emptySource&&date===today) localStorage.removeItem(draftKey);
+      else localStorage.setItem(draftKey,JSON.stringify({date:date||today,crates,cost,emptySource}));
+    }catch{/* In-flight recovery still uses its separate request key. */}
+  },[loaded,started,receipt,crates,cost,emptySource,date,today,draftKey]);
   const n=positiveWhole(crates,100000),c=positiveWhole(cost,999999999);
   const allowed = Boolean(packKind) || emptySource==="none" || (emptySource==="nb" && n!==null && n<=nbAvailable);
   function save(){
@@ -52,7 +67,7 @@ export function PurchaseFirstCatalogue({depotId,ownerId,catalogueId,name,units,t
         localStorage.setItem(key,JSON.stringify(request));
         const result=await saveFirstCataloguePurchase(request);
         if(result.state==="saved"){
-          localStorage.removeItem(key);setReceipt(result.receipt);setRequest(undefined);setError("");router.refresh();
+          localStorage.removeItem(key);localStorage.removeItem(draftKey);onSaved();setReceipt(result.receipt);setRequest(undefined);setError("");router.refresh();
         }else if(result.state==="rejected"){
           // A confirmed no-write validation rejection may be edited. Unknown
           // outcomes keep the exact original request for receipt recovery.
