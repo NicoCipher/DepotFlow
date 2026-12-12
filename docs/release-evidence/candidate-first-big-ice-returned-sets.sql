@@ -60,28 +60,14 @@ begin
  execute s;
 
  s:=pg_get_functiondef('private.receive_with_other_full_empties(uuid,uuid,uuid,uuid,integer,integer,uuid,integer,integer,integer,date,uuid)'::regprocedure);
- s:=pg_temp.big_ice_replace(s,$a$  v_scoped boolean:=false;$a$,$b$  v_scoped boolean:=false;
-  v_guard_purchase_only boolean:=false;$b$);
  s:=pg_temp.big_ice_replace(s,$a$ and not c.is_legacy and c.variant='medium-heineken20'
       )) and p.bottles_returnable$a$,
  $b$ and not c.is_legacy and c.variant='medium-heineken20'
       ) or (p.purchase_only and not p.is_active and p_count>0 and p_alternate_count=0
         and private.big_ice_guinness_complete_set_allowed(p_business_id,p.catalogue_product_id,p_crate_type_id)))
       and p.bottles_returnable$b$);
- s:=pg_temp.big_ice_replace(s,$a$  insert into public.stock_movements($a$,$b$  select exists(select 1 from public.products p where p.business_id=p_business_id and p.id=p_product_id
-    and p.purchase_only and not p.is_active and private.big_ice_guinness_complete_set_allowed(p_business_id,p.catalogue_product_id,p_crate_type_id))
-    into v_guard_purchase_only;
-  if v_guard_purchase_only then
-    insert into private.purchase_only_receive_boundary
-     values(txid_current(),auth.uid(),p_business_id,p_product_id,p_movement_id,p_crate_type_id,v_add::integer,v_new);
-  end if;
-  insert into public.stock_movements($b$);
- s:=pg_temp.big_ice_replace(s,$a$  if v_scoped then
-    delete from private.pilot_stock_receive_context$a$,$b$  if v_guard_purchase_only then
-    delete from private.purchase_only_receive_boundary where tx=txid_current();
-  end if;
-  if v_scoped then
-    delete from private.pilot_stock_receive_context$b$);
+ -- The existing purchase-only movement boundary is already inserted and
+ -- cleaned up by this writer. Do not allocate a second guard row.
  execute s;
 end
 $install$;
