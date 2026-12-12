@@ -12,6 +12,12 @@ test("unknown, unavailable and malformed saved results keep the exact existing r
     assert.equal("code" in mapped?mapped.code:undefined,"save_uncertain");
   }
 });
+test("only a confirmed missing lookup offers an explicit close, without unlocking",()=>{
+  const result = sharedCheckoutRecovery({kind:"unknown"});
+  assert.equal("canCloseMissingRequest" in result && result.canCloseMissingRequest,true);
+  assert.equal("canCloseMissingRequest" in sharedCheckoutRecovery({kind:"unavailable"}),false);
+  assert.equal("canCloseMissingRequest" in sharedCheckoutRecovery({kind:"saved",saleId:"bad"}),false);
+});
 test("only a database-fenced checkout permits the original screen to rotate its request",()=>{
   assert.deepEqual(sharedCheckoutRecovery({kind:"closed"}),{error:"This sale was not saved. The original request is closed and cannot save later.",code:"sale_not_saved"});
 });

@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { isUuid } from "@/domain/ids";
-import { customerPhoneSearchPrefixes, validateCustomer, type CustomerErrors, type CustomerMatch } from "@/domain/customers";
+import { customerPhoneSearchPrefixes, validateCustomer, type CustomerErrors, type CustomerMatch, type CustomerFormState } from "@/domain/customers";
 import { loadOwnerAssortment } from "@/lib/businesses/setup";
 import { readCustomerMatches } from "@/lib/customer-matches";
 import { createClient } from "@/lib/supabase/server";
@@ -108,4 +108,85 @@ async function registerCustomer(form: FormData, checkout: boolean): Promise<NewB
   revalidatePath(`${base}/sales`);
   if (checkout) return { saved: true, message: "Customer saved.", customerId: data.customerId };
   redirect(`${base}/customers?added=1&customer=${data.customerId}#customer-saved`);
+}
+
+export async function editBusinessCustomer(
+  businessId: string,
+  customerId: string,
+  _previous: CustomerFormState,
+  form: FormData,
+): Promise<CustomerFormState> {
+  const values = {
+    name: String(form.get("name") ?? ""),
+    phone: String(form.get("phone") ?? ""),
+    business_name: String(form.get("business_name") ?? ""),
+    address: String(form.get("address") ?? ""),
+  };
+  const failed = (message: string): CustomerFormState => ({ values, errors: {}, message });
+  if (!isUuid(businessId) || !isUuid(customerId)) return failed("Reopen this customer account and try again.");
+  const checked = validateCustomer(values, { phoneOptional: true });
+  if (!checked.valid) return { values, errors: checked.errors, message: "Check the customer details." };
+  const supabase = await createClient();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) return failed("Sign in again to save customer details.");
+  const { data: businesses, error: listError } = await supabase.rpc("list_my_businesses_for_setup");
+  if (listError || !businesses?.some(item => item.business_id === businessId &&
+      item.member_kind === "owner" && item.business_status === "active")) {
+    return failed("Your account can’t manage customers in this depot.");
+  }
+  // Existing column grants and row policies are the final authority. Never
+  // update depot identity, old balances, payment terms, stock or receipts here.
+  const updated = await supabase.from("customers")
+    .update({ ...checked.data, phone: checked.data.phone || null })
+    .eq("business_id", businessId).eq("id", customerId).is("archived_at", null)
+    .select("id,business_id").maybeSingle();
+  if (updated.error || updated.data?.id !== customerId || updated.data?.business_id !== businessId) {
+    return failed("Customer details couldn’t be saved. Your changes are still here.");
+  }
+  const base = `/businesses/${businessId}`;
+  const account = `${base}/customers/${customerId}`;
+  revalidatePath(`${base}/customers`);
+  revalidatePath(`${base}/sales`);
+  revalidatePath(`${account}/pay`);
+  revalidatePath(`${account}/edit`);
+  redirect(`${account}/pay?updated=1`);
+}
+
+async function updateCustomerPreference(businessId: string, customerId: string,
+  change: "archive" | "restore" | "can-owe" | "deposit") {
+  if (!isUuid(businessId) || !isUuid(customerId)) redirect("/businesses");
+  const supabase = await createClient();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) redirect("/sign-in?next=%2Fbusinesses");
+  const { data: businesses, error: listError } = await supabase.rpc("list_my_businesses_for_setup");
+  if (listError || !businesses?.some(item => item.business_id === businessId &&
+      item.member_kind === "owner" && item.business_status === "active")) redirect("/businesses");
+  const changes = change === "archive" ? { archived_at: new Date().toISOString() } :
+    change === "restore" ? { archived_at: null } : { empties_deposit_required: change === "deposit" };
+  let request = supabase.from("customers").update(changes).eq("business_id", businessId).eq("id", customerId);
+  request = change === "restore" ? request.not("archived_at", "is", null) : request.is("archived_at", null);
+  const result = await request.select("id,business_id").maybeSingle();
+  const base = `/businesses/${businessId}`;
+  const account = `${base}/customers/${customerId}`;
+  if (result.error || result.data?.id !== customerId || result.data?.business_id !== businessId)
+    redirect(`${account}/edit?saved=failed`);
+  revalidatePath(`${base}/customers`);
+  revalidatePath(`${base}/customers/archived`);
+  revalidatePath(`${base}/sales`);
+  revalidatePath(`${account}/pay`);
+  revalidatePath(`${account}/edit`);
+  redirect(change === "archive" || change === "restore" ? `${account}/pay` : `${account}/edit?saved=terms`);
+}
+
+export async function archiveBusinessCustomer(businessId: string, customerId: string) {
+  await updateCustomerPreference(businessId, customerId, "archive");
+}
+export async function restoreBusinessCustomer(businessId: string, customerId: string) {
+  await updateCustomerPreference(businessId, customerId, "restore");
+}
+export async function allowBusinessCustomerEmpties(businessId: string, customerId: string) {
+  await updateCustomerPreference(businessId, customerId, "can-owe");
+}
+export async function requireBusinessCustomerDeposit(businessId: string, customerId: string) {
+  await updateCustomerPreference(businessId, customerId, "deposit");
 }

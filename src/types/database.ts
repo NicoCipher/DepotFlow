@@ -46,6 +46,7 @@ export type Database = {
       }
       bottle_obligations: {
         Row: {
+          business_id: string | null
           bottle_type: string
           customer_id: string
           quantity: number
@@ -93,6 +94,7 @@ export type Database = {
       }
       crate_obligations: {
         Row: {
+          business_id: string | null
           crate_type: string | null
           crate_type_id: string
           customer_id: string
@@ -516,6 +518,7 @@ export type Database = {
           id: string
           image_url: string | null
           name: string
+          purchase_only: boolean
           quarter_crate_price: number | null
           size: string | null
         }
@@ -536,6 +539,7 @@ export type Database = {
           id?: string
           image_url?: string | null
           name: string
+          purchase_only?: boolean
           quarter_crate_price?: number | null
           size?: string | null
         }
@@ -556,6 +560,7 @@ export type Database = {
           id?: string
           image_url?: string | null
           name?: string
+          purchase_only?: boolean
           quarter_crate_price?: number | null
           size?: string | null
         }

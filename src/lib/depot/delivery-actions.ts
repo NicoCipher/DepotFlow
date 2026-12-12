@@ -110,6 +110,7 @@ export async function reviewStockPurchase(
       !Array.isArray(entries) || typeof draftEmpties !== "boolean" || !entries.length || entries.length > 50 ||
       entries.some(entry => !entry || !isUuid(entry.productId) ||
         typeof entry.crates !== "string" || typeof entry.cost !== "string" ||
+        (entry.fullCratesOut !== undefined && typeof entry.fullCratesOut !== "string") ||
         (entry.outCrates !== undefined && typeof entry.outCrates !== "string") ||
         (entry.outBottles !== undefined && typeof entry.outBottles !== "string") ||
         (entry.returnedOut !== undefined && typeof entry.returnedOut !== "string") ||
@@ -126,7 +127,7 @@ export async function reviewStockPurchase(
     if (overview.error || typeof scope !== "string" || (businessId && scope !== businessId)) {
       return { message: "Receiving isn’t available for this depot right now." };
     }
-    const products = await purchaseProducts(db, scope, payload && typeof payload === "object" && !Array.isArray(payload) ? payload.returnedCrateStock : undefined);
+    const products = await purchaseProducts(db, scope, payload && typeof payload === "object" && !Array.isArray(payload) ? payload.returnedCrateStock : undefined, businessId !== null);
     return { draft: reviewDelivery(entries, products, draftEmpties) };
   } catch (error) {
     return { message: error instanceof Error ? error.message : "Couldn’t check the purchase. Try again." };

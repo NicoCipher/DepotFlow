@@ -7,13 +7,13 @@ import { isUuid } from "@/domain/ids";
 import { CheckoutScreen } from "@/components/sale-builder";
 import type { ExactCheckoutPriceVersion } from "@/domain/exact-checkout-review";
 import type { CheckoutRuntime } from "@/components/checkout-runtime";
-import { requestSharedDepotReview } from "@/domain/shared-depot-review";
+import { requestSharedDepotBalance,requestSharedDepotReview } from "@/domain/shared-depot-review";
 import type { SaleCatalog } from "@/domain/sale-builder";
 import type { CheckoutDepositRates } from "@/domain/checkout-deposit";
-import { saveOriginalCheckoutRehearsal,recoverOriginalCheckoutRehearsal,saveOriginalDepotPilotSale,recoverOriginalDepotPilotSale } from "./shared-checkout-actions";
+import { saveOriginalCheckoutRehearsal,recoverOriginalCheckoutRehearsal,saveOriginalDepotPilotSale,recoverOriginalDepotPilotSale,closeMissingOriginalDepotPilotSale } from "./shared-checkout-actions";
 
-export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite,pilot=false,exactPriceVersion}:{
-  businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;depositRates:CheckoutDepositRates|null;allowSyntheticWrite:boolean;pilot?:boolean;exactPriceVersion?:ExactCheckoutPriceVersion|null;
+export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite,pilot=false,exactPriceVersion,initiallyShowPaused=false}:{
+  businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;depositRates:CheckoutDepositRates|null;allowSyntheticWrite:boolean;pilot?:boolean;exactPriceVersion?:ExactCheckoutPriceVersion|null;initiallyShowPaused?:boolean;
 }) {
   const runtime=useMemo<CheckoutRuntime>(()=>{
     const scope={businessId,sessionOwnerId};
@@ -31,11 +31,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
       refreshSaleCatalog:async()=>({catalog:(await requestSharedDepotReview(scope,null)).catalog}),
       readBalance:async(customerId,signal)=>{
         if (customerId === WALK_IN) return Response.json({amount:0});
-        const snapshot=await requestSharedDepotReview(scope,customerId,signal);
-        if(!snapshot.previousBalance)
-          return Response.json({error:"Could not check the recorded previous balance."},{status:503});
-        // Zero means no amount is recorded for collection, not a verified opening entry.
-        return Response.json({amount:snapshot.previousBalance.state==="recorded"?snapshot.previousBalance.amount:0});
+        return requestSharedDepotBalance(scope,customerId,signal);
       },
       requestSaleReview:async(customerId,signal)=>{
         if (customerId === WALK_IN) {
@@ -51,6 +47,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
       },
       saveSale:canWrite ? (requestId,draft,confirmed)=>save(scope,requestId,draft,confirmed) : noWrite,
       recoverSale:canWrite ? requestId=>recover(scope,requestId) : noWrite,
+      closeMissingSale:pilot ? requestId=>closeMissingOriginalDepotPilotSale(scope,requestId) : undefined,
       splitEnabled:canWrite,
       multiEnabled:canWrite,
       links:{
@@ -71,7 +68,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
       <p className="mb-3 hidden text-sm font-semibold sm:block">{businessName} · Sales</p>
     </> :
       <p className="rounded-xl bg-amber-50 p-3 text-sm font-semibold">Test only: {businessName}. {allowSyntheticWrite?"Synthetic sales only.":"Sales cannot be recorded here."}</p>}
-    <CheckoutScreen scope={{kind:"depot",businessId,ownerId:sessionOwnerId}} runtime={runtime} initialCatalog={catalog}/>
+    <CheckoutScreen scope={{kind:"depot",businessId,ownerId:sessionOwnerId}} runtime={runtime} initialCatalog={catalog} initiallyShowPaused={initiallyShowPaused}/>
   </section>;
 }
 

@@ -1,3 +1,4 @@
+import { readDirectoryObligations } from "@/domain/customer-overview";
 import { CustomerDirectory } from "@/components/customer-directory";
 import { CustomerDirectorySearch } from "@/components/customer-directory-search";
 import { getDepotPageSession, readDepotPageMemberships, depotPageSalesAvailable, readDepotPageReturnAccess } from "@/lib/businesses/depot-page-session";
@@ -128,8 +129,19 @@ export default async function BusinessCustomersPage({
     const canReadMoney=task==="payment" ? taskAccess?.data===true && !taskAccess.error
       : !!(paymentAccess && paymentAccess.data===true && !paymentAccess.error);
     const ids=result.data.map(customer=>customer.id);
-    const amounts=canReadMoney&&ids.length>0 ? await supabase.from("money_owed")
-      .select("amount,business_id,customer_id").eq("business_id",businessId).in("customer_id",ids) : null;
+    const showCardBalances = !activeTask && ids.length > 0;
+    const [amounts, crateRows, bottleRows] = await Promise.all([
+      canReadMoney && showCardBalances ? supabase.from("money_owed")
+        .select("amount,business_id,customer_id").eq("business_id",businessId).in("customer_id",ids) : null,
+      showCardBalances ? supabase.from("crate_obligations")
+        .select("business_id,customer_id,quantity", { count: "exact" })
+        .filter("business_id", "eq", businessId).in("customer_id", ids).gt("quantity", 0).limit(500) : null,
+      showCardBalances ? supabase.from("bottle_obligations")
+        .select("business_id,customer_id,quantity", { count: "exact" })
+        .filter("business_id", "eq", businessId).in("customer_id", ids).gt("quantity", 0).limit(500) : null,
+    ]);
+    const crateBalances = crateRows ? readDirectoryObligations(businessId, ids, crateRows) : null;
+    const bottleBalances = bottleRows ? readDirectoryObligations(businessId, ids, bottleRows) : null;
     const verified=amounts && !amounts.error && amounts.data.every(row=>row.business_id===businessId && ids.includes(row.customer_id));
     const moneyByCustomer = new Map(verified ? amounts.data?.map(row=>[row.customer_id,row.amount]) : []);
     return <div className="space-y-5 pb-8">
@@ -139,9 +151,16 @@ export default async function BusinessCustomersPage({
         description={activeTask==="payment"?"Choose a customer to record a debt payment.":activeTask==="returns"?"Choose a customer to see returns from deposit sales.":undefined}>
         {result.data.length ? result.data.map(customer => <CustomerDirectoryCard key={customer.id} name={customer.name}
           phone={customer.phone} href={`${list}/${customer.id}/${activeTask==="returns" ? "returns" : "pay"}`}
-          balances={verified && !activeTask ? {money:moneyByCustomer.get(customer.id)??null} : undefined}
+          balances={showCardBalances ? {
+            money: verified ? moneyByCustomer.get(customer.id) ?? null : undefined,
+            crates: crateBalances?.get(customer.id) ?? null,
+            bottles: bottleBalances?.get(customer.id) ?? null,
+          } : undefined}
           actionLabel={activeTask==="returns"?"View returns":activeTask==="payment"?"View payment account":undefined}/>) : null}
       </CustomerDirectory>
+      {!task && <Link href={`${list}/archived`} className="depot-flow-control min-h-11 gap-2 text-sm">
+        <CustomerIcon name="history" className="size-4"/> Archived customers
+      </Link>}
       <SetupNewCustomerForm key={newCustomerRequestId} businessId={businessId} requestId={newCustomerRequestId} phoneOptional={!customerLinkSchema.error} knownCustomers={result.data}/>
       {canSell && <Link href={base+"/sales"} className="primary inline-flex min-h-12 items-center justify-center gap-2">
         Record a sale <CustomerIcon name="arrow" className="size-4"/>

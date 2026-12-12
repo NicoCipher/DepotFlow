@@ -12,6 +12,8 @@ export function canExchangeIdentifiedIBCrates(
 
 export type DeliveryProduct = {
   id: string;
+  catalogueId?: string | null;
+  purchaseOnly?: boolean;
   name: string;
   image: string | null;
   crateTypeId: string;
@@ -27,12 +29,13 @@ export type DeliveryProduct = {
   emptyBottles?: number;
 };
 
-export type DeliveryEntry = { productId: string; crates: string; cost: string; loose?: number; outCrates?: string; outBottles?: string; returnedOut?: string; swapOut?: string };
+export type DeliveryEntry = { productId: string; crates: string; cost: string; loose?: number; outCrates?: string; fullCratesOut?: string; outBottles?: string; returnedOut?: string; swapOut?: string };
 export type DeliveryLine = {
   product_id: string;
   crates: number;
   cost_per_crate: number;
   loose_bottles?: number;
+  full_crates_out?: number;
   extra_crates_out?: number;
   empty_bottles_out?: number;
   expected_empty_bottles?: number;
@@ -51,7 +54,7 @@ export type DeliveryReceipt = {
   id: string;
   receivedOn: string;
   total: number;
-  lines: { productId: string; name: string; crates: number; costPerCrate: number; subtotal: number; looseBottles?: number; extraCratesOut?: number; emptyBottlesOut?: number; breweryReturnsOut?: number; brewery?: Brewery; alternateCratesOut?: number; alternateCrateName?: string; alternateCrateTypeId?: string; bottlesPerCrate?: number; returnable?: boolean }[];
+  lines: { productId: string; name: string; crates: number; costPerCrate: number; subtotal: number; looseBottles?: number; extraCratesOut?: number; fullCratesOut?: number; emptyBottlesOut?: number; breweryReturnsOut?: number; brewery?: Brewery; alternateCratesOut?: number; alternateCrateName?: string; alternateCrateTypeId?: string; bottlesPerCrate?: number; returnable?: boolean }[];
 };
 
 export function positiveWhole(value: string, max: number): number | null {
@@ -101,23 +104,26 @@ export function reviewDelivery(entries: DeliveryEntry[], products: DeliveryProdu
     const subtotal = purchaseLineCost(crates, loose, product.bottlesPerCrate, cost);
     if (subtotal > 999999999999 || product.stock + crates * product.bottlesPerCrate + loose > 2147483647)
       throw new Error(`Check the quantity and cost for ${product.name}.`);
+    const explicitFullOut = entry.fullCratesOut !== undefined && entry.fullCratesOut !== "";
+    const fullOut = explicitFullOut ? emptyOutCount(entry.fullCratesOut) : product.returnable && !product.purchaseOnly ? crates : 0;
     const outCrates = emptyOutCount(entry.outCrates);
     const outBottles = emptyOutCount(entry.outBottles);
     const returnedOut = emptyOutCount(entry.returnedOut);
     const swapOut = emptyOutCount(entry.swapOut);
     if (outCrates === null || outBottles === null || returnedOut === null || swapOut === null ||
-        (swapOut > 0 && (!product.returnable || !product.compatibleEmpty || swapOut + returnedOut > crates)) ||
-        (returnedOut > 0 && (!product.returnable || !product.brewery || returnedOut > crates)) ||
+        fullOut === null || fullOut > crates || (explicitFullOut && !product.returnable) ||
+        (swapOut > 0 && (!product.returnable || !product.compatibleEmpty || swapOut + returnedOut > fullOut)) ||
+        (returnedOut > 0 && (!product.returnable || !product.brewery || returnedOut > fullOut)) ||
         (!loose && (outCrates || outBottles)))
       throw new Error(`Check what went out for ${product.name}.`);
-    return { product, crates, loose, cost, subtotal, outCrates, outBottles, returnedOut, swapOut };
+    return { product, crates, loose, cost, subtotal, outCrates, outBottles, returnedOut, swapOut, fullOut, explicitFullOut };
   });
   const byCrate = new Map<string, { id: string; name: string; before: number; used: number }>();
   const returnedByBrewery = new Map<Brewery, { brewery: Brewery; name: string; before: number; used: number }>();
   const byBottle = new Map<string, number>();
   const lines: DeliveryLine[] = [...items].sort((a, b) =>
     a.product.crateTypeId.localeCompare(b.product.crateTypeId) || a.product.id.localeCompare(b.product.id),
-  ).map(({ product, crates, loose, cost, outCrates, outBottles, returnedOut, swapOut }) => {
+  ).map(({ product, crates, loose, cost, outCrates, outBottles, returnedOut, swapOut, fullOut, explicitFullOut }) => {
     let expectedEmpties = 0;
     let expectedReturns = 0;
     const brewery = product.brewery;
@@ -131,7 +137,7 @@ export function reviewDelivery(entries: DeliveryEntry[], products: DeliveryProdu
       if (returnedOut > expectedReturns) throw new Error(`Not enough returned ${pool.name} sets. Check the quantities for all drinks in this purchase.`);
       pool.used += returnedOut;
     }
-    const exact = crates - returnedOut - swapOut + outCrates;
+    const exact = fullOut - returnedOut - swapOut + outCrates;
     if (product.returnable && (exact || returnedOut || swapOut)) {
       let group = byCrate.get(product.crateTypeId);
       if (!group) {
@@ -164,7 +170,7 @@ export function reviewDelivery(entries: DeliveryEntry[], products: DeliveryProdu
       byBottle.set(type, expectedEmptyBottles - outBottles);
     }
     return {
-      product_id: product.id, crates, ...(loose ? { loose_bottles: loose, extra_crates_out: outCrates,
+      product_id: product.id, crates, ...((explicitFullOut || (product.purchaseOnly && product.returnable)) ? { full_crates_out: fullOut } : {}), ...(loose ? { loose_bottles: loose, extra_crates_out: outCrates,
         empty_bottles_out: outBottles, expected_empty_bottles: expectedEmptyBottles } : {}), cost_per_crate: cost, crate_type_id: product.crateTypeId,
       ...(swapOut ? { alternate_crate_id: alternative!.id, alternate_crates_out: swapOut, expected_alternate_crates: expectedAlternate } : {}),
       ...(returnedOut ? { brewery_returns_out: returnedOut, expected_brewery_returns: expectedReturns } : {}),
@@ -185,11 +191,11 @@ export function reviewDelivery(entries: DeliveryEntry[], products: DeliveryProdu
 
 /** Offer the common whole-brewery exchange, without guessing a partial mix. */
 export function completeBreweryChoices(items: Pick<ReturnType<typeof reviewDelivery>["items"][number],
-  "product" | "crates" | "returnedOut" | "swapOut">[]) {
+  "product" | "crates" | "returnedOut" | "swapOut" | "fullOut">[]) {
   const groups = new Map<Brewery, { brewery: Brewery; label: string; available: number; required: number;
     selected: number; hasSwap: boolean; quantities: Record<string, number> }>();
-  for (const { product, crates, returnedOut, swapOut } of items) {
-    if (!product.returnable || !product.brewery || !crates) continue;
+  for (const { product, fullOut, returnedOut, swapOut } of items) {
+    if (!product.returnable || !product.brewery || !fullOut) continue;
     const brewery = product.brewery;
     const available = product.returnedSets ?? 0;
     const group = groups.get(brewery) ?? {
@@ -197,10 +203,10 @@ export function completeBreweryChoices(items: Pick<ReturnType<typeof reviewDeliv
       quantities: Object.create(null) as Record<string, number>,
     };
     group.available = Math.min(group.available, available);
-    group.required += crates;
+    group.required += fullOut;
     group.selected += returnedOut;
     group.hasSwap ||= swapOut > 0;
-    group.quantities[product.id] = crates;
+    group.quantities[product.id] = fullOut;
     groups.set(brewery, group);
   }
   return [...groups.values()].filter(group => group.available > 0).map(group => ({
@@ -218,11 +224,13 @@ export function readDeliveryReceipt(value: unknown): DeliveryReceipt | null {
         !Number.isSafeInteger(l.crates) || l.crates < 0 ||
         !Number.isSafeInteger(l.looseBottles ?? 0) || (l.looseBottles ?? 0) < 0 ||
         (l.looseBottles ? !l.bottlesPerCrate || l.looseBottles >= l.bottlesPerCrate || l.returnable !== true : l.crates < 1) ||
+        (l.fullCratesOut !== undefined && (!Number.isSafeInteger(l.fullCratesOut) || !l.returnable ||
+          l.fullCratesOut < 0 || l.fullCratesOut > l.crates)) ||
         !Number.isSafeInteger(l.breweryReturnsOut ?? 0) || (l.breweryReturnsOut ?? 0) < 0 ||
-        (l.breweryReturnsOut !== undefined && (l.breweryReturnsOut > l.crates || !l.returnable || !l.brewery || !Object.hasOwn(breweryLabels, l.brewery))) ||
+        (l.breweryReturnsOut !== undefined && (l.breweryReturnsOut > (l.fullCratesOut ?? l.crates) || !l.returnable || !l.brewery || !Object.hasOwn(breweryLabels, l.brewery))) ||
         !Number.isSafeInteger(l.alternateCratesOut ?? 0) || (l.alternateCratesOut ?? 0) < 0 ||
         (l.alternateCratesOut !== undefined && (!l.returnable || typeof l.alternateCrateName !== "string" || typeof l.alternateCrateTypeId !== "string" ||
-          l.alternateCratesOut + (l.breweryReturnsOut ?? 0) > l.crates)) ||
+          l.alternateCratesOut + (l.breweryReturnsOut ?? 0) > (l.fullCratesOut ?? l.crates))) ||
         !Number.isSafeInteger(l.costPerCrate) || l.costPerCrate < 1 ||
         l.subtotal !== purchaseLineCost(l.crates, l.looseBottles ?? 0, l.bottlesPerCrate ?? 1, l.costPerCrate)) ||
       r.total !== r.lines.reduce((sum, l) => sum + Math.round(l.subtotal * 100), 0) / 100) return null;

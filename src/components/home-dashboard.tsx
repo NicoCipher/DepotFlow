@@ -236,8 +236,8 @@ function ShopHomeLayout({ dayLabel, shopName, headerAction, sale, money,
   );
 }
 
-export function DepotDashboard({ businessId, businessName, dayLabel, canSell, canSwitch, today, canReceive, canPay, canReturn }: {
-  businessId: string; businessName: string; dayLabel: string; canSell: boolean; canSwitch: boolean; today: TodaySales | null;
+export function DepotDashboard({ businessId, businessName, ownerId, canResume, dayLabel, canSell, canSwitch, today, canReceive, canPay, canReturn }: {
+  businessId: string; businessName: string; ownerId: string; canResume: boolean; dayLabel: string; canSell: boolean; canSwitch: boolean; today: TodaySales | null;
   canReceive: boolean; canPay: boolean; canReturn: boolean;
 }) {
   const base = `/businesses/${businessId}`;
@@ -249,7 +249,8 @@ export function DepotDashboard({ businessId, businessName, dayLabel, canSell, ca
   };
   return <ShopHomeLayout dayLabel={dayLabel} shopName={businessName}
     headerAction={canSwitch && <Link href="/businesses" className="depot-flow-control">Switch depot <HomeIcon name="arrow" size={17}/></Link>}
-    sale={<SaleHero href={canSell ? `${base}/sales` : null} priceBusinessId={businessId}/>}
+    sale={<><SaleHero href={canSell ? `${base}/sales` : null} priceBusinessId={businessId}/>
+      {canResume && <PausedSalesLink ownerId={ownerId} businessId={businessId} prominent/>}</>}
     money={{ recordsHref: `${base}/records?range=today`, recordsLabel: "View sales",
       title: "Today’s sales", paidLabel: "Paid for drinks", compact: true,
       paidDescription: "Drink payments only. Excludes deposits and old debt.", snapshot: today }}

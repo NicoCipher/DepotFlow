@@ -1,8 +1,8 @@
-import { CustomerIcon } from "@/components/customer-icon";
+import { CustomerAccountPage } from "@/components/customer-account-page";
 import { customerEmptiesRpc } from "@/lib/depot/customer-empties-access";
 import { Suspense } from "react";
 import { DepotCustomerEmptiesOwed } from "@/components/depot-customer-empties-owed";
-import { CustomerAccountActivity, CustomerBalanceDetail, CustomerAccountHeader, CustomerActivityRow, CustomerReturnActions } from "@/components/customer-account-ui";
+import { CustomerAccountActivity, CustomerAccountBalances, CustomerBalanceDetail, CustomerActivityRow, CustomerReturnActions } from "@/components/customer-account-ui";
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -21,8 +21,10 @@ function lagosBusinessDate() {
 
 export default async function BusinessCustomerPaymentPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ businessId: string; customerId: string }>;
+  searchParams: Promise<{ updated?: string }>;
 }) {
   const { businessId, customerId } = await params;
   if (!isUuid(businessId) || !isUuid(customerId)) notFound();
@@ -42,8 +44,8 @@ export default async function BusinessCustomerPaymentPage({
 
   const [paymentAccess, customerResult, openingAccess] = await Promise.all([
     supabase.rpc("can_record_business_customer_payment", { p_business_id: businessId }),
-    supabase.from("customers").select("id,business_id,name,phone")
-      .eq("id", customerId).eq("business_id", businessId).is("archived_at", null).maybeSingle(),
+    supabase.from("customers").select("id,business_id,name,phone,business_name,address,archived_at")
+      .eq("id", customerId).eq("business_id", businessId).maybeSingle(),
     supabase.rpc("can_view_pilot_brought_forward", { p_business_id: businessId }),
   ]);
   if (customerResult.error || !customerResult.data ||
@@ -120,17 +122,13 @@ export default async function BusinessCustomerPaymentPage({
   const moneyHistoryMissing = Boolean(direct.error || payments.error || openingAccess.error || priorEntry?.error);
   const canReturnDeposits = returns.data === true && !returns.error;
   const showPayment = paymentAvailable && owed !== null && owed > 0;
-  const returnPath = `/businesses/${businessId}/customers/${customerId}/returns`;
+  const accountPath = `/businesses/${businessId}/customers/${customerId}`;
+  const returnPath = `${accountPath}/returns`;
+  const { updated } = await searchParams;
   const returnLinks = <CustomerReturnActions returnPath={returnPath} canReturnEmpties={canReturnEmpties}
     canReturnDeposits={canReturnDeposits} alignEnd={showPayment}/>;
-  return (
-    <section className="mx-auto w-full max-w-xl space-y-4 pb-8">
-      <Link href={`/businesses/${businessId}/customers`} className="depot-flow-control">
-        <CustomerIcon name="chevron" className="size-4 rotate-180"/> Customers
-      </Link>
-      <CustomerAccountHeader name={customerResult.data.name} phone={customerResult.data.phone} compact/>
-      <section aria-label="Current balances" className="space-y-2">
-        {paymentAvailable && !balanceFailed ? <CustomerBalanceDetail icon="money" label="Money owed" tone={(owed ?? 0) > 0 ? "due" : "neutral"}
+  const moneyDetails = (
+paymentAvailable && !balanceFailed ? <CustomerBalanceDetail icon="money" label="Money owed" tone={(owed ?? 0) > 0 ? "due" : "neutral"}
           value={owed === null ? "Not recorded" : formatNaira(owed)}>
           {(priorEntry?.data || moneyChanges.length > 0 || moneyHistoryMissing || (owed ?? 0) > 0) && <>
             <p className="text-[var(--review-muted)]">Recent changes, not a full statement.</p>
@@ -153,11 +151,19 @@ export default async function BusinessCustomerPaymentPage({
           </>}
         </CustomerBalanceDetail> : <CustomerBalanceDetail icon="money" label="Money owed" value="Unavailable">
           {paymentAccess.error || balanceFailed ? "The balance couldn’t load. Refresh to try again." : "Money balances aren’t available for this depot yet."}
-        </CustomerBalanceDetail>}
-        <Suspense fallback={<CustomerBalanceDetail icon="crate" label="Empties owed" value="Checking…"/>}>
-          <DepotCustomerEmptiesOwed businessId={businessId} customerId={customerId} account includeHistory={canReturnEmpties}/>
-        </Suspense>
-      </section>
+        </CustomerBalanceDetail>
+  );
+  const moneyUnavailable = !paymentAvailable || balanceFailed;
+  return <CustomerAccountPage
+    customer={{ name: customerResult.data.name, phone: customerResult.data.phone,
+      subtitle: customerResult.data.business_name, address: customerResult.data.address, archived: Boolean(customerResult.data.archived_at) }}
+    listHref={`/businesses/${businessId}/customers`} manageHref={`${accountPath}/edit`}
+    notice={updated === "1" && <p role="status" className="text-sm font-semibold text-emerald-800">Customer details saved.</p>}
+    summary={<Suspense fallback={<CustomerAccountBalances money={owed} moneyUnavailable={moneyUnavailable}/>}>
+      <DepotCustomerEmptiesOwed businessId={businessId} customerId={customerId} account includeHistory={canReturnEmpties}
+        overview={{money: owed, moneyUnavailable, moneyDetails}}/>
+    </Suspense>}
+    actions={!customerResult.data.archived_at && <>
       {!showPayment && (canReturnEmpties || canReturnDeposits) && <div className="relative flex flex-wrap gap-2" role="group" aria-label="Customer actions">{returnLinks}</div>}
       {showPayment && <BusinessCustomerPaymentForm
         businessId={businessId} customerId={customerId} requestId={randomUUID()}
@@ -166,7 +172,8 @@ export default async function BusinessCustomerPaymentPage({
       {priorEntry && !priorEntry.error && !priorEntry.data && !balanceFailed && !balanceResult?.data &&
         !historyIncomplete && !activity.length && !hasLinkedSale &&
         <BroughtForwardForm businessId={businessId} customerId={customerId} requestId={randomUUID()} today={lagosBusinessDate()}/>}
-      <CustomerAccountActivity emptyTitle="No activity recorded yet."
+    </>}
+    history={<CustomerAccountActivity emptyTitle="No activity recorded yet."
         notice={historyIncomplete ? <p role="status" className="mb-2 text-sm text-amber-900">Some activity couldn’t load. Refresh to check again.</p> : undefined}>
         {activity.length ? activity.map(item =>
           <CustomerActivityRow key={`${item.title}:${item.id}`}
@@ -175,7 +182,6 @@ export default async function BusinessCustomerPaymentPage({
             metadata={item.date ? formatBusinessDate(item.date) : null}
             amount={item.voided ? "Voided" : formatNaira(item.amount)}/>
         ) : null}
-      </CustomerAccountActivity>
-    </section>
-  );
+    </CustomerAccountActivity>}
+  />;
 }

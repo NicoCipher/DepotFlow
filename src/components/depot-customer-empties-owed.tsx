@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import Link from "next/link";
-import { CustomerBalanceDetail } from "@/components/customer-account-ui";
+import { type ReactNode } from "react";
+import { CustomerAccountBalances, CustomerBalanceDetail } from "@/components/customer-account-ui";
 import { CustomerPickupSettlement } from "@/components/customer-pickup-settlement";
 import { readCustomerPickupHistory } from "@/domain/customer-return-history";
 import { formatBusinessDate } from "@/domain/sales";
@@ -9,12 +10,13 @@ import { customerEmptiesRpc } from "@/lib/depot/customer-empties-access";
 const maxRows = 200;
 const number = new Intl.NumberFormat("en-NG");
 
-export async function DepotCustomerEmptiesOwed({ businessId, customerId, initiallyOpen = false, account = false, includeHistory = false }: {
+export async function DepotCustomerEmptiesOwed({ businessId, customerId, initiallyOpen = false, account = false, includeHistory = false, overview }: {
   businessId: string;
   customerId: string;
   initiallyOpen?: boolean;
   account?: boolean;
   includeHistory?: boolean;
+  overview?: { money: number | null; moneyUnavailable?: boolean; moneyDetails?: ReactNode };
 }) {
   const supabase = await createClient();
   const [bottles, crates, intakeHistory] = await Promise.all([
@@ -32,6 +34,11 @@ export async function DepotCustomerEmptiesOwed({ businessId, customerId, initial
 
   if (bottles.error || crates.error || !bottles.data || !crates.data ||
       bottles.data.length > maxRows || crates.data.length > maxRows) {
+    if (overview) return <div className="space-y-2">
+      <CustomerAccountBalances money={overview.money} moneyUnavailable={overview.moneyUnavailable} crates={null} bottles={null}/>
+      {overview.moneyDetails}
+      <p role="status" className="text-sm text-[var(--review-muted)]">The full empties balance couldn’t load. Don’t treat it as zero.</p>
+    </div>;
     if (account) return <CustomerBalanceDetail icon="crate" label="Empties owed" value="Unavailable">
       The full empties balance couldn’t load. Don’t treat it as zero.
     </CustomerBalanceDetail>;
@@ -53,7 +60,11 @@ export async function DepotCustomerEmptiesOwed({ businessId, customerId, initial
     totalCrates && `${number.format(totalCrates)} ${totalCrates === 1 ? "crate" : "crates"}`,
   ].filter(Boolean).join(" · ");
 
-  return <CustomerBalanceDetail icon="crate" label="Empties owed" initiallyOpen={initiallyOpen}
+  return <div className={overview ? "space-y-2" : undefined}>
+    {overview && <CustomerAccountBalances money={overview.money} moneyUnavailable={overview.moneyUnavailable}
+      crates={totalCrates} bottles={totalBottles}/>}
+    {overview?.moneyDetails}
+    <CustomerBalanceDetail icon="crate" label="Empties owed" initiallyOpen={initiallyOpen}
     value={hasDebt ? summary : "No empties owed"}>
     {hasBreakdown && <>
       {bottles.data.length > 0 && <section aria-label="Bottles owed">
@@ -83,5 +94,6 @@ export async function DepotCustomerEmptiesOwed({ businessId, customerId, initial
       {Boolean(history?.length) && <Link className="depot-flow-control min-h-11 text-sm underline underline-offset-2"
         href={`/businesses/${businessId}/customers/${customerId}/returns/receive?view=history#previous-returns`}>Previous returns</Link>}
     </>}
-  </CustomerBalanceDetail>;
+    </CustomerBalanceDetail>
+  </div>;
 }

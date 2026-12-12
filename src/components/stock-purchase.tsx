@@ -2,8 +2,10 @@
 
 import Link from "next/link";
 import { breweryLabels } from "@/domain/brewery-surplus-empty-stock";
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
+import { firstCataloguePurchaseKey, purchaseCatalogueMatches, unavailablePurchaseChoices, type CataloguePurchaseChoice } from "@/domain/purchase-catalogue";
 import { CustomerIcon } from "@/components/customer-icon";
+import { PurchaseFirstCatalogue } from "@/components/purchase-first-catalogue";
 import { ProductImage } from "@/components/product-image";
 import { SaleIcon } from "@/components/sale-icon";
 import { completeBreweryChoices, deliveryMoney, positiveWhole, purchaseCount, purchaseLineCost, purchaseQuantity, reviewDelivery, type DeliveryAttempt, type DeliveryEntry, type DeliveryProduct, type DeliveryReceipt } from "@/domain/stock-deliveries";
@@ -33,10 +35,11 @@ const backClass = "depot-flow-control -ml-3";
 type Screen = "drinks" | "empties" | "review";
 const labels = { drinks: "Drinks", empties: "Empties", review: "Review" } as const;
 
-export function StockPurchase({ businessId, ownerId, products, today, initialProduct, recent, initialAttempt }: {
+export function StockPurchase({ businessId, ownerId, products, today, initialProduct, recent, initialAttempt, catalogue = null, nbAvailable = 0 }: {
   businessId: string | null; ownerId: string; products: DeliveryProduct[]; today: string;
-  initialProduct?: string; recent: DeliveryReceipt[]; initialAttempt?: DeliveryAttempt;
+  nbAvailable?: number; initialProduct?: string; recent: DeliveryReceipt[]; initialAttempt?: DeliveryAttempt; catalogue?: CataloguePurchaseChoice[] | null;
 }) {
+  const [firstCatalogue, setFirstCatalogue] = useState<CataloguePurchaseChoice>();
   const [entries, setEntries] = useState<DeliveryEntry[]>([]);
   const [edit, setEdit] = useState<DeliveryEntry | null>(() =>
     initialProduct && products.some(p => p.id === initialProduct) ? blank(initialProduct) : null);
@@ -60,7 +63,19 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
   const totals = entries.reduce((sum, entry) =>
     sum + purchaseLineCost(Number(entry.crates), entry.loose ?? 0,
       productsById.get(entry.productId)?.bottlesPerCrate ?? 1, Number(entry.cost)), 0);
-  const matches = products.filter(p => query.trim().toLowerCase().split(/\s+/).every(word => p.name.toLowerCase().includes(word)));
+  const matches = products.filter(p => purchaseCatalogueMatches(p.name, query));
+  const notReady = catalogue ? unavailablePurchaseChoices(catalogue, products, query) : [];
+  useEffect(() => {
+    if (!businessId || !catalogue || initialAttempt) return;
+    const timer = window.setTimeout(() => {
+      try {
+        const outstanding = catalogue.filter(row => row.firstPurchase &&
+          window.localStorage.getItem(firstCataloguePurchaseKey(ownerId, businessId, row.id)));
+        if (outstanding.length === 1) setFirstCatalogue(outstanding[0]);
+      } catch { /* Do not reopen remote data when local recovery is unavailable. */ }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [businessId, catalogue, ownerId, initialAttempt]);
   const keep = result?.state === "unconfirmed";
   const base = businessId ? `/businesses/${businessId}` : "";
 
@@ -136,6 +151,11 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
       {pending ? "Checking…" : result?.state === "rejected" ? "Discard and review again" : "Continue purchase"}
     </button>
   </section>;
+
+  if (businessId && firstCatalogue?.firstPurchase) {
+    return <PurchaseFirstCatalogue depotId={businessId} ownerId={ownerId} name={firstCatalogue.name} units={firstCatalogue.firstPurchase.units}
+      catalogueId={firstCatalogue.id} nbAvailable={firstCatalogue.id==="8c0fed6f-0241-4f32-b8fa-a35b16da2e69"?nbAvailable:0} today={today} onBack={() => setFirstCatalogue(undefined)} />;
+  }
 
   const alert = message ? <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">{message}</p> : null;
   const tabs = <ol aria-label="Purchase progress" className="grid grid-cols-3 gap-2 text-center text-xs font-bold">
@@ -215,7 +235,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
       move("review");
     });
   }
-  function changeOut(id: string, values: { outCrates?: string; outBottles?: string; returnedOut?: string; swapOut?: string }) {
+  function changeOut(id: string, values: { outCrates?: string; fullCratesOut?: string; outBottles?: string; returnedOut?: string; swapOut?: string }) {
     setEntries(lines => lines.map(line => line.productId === id ? { ...line, ...values } : line));
     setMessage("");
   }
@@ -242,6 +262,17 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
     </div>
     <section>
       <h2 className="text-xl font-extrabold">What went out?</h2>
+      {businessId && emptyView.items.filter(({ product, crates }) => product.returnable && crates > 0).map(({ product, crates }) => {
+        const entry = entered.get(product.id);
+        return <div key={product.id} className="mt-2 grid grid-cols-[1fr_auto] items-center gap-x-3 border-b border-[var(--rule)] pb-2">
+          <label className="mb-0 text-sm font-semibold" htmlFor={`purchase-out-${product.id}`}>{product.name} · Full empties sent</label>
+          <input id={`purchase-out-${product.id}`} inputMode="numeric" maxLength={10} disabled={pending}
+            className="w-20! text-right tabular-nums" value={entry?.fullCratesOut ?? String(product.purchaseOnly ? 0 : crates)}
+            onChange={e => changeOut(product.id, { fullCratesOut: e.target.value, returnedOut: "", swapOut: "" })}
+            onBlur={e => { if (e.target.value === "") changeOut(product.id, { fullCratesOut: String(product.purchaseOnly ? 0 : crates) }); }} />
+          <small className="col-span-2 text-stone-600">Enter 0 if you didn’t send any full empties.</small>
+        </div>;
+      })}
       {emptyInputMessage ? <p className="mt-2 text-sm font-semibold text-amber-900" role="status">{emptyInputMessage}</p> :
         emptiesShort > 0 && !canResolveWithChoice && <p className="mt-2 text-sm font-semibold text-amber-900" role="status">{emptiesShort} still needed</p>}
       {breweryChoices.length > 0 && <div className="mt-3 space-y-2">
@@ -272,10 +303,10 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
           </strong>
         </li>)}
       </ul>}
-      {(breweryChoices.length > 0 || emptyView.items.some(({ product, crates }) => (product.compatibleEmpty?.before ?? 0) > 0 && crates > 0)) && <details className="mt-3 rounded-xl border border-[var(--rule)] px-3">
+      {(breweryChoices.length > 0 || emptyView.items.some(({ product, fullOut }) => (product.compatibleEmpty?.before ?? 0) > 0 && fullOut > 0)) && <details className="mt-3 rounded-xl border border-[var(--rule)] px-3">
         <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold">Sent a different mix?</summary>
         <div className="pb-3">
-      {emptyView.items.filter(({ product, crates }) => product.returnable && product.brewery && (product.returnedSets ?? 0) > 0 && crates > 0).map(({ product }) => (
+      {emptyView.items.filter(({ product, fullOut }) => product.returnable && product.brewery && (product.returnedSets ?? 0) > 0 && fullOut > 0).map(({ product }) => (
         <label key={product.id} className="mt-3 block rounded-xl border border-stone-200 p-3 text-sm font-semibold">
           {product.name}: complete brewery sets sent
           <span className="mt-1 block text-xs font-normal text-stone-600">
@@ -285,7 +316,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
             value={entered.get(product.id)?.returnedOut ?? ""} onChange={e => changeOut(product.id, { returnedOut: e.target.value })} />
         </label>
       ))}
-      {emptyView.items.filter(({ product, crates }) => (product.compatibleEmpty?.before ?? 0) > 0 && crates > 0).map(({ product }) => (
+      {emptyView.items.filter(({ product, fullOut }) => (product.compatibleEmpty?.before ?? 0) > 0 && fullOut > 0).map(({ product }) => (
         <label key={product.id} className="mt-3 block rounded-xl border border-stone-200 p-3 text-sm font-semibold">
           {product.name}: {product.compatibleEmpty!.name} empties sent
           <span className="mt-1 block text-xs font-normal text-stone-600">
@@ -412,8 +443,27 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
           </button>
         </li>)}
       </ul>
-      {matches.length === 0 && <p className="py-3 text-sm text-stone-600">No matching drinks.</p>}
+      {matches.length === 0 && !notReady.length && <p className="py-3 text-sm text-stone-600">{catalogue ? "No matching drinks." : "No matching drinks are set up for this depot."}</p>}
       {matches.length > 8 && !showAll && <button type="button" className="depot-flow-control" onClick={() => setShowAll(true)}>Show all drinks</button>}
+      {notReady.length > 0 && <details key={query.trim() ? "searching" : "browsing"} className="mt-3" open={!!query.trim()}>
+        <summary className="depot-flow-control cursor-pointer">Catalogue drinks not set up ({notReady.length})</summary>
+        <ul aria-label="Catalogue drinks not set up">
+          {notReady.map(product => {
+            const firstSupported = businessId && product.firstPurchase?.ready && !product.firstPurchase.alreadySetUp;
+            const image = <span className="size-9 shrink-0 overflow-hidden rounded-lg"><ProductImage name={product.name} src={product.image}/></span>;
+            return <li key={product.id} className={firstSupported ? undefined : rowClass}>
+              {firstSupported ? <button type="button" className={rowClass}
+                disabled={entries.length > 0 || pending}
+                onClick={() => setFirstCatalogue(product)}>
+                {image}<span className="min-w-0 flex-1"><strong className="block text-sm">{product.name}</strong>
+                  <span className="text-xs text-stone-600">{entries.length ? "Finish the current purchase first" : `${product.firstPurchase?.units} per crate`}</span></span>
+                <SaleIcon name="plus" className="size-4 shrink-0" />
+              </button> : <>{image}<span className="min-w-0 flex-1"><strong className="block text-sm">{product.name}</strong>
+                <span className="text-xs text-stone-600">Not set up for purchase in this depot</span></span></>}
+            </li>;
+          })}
+        </ul>
+      </details>}
     </section>
     {alert}
     <div className="sticky sale-sticky-actions z-10 rounded-xl bg-[var(--surface)] py-2">
