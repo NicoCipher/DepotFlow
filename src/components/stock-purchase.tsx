@@ -269,19 +269,29 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
   const simpleEmpties = businessId !== null && !emptiesDetails;
   const fullReturnable = verified?.items.filter(({ product, crates }) => product.returnable && crates > 0) ?? [];
   const matchingCount = fullReturnable.reduce((count, { crates }) => count + crates, 0);
-  function quickEmpties(matching: boolean) {
-    const counts = new Map(fullReturnable.map(({ product, crates }) => [product.id, matching ? crates : 0]));
+  function quickEmpties(mode: "none" | "matching" | "brewery") {
+    const counts = new Map(fullReturnable.map(({ product, crates }) => [product.id, mode === "none" ? 0 : crates]));
     return entries.map(line => ({
       ...line, fullCratesOut: counts.get(line.productId)?.toString(),
-      outCrates: undefined, outBottles: undefined, returnedOut: undefined, swapOut: undefined,
+      outCrates: undefined, outBottles: undefined, returnedOut: mode === "brewery" ? counts.get(line.productId)?.toString() : undefined, swapOut: undefined,
     }));
   }
-  let canConfirmMatching = false;
+  const brewery = fullReturnable[0]?.product.brewery;
+  const wholeBrewery = brewery && fullReturnable.every(({ product }) =>
+    product.brewery === brewery && (product.returnedSets ?? 0) >= matchingCount) ? brewery : undefined;
+  let canConfirmBrewery = false;
+  let matchingEmpties: Review["empties"] = [];
   if (screen === "empties" && simpleEmpties && matchingCount > 0 && verified && verified.loose === 0) {
     try {
-      reviewDelivery(quickEmpties(true), verified.items.map(item => item.product));
-      canConfirmMatching = true;
+      const checked = reviewDelivery(quickEmpties("matching"), verified.items.map(item => item.product));
+      matchingEmpties = checked.empties;
     } catch { /* Show details instead of offering an unverified shortcut. */ }
+    if (wholeBrewery) {
+      try {
+        reviewDelivery(quickEmpties("brewery"), verified.items.map(item => item.product));
+        canConfirmBrewery = true;
+      } catch { /* Do not infer a mixed or unsupported source. */ }
+    }
   }
   if (screen === "empties" && emptyView) return <div className="space-y-4">
     <div aria-label="Purchase progress" className="flex items-center gap-2 text-xs font-semibold text-stone-600">
@@ -291,13 +301,20 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
       <h2 className="text-xl font-extrabold">{simpleEmpties ? "Did you send empties?" : "What went out?"}</h2>
       {simpleEmpties ? <div className="mt-3 space-y-2">
         <p className="text-sm text-[var(--review-muted)]">Only count the crates or bottles the supplier took.</p>
-        <button type="button" disabled={pending} className="secondary min-h-12 w-full justify-start" onClick={() => confirmEmpties(quickEmpties(false))}>
+        <button type="button" disabled={pending} className="secondary min-h-12 w-full justify-start" onClick={() => confirmEmpties(quickEmpties("none"))}>
           <CustomerIcon name="crate" className="size-4 opacity-50" /> None sent
         </button>
-        {canConfirmMatching && <button type="button" disabled={pending} className="secondary min-h-12 w-full justify-start"
-          onClick={() => confirmEmpties(quickEmpties(true))}>
-          <CustomerIcon name="crate" className="size-4" /> Sent {matchingCount} matching {matchingCount === 1 ? "crate" : "crates"}
+        {canConfirmBrewery && wholeBrewery && <button type="button" disabled={pending} className="secondary min-h-12 w-full justify-start"
+          onClick={() => confirmEmpties(quickEmpties("brewery"))}>
+          <CustomerIcon name="crate" className="size-4" /> Sent {matchingCount} complete {breweryLabels[wholeBrewery]} {matchingCount === 1 ? "set" : "sets"}
         </button>}
+        {matchingEmpties.length > 0 && <div>
+          <button type="button" disabled={pending} className="secondary min-h-12 w-full justify-start" aria-describedby="matching-empties-exact"
+            onClick={() => confirmEmpties(quickEmpties("matching"))}>
+            <CustomerIcon name="crate" className="size-4" /> Sent {matchingCount} matching {matchingCount === 1 ? "crate" : "crates"}
+          </button>
+          <p id="matching-empties-exact" className="mt-1 text-xs text-[var(--review-muted)]">{matchingEmpties.map(row => row.used + " × " + row.name).join(" · ")}</p>
+        </div>}
         <button type="button" disabled={pending} className="depot-flow-control min-h-11" onClick={() => { setEmptiesDetails(true); setMessage(""); }}>
           <CustomerIcon name="chevron" className="size-4" /> Enter empties sent
         </button>
@@ -377,7 +394,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
       ))}
         </div>
       </details>}
-      {!emptyInputMessage && emptyView.loose === 0 && emptyView.empties.length === 0 && <p className="mt-1 text-sm text-stone-600">No empties going out.</p>}
+      {!emptyInputMessage && (!businessId || fullReturnable.every(({ product }) => entered.get(product.id)?.fullCratesOut?.trim())) && emptyView.loose === 0 && emptyView.empties.length === 0 && <p className="mt-1 text-sm text-stone-600">No empties going out.</p>}
       {emptyView.items.filter(item => item.loose > 0).map(({ product, crates, loose }) => {
         const open = editEmpties.includes(product.id);
         const line = entered.get(product.id);

@@ -118,14 +118,8 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await page.getByText(/No empties out/).waitFor();
   assert.deepEqual(await proof(40,poolBefore),initial,"A quick choice only prepares the review");
   await page.getByRole("button",{name:"Back",exact:true}).click();
-  await page.getByRole("button",{name:"Enter empties sent",exact:true}).click();
-  const sent=page.getByLabel("Medium Heineken · Full empties sent",{exact:true});
-  await sent.waitFor();
-  assert.equal(await sent.inputValue(),"0");
-  await page.getByRole("button",{name:"Use 1 complete NB set",exact:true}).click();
-  await page.getByText("1 complete sets out",{exact:true}).waitFor();
-  assert.equal(await sent.inputValue(),"1");
-  await page.getByRole("button",{name:"Review purchase",exact:true}).click();
+  await page.getByRole("button",{name:"Sent 1 complete Nigerian Breweries set",exact:true}).click();
+  await page.getByText(/1 returned set out/).waitFor();
   const save=page.getByRole("button",{name:"Save purchase",exact:true});
   await save.waitFor();
   assert.deepEqual(await proof(40,poolBefore),initial,"Review must not write a purchase");
