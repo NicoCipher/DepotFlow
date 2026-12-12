@@ -12,6 +12,8 @@ on:
       - "docs/release-evidence/candidate-depotflow-sealed-pack-purchases.sql"
       - "docs/release-evidence/candidate-owner-first-crate-price.sql"
       - "docs/release-evidence/candidate-depotflow-first-purchase-shared-crate.sql"
+      - "docs/release-evidence/candidate-depotflow-mixed-stock-purchase.sql"
+      - "supabase/tests/business-browser/verify_depotflow_mixed_stock_purchase.sql"
       - "docs/release-evidence/candidate-owner-purchase-records.sql"
       - "supabase/tests/business-browser/verify_owner_purchase_records.sql"
       - "supabase/tests/business-browser/verify_new_depot_first_purchase_shared_crate.sql"

@@ -37,6 +37,10 @@ function RecordReceipt({purchase}: {purchase:DeliveryReceipt}) {
         return <li key={line.productId} className="flex justify-between gap-3 py-3 text-sm">
           <div><strong>{line.name}</strong>
             <p className="text-xs text-[var(--review-muted)]">{purchaseQuantity(line.crates,line.looseBottles??0,line.bottlesPerCrate??1,line.returnable,line.packKind)} · {deliveryMoney(line.costPerCrate)}/{unit}</p>
+            {line.returnable===true&&line.crates>0&&line.fullCratesOut===undefined
+              &&<p className="text-xs text-[var(--review-muted)]">Full empties not itemized on this receipt</p>}
+            {line.returnable===true&&line.crates>0&&line.fullCratesOut===0
+              &&<p className="text-xs text-[var(--review-muted)]">No full empties sent</p>}
             {sent.length>0&&<p className="text-xs text-[var(--review-muted)]">{sent.join(" + ")} out</p>}
             {(line.breweryReturnsOut??0)>0&&<p className="text-xs text-[var(--review-muted)]">{line.breweryReturnsOut} returned sets used</p>}
             {(line.alternateCratesOut??0)>0&&<p className="text-xs text-[var(--review-muted)]">{line.alternateCratesOut} × {line.alternateCrateName} used</p>}

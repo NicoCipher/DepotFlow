@@ -4,6 +4,7 @@ import { parseBreweryCounts, type Brewery } from "@/domain/brewery-surplus-empty
 
 import { catalogueImageUrl, currentProductImage } from "@/domain/product-images";
 import { canExchangeIdentifiedIBCrates, canUsePurchaseOnlyNbPool, type DeliveryProduct } from "@/domain/stock-deliveries";
+import { isUuid } from "@/domain/ids";
 import { isSealedPurchaseKind, type CataloguePurchaseChoice } from "@/domain/purchase-catalogue";
 import type { createClient } from "@/lib/supabase/server";
 
@@ -68,7 +69,13 @@ export async function purchaseCatalogueChoices(
       Number.isSafeInteger(row.units) && row.units >= 1 && row.units <= 120 &&
       typeof row.ready === "boolean" && typeof row.alreadySetUp === "boolean" && !first.has(row.id)) {
       first.set(row.id, {units: row.units, ready: row.ready, alreadySetUp: row.alreadySetUp,
-        ...(isSealedPurchaseKind(row.packKind) ? {packKind: row.packKind} : {})});
+        ...(isSealedPurchaseKind(row.packKind) ? {packKind: row.packKind} : {}),
+        ...(typeof row.plannedProductId === "string" && isUuid(row.plannedProductId) &&
+          (row.plannedCrateId === null || (typeof row.plannedCrateId === "string" && isUuid(row.plannedCrateId))) &&
+          Number.isSafeInteger(row.plannedEmptyCount) && row.plannedEmptyCount >= 0
+          ? { planned: {id:row.plannedProductId,crateId:row.plannedCrateId,
+              crateName:typeof row.plannedCrateName === "string" ? row.plannedCrateName : "Matching empties",
+              empties:row.plannedEmptyCount} } : {})});
     }
   }
   return result.data.map(row => ({ id: row.id, name: row.name, image: catalogueImageUrl(row.image_path), firstPurchase: first.get(row.id) }));

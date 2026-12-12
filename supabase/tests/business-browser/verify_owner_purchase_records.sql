@@ -5,7 +5,7 @@ select set_config('test.other_receipt_owner',(select user_id::text from private.
  where business_id='a7300000-0000-4000-9000-000000000001' and member_kind='owner' and status='active'),true);
 -- Seed two signed owners' scopes and a historical receipt entered after today.
 with seeds as (
- select gen_random_uuid() as request, date '2026-12-01' - day as business_date,
+ select gen_random_uuid() as request, day as seq, date '2026-12-01' - day as business_date,
         timestamp '2026-12-02 12:00:00' + day * interval '1 second' as created
  from generate_series(0,32) as day
 )
@@ -13,7 +13,7 @@ insert into private.stock_deliveries(business_id,request_id,owner_id,received_on
  select 'a7300000-0000-4000-9000-000000000002',request,current_setting('test.receipt_owner')::uuid,
    business_date,'[]'::jsonb,jsonb_build_object('id',request,'receivedOn',business_date,'total',16850,
    'lines',jsonb_build_array(jsonb_build_object('productId',gen_random_uuid(),'name','Big Ice','crates',1,
-      'costPerCrate',16850,'subtotal',16850,'returnable',true,'bottlesPerCrate',12,'fullCratesOut',1))),created
+      'costPerCrate',16850,'subtotal',16850,'returnable',true,'bottlesPerCrate',12) || case when seq=1 then '{}'::jsonb else '{"fullCratesOut":1}'::jsonb end)),created
  from seeds;
 set local role authenticated;
 select set_config('request.jwt.claim.sub',current_setting('test.receipt_owner'),true);
@@ -26,7 +26,8 @@ declare
 begin
  first_page:=public.owner_purchase_records(d);
  if jsonb_array_length(first_page)<>31 or first_page#>>'{0,receipt,receivedOn}'<>'2026-12-01'
-    or first_page#>>'{0,receipt,lines,0,fullCratesOut}'<>'1' then
+    or first_page#>>'{0,receipt,lines,0,fullCratesOut}'<>'1'
+    or (first_page#>'{1,receipt,lines,0}') ? 'fullCratesOut' then
     raise exception 'History omitted a saved receipt or sorted by entry time instead of purchase date';
  end if;
  tail:=first_page->29;
