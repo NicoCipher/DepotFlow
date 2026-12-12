@@ -246,4 +246,7 @@ console.log("PASS: no-deposit carry crate preserves mixed tenders and prior bala
 await go("docs/release-evidence/candidate-review-scoped-packing.sql");
 await go("docs/release-evidence/verify-review-scoped-packing.sql");
 console.log("PASS: packing review quotes actual crate-only terms or zero without writing a sale.");
+await go("supabase/tests/business-browser/install_disposable_packing_review.sql");
+await go("supabase/tests/business-browser/verify_disposable_packing_review.sql");
+console.log("PASS: armed synthetic actor can review and recover with no other client privileges.");
 } finally {await db.close();}
