@@ -133,3 +133,25 @@ test("54 International Breweries sets can be selected once across the five invoi
   assert.equal(review.lines.find(l => l.product_id==="n")?.brewery_returns_out,undefined);
   assert.equal(draft.returnsOut,0);
 });
+
+test("sealed packs carry no crate and never consume an empties balance", () => {
+  const cans: DeliveryProduct = { ...trophy, id: "cans", name: "Amstel Can", stock: 0, empties: 0,
+    crateTypeId: null, bottlesPerCrate: 24, purchaseOnly: true, returnable: false };
+  const entry = { productId: cans.id, crates: "2", cost: "14000" };
+  const reviewed = reviewDelivery([entry], [cans]);
+  assert.deepEqual(reviewed.lines[0], {
+    product_id: "cans", crates: 2, cost_per_crate: 14000, bottles_per_crate: 24, crate_type_id: null,
+    expected_stock: 0, expected_empties: 0, expects_empties: false,
+  });
+  assert.equal(reviewed.total, 28000);
+  assert.deepEqual(reviewed.empties, []);
+  assert.throws(() => reviewDelivery([{ ...entry, fullCratesOut: "1" }], [cans]), /what went out/);
+  assert.throws(() => reviewDelivery([entry], [{ ...cans, returnable: true }]), /No verified crate/);
+  const line = { productId: "cans", name: "Amstel Can", crates: 2, subtotal: 28000, costPerCrate: 14000,
+    packKind: "carton_cans", returnable: false, bottlesPerCrate: 24 };
+  const receipt = {id:"pack",receivedOn:"2026-12-12",total:28000,lines:[line]};
+  assert.deepEqual(readDeliveryReceipt(receipt), receipt);
+  for (const malformed of [{ ...line, returnable: true }, { ...line, fullCratesOut: 0 }, { ...line, emptyBottlesOut: 1 }]) {
+    assert.equal(readDeliveryReceipt({ ...receipt, lines:[malformed] }), null);
+  }
+});

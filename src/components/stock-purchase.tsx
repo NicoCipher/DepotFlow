@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { breweryLabels } from "@/domain/brewery-surplus-empty-stock";
 import { useEffect, useState, useTransition } from "react";
-import { firstCataloguePurchaseKey, purchaseCatalogueMatches, unavailablePurchaseChoices, type CataloguePurchaseChoice } from "@/domain/purchase-catalogue";
+import { classifyCataloguePurchaseChoices, firstCataloguePurchaseKey, purchaseCatalogueMatches, purchasePackageLabel, type CataloguePurchaseChoice } from "@/domain/purchase-catalogue";
 import { CustomerIcon } from "@/components/customer-icon";
 import { PurchaseFirstCatalogue } from "@/components/purchase-first-catalogue";
 import { ProductImage } from "@/components/product-image";
@@ -22,7 +22,7 @@ function Receipt({ receipt }: { receipt: DeliveryReceipt }) {
     </summary>
     <ul className="divide-y divide-stone-100">
       {receipt.lines.map(line => <li key={line.productId} className="flex justify-between gap-2 py-3 text-sm">
-        <span>{line.name}{line.alternateCratesOut ? <span className="block text-xs text-stone-600">{line.alternateCratesOut} × {line.alternateCrateName} out</span> : null}{line.breweryReturnsOut ? <span className="block text-xs text-stone-600">{line.breweryReturnsOut} complete brewery sets out</span> : null}<span className="block text-stone-600">{purchaseQuantity(line.crates, line.looseBottles ?? 0, line.bottlesPerCrate ?? 1, line.returnable)} · {deliveryMoney(line.costPerCrate)}/{line.returnable === false ? "pack" : "crate"}</span>{((line.extraCratesOut ?? 0) > 0 || (line.emptyBottlesOut ?? 0) > 0) && <span className="block text-xs text-stone-600">{[line.extraCratesOut ? `${line.extraCratesOut} empty crates` : "", line.emptyBottlesOut ? `${line.emptyBottlesOut} loose empties` : ""].filter(Boolean).join(" + ")} out</span>}</span>
+        <span>{line.name}{line.alternateCratesOut ? <span className="block text-xs text-stone-600">{line.alternateCratesOut} × {line.alternateCrateName} out</span> : null}{line.breweryReturnsOut ? <span className="block text-xs text-stone-600">{line.breweryReturnsOut} complete brewery sets out</span> : null}<span className="block text-stone-600">{purchaseQuantity(line.crates, line.looseBottles ?? 0, line.bottlesPerCrate ?? 1, line.returnable, line.packKind)} · {deliveryMoney(line.costPerCrate)}/{line.packKind ? purchasePackageLabel(line.packKind) : line.returnable === false ? "pack" : "crate"}</span>{((line.extraCratesOut ?? 0) > 0 || (line.emptyBottlesOut ?? 0) > 0) && <span className="block text-xs text-stone-600">{[line.extraCratesOut ? `${line.extraCratesOut} empty crates` : "", line.emptyBottlesOut ? `${line.emptyBottlesOut} loose empties` : ""].filter(Boolean).join(" + ")} out</span>}</span>
         <strong className="shrink-0">{deliveryMoney(line.subtotal)}</strong>
       </li>)}
     </ul>
@@ -64,7 +64,11 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
     sum + purchaseLineCost(Number(entry.crates), entry.loose ?? 0,
       productsById.get(entry.productId)?.bottlesPerCrate ?? 1, Number(entry.cost)), 0);
   const matches = products.filter(p => purchaseCatalogueMatches(p.name, query));
-  const notReady = catalogue ? unavailablePurchaseChoices(catalogue, products, query) : [];
+  const { first, unavailable } = classifyCataloguePurchaseChoices(catalogue ?? [], products, query, businessId !== null);
+  const rowLimit = showAll ? undefined : 8;
+  const visibleProducts = matches.slice(0, rowLimit);
+  // A searched first-purchase match must not be buried below the browse limit.
+  const visibleFirst = query.trim() || showAll ? first : first.slice(0, 8 - visibleProducts.length);
   useEffect(() => {
     if (!businessId || !catalogue || initialAttempt) return;
     const timer = window.setTimeout(() => {
@@ -153,7 +157,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
   </section>;
 
   if (businessId && firstCatalogue?.firstPurchase) {
-    return <PurchaseFirstCatalogue depotId={businessId} ownerId={ownerId} name={firstCatalogue.name} units={firstCatalogue.firstPurchase.units}
+    return <PurchaseFirstCatalogue depotId={businessId} ownerId={ownerId} name={firstCatalogue.name} units={firstCatalogue.firstPurchase.units} packKind={firstCatalogue.firstPurchase.packKind}
       catalogueId={firstCatalogue.id} nbAvailable={firstCatalogue.id==="8c0fed6f-0241-4f32-b8fa-a35b16da2e69"?nbAvailable:0} today={today} onBack={() => setFirstCatalogue(undefined)} />;
   }
 
@@ -430,10 +434,10 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
           onChange={e => { setQuery(e.target.value); setShowAll(false); }} />
       </label>
       <ul className="mt-2" aria-label="Drinks available for purchase">
-        {matches.slice(0, showAll ? undefined : 8).map(product => <li key={product.id}>
+        {visibleProducts.map(product => <li key={product.id}>
           <button type="button" className={rowClass}
             disabled={pending || (!entered.has(product.id) && entries.length >= 50)} onClick={() => changeDrink(product.id)}>
-            <span className="size-9 shrink-0 overflow-hidden rounded-lg"><ProductImage name={product.name} src={product.image} /></span>
+            <span aria-hidden="true" className="size-9 shrink-0 overflow-hidden rounded-lg"><ProductImage name={product.name} src={product.image} /></span>
             <span className="min-w-0 flex-1"><strong className="block text-sm">{product.name}</strong>
               <span className="text-xs text-stone-600">{entered.has(product.id) ? `${entryQuantity(entered.get(product.id)!, product)} added` : `${product.bottlesPerCrate} per ${product.returnable ? "crate" : "pack"}${product.stock === 0 ? " · Out of stock" : ""}`}</span>
             </span>
@@ -442,26 +446,32 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
             </span>
           </button>
         </li>)}
+        {visibleFirst.map(product => <li key={product.id}>
+          <button type="button" className={rowClass}
+            disabled={entries.length > 0 || pending}
+            onClick={() => setFirstCatalogue(product)}>
+            <span aria-hidden="true" className="size-9 shrink-0 overflow-hidden rounded-lg"><ProductImage name={product.name} src={product.image} /></span>
+            <span className="min-w-0 flex-1"><strong className="block text-sm">{product.name}</strong>
+              <span className="text-xs text-stone-600">{entries.length ? "Finish the current purchase first" : `${product.firstPurchase?.units} per ${purchasePackageLabel(product.firstPurchase?.packKind)}`}</span>
+            </span>
+            <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-900">
+              <SaleIcon name="plus" className="size-4" />
+            </span>
+          </button>
+        </li>)}
       </ul>
-      {matches.length === 0 && !notReady.length && <p className="py-3 text-sm text-stone-600">{catalogue ? "No matching drinks." : "No matching drinks are set up for this depot."}</p>}
-      {matches.length > 8 && !showAll && <button type="button" className="depot-flow-control" onClick={() => setShowAll(true)}>Show all drinks</button>}
-      {notReady.length > 0 && <details key={query.trim() ? "searching" : "browsing"} className="mt-3" open={!!query.trim()}>
-        <summary className="depot-flow-control cursor-pointer">Catalogue drinks not set up ({notReady.length})</summary>
-        <ul aria-label="Catalogue drinks not set up">
-          {notReady.map(product => {
-            const firstSupported = businessId && product.firstPurchase?.ready && !product.firstPurchase.alreadySetUp;
-            const image = <span className="size-9 shrink-0 overflow-hidden rounded-lg"><ProductImage name={product.name} src={product.image}/></span>;
-            return <li key={product.id} className={firstSupported ? undefined : rowClass}>
-              {firstSupported ? <button type="button" className={rowClass}
-                disabled={entries.length > 0 || pending}
-                onClick={() => setFirstCatalogue(product)}>
-                {image}<span className="min-w-0 flex-1"><strong className="block text-sm">{product.name}</strong>
-                  <span className="text-xs text-stone-600">{entries.length ? "Finish the current purchase first" : `${product.firstPurchase?.units} per crate`}</span></span>
-                <SaleIcon name="plus" className="size-4 shrink-0" />
-              </button> : <>{image}<span className="min-w-0 flex-1"><strong className="block text-sm">{product.name}</strong>
-                <span className="text-xs text-stone-600">Not set up for purchase in this depot</span></span></>}
-            </li>;
-          })}
+      {matches.length === 0 && !first.length && !unavailable.length && <p className="py-3 text-sm text-stone-600">No matching drinks.</p>}
+      {matches.length + first.length > visibleProducts.length + visibleFirst.length && !showAll &&
+        <button type="button" className="depot-flow-control" onClick={() => setShowAll(true)}>Show all drinks</button>}
+      {unavailable.length > 0 && <details key={query.trim() ? "searching" : "browsing"} className="mt-3" open={!!query.trim()}>
+        <summary className="depot-flow-control cursor-pointer">Unavailable for purchase ({unavailable.length})</summary>
+        <ul aria-label="Drinks unavailable for purchase">
+          {unavailable.map(product => <li key={product.id} className={rowClass}>
+            <span aria-hidden="true" className="size-9 shrink-0 overflow-hidden rounded-lg"><ProductImage name={product.name} src={product.image} /></span>
+            <span className="min-w-0 flex-1"><strong className="block text-sm">{product.name}</strong>
+              <span className="text-xs text-stone-600">Not available to record yet</span>
+            </span>
+          </li>)}
         </ul>
       </details>}
     </section>

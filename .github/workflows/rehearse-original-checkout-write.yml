@@ -9,6 +9,8 @@ on:
       - "scripts/test-repeat-medium-purchase-browser.mjs"
       - "supabase/tests/business-browser/seed_repeat_medium_purchase_browser.sql"
       - "docs/release-evidence/candidate-repeat-medium-nb-purchases.sql"
+      - "docs/release-evidence/candidate-depotflow-sealed-pack-purchases.sql"
+      - "supabase/tests/business-browser/verify_depotflow_sealed_pack_purchases.sql"
       - "src/domain/exact-checkout-*.ts"
       - "src/components/sale-builder.tsx"
       - "docs/release-evidence/candidate-exact-*.sql"
