@@ -1538,7 +1538,11 @@ try{
      assert.equal(await one.isVisible(),false,"Packing is collapsed for ordinary checkout");
      await toggle.click();
      await one.click();
-     assert.equal(await one.isEnabled(),false,"Do not offer an unverified extra crate");
+     await checkout.getByRole("button",{name:"Taking 1 crate",exact:true}).waitFor();
+     // The draft store commits through local persistence. Check the actual
+     // disabled state only after the selected quantity has rendered.
+     await checkout.locator('button[aria-label="Add one Test carry crate"]:disabled')
+       .waitFor({state:"visible",timeout:5000});
      await packingPhone.reload();
      await checkout.getByRole("button",{name:"Taking 1 crate",exact:true}).waitFor();
      await checkout.getByRole("button",{name:"Remove one Test carry crate",exact:true}).click();
