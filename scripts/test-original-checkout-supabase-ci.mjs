@@ -1146,8 +1146,8 @@ try{
  await half.getByLabel("Cost per crate (₦)",{exact:true}).fill("8200");
  await half.getByRole("button",{name:"Add to purchase",exact:true}).click();
  await half.getByRole("button",{name:"Next: Empties",exact:true}).click();
- await half.getByRole("heading",{name:"What went out?",exact:true}).waitFor();
- await half.getByRole("button",{name:"Review purchase",exact:true}).click();
+ await half.getByRole("heading",{name:"Did you send empties?",exact:true}).waitFor();
+ await half.getByRole("button",{name:"Sent 1 matching crate",exact:true}).click();
  await half.getByLabel("Purchase date",{exact:true}).fill(receiveDate);
  await half.getByRole("button",{name:"Save purchase",exact:true}).click();
  await half.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor();

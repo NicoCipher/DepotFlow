@@ -112,6 +112,13 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await page.getByLabel("Cost per crate (₦)",{exact:true}).fill("18500");
   await page.getByRole("button",{name:"Add to purchase",exact:true}).click();
   await page.getByRole("button",{name:"Next: Empties",exact:true}).click();
+  await page.getByRole("heading",{name:"Did you send empties?",exact:true}).waitFor();
+  assert.equal(await page.getByLabel(/Full empties sent/).count(),0,"Do not show individual fields before a choice");
+  await page.getByRole("button",{name:"None sent",exact:true}).click();
+  await page.getByText(/No empties out/).waitFor();
+  assert.deepEqual(await proof(40,poolBefore),initial,"A quick choice only prepares the review");
+  await page.getByRole("button",{name:"Back",exact:true}).click();
+  await page.getByRole("button",{name:"Enter empties sent",exact:true}).click();
   const sent=page.getByLabel("Medium Heineken · Full empties sent",{exact:true});
   await sent.waitFor();
   assert.equal(await sent.inputValue(),"0");
@@ -181,6 +188,7 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await page.getByLabel("Cost per crate (₦)",{exact:true}).fill("18500");
   await page.getByRole("button",{name:"Add to purchase",exact:true}).click();
   await page.getByRole("button",{name:"Next: Empties",exact:true}).click();
+  await page.getByRole("button",{name:"Enter empties sent",exact:true}).click();
   const bigOut=page.getByLabel("Big Ice · Full empties sent",{exact:true});
   assert.equal(await bigOut.inputValue(),"");
   await page.getByRole("button",{name:"Review purchase",exact:true}).click();

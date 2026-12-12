@@ -940,7 +940,9 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     await fillDrink("2");
     await receivingTab.getByRole("button", { name: "Add to purchase" }).click();
     await receivingTab.getByRole("button", { name: "Next: Empties" }).click();
+    await receivingTab.getByRole("button", { name: "Enter empties sent", exact: true }).click();
     await receivingTab.getByRole("heading", { name: "What went out?" }).waitFor();
+    await receivingTab.getByLabel(/Full empties sent/).fill("2");
     await receivingTab.getByRole("status").filter({ hasText: "1 still needed" }).waitFor();
     await receivingTab.getByRole("button", { name: "Review purchase" }).click();
     await receivingTab.getByRole("alert").filter({ hasText: "Not enough matching empty crates" }).waitFor();
@@ -950,7 +952,9 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     await fillDrink("1");
     await receivingTab.getByRole("button", { name: "Update drink" }).click();
     await receivingTab.getByRole("button", { name: "Next: Empties" }).click();
+    await receivingTab.getByRole("button", { name: "Enter empties sent", exact: true }).click();
     await receivingTab.getByRole("heading", { name: "What went out?" }).waitFor();
+    await receivingTab.getByLabel(/Full empties sent/).fill("1");
     const outgoing = receivingTab.getByRole("list", { name: "Full crate exchanges" });
     await outgoing.getByText("1 available", { exact: true }).waitFor();
     await outgoing.getByText("1 out", { exact: true }).waitFor();
@@ -1068,8 +1072,8 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
       await tab.getByRole("button", { name: "Add to purchase" }).click();
     }
     await tab.getByRole("button", { name: "Next: Empties" }).click();
-    await tab.getByRole("heading", { name: "What went out?" }).waitFor();
-    await tab.getByRole("button", { name: "Review purchase" }).click();
+    await tab.getByRole("heading", { name: "Did you send empties?" }).waitFor();
+    await tab.getByRole("button", { name: "Sent 1 matching crate", exact: true }).click();
     await tab.getByRole("button", { name: "Save purchase" }).waitFor();
   };
   sql("update private.business_receiving_gate set enabled=true where singleton");
