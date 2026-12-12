@@ -225,4 +225,6 @@ await go("docs/release-evidence/candidate-packing-checkout-recovery.sql");
 await go("docs/release-evidence/verify-packing-checkout-recovery.sql");
 console.log("PASS: separate Check Sale request recovers paid packing while paused without saving again or exposing another depot.");
 console.log("PASS: scoped paid packing records a separate tender exactly once, never adds to drink revenue or customer debt.");
+await go("docs/release-evidence/verify-combined-packing-deposits.sql");
+console.log("PASS: distinct ordinary and packing deposits commit together or both roll back; recovery and retry preserve each amount.");
 } finally {await db.close();}

@@ -83,7 +83,7 @@ begin
     or (select amount from public.money_owed where business_id=d and customer_id=customer) is distinct from before_debt
     or (select count(*) from private.packing_deposit_receipts where business_id=d and request_id=request)<>1
     or (select quantity from private.packing_bare_crate_stock where business_id=d and crate_type_id=pk)<>1
-    or has_function_privilege('authenticated','private.save_named_sale_with_paid_packing(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb,jsonb,bigint,integer,text)','execute')
+    or has_function_privilege('authenticated','private.save_named_sale_with_paid_packing(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb,jsonb,bigint,integer,text,bigint,integer,text)','execute')
  then raise exception 'Packing polluted old ledgers, deducted twice or broadened permissions'; end if;
 end;
 $paid$;

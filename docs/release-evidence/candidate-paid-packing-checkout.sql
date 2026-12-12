@@ -1,7 +1,7 @@
 -- Candidate only. Records an owner-confirmed crate-only payment with a new
 -- named drinks sale, without changing drink revenue or the normal deposit lane.
--- This narrow wrapper intentionally does not support simultaneous regular
--- bottle/crate deposits, split drinks tender, or previous-balance payments.
+-- Existing ordinary bottle/crate deposits may coexist in their own ledger.
+-- Split drink tender and previous-balance payments are still separate.
 -- No external payment, public checkout grants, refunds or activation.
 begin;
 create table private.packing_deposit_receipts (
@@ -26,7 +26,9 @@ revoke all on private.packing_deposit_receipts from public,anon,authenticated,se
 create function private.save_named_sale_with_paid_packing(
   p_business uuid,p_request uuid,p_customer uuid,p_date date,p_paid numeric,p_method text,
   p_lines jsonb,p_returned_crates jsonb,p_returned_bottles jsonb,p_packing jsonb,
-  p_revision bigint,p_received integer,p_deposit_method text
+  p_revision bigint,p_received integer,p_deposit_method text,
+  p_empties_revision bigint default null,p_empties_received integer default null,
+  p_empties_method text default null
 ) returns jsonb language plpgsql volatile set search_path = ''
 as $paid_packing$
 declare
@@ -38,6 +40,7 @@ declare
   v_sale uuid;
   v_line jsonb;
   v_uncrated bigint;
+  v_ordinary_deposit boolean;
 begin
   if v_actor is null or not exists(
     select 1 from private.business_memberships m where m.business_id=p_business and m.user_id=v_actor
@@ -47,29 +50,39 @@ begin
     or p_received is null or p_received<1 or p_deposit_method is null
     or p_deposit_method not in ('cash','transfer','pos')
   then raise exception 'Check packing deposit payment' using errcode='22023'; end if;
+  v_ordinary_deposit := p_empties_revision is not null or p_empties_received is not null
+    or p_empties_method is not null;
+  if v_ordinary_deposit and (p_empties_revision is null or p_empties_revision<1
+      or p_empties_received is null or p_empties_received<1
+      or p_empties_method is null or p_empties_method not in ('cash','transfer','pos')) then
+    raise exception 'Review the separate empties deposit' using errcode='22023';
+  end if;
   v_selection := private.canonical_packing_selection(p_packing);
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_business::text||':'||p_request::text,0));
   select * into v_saved from private.packing_deposit_receipts where business_id=p_business and request_id=p_request;
-  if found then
+  if v_saved.sale_id is not null then
     if (v_saved.actor_id,v_saved.customer_id,v_saved.selection,v_saved.rate_revision,v_saved.amount,v_saved.method)
         is distinct from (v_actor,p_customer,v_selection,p_revision,p_received,p_deposit_method)
     then raise exception 'Packing deposit differs from the saved sale' using errcode='40001'; end if;
-    -- Revalidate the original named sale payload using its existing request
-    -- fingerprint; a receipt retry never uses current rates or stock.
+  elsif exists(select 1 from public.sales where business_id=p_business and request_id=p_request)
+  then raise exception 'Cannot add a deposit to a posted sale' using errcode='22023'; end if;
+
+  -- The canonical underlying writer checks the named sale, exact totals,
+  -- authorization, stock and ordinary deposit. It also checks the original
+  -- request and ordinary receipt on replay. No duplicate debt/tender writer.
+  if v_ordinary_deposit then
+    v_result := public.save_business_sale_with_deposit(p_business,p_request,p_customer,p_date,p_paid,p_method,
+      p_lines,p_returned_crates,p_returned_bottles,p_empties_revision,p_empties_received,p_empties_method);
+  else
     v_result := public.save_business_sale_v2(p_business,p_request,p_customer,p_date,p_paid,p_method,
-       p_lines,p_returned_crates,p_returned_bottles);
+      p_lines,p_returned_crates,p_returned_bottles);
+  end if;
+  if v_saved.sale_id is not null then
     if (v_result->>'id')::uuid is distinct from v_saved.sale_id
     then raise exception 'Packing receipt changed' using errcode='23514'; end if;
     return v_result || jsonb_build_object('packing',private.packing_crates_for_receipt(p_business,v_saved.sale_id),
-     'packingDeposit',jsonb_build_object('amount',v_saved.amount,'method',v_saved.method,'termsRevision',v_saved.rate_revision));
+      'packingDeposit',jsonb_build_object('amount',v_saved.amount,'method',v_saved.method,'termsRevision',v_saved.rate_revision));
   end if;
-  if exists(select 1 from public.sales where business_id=p_business and request_id=p_request)
-    then raise exception 'Cannot add a deposit to a posted sale' using errcode='22023'; end if;
-
-  -- The real sale writer checks owner, pilot, price, returned empties,
-  -- drink tender and stock. Any exception after this call rolls it all back.
-  v_result := public.save_business_sale_v2(p_business,p_request,p_customer,p_date,p_paid,p_method,
-    p_lines,p_returned_crates,p_returned_bottles);
   v_sale := (v_result->>'id')::uuid;
   perform 1 from public.sales where business_id=p_business and id=v_sale and request_id=p_request and customer_id=p_customer;
   if not found then raise exception 'Packing sale receipt unavailable' using errcode='23514'; end if;
@@ -92,6 +105,6 @@ begin
     'packingDeposit',jsonb_build_object('amount',p_received,'method',p_deposit_method,'termsRevision',p_revision));
 end;
 $paid_packing$;
-revoke all on function private.save_named_sale_with_paid_packing(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb,jsonb,bigint,integer,text)
+revoke all on function private.save_named_sale_with_paid_packing(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb,jsonb,bigint,integer,text,bigint,integer,text)
  from public,anon,authenticated,service_role;
 commit;
