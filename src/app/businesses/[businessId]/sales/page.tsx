@@ -1,3 +1,5 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { parsePackingOptions } from "@/domain/packing-crate-selection";
 import { EXACT_CHECKOUT_PRICE_VERSION } from "@/domain/exact-checkout-review";
 import { readDepotCheckoutPriceVersion } from "@/lib/businesses/sales-availability";
 import { getDepotPageSession, readDepotPageMemberships, readPageOriginalPilotAccess, readPageSalesReadiness } from "@/lib/businesses/depot-page-session";
@@ -77,10 +79,16 @@ export default async function BusinessSalesPage({params,searchParams}:{
 
   if(pilot==="ready"&&(!catalog.products.length||!catalog.customers.length))
     return checkoutUnavailable("Add available drinks and a customer before recording a sale.");
+  const packingPreview = canRehearsePackingChoice(search.packCrate,allowSyntheticWrite,pilot==="ready")
+    ? await (supabase as SupabaseClient).rpc("disposable_packing_options",{p_business:businessId})
+    : null;
+  const packingPreviewOptions = packingPreview && !packingPreview.error
+    ? parsePackingOptions(packingPreview.data)
+    : undefined;
   if(rehearse||pilot==="ready") return <OriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId}
     businessName={business.business_name} catalog={catalog} depositRates={depositRates}
     allowSyntheticWrite={allowSyntheticWrite}
-    previewPacking={canRehearsePackingChoice(search.packCrate,allowSyntheticWrite,pilot==="ready")} exactPriceVersion={liveExact ?? (allowSyntheticWrite&&search.exactPricing==="1"&&process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true" ? EXACT_CHECKOUT_PRICE_VERSION : undefined)} pilot={pilot==="ready"} initiallyShowPaused={pilot==="ready" && search.paused==="1"}/>;
+    packingPreviewOptions={packingPreviewOptions} exactPriceVersion={liveExact ?? (allowSyntheticWrite&&search.exactPricing==="1"&&process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true" ? EXACT_CHECKOUT_PRICE_VERSION : undefined)} pilot={pilot==="ready"} initiallyShowPaused={pilot==="ready" && search.paused==="1"}/>;
 
   return <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
     <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>

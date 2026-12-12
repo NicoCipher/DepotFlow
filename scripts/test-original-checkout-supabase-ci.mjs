@@ -1519,6 +1519,45 @@ try{
        await phone.context().close();
      }
    }
+   // Use the actual locally signed-in API to supply the exact bare stock.
+   for(const name of ["packing-crate-ledger","packing-deposit-quote","paid-packing-checkout",
+     "packing-checkout-recovery","packing-checkout-options","scoped-packing-save","review-scoped-packing"])
+     execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","docs/release-evidence/candidate-"+name+".sql"],{stdio:"inherit"});
+   execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","supabase/tests/business-browser/install_disposable_packing_review.sql"],{stdio:"inherit"});
+   const packingOwner=await own.auth.getUser();
+   assert.ifError(packingOwner.error);
+   const packingActor=packingOwner.data.user.id;
+   assert.match(packingActor,/^[0-9a-f-]{36}$/);
+   sql(`begin;
+     insert into private.disposable_packing_actor values ('${packingActor}');
+     insert into private.packing_checkout_gate(business_id,enabled) values ('${depot}',true);
+     insert into private.packing_bare_crate_stock(business_id,crate_type_id,quantity)
+       select business_id,crate_type_id,1 from public.products
+       where business_id='${depot}' and id='${fixtureDrinks[0].id}';
+     notify pgrst,'reload schema';
+     commit;`);
+   // PostgREST may reload asynchronously. Retry only this read if its cache
+   // hasn't yet seen the newly installed fixture function.
+   let fixtureOptions;
+   for(let attempt=0;attempt<20;attempt++) {
+     fixtureOptions=await own.rpc("disposable_packing_options",{p_business:depot});
+     if(fixtureOptions.error?.code!=="PGRST202") break;
+     await delay(100);
+   }
+   assert.ifError(fixtureOptions.error);
+   assert.equal(fixtureOptions.data.length,1);
+   assert.equal(fixtureOptions.data[0].available,1);
+   const fixtureCrate=fixtureOptions.data[0];
+   const reviewed=await own.rpc("disposable_packing_review",{p_business:depot,p_customer:noOpeningCustomer,
+     p_selection:[{crateTypeId:fixtureCrate.id,quantity:1}]});
+   assert.ifError(reviewed.error);
+   assert.equal(reviewed.data.state,"no_deposit");
+   assert.equal(reviewed.data.amount,0);
+   const notOwner=await foreign.rpc("disposable_packing_options",{p_business:depot});
+   assert.equal(notOwner.error?.code,"42501");
+   const unused=await own.rpc("disposable_packing_check",{p_business:depot,p_request:randomUUID()});
+   assert.ifError(unused.error);
+   assert.equal(unused.data.status,"unknown");
    const packingPhone=await signIn("rehearsal-owner-a@example.test");
    try {
      const beforePackingSales=sql(`select count(*) from public.sales where business_id='${depot}'`);
@@ -1534,18 +1573,17 @@ try{
      const toggle=checkout.getByRole("button",{name:"Taking a crate?",exact:true});
      await toggle.waitFor();
      await assertActionInView(toggle);
-     const one=checkout.getByRole("button",{name:"Add one Test carry crate",exact:true});
+     const one=checkout.getByRole("button",{name:"Add one "+fixtureCrate.label,exact:true});
      assert.equal(await one.isVisible(),false,"Packing is collapsed for ordinary checkout");
      await toggle.click();
      await one.click();
      await checkout.getByRole("button",{name:"Taking 1 crate",exact:true}).waitFor();
      // The draft store commits through local persistence. Check the actual
      // disabled state only after the selected quantity has rendered.
-     await checkout.locator('button[aria-label="Add one Test carry crate"]:disabled')
-       .waitFor({state:"visible",timeout:5000});
+     await checkout.locator('button:disabled').and(one).waitFor({state:"visible",timeout:5000});
      await packingPhone.reload();
      await checkout.getByRole("button",{name:"Taking 1 crate",exact:true}).waitFor();
-     await checkout.getByRole("button",{name:"Remove one Test carry crate",exact:true}).click();
+     await checkout.getByRole("button",{name:"Remove one "+fixtureCrate.label,exact:true}).click();
      await toggle.waitFor();
      assert.equal(sql(`select count(*) from public.sales where business_id='${depot}'`),beforePackingSales);
      console.log("PASS: on signed-in mobile, the optional carry crate starts collapsed, persists through reload, and never posts a sale.");

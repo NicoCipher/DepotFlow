@@ -1,3 +1,4 @@
+import { isUuid } from "./ids.ts";
 import { toBottles } from "./quantity.ts";
 
 export type PackingOption = { id: string; label: string; available: number };
@@ -43,4 +44,18 @@ export function validPackingSelection(selected: readonly PackingSelection[],
     if (total > loose) return false;
   }
   return true;
+}
+
+/** Interpret only the verified options returned by the narrow checkout API. */
+export function parsePackingOptions(value:unknown): PackingOption[] | undefined {
+  if (!Array.isArray(value) || value.length > 100) return undefined;
+  const options: PackingOption[] = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object" || typeof entry.id !== "string"
+      || !isUuid(entry.id) || typeof entry.label !== "string" || !entry.label.trim()
+      || entry.label.length>150 || !Number.isSafeInteger(entry.available) || entry.available<1)
+      return undefined;
+    options.push({id:entry.id.toLowerCase(),label:entry.label,available:entry.available});
+  }
+  return availablePackingOptions(options).length===options.length ? options : undefined;
 }

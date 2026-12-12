@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { availablePackingOptions, uncratedDrinkCount, validPackingSelection } from "./packing-crate-selection.ts";
+import { availablePackingOptions, parsePackingOptions, uncratedDrinkCount, validPackingSelection } from "./packing-crate-selection.ts";
 
 const option = {id:"nb",label:"NB crate",available:2};
 const large = {id:"ib",label:"Trophy crate",available:3};
@@ -24,4 +24,12 @@ test("changed stock, repeated crate identities and quantity over loose bottles b
  assert.equal(validPackingSelection([pick,{crateTypeId:"ib",quantity:1}],[option,large],true,1),false);
  assert.equal(validPackingSelection([pick],[{...option,available:0}],true,2),false);
  assert.deepEqual(availablePackingOptions([option,option,large]),[large]);
+});
+
+test("malformed or duplicate API options do not expose a partial stock list", () => {
+ const crate={id:"a7300000-0000-4000-9000-000000000002",label:"Exact crate",available:2};
+ assert.deepEqual(parsePackingOptions([crate]),[crate]);
+ assert.deepEqual(parsePackingOptions([]),[]);
+ for(const malformed of [[crate,crate],[crate,option],[{...crate,available:"2"}],[{...crate,label:""}],{}])
+  assert.equal(parsePackingOptions(malformed),undefined);
 });
