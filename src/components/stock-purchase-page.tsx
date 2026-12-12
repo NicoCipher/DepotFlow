@@ -6,7 +6,7 @@ import { readDeliveryAttempt, readDeliveryReceipt, type DeliveryReceipt } from "
 import { createClient } from "@/lib/supabase/server";
 import { CustomerIcon } from "@/components/customer-icon";
 import { StockPurchase } from "@/components/stock-purchase";
-import { purchaseCatalogueChoices, purchaseProducts } from "@/lib/depot/stock-purchase-data";
+import { purchaseCatalogueChoices, purchaseOptionsLoader, purchaseProducts } from "@/lib/depot/stock-purchase-data";
 
 export async function StockPurchasePage({ businessId, drink, legacy }: { businessId: string | null; drink?: string; legacy?: () => Promise<ReactNode> }) {
   const db = await createClient();
@@ -33,9 +33,10 @@ export async function StockPurchasePage({ businessId, drink, legacy }: { busines
   const returned = value && typeof value === "object" && !Array.isArray(value) ? value.returnedCrateStock : null;
   const nb = returned && typeof returned === "object" && !Array.isArray(returned) ? returned.NB : null;
   const nbAvailable = typeof nb === "number" && Number.isSafeInteger(nb) && nb>0 ? nb : 0;
+  const purchaseOptions = purchaseOptionsLoader(db, businessId);
   const [products, catalogue] = typeof scope === "string" ? await Promise.all([
-    purchaseProducts(db, scope, value && typeof value === "object" && !Array.isArray(value) ? value.returnedCrateStock : undefined, businessId !== null),
-    !attempt && !recovery.error ? purchaseCatalogueChoices(db, businessId) : Promise.resolve(null),
+    purchaseProducts(db, scope, value && typeof value === "object" && !Array.isArray(value) ? value.returnedCrateStock : undefined, businessId !== null, purchaseOptions),
+    !attempt && !recovery.error ? purchaseCatalogueChoices(db, businessId, purchaseOptions) : Promise.resolve(null),
   ]) : [[], null];
   return <section className="mx-auto max-w-2xl space-y-4 pb-8">
     <Link href={`${prefix}/stock`} className="depot-flow-control">
