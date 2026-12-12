@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { breweryLabels } from "@/domain/brewery-surplus-empty-stock";
 import { useEffect, useState, useTransition } from "react";
-import { classifyCataloguePurchaseChoices, firstCataloguePurchaseKey, purchaseCatalogueMatches, type CataloguePurchaseChoice } from "@/domain/purchase-catalogue";
+import { classifyCataloguePurchaseChoices, firstCataloguePurchaseKey, purchaseCatalogueMatches, purchasePackageLabel, type CataloguePurchaseChoice } from "@/domain/purchase-catalogue";
 import { CustomerIcon } from "@/components/customer-icon";
 import { PurchaseFirstCatalogue } from "@/components/purchase-first-catalogue";
 import { ProductImage } from "@/components/product-image";
@@ -22,7 +22,7 @@ function Receipt({ receipt }: { receipt: DeliveryReceipt }) {
     </summary>
     <ul className="divide-y divide-stone-100">
       {receipt.lines.map(line => <li key={line.productId} className="flex justify-between gap-2 py-3 text-sm">
-        <span>{line.name}{line.alternateCratesOut ? <span className="block text-xs text-stone-600">{line.alternateCratesOut} × {line.alternateCrateName} out</span> : null}{line.breweryReturnsOut ? <span className="block text-xs text-stone-600">{line.breweryReturnsOut} complete brewery sets out</span> : null}<span className="block text-stone-600">{purchaseQuantity(line.crates, line.looseBottles ?? 0, line.bottlesPerCrate ?? 1, line.returnable)} · {deliveryMoney(line.costPerCrate)}/{line.returnable === false ? "pack" : "crate"}</span>{((line.extraCratesOut ?? 0) > 0 || (line.emptyBottlesOut ?? 0) > 0) && <span className="block text-xs text-stone-600">{[line.extraCratesOut ? `${line.extraCratesOut} empty crates` : "", line.emptyBottlesOut ? `${line.emptyBottlesOut} loose empties` : ""].filter(Boolean).join(" + ")} out</span>}</span>
+        <span>{line.name}{line.alternateCratesOut ? <span className="block text-xs text-stone-600">{line.alternateCratesOut} × {line.alternateCrateName} out</span> : null}{line.breweryReturnsOut ? <span className="block text-xs text-stone-600">{line.breweryReturnsOut} complete brewery sets out</span> : null}<span className="block text-stone-600">{purchaseQuantity(line.crates, line.looseBottles ?? 0, line.bottlesPerCrate ?? 1, line.returnable, line.packKind)} · {deliveryMoney(line.costPerCrate)}/{line.packKind ? purchasePackageLabel(line.packKind) : line.returnable === false ? "pack" : "crate"}</span>{((line.extraCratesOut ?? 0) > 0 || (line.emptyBottlesOut ?? 0) > 0) && <span className="block text-xs text-stone-600">{[line.extraCratesOut ? `${line.extraCratesOut} empty crates` : "", line.emptyBottlesOut ? `${line.emptyBottlesOut} loose empties` : ""].filter(Boolean).join(" + ")} out</span>}</span>
         <strong className="shrink-0">{deliveryMoney(line.subtotal)}</strong>
       </li>)}
     </ul>
@@ -157,7 +157,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
   </section>;
 
   if (businessId && firstCatalogue?.firstPurchase) {
-    return <PurchaseFirstCatalogue depotId={businessId} ownerId={ownerId} name={firstCatalogue.name} units={firstCatalogue.firstPurchase.units}
+    return <PurchaseFirstCatalogue depotId={businessId} ownerId={ownerId} name={firstCatalogue.name} units={firstCatalogue.firstPurchase.units} packKind={firstCatalogue.firstPurchase.packKind}
       catalogueId={firstCatalogue.id} nbAvailable={firstCatalogue.id==="8c0fed6f-0241-4f32-b8fa-a35b16da2e69"?nbAvailable:0} today={today} onBack={() => setFirstCatalogue(undefined)} />;
   }
 
@@ -437,7 +437,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
         {visibleProducts.map(product => <li key={product.id}>
           <button type="button" className={rowClass}
             disabled={pending || (!entered.has(product.id) && entries.length >= 50)} onClick={() => changeDrink(product.id)}>
-            <span className="size-9 shrink-0 overflow-hidden rounded-lg"><ProductImage name={product.name} src={product.image} /></span>
+            <span aria-hidden="true" className="size-9 shrink-0 overflow-hidden rounded-lg"><ProductImage name={product.name} src={product.image} /></span>
             <span className="min-w-0 flex-1"><strong className="block text-sm">{product.name}</strong>
               <span className="text-xs text-stone-600">{entered.has(product.id) ? `${entryQuantity(entered.get(product.id)!, product)} added` : `${product.bottlesPerCrate} per ${product.returnable ? "crate" : "pack"}${product.stock === 0 ? " · Out of stock" : ""}`}</span>
             </span>
@@ -450,9 +450,9 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
           <button type="button" className={rowClass}
             disabled={entries.length > 0 || pending}
             onClick={() => setFirstCatalogue(product)}>
-            <span className="size-9 shrink-0 overflow-hidden rounded-lg"><ProductImage name={product.name} src={product.image} /></span>
+            <span aria-hidden="true" className="size-9 shrink-0 overflow-hidden rounded-lg"><ProductImage name={product.name} src={product.image} /></span>
             <span className="min-w-0 flex-1"><strong className="block text-sm">{product.name}</strong>
-              <span className="text-xs text-stone-600">{entries.length ? "Finish the current purchase first" : `${product.firstPurchase?.units} per crate`}</span>
+              <span className="text-xs text-stone-600">{entries.length ? "Finish the current purchase first" : `${product.firstPurchase?.units} per ${purchasePackageLabel(product.firstPurchase?.packKind)}`}</span>
             </span>
             <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-900">
               <SaleIcon name="plus" className="size-4" />
@@ -467,7 +467,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
         <summary className="depot-flow-control cursor-pointer">Unavailable for purchase ({unavailable.length})</summary>
         <ul aria-label="Drinks unavailable for purchase">
           {unavailable.map(product => <li key={product.id} className={rowClass}>
-            <span className="size-9 shrink-0 overflow-hidden rounded-lg"><ProductImage name={product.name} src={product.image} /></span>
+            <span aria-hidden="true" className="size-9 shrink-0 overflow-hidden rounded-lg"><ProductImage name={product.name} src={product.image} /></span>
             <span className="min-w-0 flex-1"><strong className="block text-sm">{product.name}</strong>
               <span className="text-xs text-stone-600">Not available to record yet</span>
             </span>

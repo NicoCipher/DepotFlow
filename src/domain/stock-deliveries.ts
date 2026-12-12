@@ -1,3 +1,4 @@
+import { isSealedPurchaseKind, purchasePackageLabel, type SealedPurchaseKind } from "./purchase-catalogue.ts";
 import { breweryLabels, type Brewery } from "./brewery-surplus-empty-stock.ts";
 
 export type CompatibleEmpty = { id: string; name: string; before: number };
@@ -25,7 +26,7 @@ export type DeliveryProduct = {
   purchaseOnly?: boolean;
   name: string;
   image: string | null;
-  crateTypeId: string;
+  crateTypeId: string | null;
   crateName: string;
   bottlesPerCrate: number;
   stock: number;
@@ -53,7 +54,7 @@ export type DeliveryLine = {
   alternate_crate_id?: string;
   alternate_crates_out?: number;
   expected_alternate_crates?: number;
-  crate_type_id: string;
+  crate_type_id: string | null;
   bottles_per_crate: number;
   expected_stock: number;
   expected_empties: number;
@@ -63,7 +64,7 @@ export type DeliveryReceipt = {
   id: string;
   receivedOn: string;
   total: number;
-  lines: { productId: string; name: string; crates: number; costPerCrate: number; subtotal: number; looseBottles?: number; extraCratesOut?: number; fullCratesOut?: number; emptyBottlesOut?: number; breweryReturnsOut?: number; brewery?: Brewery; alternateCratesOut?: number; alternateCrateName?: string; alternateCrateTypeId?: string; bottlesPerCrate?: number; returnable?: boolean }[];
+  lines: { productId: string; name: string; crates: number; costPerCrate: number; subtotal: number; looseBottles?: number; extraCratesOut?: number; fullCratesOut?: number; emptyBottlesOut?: number; breweryReturnsOut?: number; brewery?: Brewery; alternateCratesOut?: number; alternateCrateName?: string; alternateCrateTypeId?: string; bottlesPerCrate?: number; returnable?: boolean; packKind?: SealedPurchaseKind }[];
 };
 
 export function positiveWhole(value: string, max: number): number | null {
@@ -84,8 +85,8 @@ export function purchaseCount(crates: string, loose: number, product: DeliveryPr
   return whole;
 }
 
-export function purchaseQuantity(crates: number, loose: number, perCrate: number, returnable = true) {
-  const units = returnable ? "crate" : "pack";
+export function purchaseQuantity(crates: number, loose: number, perCrate: number, returnable = true, packKind?: SealedPurchaseKind) {
+  const units = packKind ? purchasePackageLabel(packKind) : returnable ? "crate" : "pack";
   const whole = crates ? `${crates} ${units}${crates === 1 ? "" : "s"}` : "";
   if (!loose) return whole;
   const fraction = loose * 4 / perCrate;
@@ -106,6 +107,7 @@ export function reviewDelivery(entries: DeliveryEntry[], products: DeliveryProdu
     const product = byId.get(entry.productId);
     if (!product || used.has(product.id)) throw new Error("Choose each available drink once.");
     used.add(product.id);
+    if (product.returnable && !product.crateTypeId) throw new Error(`No verified crate for ${product.name}.`);
     const loose = entry.loose ?? 0;
     const crates = purchaseCount(entry.crates, loose, product);
     const cost = positiveWhole(entry.cost, 999999999);
@@ -131,7 +133,7 @@ export function reviewDelivery(entries: DeliveryEntry[], products: DeliveryProdu
   const returnedByBrewery = new Map<Brewery, { brewery: Brewery; name: string; before: number; used: number }>();
   const byBottle = new Map<string, number>();
   const lines: DeliveryLine[] = [...items].sort((a, b) =>
-    a.product.crateTypeId.localeCompare(b.product.crateTypeId) || a.product.id.localeCompare(b.product.id),
+    (a.product.crateTypeId ?? "").localeCompare(b.product.crateTypeId ?? "") || a.product.id.localeCompare(b.product.id),
   ).map(({ product, crates, loose, cost, outCrates, outBottles, returnedOut, swapOut, fullOut, explicitFullOut }) => {
     let expectedEmpties = 0;
     let expectedReturns = 0;
@@ -147,7 +149,7 @@ export function reviewDelivery(entries: DeliveryEntry[], products: DeliveryProdu
       pool.used += returnedOut;
     }
     const exact = fullOut - returnedOut - swapOut + outCrates;
-    if (product.returnable && (exact || returnedOut || swapOut)) {
+    if (product.returnable && product.crateTypeId && (exact || returnedOut || swapOut)) {
       let group = byCrate.get(product.crateTypeId);
       if (!group) {
         group = { id: product.crateTypeId, name: product.crateName, before: product.empties, used: 0 };
@@ -240,6 +242,9 @@ export function readDeliveryReceipt(value: unknown): DeliveryReceipt | null {
         !Number.isSafeInteger(l.alternateCratesOut ?? 0) || (l.alternateCratesOut ?? 0) < 0 ||
         (l.alternateCratesOut !== undefined && (!l.returnable || typeof l.alternateCrateName !== "string" || typeof l.alternateCrateTypeId !== "string" ||
           l.alternateCratesOut + (l.breweryReturnsOut ?? 0) > (l.fullCratesOut ?? l.crates))) ||
+        (l.packKind !== undefined && (!isSealedPurchaseKind(l.packKind) || l.returnable !== false ||
+          l.fullCratesOut !== undefined || !Number.isSafeInteger(l.bottlesPerCrate) || (l.bottlesPerCrate ?? 0) <= 0 ||
+          Boolean(l.extraCratesOut || l.emptyBottlesOut || l.breweryReturnsOut || l.alternateCratesOut))) ||
         !Number.isSafeInteger(l.costPerCrate) || l.costPerCrate < 1 ||
         l.subtotal !== purchaseLineCost(l.crates, l.looseBottles ?? 0, l.bottlesPerCrate ?? 1, l.costPerCrate)) ||
       r.total !== r.lines.reduce((sum, l) => sum + Math.round(l.subtotal * 100), 0) / 100) return null;

@@ -2,12 +2,13 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { isSealedPurchaseKind, type SealedPurchaseKind } from "@/domain/purchase-catalogue";
 import { isUuid } from "@/domain/ids";
 import { readDeliveryReceipt, type DeliveryReceipt } from "@/domain/stock-deliveries";
 
 export type FirstCataloguePurchase = {
   depotId: string; ownerId: string; catalogueId: string;
-  requestId: string; receivedOn: string; crates: number; cost: number; expectedUnits: number; fullEmptiesOut: number; expectedNbReturns?: number;
+  requestId: string; receivedOn: string; crates: number; cost: number; expectedUnits: number; fullEmptiesOut: number; expectedNbReturns?: number; packKind?: SealedPurchaseKind;
 };
 
 export async function saveFirstCataloguePurchase(input: FirstCataloguePurchase): Promise<
@@ -19,7 +20,8 @@ export async function saveFirstCataloguePurchase(input: FirstCataloguePurchase):
     input.fullEmptiesOut!==input.crates || input.expectedUnits!==20)) {
     return {state:"rejected",message:"Check the NB empties and crates received."};
   }
-  if (![input.depotId,input.ownerId,input.catalogueId,input.requestId].every(isUuid) ||
+  if ((input.packKind !== undefined && (!isSealedPurchaseKind(input.packKind) || isNb)) ||
+      ![input.depotId,input.ownerId,input.catalogueId,input.requestId].every(isUuid) ||
       !/^\d{4}-\d{2}-\d{2}$/.test(input.receivedOn) ||
       !Number.isSafeInteger(input.expectedUnits) || input.expectedUnits < 1 || input.expectedUnits > 120 ||
       !Number.isSafeInteger(input.crates) || input.crates<1 || input.crates>100000 ||
@@ -45,7 +47,9 @@ export async function saveFirstCataloguePurchase(input: FirstCataloguePurchase):
   const receipt=readDeliveryReceipt(result.data);
   if(!receipt||receipt.id!==input.requestId||receipt.receivedOn!==input.receivedOn||receipt.lines.length!==1||
       receipt.lines[0].crates!==input.crates||receipt.lines[0].costPerCrate!==input.cost||
-      receipt.lines[0].bottlesPerCrate!==input.expectedUnits||receipt.lines[0].fullCratesOut!==input.fullEmptiesOut||
+      receipt.lines[0].bottlesPerCrate!==input.expectedUnits||
+      (input.packKind ? receipt.lines[0].packKind!==input.packKind || receipt.lines[0].returnable!==false
+        : receipt.lines[0].packKind!==undefined || receipt.lines[0].fullCratesOut!==input.fullEmptiesOut)||
       (isNb&&(receipt.lines[0].brewery!=="NB"||receipt.lines[0].breweryReturnsOut!==input.fullEmptiesOut))) {
     return {state:"unknown",message:"Couldn’t verify the receipt. Check the same purchase rather than making another."};
   }

@@ -4,7 +4,7 @@ import { parseBreweryCounts, type Brewery } from "@/domain/brewery-surplus-empty
 
 import { catalogueImageUrl, currentProductImage } from "@/domain/product-images";
 import { canExchangeIdentifiedIBCrates, canUsePurchaseOnlyNbPool, type DeliveryProduct } from "@/domain/stock-deliveries";
-import type { CataloguePurchaseChoice } from "@/domain/purchase-catalogue";
+import { isSealedPurchaseKind, type CataloguePurchaseChoice } from "@/domain/purchase-catalogue";
 import type { createClient } from "@/lib/supabase/server";
 
 export async function purchaseProducts(db: Awaited<ReturnType<typeof createClient>>, scope: string, returnedStock?: unknown, includePurchaseOnly = false): Promise<DeliveryProduct[]> {
@@ -22,6 +22,7 @@ export async function purchaseProducts(db: Awaited<ReturnType<typeof createClien
   const looseCounts = new Map(bottles.data.map(row => [row.bottle_type, row.quantity]));
   return inventory.data
     .map(p => {
+      const crateTypeId = (p as { crate_type_id: string | null }).crate_type_id;
       const family = p.crate_types?.empty_family;
       const brewery: Brewery | undefined = family === "NB" ? "NB" :
         family === "International Breweries" ? "IB" : family === "Guinness" ? "GN" : undefined;
@@ -40,8 +41,8 @@ export async function purchaseProducts(db: Awaited<ReturnType<typeof createClien
       const alternative = matches.length === 1 ? matches[0] : undefined;
       return ({
       id: p.id, purchaseOnly: p.is_active === false, catalogueId: p.catalogue_product_id, name: [p.name, p.size].filter(Boolean).join(" "), image: currentProductImage(p),
-      crateTypeId: p.crate_type_id, crateName: p.crate_types?.name ?? "Matching empties", bottlesPerCrate: p.bottles_per_crate,
-      stock: p.stock?.total_bottles ?? 0, empties: counts.get(p.crate_type_id) ?? 0, returnable: p.bottles_returnable,
+      crateTypeId, crateName: p.crate_types?.name ?? "Matching empties", bottlesPerCrate: p.bottles_per_crate,
+      stock: p.stock?.total_bottles ?? 0, empties: crateTypeId ? counts.get(crateTypeId) ?? 0 : 0, returnable: p.bottles_returnable,
       brewery: returned && p.bottles_returnable && canUsePool ? brewery : undefined,
       compatibleEmpty: alternative?.crate_types ? { id: alternative.crate_type_id, name: alternative.crate_types.name, before: alternative.quantity } : undefined,
       returnedSets: returned && brewery && canUsePool ? returned[brewery] ?? 0 : 0,
@@ -66,7 +67,8 @@ export async function purchaseCatalogueChoices(
     for (const row of options.data) if (row && typeof row.id === "string" &&
       Number.isSafeInteger(row.units) && row.units >= 1 && row.units <= 120 &&
       typeof row.ready === "boolean" && typeof row.alreadySetUp === "boolean" && !first.has(row.id)) {
-      first.set(row.id, {units: row.units, ready: row.ready, alreadySetUp: row.alreadySetUp});
+      first.set(row.id, {units: row.units, ready: row.ready, alreadySetUp: row.alreadySetUp,
+        ...(isSealedPurchaseKind(row.packKind) ? {packKind: row.packKind} : {})});
     }
   }
   return result.data.map(row => ({ id: row.id, name: row.name, image: catalogueImageUrl(row.image_path), firstPurchase: first.get(row.id) }));
