@@ -90,6 +90,9 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
     setScreen(next);
     window.scrollTo(0, 0);
   }
+  function resetPurchaseEmpties(line: DeliveryEntry): DeliveryEntry {
+    return { productId: line.productId, cost: line.cost, crates: line.crates, loose: line.loose };
+  }
   function changeDrink(id: string) {
     setEdit(entered.get(id) ?? blank(id));
     setMessage("");
@@ -191,8 +194,12 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
             setMessage("Enter a valid quantity and cost.");
             return;
           }
-          setEntries(items => items.some(item => item.productId === edit.productId)
-            ? items.map(item => item.productId === edit.productId ? edit : item) : [...items, edit]);
+          setEntries(items => {
+            const previous = items.find(item => item.productId === edit.productId);
+            const next = previous ? items.map(item => item.productId === edit.productId ? edit : item) : [...items, edit];
+            return businessId && (!previous || previous.crates !== edit.crates || previous.loose !== edit.loose)
+              ? next.map(resetPurchaseEmpties) : next;
+          });
           setEdit(null); setQuery(""); setMessage(""); window.scrollTo(0, 0);
         }}>
           <div className="grid grid-cols-2 gap-3">
@@ -224,7 +231,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
           {alert}
           <button type="submit" disabled={subtotal === null || subtotal > 999999999999} className="primary min-h-12 w-full">{entered.has(edit.productId) ? "Update drink" : "Add to purchase"}</button>
           {entered.has(edit.productId) && <button type="button" className="secondary min-h-11 w-full"
-            onClick={() => { setEntries(items => items.filter(item => item.productId !== edit.productId)); setEdit(null); setMessage(""); }}>Remove drink</button>}
+            onClick={() => { setEntries(items => { const next = items.filter(item => item.productId !== edit.productId); return businessId ? next.map(resetPurchaseEmpties) : next; }); setEdit(null); setMessage(""); }}>Remove drink</button>}
         </form>
       </section>
     </div>;
@@ -234,9 +241,19 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
     if (pending) return;
     const missing = businessId && fullReturnable.find(({ product }) => !nextEntries.find(line => line.productId === product.id)?.fullCratesOut?.trim());
     if (missing) { setMessage(`Enter how many full empties went out for ${missing.product.name}.`); return; }
+    // A stocked cart’s established writer represents a fully matching
+    // exchange by omission. Keep explicit zero, partial, pooled and planned
+    // counts intact; keep the actual owner choice visible when going back.
+    const legacyExactMatch = businessId && verified && !verified.items.some(({ product }) => product.firstCatalogueId);
+    const reviewedEntries = legacyExactMatch ? nextEntries.map(line => {
+      const item = fullReturnable.find(({ product }) => product.id === line.productId);
+      return item && !item.product.purchaseOnly && Number(line.fullCratesOut) === item.crates
+        && !(Number(line.returnedOut) > 0 || Number(line.swapOut) > 0)
+        ? { ...line, fullCratesOut: undefined } : line;
+    }) : nextEntries;
     setMessage("");
     start(async () => {
-      const answer = await reviewStockPurchase(businessId, ownerId, nextEntries)
+      const answer = await reviewStockPurchase(businessId, ownerId, reviewedEntries)
         .catch(() => ({ message: "Couldn’t check the empties. Try again." }));
       if ("message" in answer) { setMessage(answer.message); return; }
       setEntries(nextEntries);
