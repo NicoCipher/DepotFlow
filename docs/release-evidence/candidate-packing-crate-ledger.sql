@@ -310,6 +310,17 @@ begin
   perform 1 from public.sales where business_id=p_business and id=v_sale and request_id=p_request and customer_id=p_customer;
   if not found then raise exception 'Packing sale receipt unavailable' using errcode = '23514'; end if;
 
+  -- The existing writer locks this customer for the transaction. Do not let
+  -- the no-deposit packing lane bypass the depot's saved customer terms.
+  -- A completed request is replayed above with its original terms/receipt.
+  perform 1 from public.customers
+    where business_id=p_business and id=p_customer and empties_deposit_required is false
+    for update;
+  if not found then
+    raise exception 'Customer requires a packing crate deposit' using errcode = '22023';
+  end if;
+
+
   -- Use the saved sale-item facts, not client-supplied unit counts or prices.
   -- Includes half-crates or other fractions in the uncrated bottle quantity.
   select coalesce(sum(greatest(total_bottles::bigint - whole_crates::bigint * bottles_per_crate,0)),0)

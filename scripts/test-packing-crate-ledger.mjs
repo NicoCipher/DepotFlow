@@ -13,7 +13,8 @@ try {
     create role anon;
     create role authenticated;
     create role service_role;
-    create table public.customers(business_id uuid not null, id uuid primary key, unique(business_id,id));
+    create table public.customers(business_id uuid not null, id uuid primary key,
+      empties_deposit_required boolean not null default false, unique(business_id,id));
     create table public.crate_types(business_id uuid not null, id uuid primary key, name text not null default 'Packing crate', unique(business_id,id));
     create table public.empty_crate_stock(business_id uuid not null, crate_type_id uuid not null,
       quantity integer not null check(quantity >= 0), primary key(business_id,crate_type_id),
@@ -43,7 +44,7 @@ try {
     end $fixture$;
   `);
   await db.exec(await readFile(candidate, "utf8"));
-  await db.query("insert into public.customers values ($1,$2),($3,$4)", [a,c,b,d]);
+  await db.query("insert into public.customers(business_id,id) values ($1,$2),($3,$4)", [a,c,b,d]);
   await db.query("insert into public.crate_types(business_id,id) values ($1,$2),($3,$4)", [a,t,b,u]);
   await db.query("insert into public.sales(business_id,id,customer_id) values ($1,$2,$3),($1,$4,$3),($5,$6,$7)", [a,s,c,v,b,w,d]);
   await db.query("insert into private.packing_bare_crate_stock values ($1,$2,3),($3,$4,9)", [a,t,b,u]);
@@ -150,6 +151,12 @@ try {
   assert.deepEqual((await combined(id(75),mix,[...corrected].reverse())).rows[0].receipt,correctedReceipt);
   assert.equal(await stock(a,t),2);
   assert.equal(await stock(a,secondType),0);
+  await db.query("update public.customers set empties_deposit_required=true where business_id=$1 and id=$2",[a,c]);
+  await assert.rejects(combined(id(76),mix,names),/Customer requires a packing crate deposit/);
+  assert.equal((await db.query("select id from public.sales where request_id=$1",[id(76)])).rows.length,0);
+  assert.equal(await stock(a,t),2,"A required deposit cannot be bypassed or change stock");
+  assert.deepEqual((await combined(id(75),mix,corrected)).rows[0].receipt,correctedReceipt);
+  assert.equal(await stock(a,t),2,"A change in customer terms cannot rewrite a posted sale");
   const grants = await db.query(`select role, has_table_privilege(role,'private.packing_crate_loans','select') as can_read,
     has_function_privilege(role, 'private.issue_packing_crate(uuid,uuid,uuid,uuid,integer,integer)','execute') as can_issue,
     has_function_privilege(role, 'private.return_packing_crate(uuid,uuid,uuid,uuid,uuid,integer)','execute') as can_return,
