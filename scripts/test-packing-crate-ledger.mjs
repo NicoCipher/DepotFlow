@@ -135,6 +135,21 @@ try {
   assert.equal(await stock(a,t),3);
   await db.query("select public.save_business_sale_v2($1,$2,$3,'2026-12-12',6000,'cash',$4,'[]','[]')",[a,id(74),c,JSON.stringify(mix)]);
   await assert.rejects(combined(id(74),mix,names), /Cannot add packing crates to a posted sale/);
+  const secondType = id(95);
+  await db.query("insert into public.crate_types(business_id,id) values ($1,$2)", [a,secondType]);
+  await db.query("insert into private.packing_bare_crate_stock values ($1,$2,1)", [a,secondType]);
+  const twoTypes = [{crateTypeId:secondType,quantity:2}, ...names];
+  assert.ok(t < secondType, "First deduction must happen before the insufficient second type");
+  await assert.rejects(combined(id(75),mix,twoTypes), /Not enough verified bare crates/);
+  assert.equal(await stock(a,t),3, "Failure on the second crate restores the first deduction");
+  assert.equal(await stock(a,secondType),1);
+  assert.equal((await account(a,c)).outstandingCrates,1, "No loan from a failed sale remains");
+  assert.equal((await db.query("select id from public.sales where request_id=$1",[id(75)])).rows.length,0);
+  const corrected = [{crateTypeId:secondType,quantity:1}, ...names];
+  const correctedReceipt = (await combined(id(75),mix,corrected)).rows[0].receipt;
+  assert.deepEqual((await combined(id(75),mix,[...corrected].reverse())).rows[0].receipt,correctedReceipt);
+  assert.equal(await stock(a,t),2);
+  assert.equal(await stock(a,secondType),0);
   const grants = await db.query(`select role, has_table_privilege(role,'private.packing_crate_loans','select') as can_read,
     has_function_privilege(role, 'private.issue_packing_crate(uuid,uuid,uuid,uuid,integer,integer)','execute') as can_issue,
     has_function_privilege(role, 'private.return_packing_crate(uuid,uuid,uuid,uuid,uuid,integer)','execute') as can_return,
