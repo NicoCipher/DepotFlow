@@ -37,7 +37,17 @@ declare
  b jsonb;
  opts jsonb;
  r jsonb;
+ previous_attempt jsonb;
 begin
+ -- The same signed browser fixture already saved a prior purchase in depot A.
+ -- Pause only its saved recovery entry inside this rolled-back test.
+ previous_attempt:=public.stock_delivery_attempt(d);
+ if previous_attempt is not null then
+   if jsonb_typeof(previous_attempt->'receipt') is distinct from 'object'
+      or not public.dismiss_stock_delivery_attempt(d,(previous_attempt->>'requestId')::uuid,true) then
+     raise exception 'Expected only a previous saved recovery entry in the disposable fixture';
+   end if;
+ end if;
  perform public.record_customer_empty_intake(d,'a7300000-0000-4000-9000-000000000051',gen_random_uuid(),dt,'[{"brewery":"GN","quantity":1}]','[]','[]','[]');
  select * into strict p from public.products where business_id=d and catalogue_product_id=origin;
  select row into strict opts from jsonb_array_elements(public.first_catalogue_purchase_options(d)) row where row->>'id'=big_ice::text;
