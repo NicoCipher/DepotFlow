@@ -1162,6 +1162,7 @@ try{
  if(process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true"){
    for(const name of ["exact-checkout-kobo-quote","exact-sale-line-precision","exact-receipt-rounding","tenant-exact-sale-writer","exact-checkout-pilot-capability","exact-per-line-cutover"])
      execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","docs/release-evidence/candidate-"+name+".sql"],{stdio:"inherit"});
+   execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","supabase/tests/business-browser/verify_walk_in_exact_price_order.sql"],{stdio:"inherit"});
    const sample = JSON.parse(sql("select private.exact_checkout_per_line_charge('[[10100,1],[10100,1],[11000,1],[30001,3]]'::jsonb)"));
    assert.deepEqual(sample, {totalKobo:44000,subtotalKobo:44000,roundingKobo:0,lineKobo:[11000,11000,11000,11000]});
    assert.equal(sql("select price_version from private.exact_checkout_gate where singleton"),"exact-naira10-up-v3");
@@ -1433,14 +1434,14 @@ try{
      commit;`);
    const getStock=()=>fixtureDrinks.map(drink=>Number(sql(`select total_bottles from public.stock where product_id='${drink.id}' and business_id='${depot}'`)));
    assert.deepEqual(getStock(),[40,40]);
-   for (const [quantities, lineCharges, total] of [[[1,1],[110,110],220],[[2],[210],210]]) {
+   for (const [quantities, lineCharges, total, paidWalkIn] of [[[1,1],[110,110],220,false],[[2],[210],210,false],[[1],[110],110,true]]) {
      const phone=await signIn("rehearsal-owner-a@example.test");
      const receiptContext=await b.newContext({viewport:{width:393,height:852},isMobile:true,hasTouch:true});
      try {
        const inventoryBefore=getStock();
        assert.equal((await phone.goto(app+route)).status(),200);
        const checkout=phone.getByRole("region",{name:"Original depot checkout"});
-       await checkout.getByRole("button",{name:/No Opening Balance/}).click();
+       await checkout.getByRole("button",{name:paidWalkIn?/Continue as walk-in/:/No Opening Balance/}).click();
        const picker=checkout.getByRole("list",{name:"Available drinks to choose"});
        for(const [index,qty] of quantities.entries()) {
          const choice=picker.getByRole("button",{name:fixtureDrinks[index].name});
@@ -1473,9 +1474,10 @@ try{
        await phone.getByRole("heading",{name:"Sale receipt",exact:true}).waitFor();
        const saleId=new URL(phone.url()).pathname.match(/\/sales\/([0-9a-f-]{36})\/receipt$/)?.[1];
        assert.ok(saleId);
-       const stored=JSON.parse(sql(`select json_build_array(total_amount,paid_amount,verification_token)
+       const stored=JSON.parse(sql(`select json_build_array(total_amount,paid_amount,verification_token,customer_id)
          from public.sales where id='${saleId}' and business_id='${depot}'`));
        assert.deepEqual(stored.slice(0,2),[total,total]);
+       if(paidWalkIn) assert.equal(stored[3],null,"Exact walk-in must not create or attach a customer");
        assert.deepEqual(JSON.parse(sql(`select json_agg(json_build_array(product_id,line_total) order by product_id)
          from public.sale_items where sale_id='${saleId}'`)),
          lineCharges.map((charge,index)=>[fixtureDrinks[index].id,charge]).sort(([a],[b])=>a.localeCompare(b)));
@@ -1506,7 +1508,7 @@ try{
          assert.ok(values.filter(value=>value==="₦"+charge).length>=lineCharges.filter(value=>value===charge).length,
            "PNG is missing one or more of the charged line amounts");
        }
-       console.log(`PASS: wholesale ${quantities.join("+")} bottle quantities collect ₦${total}, agreeing across Review, storage, both receipts and the PNG.`);
+       console.log(`PASS: ${paidWalkIn?"walk-in ":""}wholesale ${quantities.join("+")} bottle quantities collect ₦${total}, agreeing across Review, storage, both receipts and the PNG.`);
      } finally {
        await receiptContext.close();
        await phone.context().close();

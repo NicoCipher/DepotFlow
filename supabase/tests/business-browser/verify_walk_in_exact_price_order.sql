@@ -2,18 +2,32 @@
 begin;
 alter table public.products disable trigger legacy_scope_business_write;
 alter table public.products disable trigger record_product_selling_price;
-update public.products set full_crate_price=15900 where id='a7300000-0000-4000-9000-000000000041';
+update public.products set full_crate_price=15900
+ where business_id='a7300000-0000-4000-9000-000000000001' and id='a7300000-0000-4000-9000-000000000041';
 alter table public.products enable trigger legacy_scope_business_write;
 alter table public.products enable trigger record_product_selling_price;
+-- The preceding browser scenario can exhaust this drink. Seed one bottle
+-- for this independent assertion; this transaction is always rolled back.
+alter table public.stock disable trigger legacy_scope_business_write;
+update public.stock set total_bottles=1
+ where business_id='a7300000-0000-4000-9000-000000000001' and product_id='a7300000-0000-4000-9000-000000000041';
+alter table public.stock enable trigger legacy_scope_business_write;
 do $test$
 declare
  d constant uuid:='a7300000-0000-4000-9000-000000000001';
- actor constant text:='a7300000-0000-4000-8000-000000000002';
- other constant text:='a7300000-0000-4000-8000-000000000003';
+ rival_depot constant uuid:='a7300000-0000-4000-9000-000000000002';
+ actor text; other text;
  request constant uuid:='a7300000-0000-4000-9000-000000000190';
  product constant uuid:='a7300000-0000-4000-9000-000000000041';
  lines jsonb; emptied jsonb; result jsonb; token uuid; stock integer; ledger jsonb;
 begin
+ -- Browser CI replaces the SQL seed IDs with real disposable Auth users.
+ -- Resolve exactly one active owner of each named test depot, not any caller.
+ select user_id::text into strict actor from private.business_memberships
+  where business_id=d and member_kind='owner' and status='active';
+ select user_id::text into strict other from private.business_memberships
+  where business_id=rival_depot and member_kind='owner' and status='active';
+ if actor=other then raise exception 'Walk-in fixture requires two different owners'; end if;
  update private.full_checkout_pilot set enabled=true,business_id=d where singleton;
  update private.exact_checkout_gate set enabled=true,business_id=d,price_version='exact-naira10-per-line-v4' where singleton;
  perform set_config('request.jwt.claim.sub',actor,true);
