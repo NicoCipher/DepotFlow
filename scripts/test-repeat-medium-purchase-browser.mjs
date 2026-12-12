@@ -356,5 +356,54 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   assert.ifError(replay.error);
   assert.deepEqual(replay.data.recent,again.data.recent,"Reload must not create another receipt.");
   console.log("PASS: a second actual Big Ice receipt spends one complete return without enabling sales or changing exact crates.");
+  // More drinks came in than the owner actually exchanged. Count the pooled
+  // empties by brewery, without making the owner allocate them to drinks.
+  const extraGuinness=await ownerClient.rpc("record_customer_empty_intake",{
+    p_business_id:depot,p_customer_id:"a7300000-0000-4000-9000-000000000051",p_request_id:crypto.randomUUID(),
+    p_business_date:receiptDate,p_complete:[{brewery:"GN",quantity:2}],p_bare:[],p_loose:[],p_credits:[]
+  });
+  assert.ifError(extraGuinness.error);
+  const beforeGroups=await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot});
+  assert.ifError(beforeGroups.error);
+  assert.equal(beforeGroups.data.returnedCrateStock.GN,2);
+  const exactCounts=()=>sql(`select coalesce(json_agg(to_jsonb(s) order by s.crate_type_id),'[]')
+    from public.empty_crate_stock s where s.business_id='${depot}'`);
+  const exactBefore=exactCounts();
+  await page.getByRole("button",{name:"Record another purchase",exact:true}).click();
+  await search.waitFor();
+  for(const [name,qty,cost] of [["Medium Heineken","3","18600"],["Big Ice","2","17000"]]){
+    await search.fill(name);
+    await drinks.getByRole("button",{name:new RegExp("^"+name+".*per crate","i")}).click();
+    await page.getByLabel("Full crates",{exact:true}).fill(qty);
+    await page.getByLabel("Cost per crate (₦)",{exact:true}).fill(cost);
+    await page.getByRole("button",{name:"Add to purchase",exact:true}).click();
+  }
+  await page.getByRole("button",{name:"Next: Empties",exact:true}).click();
+  await page.getByText("Count complete sets by brewery",{exact:true}).click();
+  assert.equal(await page.getByLabel(/Full empties sent/).count(),0);
+  await page.getByLabel("Nigerian Breweries complete sets sent",{exact:true}).fill("2");
+  await page.getByLabel("Guinness complete sets sent",{exact:true}).fill("1");
+  await page.getByRole("button",{name:"Review sets sent",exact:true}).click();
+  const aggregate=page.getByRole("list",{name:"Complete sets sent",exact:true});
+  await aggregate.getByRole("listitem").filter({hasText:/Nigerian Breweries.*2 complete sets out/}).waitFor();
+  await aggregate.getByRole("listitem").filter({hasText:/Guinness.*1 complete set out/}).waitFor();
+  assert.deepEqual((await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot})).data.recent,
+    beforeGroups.data.recent,"Review must not save two-brewery stock.");
+  await save.click();
+  await page.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor();
+  const afterGroups=await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot});
+  assert.ifError(afterGroups.error);
+  assert.equal(afterGroups.data.returnedCrateStock.NB,beforeGroups.data.returnedCrateStock.NB-2);
+  assert.equal(afterGroups.data.returnedCrateStock.GN,1);
+  assert.equal(exactCounts(),exactBefore,"Pooled counts must not spend identified crates.");
+  assert.equal(readStock(sql),120);
+  assert.equal(sql(`select total_bottles from public.stock where product_id='${ice.productId}'`),"48");
+  const grouped=afterGroups.data.recent.find(r=>!beforeGroups.data.recent.some(old=>old.id===r.id));
+  assert.ok(grouped&&grouped.total===89800&&grouped.lines.length===2);
+  assert.deepEqual(grouped.lines.map(line=>[line.brewery,line.breweryReturnsOut]).sort(),[["GN",1],["NB",2]]);
+  await page.reload();
+  assert.deepEqual((await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot})).data.recent,
+    afterGroups.data.recent,"Reload must not post the two-brewery purchase again.");
+  console.log("PASS: Android saves actual partial counts for two breweries as one receipt without using identified crates.");
 
 }
