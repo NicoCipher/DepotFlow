@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { useId, type ReactNode } from "react";
+import { CustomerBalanceGrid } from "@/components/customer-balance-grid";
 import { CustomerIcon } from "@/components/customer-icon";
 import { formatNaira } from "@/domain/products";
 
@@ -117,31 +118,13 @@ export function CustomerAccountBalances({ money, crates, bottles, attention, dep
     ...(crates === undefined ? [] : [{ label: "Empty crates owed", icon: "crate" as const, value: crates ?? "Unavailable" }]),
     ...(bottles === undefined ? [] : [{ label: "Empty bottles owed", icon: "bottle" as const, value: bottles ?? "Unavailable" }]),
   ];
-  const oneLine = compact && tiles.length === 1 && attention === undefined && deposit === undefined;
+  const oneLine = compact === true && tiles.length === 1 && attention === undefined && deposit === undefined;
   return <section aria-labelledby="customer-balances" className="min-w-0">
     <div className={oneLine ? "sr-only" : "mb-2 flex flex-wrap items-center justify-between gap-2"}>
       <h2 id="customer-balances" className="text-xl font-semibold">Current balances</h2>
       {attention !== undefined && <Attention value={attention}/>}
     </div>
-    <div className={`grid gap-2 ${tiles.length > 1 ? "grid-cols-2 sm:grid-cols-3" : ""}`}>
-      {tiles.map((tile, i) => {
-        const detail = breakdown?.[tile.icon];
-        const tone = "highlight" in tile && tile.highlight ? "due" : "neutral";
-        const shell = `customer-account-balance min-w-0 rounded-xl border ${i === 0 && tiles.length > 1 ? "col-span-2 sm:col-span-1" : ""}`;
-        const inset = `px-3 py-2.5 ${oneLine ? "flex flex-wrap items-center justify-between gap-x-3 gap-y-1" : ""}`;
-        const body = <>
-          <div data-balance-label className="flex items-center gap-2 text-sm font-semibold">
-            <CustomerIcon name={tile.icon} className="size-4 shrink-0"/>{tile.label}
-            {detail && <CustomerIcon name="chevron" className="ml-auto size-4 shrink-0 group-open/customer-tile:rotate-90"/>}
-          </div>
-          <p className={`max-w-full wrap-break-word font-bold tracking-tight tabular-nums ${oneLine ? "text-xl" : "mt-1 text-2xl sm:text-3xl"}`}>{tile.value}</p>
-        </>;
-        return detail ? <details key={tile.label} data-balance-tone={tone} className={`group/customer-tile ${shell}`}>
-          <summary className={`list-none cursor-pointer rounded-xl [&::-webkit-details-marker]:hidden ${inset}`}>{body}</summary>
-          <div className="mx-3 space-y-2 border-t border-[var(--rule)] py-2 text-xs">{detail}</div>
-        </details> : <div key={tile.label} data-balance-tone={tone} className={`${shell} ${inset}`}>{body}</div>;
-      })}
-    </div>
+    <CustomerBalanceGrid tiles={tiles} breakdown={breakdown} oneLine={oneLine} />
     {deposit !== undefined && <p className="mt-2 px-1 text-sm text-stone-600">
       Deposit held: <strong className="text-stone-900">{formatNaira(deposit)}</strong>
       <span className="ml-1">· Kept separate from money owed.</span>
