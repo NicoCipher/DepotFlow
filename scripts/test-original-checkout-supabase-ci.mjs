@@ -205,7 +205,7 @@ try{
    assert.equal(pausedCap.data,false);
    assert.equal((await p.goto(app+profilePath)).status(),200);
    await p.getByRole("heading",{name:profileName,exact:true}).waitFor();
-   const pausedMoney=p.locator("summary").filter({hasText:"Money owed"});
+   const pausedMoney=p.getByRole("region",{name:"Current balances",exact:true}).getByRole("button",{name:/^Money owed/});
    await pausedMoney.getByText("Unavailable",{exact:true}).waitFor();
    await pausedMoney.click();
    await p.getByText("Money balances aren’t available for this depot yet.",{exact:true}).waitFor();
@@ -448,7 +448,7 @@ try{
  await p.reload();
  const homePath=app+`/businesses/${depot}`;
  assert.equal((await p.goto(homePath)).status(),200);
- const homePaused=p.getByRole("link",{name:/Paused sales 3.*Resume/i});
+ const homePaused=p.getByRole("region",{name:"Needs attention",exact:true}).getByRole("link",{name:/Paused sales.*3 sales to finish/i});
  await homePaused.waitFor();
  assert.equal((await bPage.goto(homePath)).status(),404);
  assert.equal(await bPage.getByRole("link",{name:/Paused sales/i}).count(),0);
@@ -933,7 +933,7 @@ try{
  const balancesWhenPaused=p.getByRole("region",{name:"Current balances",exact:true});
  const pausedMoneyTile=balancesWhenPaused.locator("[data-balance-tone]").filter({hasText:"Money owed"});
  await pausedMoneyTile.getByText("Unavailable",{exact:true}).waitFor();
- const pausedMoneySummary=p.locator("summary").filter({hasText:"Money owed"});
+ const pausedMoneySummary=balancesWhenPaused.getByRole("button",{name:/^Money owed/});
  await pausedMoneySummary.getByText("Unavailable",{exact:true}).waitFor();
  assert.equal(await pausedMoneySummary.getByText(naira(storedOpening-500),{exact:true}).count(),0);
  assert.equal(await balancesWhenPaused.getByText(naira(storedOpening-500),{exact:true}).count(),0);
@@ -955,6 +955,7 @@ try{
  assert.equal((await walkin.goto(app+namedAccount)).status(),200);
  await walkin.getByRole("region",{name:"Current balances",exact:true})
    .getByText(naira(storedOpening-500),{exact:true}).waitFor();
+ assert.equal(await walkin.getByText("Money owed",{exact:true}).filter({visible:true}).count(),1,"Only the at-a-glance balance should appear");
  const due=walkin.getByRole("region",{name:"Current balances",exact:true}).locator('[data-balance-tone="due"]');
  await due.waitFor();
  for (const theme of ["light","dark"]) {
@@ -1108,11 +1109,14 @@ try{
  const beforeOpening=counters();
  assert.equal((await half.goto(app+broughtPath)).status(),200);
  assert.equal((await bPage.goto(app+broughtPath)).status(),404);
- const moneySummary=half.locator("summary").filter({hasText:"Money owed"});
+ const moneySummary=half.getByRole("region",{name:"Current balances",exact:true}).getByRole("button",{name:/^Money owed/});
  await half.getByRole("region",{name:"Current balances",exact:true})
    .locator("[data-balance-tone]").filter({hasText:"Money owed"}).getByText("Not recorded",{exact:true}).waitFor();
  // A customer with no balance/history has no expandable money detail yet.
- await half.getByText("No empties owed",{exact:true}).waitFor();
+ const emptyTiles = half.getByRole("region",{name:"Current balances",exact:true});
+ for (const label of ["Empty crates owed","Empty bottles owed"]) {
+   await emptyTiles.locator("[data-balance-tone]").filter({hasText:label}).getByText("0",{exact:true}).waitFor();
+ }
  await half.getByText("Record old balance",{exact:true}).click();
  await half.getByLabel("Old balance (₦)",{exact:true}).fill("189400");
  await half.getByLabel("Balance date",{exact:true}).fill(combined.business_date);
@@ -1125,10 +1129,10 @@ try{
  await half.getByRole("region",{name:"Recent activity"}).getByRole("listitem")
    .filter({hasText:"Opening balance"}).getByText("₦189,400",{exact:true}).waitFor();
  await moneySummary.filter({hasText:"₦189,400"}).click();
- await half.locator("details[open]").filter({has:moneySummary})
-   .getByText("Recent changes, not a full statement.",{exact:true}).waitFor();
- await half.locator("details[open]").filter({has:moneySummary})
-   .getByText("₦189,400",{exact:true}).last().waitFor();
+ const expandedMoney=half.getByRole("region",{name:"Money owed breakdown",exact:true});
+ await expandedMoney.getByText("Recent changes, not a full statement.",{exact:true}).waitFor();
+ assert.equal(await moneySummary.getAttribute("aria-expanded"),"true");
+ await expandedMoney.getByText("₦189,400",{exact:true}).last().waitFor();
  assert.equal(await half.getByText("Record old balance",{exact:true}).count(),0);
  assert.equal(sql("select amount from public.money_owed where business_id='"+depot+"' and customer_id='"+savedCustomerId+"'"),"189400");
  assert.equal(counters(),beforeOpening);
@@ -1146,11 +1150,14 @@ try{
  await half.getByLabel("Cost per crate (₦)",{exact:true}).fill("8200");
  await half.getByRole("button",{name:"Add to purchase",exact:true}).click();
  await half.getByRole("button",{name:"Next: Empties",exact:true}).click();
- await half.getByRole("heading",{name:"What went out?",exact:true}).waitFor();
- await half.getByRole("button",{name:"Review purchase",exact:true}).click();
+ await half.getByRole("heading",{name:"Did you send empties?",exact:true}).waitFor();
+ await half.getByRole("button",{name:"Sent 1 matching crate",exact:true}).click();
  await half.getByLabel("Purchase date",{exact:true}).fill(receiveDate);
  await half.getByRole("button",{name:"Save purchase",exact:true}).click();
- await half.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor();
+ await half.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor().catch(async error => {
+   const visibleResult = await half.getByText(/The delivery can’t be saved|Couldn’t confirm the save|Another purchase needs your attention/).allTextContents();
+   throw new Error("Ordinary purchase did not save: " + visibleResult.join(" | "), { cause: error });
+ });
  assert.equal(sql("select receipt#>>'{lines,0,costPerCrate}' from private.stock_deliveries where business_id='"+depot+"' and received_on='"+receiveDate+"'"),"8200");
  assert.equal(ordinaryStock(),stockBeforeReceive+pack);
  assert.equal(emptyCount(),emptyBefore-1);

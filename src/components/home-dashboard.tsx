@@ -1,7 +1,7 @@
 import { DepotMasthead } from "@/components/depot-masthead";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { PausedSalesLink } from "@/components/paused-sales-link";
+import { HomeAttention, type HomeAttentionTask } from "@/components/home-attention";
 import { formatNaira } from "@/domain/products";
 import { SalePriceCheck } from "@/components/sale-price-check";
 import { loadHomeSellingPrices } from "@/lib/actions/home-selling-prices";
@@ -82,28 +82,6 @@ function QuickAction({ action, target }: { action: HomeAction; target: ActionTar
   return available
     ? <Link href={target.href} className={`${style} border-stone-200 bg-white hover:border-emerald-300 focus-visible:outline-emerald-700`}>{content}</Link>
     : <button type="button" disabled className={`${style} cursor-not-allowed border-stone-200 bg-stone-100`}>{content}</button>;
-}
-
-function AttentionRow({
-  href, icon, title, description, value, warm = false,
-}: {
-  href: string; icon: IconName; title: string; description: string; value: string; warm?: boolean;
-}) {
-  return (
-    <Link href={href} className={`group flex min-h-20 min-w-0 items-center gap-3 px-4 py-3 transition-colors hover:bg-stone-50 focus-visible:relative focus-visible:z-10 sm:px-5 ${warm ? "bg-amber-50/65 hover:bg-amber-50" : "bg-white"}`}>
-      <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${warm ? "bg-amber-100 text-amber-800" : "bg-stone-100 text-stone-700"}`}>
-        <HomeIcon name={icon} size={20}/>
-      </span>
-      <span className="min-w-0 flex-1">
-        <strong className="block text-sm font-bold leading-5 text-stone-900 sm:text-[15px]">{title}</strong>
-        <span className="mt-0.5 block text-xs leading-4 text-stone-600 sm:text-[13px]">{description}</span>
-      </span>
-      <span className="flex min-w-0 max-w-[45%] shrink-0 items-center gap-2">
-        <strong className="min-w-0 break-words text-right text-sm font-bold leading-5 text-emerald-900 sm:text-base">{value}</strong>
-        <span className="shrink-0 text-stone-500 group-hover:text-emerald-800"><HomeIcon name="arrow" size={17}/></span>
-      </span>
-    </Link>
-  );
 }
 
 function SaleHero({ href, priceBusinessId }: { href: string | null; priceBusinessId?: string }) {
@@ -190,11 +168,11 @@ function MoneyHighlights({ recordsHref, snapshot, recordsLabel = "View sales", t
 
 /** Both active-home routes render this layout; their data and actions are supplied by their own route. */
 function ShopHomeLayout({ dayLabel, shopName, headerAction, sale, money,
-  targets, navigation, attention, footer,
+  targets, navigation, footer,
 }: {
   dayLabel: string; shopName?: string; headerAction?: ReactNode;
   sale: ReactNode; money: Parameters<typeof MoneyHighlights>[0]; targets: HomeTargets; navigation: HomeLinks;
-  attention?: ReactNode; footer?: ReactNode;
+  footer?: ReactNode;
 }) {
   return (
     <div data-shop-home className="mx-auto min-w-0 max-w-6xl space-y-7 pb-8 sm:space-y-8 lg:space-y-10">
@@ -219,14 +197,6 @@ function ShopHomeLayout({ dayLabel, shopName, headerAction, sale, money,
           </div>
         </section>
         <div className="min-w-0 md:col-start-2 md:row-start-1"><MoneyHighlights {...money}/></div>
-        <div className="min-w-0 md:col-start-2 md:row-start-2">
-          {attention ?? <section aria-labelledby="attention-heading">
-          <h2 id="attention-heading" className="mb-4 text-lg font-extrabold tracking-tight sm:text-xl">Things to check</h2>
-          <p className="rounded-2xl border border-stone-200 bg-stone-100 p-5 text-sm text-stone-600">
-            This depot’s summary isn’t available yet. Open Stock or Customers to check the details.
-          </p>
-        </section>}
-        </div>
       </div>
       <nav aria-label="Shop pages" className="flex flex-wrap gap-2">
         {homeLinks.map(label => <Link key={label} href={navigation[label]} className="depot-flow-control no-underline">{label}</Link>)}
@@ -250,18 +220,12 @@ export function DepotDashboard({ businessId, businessName, ownerId, canResume, d
   return <ShopHomeLayout dayLabel={dayLabel} shopName={businessName}
     headerAction={canSwitch && <Link href="/businesses" className="depot-flow-control">Switch depot <HomeIcon name="arrow" size={17}/></Link>}
     sale={<><SaleHero href={canSell ? `${base}/sales` : null} priceBusinessId={businessId}/>
-      {canResume && <PausedSalesLink ownerId={ownerId} businessId={businessId} prominent/>}</>}
+      <HomeAttention ownerId={ownerId} businessId={businessId} canResume={canResume}
+        tasks={firstPriceCount>0 ? [{ id:"prices", icon:"tag", title:"Set selling prices", action:"Set prices", amount:firstPriceCount,
+          note:`${firstPriceCount} ${firstPriceCount===1?"drink":"drinks"} to price`, href:`${base}/prices/manage?pending=1` }] : []}/></>}
     money={{ recordsHref: `${base}/records?range=today`, recordsLabel: "View sales",
       title: "Today’s sales", paidLabel: "Paid for drinks", compact: true,
       paidDescription: "Drink payments only. Excludes deposits and old debt.", snapshot: today }}
-    attention={firstPriceCount > 0 ? <section aria-labelledby="attention-heading">
-      <h2 id="attention-heading" className="mb-3 text-lg font-extrabold tracking-tight sm:text-xl">Needs attention</h2>
-      <div className="overflow-hidden rounded-2xl border border-amber-200">
-        <AttentionRow href={`${base}/prices/manage?pending=1`} icon="warning" warm title="Set selling prices"
-          description="These drinks are in Stock and won’t show in Sales until priced."
-          value={`${firstPriceCount} ${firstPriceCount === 1 ? "drink" : "drinks"}`}/>
-      </div>
-    </section> : undefined}
     targets={targets} navigation={{ Customers: `${base}/customers`, Stock: `${base}/stock`,
       Records: `${base}/records`, "Deposit prices": `${base}/deposit-prices` }}/>;
 }
@@ -279,72 +243,24 @@ export function HomeDashboard({
 }) {
   const hasHeldEmpties = heldCrates > 0 || heldBottles > 0;
   const lowStockOnly = Math.max(0, snapshot.low_stock - snapshot.missing_counts);
-  const attentionCount =
-    Number(snapshot.customers_owing > 0) +
-    Number(emptiesCustomers > 0) +
-    Number(hasHeldEmpties) +
-    Number(lowStockOnly > 0) +
-    Number(snapshot.missing_counts > 0) +
-    Number(drinksNeedingSetup > 0);
+  const tasks: HomeAttentionTask[] = [];
+  if (snapshot.customers_owing > 0) tasks.push({id:"money", href:"/customers", icon:"people",
+    title:"Money customers owe", action:"See balances", note:formatNaira(snapshot.outstanding)});
+  if (emptiesCustomers > 0) tasks.push({id:"empties", href:"/empties", icon:"empties",
+    title:"Empties customers owe", action:"See empties", note:`${emptiesCustomers} ${emptiesCustomers===1?"customer":"customers"}`});
+  if (hasHeldEmpties) tasks.push({id:"held", href:"/empties", icon:"warning",
+    title:"Different empties held", action:"See empties", note:"Customers may still owe the correct types"});
+  if (lowStockOnly > 0) tasks.push({id:"low", href:"/stock", icon:"box",
+    title:"Low stock", action:"Open Stock", note:`${lowStockOnly} ${lowStockOnly===1?"drink":"drinks"} at one crate or less`});
+  if (snapshot.missing_counts > 0) tasks.push({id:"count", href:"/stock/count", icon:"count",
+    title:"Stock not counted", action:"Count stock", note:`${snapshot.missing_counts} ${snapshot.missing_counts===1?"drink":"drinks"} to count`});
+  if (drinksNeedingSetup > 0) tasks.push({id:"setup", href:"/products", icon:"settings",
+    title:"Drinks need setup", action:"Open drinks", note:`${drinksNeedingSetup} ${drinksNeedingSetup===1?"drink":"drinks"} to set up`});
 
   return <ShopHomeLayout dayLabel={dayLabel}
-    sale={<><SaleHero href="/record-sale"/><PausedSalesLink ownerId={ownerId} prominent/></>}
+    sale={<><SaleHero href="/record-sale"/><HomeAttention ownerId={ownerId} canResume tasks={tasks}/></>}
     money={{ recordsHref: "/sales", snapshot: { paid: snapshot.received, value: snapshot.sales_value, count: snapshot.sales_count } }}
     targets={originalTargets} navigation={{ Customers: "/customers", Stock: "/stock", Records: "/sales", "Deposit prices": "/empties-rules" }}
-    attention={
-        <section aria-labelledby="attention-heading" className="min-w-0">
-          <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 id="attention-heading" className="text-lg font-extrabold tracking-tight text-stone-950 sm:text-xl">Things to check</h2>
-              <p className="mt-1 text-sm text-stone-600">Follow up whenever you are ready.</p>
-            </div>
-            {attentionCount > 0 && (
-              <span className="rounded-full bg-amber-100 px-3 py-1.5 text-xs font-extrabold text-amber-900">
-                {attentionCount} {attentionCount === 1 ? "item" : "items"}
-              </span>
-            )}
-          </div>
-          {attentionCount === 0 ? (
-            <div className="flex min-h-48 items-center gap-4 rounded-2xl border border-emerald-100 bg-emerald-50 p-5">
-              <span className="grid size-12 shrink-0 place-items-center rounded-full bg-white text-emerald-800"><HomeIcon name="check" size={24}/></span>
-              <span>
-                <strong className="block text-base font-bold text-emerald-950">All caught up</strong>
-                <span className="mt-1 block text-sm leading-6 text-emerald-900">Stock, customer balances and setup items will appear here when they need attention.</span>
-              </span>
-            </div>
-          ) : (
-            <div className="min-w-0 divide-y divide-stone-100 overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-[0_2px_8px_rgba(22,40,30,0.025)]">
-              {snapshot.customers_owing > 0 && (
-                <AttentionRow href="/customers" icon="people" title="Money customers owe"
-                  description={`${snapshot.customers_owing} ${snapshot.customers_owing === 1 ? "customer owes" : "customers owe"} money`}
-                  value={formatNaira(snapshot.outstanding)}/>
-              )}
-              {emptiesCustomers > 0 && (
-                <AttentionRow href="/empties" icon="empties" title="Empties customers owe"
-                  description="Crates and bottles still outstanding"
-                  value={`${emptiesCustomers} ${emptiesCustomers === 1 ? "customer" : "customers"}`}/>
-              )}
-              {hasHeldEmpties && (
-                <AttentionRow href="/empties" icon="warning" warm title="Different empties held"
-                  description="Customers may still owe the correct types"
-                  value={[heldCrates > 0 ? `${heldCrates} ${heldCrates === 1 ? "crate" : "crates"}` : "", heldBottles > 0 ? `${heldBottles} ${heldBottles === 1 ? "bottle" : "bottles"}` : ""].filter(Boolean).join(" · ")}/>
-              )}
-              {lowStockOnly > 0 && (
-                <AttentionRow href="/stock" icon="box" title="Low stock" description="One crate or less remaining"
-                  value={`${lowStockOnly} ${lowStockOnly === 1 ? "drink" : "drinks"}`}/>
-              )}
-              {snapshot.missing_counts > 0 && (
-                <AttentionRow href="/stock/count" icon="count" title="Stock not counted"
-                  description="Set what is physically in the depot" value={String(snapshot.missing_counts)}/>
-              )}
-              {drinksNeedingSetup > 0 && (
-                <AttentionRow href="/products" icon="settings" title="Drinks need setup"
-                  description="Add missing crate details before selling" value={String(drinksNeedingSetup)}/>
-              )}
-            </div>
-          )}
-        </section>
-    }
     footer={
       <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-200 pt-5 text-sm text-stone-600">
         <p>Every sale, payment and stock change stays in your records.</p>

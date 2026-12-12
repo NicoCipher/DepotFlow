@@ -30,6 +30,14 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
     "supabase/tests/business-browser/verify_depotflow_sealed_pack_purchases.sql",
     "docs/release-evidence/candidate-owner-depot-crate-selling-prices.sql",
     "docs/release-evidence/candidate-owner-first-crate-price.sql",
+    "docs/release-evidence/candidate-depotflow-first-purchase-shared-crate.sql",
+    "supabase/tests/business-browser/verify_new_depot_first_purchase_shared_crate.sql",
+    "docs/release-evidence/candidate-depotflow-mixed-stock-purchase.sql",
+    "supabase/tests/business-browser/verify_depotflow_mixed_stock_purchase.sql",
+    "docs/release-evidence/candidate-owner-purchase-records.sql",
+    "supabase/tests/business-browser/verify_owner_purchase_records.sql",
+    "docs/release-evidence/candidate-first-big-ice-returned-sets.sql",
+    "supabase/tests/business-browser/verify_first_big_ice_returned_sets.sql",
   ];
   for (const file of fixtureFiles) {
     execFileSync("psql", [dbUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-f", file], {stdio:"inherit"});
@@ -111,13 +119,22 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   console.log("PASS: Android regular purchase restores unsaved quantity/cost after visiting Stock, without a receipt or movement.");
   await page.getByRole("button",{name:"Add to purchase",exact:true}).click();
   await page.getByRole("button",{name:"Next: Empties",exact:true}).click();
-  const sent=page.getByLabel("Medium Heineken · Full empties sent",{exact:true});
-  await sent.waitFor();
-  assert.equal(await sent.inputValue(),"0");
-  await page.getByRole("button",{name:"Use 1 complete NB set",exact:true}).click();
-  await page.getByText("1 complete sets out",{exact:true}).waitFor();
-  assert.equal(await sent.inputValue(),"1");
-  await page.getByRole("button",{name:"Review purchase",exact:true}).click();
+  await page.getByRole("heading",{name:"Did you send empties?",exact:true}).waitFor();
+  assert.equal(await page.getByLabel(/Full empties sent/).count(),0,"Do not show individual fields before a choice");
+  await page.getByRole("button",{name:"None sent",exact:true}).click();
+  await page.getByText(/No empties out/).waitFor();
+  assert.deepEqual(await proof(40,poolBefore),initial,"A quick choice only prepares the review");
+  await page.getByRole("button",{name:"Back",exact:true}).click();
+  await page.getByRole("button",{name:"Sent 1 complete Nigerian Breweries set",exact:true}).click();
+  await page.getByText("1 returned set out",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Back",exact:true}).click();
+  await page.getByRole("button",{name:"None sent",exact:true}).click();
+  await page.getByText(/No empties out/).waitFor();
+  assert.equal(await page.getByText("1 returned set out",{exact:true}).count(),0);
+  assert.deepEqual(await proof(40,poolBefore),initial,"Changing the source on review must not spend empties");
+  await page.getByRole("button",{name:"Back",exact:true}).click();
+  await page.getByRole("button",{name:"Sent 1 complete Nigerian Breweries set",exact:true}).click();
+  await page.getByText("1 returned set out",{exact:true}).waitFor();
   const save=page.getByRole("button",{name:"Save purchase",exact:true});
   await save.waitFor();
   assert.deepEqual(await proof(40,poolBefore),initial,"Review must not write a purchase");
@@ -137,12 +154,31 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   assert.deepEqual(await proof(60,poolBefore-1),after,"Reload must not post the purchase a second time");
   console.log("PASS: real Android-sized repeat Medium purchase creates exactly one receipt, adds 20 bottles, debits one NB set, and preserves the first receipt.");
 
+  const gn = "e2258000-0000-4000-9000-000000000712";
+  // Add exact counted empties to the disposable browser depot, not production.
+  sql(`begin;
+    alter table public.crate_types disable trigger legacy_scope_business_write;
+    alter table public.empty_crate_stock disable trigger legacy_scope_business_write;
+    insert into public.crate_types(id,business_id,name,empty_family,pocket_count,variant,is_legacy)
+     values('${gn}','${depot}','Guinness 12 fixture','Guinness',12,'gn12',false);
+    insert into private.depot_crate_reference_links(business_id,crate_type_id,version,crate_code)
+     select '${depot}','${gn}',max(version),'gn12' from private.crate_reference_releases;
+    insert into public.empty_crate_stock(crate_type_id,business_id,crate_type,quantity)
+     values('${gn}','${depot}','Guinness 12 fixture',2);
+    alter table public.crate_types enable trigger legacy_scope_business_write;
+    alter table public.empty_crate_stock enable trigger legacy_scope_business_write;
+    commit;`);
+  const receiptDate=after[0].receivedOn;
+  const poolIntake=await ownerClient.rpc("record_customer_empty_intake",{
+    p_business_id:depot,p_customer_id:"a7300000-0000-4000-9000-000000000051",p_request_id:crypto.randomUUID(),
+    p_business_date:receiptDate,p_complete:[{brewery:"GN",quantity:2}],p_bare:[],p_loose:[],p_credits:[]
+  });
+  assert.ifError(poolIntake.error);
   await page.getByRole("button",{name:"Record another purchase",exact:true}).click();
   await search.waitFor();
   await search.fill("Amstel Can");
   await drinks.getByRole("button",{name:/^Amstel Can.*24 per carton/i}).click();
   await page.getByRole("heading",{name:"Amstel Can",exact:true}).waitFor();
-  assert.equal(await page.getByRole("group",{name:"What went out?"}).count(),0);
   await page.getByLabel("Cartons received",{exact:true}).fill("2");
   await page.getByLabel("Cost per carton (₦)",{exact:true}).fill("14000");
   assert.equal((await page.goto(`${base}/businesses/${depot}/stock`)).status(),200);
@@ -151,23 +187,93 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   assert.equal(await page.getByLabel("Cartons received",{exact:true}).inputValue(),"2");
   assert.equal(await page.getByLabel("Cost per carton (₦)",{exact:true}).inputValue(),"14000");
   console.log("PASS: Android first catalogue purchase restores a carton draft, without submitting it.");
+  await page.getByRole("button",{name:"Add to purchase",exact:true}).click();
+  // A new catalogue drink is not yet a stocked product; the draft must
+  // restore it from today's catalogue so a mixed purchase is not dropped.
+  assert.equal((await page.goto(`${base}/businesses/${depot}/stock`)).status(),200);
+  assert.equal((await page.goto(route)).status(),200);
+  await search.fill("Amstel Can");
+  await drinks.getByRole("button",{name:/^Amstel Can.*added/i}).waitFor();
+  assert.deepEqual(await proof(60,poolBefore-1),after,"Restoring a mixed purchase must not create a receipt");
+  await search.fill("Big Ice");
+  await drinks.getByRole("button",{name:/^Big Ice.*12 per crate/i}).click();
+  await page.getByLabel("Full crates",{exact:true}).fill("1");
+  await page.getByLabel("Cost per crate (₦)",{exact:true}).fill("16850");
+  await page.getByRole("button",{name:"Add to purchase",exact:true}).click();
+  const stocked=prior.data.receipt.lines[0];
+  assert.equal(sql(`select is_active from public.products where business_id='${depot}' and id='${stocked.productId}'`),"t");
+  const activeStock=()=>Number(sql(`select total_bottles from public.stock where business_id='${depot}' and product_id='${stocked.productId}'`));
+  const stockedBefore=activeStock();
+  await search.fill(stocked.name);
+  await drinks.getByRole("button").filter({has:page.locator("strong").getByText(stocked.name,{exact:true})}).click();
+  await page.getByLabel("Full crates",{exact:true}).fill("1");
+  await page.getByLabel("Cost per crate (₦)",{exact:true}).fill("18500");
+  await page.getByRole("button",{name:"Add to purchase",exact:true}).click();
+  await page.getByRole("button",{name:"Next: Empties",exact:true}).click();
+  await page.getByRole("button",{name:"Enter empties sent",exact:true}).click();
+  const bigOut=page.getByLabel("Big Ice · Full empties sent",{exact:true});
+  assert.equal(await bigOut.inputValue(),"");
   await page.getByRole("button",{name:"Review purchase",exact:true}).click();
-  await page.getByText(/2 cartons · 48 cans/).waitFor();
-  assert.deepEqual(await proof(60,poolBefore-1),after,"Sealed-pack review must not write a purchase");
-  await page.getByRole("button",{name:"Save purchase",exact:true}).click();
+  await page.getByRole("alert").getByText(/how many full empties went out for Big Ice/i).waitFor();
+  await bigOut.fill("1");
+  const stockedOut=page.getByLabel(stocked.name+" · Full empties sent",{exact:true});
+  assert.equal(await stockedOut.inputValue(),"");
+  await page.getByRole("button",{name:"Review purchase",exact:true}).click();
+  await page.getByRole("alert").getByText("Enter how many full empties went out for "+stocked.name+".",{exact:true}).waitFor();
+  assert.equal(await stockedOut.inputValue(),"","Blur must not assume any outgoing crates.");
+  await stockedOut.fill("0");
+  await page.getByRole("button",{name:"Use 1 complete set",exact:true}).click();
+  await page.getByRole("button",{name:"Review purchase",exact:true}).click();
+  await save.waitFor();
+  assert.deepEqual(await proof(60,poolBefore-1),after,"Mixed review must not write a purchase");
+  assert.equal(sql(`select quantity from public.empty_crate_stock where crate_type_id='${gn}'`),"2");
+  // Execute the signed save, but deliberately lose its HTTP response on this
+  // disposable localhost page. Retry must reopen the committed receipt.
+  let responseLost=false;
+  const loseSaveResponse=async intercepted=>{
+    if(intercepted.request().method()!=="POST"||!intercepted.request().headers()["next-action"])
+      return intercepted.continue();
+    const upstream=await intercepted.fetch();
+    assert.ok(upstream.ok());
+    responseLost=true;
+    await intercepted.abort("failed");
+  };
+  await page.route(route,loseSaveResponse);
+  await save.click();
+  const retry=page.getByRole("button",{name:"Retry same purchase",exact:true});
+  await retry.waitFor();
+  assert.ok(responseLost,"Did not intercept the post-save response.");
+  await page.unroute(route,loseSaveResponse);
+  const recovered=await ownerClient.rpc("stock_delivery_attempt",{p_business_id:depot});
+  assert.ifError(recovered.error);
+  assert.equal(recovered.data?.receipt?.total,63350,"The first save must already have succeeded before retry.");
+  await retry.click();
   await page.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor();
-  await page.getByText(/48 cans of Amstel Can added/).waitFor();
   const withCans=await proof(60,poolBefore-1);
   assert.equal(withCans.length,after.length+1);
-  const canReceipt=withCans.find(r=>!after.some(prior=>prior.id===r.id));
-  assert.equal(canReceipt.total,28000);
-  assert.equal(canReceipt.lines[0].packKind,"carton_cans");
+  const mixed=withCans.find(r=>!after.some(prior=>prior.id===r.id));
+  assert.equal(mixed.total,63350);
+  assert.equal(mixed.lines.length,3);
+  const cans=mixed.lines.find(l=>l.name==="Amstel Can");
+  const ice=mixed.lines.find(l=>l.name==="Big Ice");
+  assert.equal(cans.packKind,"carton_cans");
+  assert.equal(ice.fullCratesOut,1);
+  assert.equal(ice.breweryReturnsOut,1);
+  assert.equal(ice.brewery,"GN");
+  assert.equal(mixed.id,recovered.data.requestId);
+  assert.equal(mixed.lines.find(l=>l.productId===stocked.productId).fullCratesOut,0);
+  assert.equal(activeStock(),stockedBefore+stocked.bottlesPerCrate);
   assert.equal(sql(`select s.total_bottles from public.stock s join public.products p on p.id=s.product_id
-        where p.id='${canReceipt.lines[0].productId}' and p.crate_type_id is null and p.purchase_only and not p.is_active`),"48");
+        where p.id='${cans.productId}' and p.crate_type_id is null and p.purchase_only and not p.is_active`),"48");
+  assert.equal(sql(`select s.total_bottles from public.stock s join public.products p on p.id=s.product_id
+        where p.id='${ice.productId}' and p.crate_type_id='${gn}' and p.purchase_only and not p.is_active`),"12");
   await page.reload();
-  await search.waitFor();
-  assert.deepEqual(await proof(60,poolBefore-1),withCans,"Sealed purchase was duplicated on reload");
-  console.log("PASS: real Android-sized first sealed Amstel purchase writes one receipt, adds 48 cans and uses zero empties.");
+  await page.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor();
+  assert.deepEqual(await proof(60,poolBefore-1),withCans,"Mixed purchase was duplicated on reload");
+  const gnAfter=(await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot})).data?.returnedCrateStock?.GN??0;
+  assert.equal(gnAfter,1,"The one declared complete Guinness return must be deducted once.");
+  assert.equal(sql(`select quantity from public.empty_crate_stock where crate_type_id='${gn}'`),"2");
+  console.log("PASS: one Android purchase adds Big Ice, sealed Amstel and a stocked returnable; one declared complete Guinness return leaves once, and retry after a lost response recovers the same receipt.");
   const depotHome = `${base}/businesses/${depot}`;
   assert.equal((await page.goto(`${depotHome}/stock`)).status(),200);
   const stockItem=page.getByRole("list",{name:"Drinks on hand",exact:true})
@@ -176,7 +282,33 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   assert.equal(readStock(sql),60,"An unpriced drink must still be in current stock.");
   assert.equal((await page.goto(depotHome)).status(),200);
   const attention=page.getByRole("region",{name:"Needs attention",exact:true});
-  await attention.getByRole("link",{name:/Set selling prices/}).click();
+  // This rehearsal signs in a new phone context. Seed only that exact signed-in
+  // user's synthetic draft; the earlier checkout test separately covers real pause.
+  await attention.getByRole("link",{name:/^Needs attention: Set selling prices/}).waitFor();
+  const fixtureOwner=await ownerClient.auth.getUser();
+  assert.ifError(fixtureOwner.error);
+  const draftOwner=fixtureOwner.data.user?.id;
+  assert.match(draftOwner??"",/^[a-f0-9-]{36}$/i);
+  const draftKey="depotflow:depot-sale-drafts:v1:"+encodeURIComponent(draftOwner)+":"+encodeURIComponent(depot);
+  await page.evaluate((key)=>{
+    localStorage.setItem(key,JSON.stringify({version:2,active:null,paused:[{
+      id:"attention-browser-fixture",pausedAt:new Date().toISOString(),
+      draft:{step:"drinks",fraction:0,eighths:0,customerId:"fixture",editingId:"",crates:"0",bottles:"0",customerQuery:"",productQuery:"",lines:[]}
+    }]}));
+    window.dispatchEvent(new Event("depotflow-sale-drafts"));
+  },draftKey);
+  const quickPrice=attention.getByRole("link",{name:/^Set prices:/});
+  await quickPrice.waitFor();
+  const summary=attention.locator("summary");
+  const stripBounds=await summary.boundingBox();
+  const quickActionsBounds=await page.getByRole("heading",{name:"Quick actions",exact:true}).boundingBox();
+  assert.ok(stripBounds&&quickActionsBounds&&stripBounds.y<quickActionsBounds.y);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+  await summary.press("Enter");
+  await attention.getByRole("link",{name:/Paused sales/}).waitFor();
+  await summary.press("Enter");
+  assert.equal(await attention.getByRole("link",{name:/Paused sales/}).count(),0);
+  await quickPrice.click();
   await page.getByRole("heading",{name:"Set selling prices",exact:true}).waitFor();
   const priceItem=page.getByRole("listitem").filter({hasText:"Medium Heineken"});
   const field=priceItem.getByLabel("New crate price (₦)",{exact:true});
@@ -191,5 +323,148 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   assert.deepEqual(afterPrice.data.recent,withCans,"Setting the selling price changed existing receipts.");
   assert.equal(readStock(sql),60,"Setting the selling price changed physical stock.");
   console.log("PASS: Android Home links to first selling price; unpriced Stock is visible; saving clears notice without changing stock or receipts.");
+
+  assert.equal((await page.goto(`${depotHome}/records`)).status(),200);
+  await page.getByRole("link",{name:"Purchases",exact:true}).click();
+  await page.getByRole("heading",{name:"Purchases",exact:true}).waitFor();
+  const history=page.getByLabel("Saved purchase receipts");
+  const saved=history.locator("details").filter({hasText:mixed.id});
+  await saved.locator("summary").click();
+  await saved.getByText("Amstel Can",{exact:true}).waitFor();
+  await saved.getByText("Big Ice",{exact:true}).waitFor();
+  await saved.getByRole("list",{name:"Complete sets sent",exact:true})
+    .getByRole("listitem").filter({hasText:/Guinness.*1 complete set out/}).waitFor();
+  await saved.getByText("No full empties sent",{exact:true}).waitFor();
+  assert.equal(await saved.getByText("Full empties not itemized on this receipt",{exact:true}).count(),0);
+  assert.equal(await saved.getByText(`Reference: ${recovered.data.requestId}`,{exact:true}).count(),1);
+  const oldRecorded=history.locator("details").filter({hasText:prior.data.requestId});
+  await oldRecorded.locator("summary").click();
+  await oldRecorded.getByText("Full empties not itemized on this receipt",{exact:true}).waitFor();
+  assert.equal(await oldRecorded.getByText("No full empties sent",{exact:true}).count(),0);
+  assert.deepEqual((await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot})).data.recent,withCans,
+    "Viewing old and mixed receipts must not change the ledger.");
+  console.log("PASS: one exact mixed receipt reopened in Android Records; older receipts distinguish unknown empties from zero.");
+
+  // This is a genuinely new receipt, not another click on the previous save.
+  // Big Ice is still unpriced and must not be made saleable by receiving it.
+  await page.getByRole("link",{name:"Record purchase",exact:true}).click();
+  await page.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Record another purchase",exact:true}).click();
+  await search.waitFor();
+  await search.fill("Big Ice");
+  await drinks.getByRole("button",{name:/^Big Ice.*12 per crate/i}).click();
+  await page.getByLabel("Full crates",{exact:true}).fill("1");
+  await page.getByLabel("Cost per crate (₦)",{exact:true}).fill("16900");
+  await page.getByRole("button",{name:"Add to purchase",exact:true}).click();
+  await page.getByRole("button",{name:"Next: Empties",exact:true}).click();
+  await page.getByRole("button",{name:"Sent 1 complete Guinness set",exact:true}).click();
+  await save.click();
+  await page.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor();
+  const again=await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot});
+  assert.ifError(again.error);
+  assert.equal(again.data?.returnedCrateStock?.GN??0,0);
+  const repeat=again.data.recent.find(r=>!withCans.some(before=>before.id===r.id));
+  assert.ok(repeat && repeat.id!==mixed.id && repeat.total===16900);
+  assert.equal(repeat.lines.length,1);
+  assert.equal(repeat.lines[0].productId,ice.productId);
+  assert.equal(repeat.lines[0].breweryReturnsOut,1);
+  assert.deepEqual(again.data.recent.find(r=>r.id===mixed.id),mixed,"Repeat receipt must not modify the first.");
+  assert.equal(sql(`select quantity from public.empty_crate_stock where crate_type_id='${gn}'`),"2");
+  assert.equal(sql(`select s.total_bottles from public.stock s join public.products p on p.id=s.product_id
+    where p.id='${ice.productId}' and p.purchase_only and not p.is_active and p.full_crate_price=0`),"24");
+  await page.reload();
+  const replay=await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot});
+  assert.ifError(replay.error);
+  assert.deepEqual(replay.data.recent,again.data.recent,"Reload must not create another receipt.");
+  console.log("PASS: a second actual Big Ice receipt spends one complete return without enabling sales or changing exact crates.");
+  // More drinks came in than the owner actually exchanged. Count the pooled
+  // empties by brewery, without making the owner allocate them to drinks.
+  const extraGuinness=await ownerClient.rpc("record_customer_empty_intake",{
+    p_business_id:depot,p_customer_id:"a7300000-0000-4000-9000-000000000051",p_request_id:crypto.randomUUID(),
+    p_business_date:receiptDate,p_complete:[{brewery:"GN",quantity:2}],p_bare:[],p_loose:[],p_credits:[]
+  });
+  assert.ifError(extraGuinness.error);
+  const beforeGroups=await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot});
+  assert.ifError(beforeGroups.error);
+  assert.equal(beforeGroups.data.returnedCrateStock.GN,2);
+  const exactCounts=()=>sql(`select coalesce(json_agg(to_jsonb(s) order by s.crate_type_id),'[]')
+    from public.empty_crate_stock s where s.business_id='${depot}'`);
+  const exactBefore=exactCounts();
+  await page.getByRole("button",{name:"Record another purchase",exact:true}).click();
+  await search.waitFor();
+  for(const [name,qty,cost] of [["Medium Heineken","3","18600"],["Big Ice","2","17000"]]){
+    await search.fill(name);
+    await drinks.getByRole("button",{name:new RegExp("^"+name+".*per crate","i")}).click();
+    await page.getByLabel("Full crates",{exact:true}).fill(qty);
+    await page.getByLabel("Cost per crate (₦)",{exact:true}).fill(cost);
+    await page.getByRole("button",{name:"Add to purchase",exact:true}).click();
+  }
+  await page.getByRole("button",{name:"Next: Empties",exact:true}).click();
+  await page.getByText("Count complete sets by brewery",{exact:true}).click();
+  assert.equal(await page.getByLabel(/Full empties sent/).count(),0);
+  await page.getByLabel("Nigerian Breweries complete sets sent",{exact:true}).fill("2");
+  await page.getByLabel("Guinness complete sets sent",{exact:true}).fill("1");
+  await page.getByRole("button",{name:"Review sets sent",exact:true}).click();
+  const aggregate=page.getByRole("list",{name:"Complete sets sent",exact:true});
+  await aggregate.getByRole("listitem").filter({hasText:/Nigerian Breweries.*2 complete sets out/}).waitFor();
+  await aggregate.getByRole("listitem").filter({hasText:/Guinness.*1 complete set out/}).waitFor();
+  assert.deepEqual((await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot})).data.recent,
+    beforeGroups.data.recent,"Review must not save two-brewery stock.");
+  await save.click();
+  await page.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor();
+  const afterGroups=await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot});
+  assert.ifError(afterGroups.error);
+  assert.ok(beforeGroups.data.returnedCrateStock.NB>=2,"The fixture must have returned NB sets before the purchase");
+  assert.equal(afterGroups.data.returnedCrateStock.NB??0,beforeGroups.data.returnedCrateStock.NB-2);
+  assert.equal(afterGroups.data.returnedCrateStock.GN,1);
+  assert.equal(exactCounts(),exactBefore,"Pooled counts must not spend identified crates.");
+  assert.equal(readStock(sql),120);
+  assert.equal(sql(`select total_bottles from public.stock where product_id='${ice.productId}'`),"48");
+  const grouped=afterGroups.data.recent.find(r=>!beforeGroups.data.recent.some(old=>old.id===r.id));
+  assert.ok(grouped&&grouped.total===89800&&grouped.lines.length===2);
+  assert.deepEqual(grouped.lines.map(line=>[line.brewery,line.breweryReturnsOut]).sort(),[["GN",1],["NB",2]]);
+  await page.reload();
+  assert.deepEqual((await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot})).data.recent,
+    afterGroups.data.recent,"Reload must not post the two-brewery purchase again.");
+  const onReceipt=page.getByRole("status").getByRole("list",{name:"Complete sets sent",exact:true});
+  await page.getByRole("status").locator("details > summary").click();
+  await onReceipt.getByRole("listitem").filter({hasText:/Nigerian Breweries.*2 complete sets out/}).waitFor();
+  assert.equal(await onReceipt.getByRole("listitem").count(),2);
+  assert.equal((await page.goto(`${depotHome}/records`)).status(),200);
+  await page.getByRole("link",{name:"Purchases",exact:true}).click();
+  const recorded=page.getByLabel("Saved purchase receipts").locator("details").filter({hasText:grouped.id});
+  await recorded.locator("summary").click();
+  const outgoing=recorded.getByRole("list",{name:"Complete sets sent",exact:true});
+  await outgoing.getByRole("listitem").filter({hasText:/Nigerian Breweries.*2 complete sets out/}).waitFor();
+  await outgoing.getByRole("listitem").filter({hasText:/Guinness.*1 complete set out/}).waitFor();
+  assert.equal(await outgoing.getByRole("listitem").count(),2);
+  assert.equal(await recorded.getByText(/returned sets used|matching full empt/).count(),0);
+  assert.deepEqual((await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot})).data.recent,
+    afterGroups.data.recent,"Reopening Records must not rewrite the receipt.");
+  console.log("PASS: Android saves actual partial counts for two breweries as one receipt without using identified crates.");
+
+  await page.getByRole("link",{name:"Record purchase",exact:true}).click();
+  await page.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Record another purchase",exact:true}).click();
+  await search.waitFor();
+  await search.fill("Medium Heineken");
+  await drinks.getByRole("button",{name:/^Medium Heineken.*20 per crate/i}).click();
+  await page.getByLabel("Full crates",{exact:true}).fill("1");
+  await page.getByLabel("Cost per crate (₦)",{exact:true}).fill("18700");
+  await page.getByRole("button",{name:"Add to purchase",exact:true}).click();
+  await page.getByRole("button",{name:"Next: Empties",exact:true}).click();
+  await page.getByRole("button",{name:"None sent",exact:true}).click();
+  await page.getByText(/crates? in · No empties out$/).waitFor();
+  await save.click();
+  await page.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor();
+  const noOut=await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot});
+  assert.ifError(noOut.error);
+  assert.deepEqual(noOut.data.returnedCrateStock,afterGroups.data.returnedCrateStock);
+  assert.equal(exactCounts(),exactBefore);
+  assert.equal(readStock(sql),140);
+  const newNone=noOut.data.recent.find(r=>!afterGroups.data.recent.some(old=>old.id===r.id));
+  assert.ok(newNone&&newNone.lines.length===1&&newNone.lines[0].fullCratesOut===0);
+  console.log("PASS: None sent saves a full-crate purchase without deducting any empties.");
+
 
 }

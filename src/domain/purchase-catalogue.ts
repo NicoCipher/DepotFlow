@@ -9,7 +9,7 @@ export function purchasePackageLabel(kind: SealedPurchaseKind | undefined) {
 }
 
 /** Purchase discovery and stock are separate: catalogue IDs never act as product IDs. */
-export type CataloguePurchaseChoice = { id: string; name: string; image: string | null; firstPurchase?: { units: number; ready: boolean; alreadySetUp: boolean; packKind?: SealedPurchaseKind } };
+export type CataloguePurchaseChoice = { id: string; name: string; image: string | null; firstPurchase?: { units: number; ready: boolean; alreadySetUp: boolean; packKind?: SealedPurchaseKind; planned?: {id: string; crateId: string | null; crateName: string; empties: number; guinnessSets?: number} } };
 
 export function purchaseCatalogueMatches(name: string, query: string): boolean {
   const terms = query.normalize("NFKC").trim().toLowerCase().split(/\s+/).filter(Boolean);

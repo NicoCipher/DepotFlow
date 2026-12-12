@@ -1,3 +1,4 @@
+import { PurchaseRecordsLink } from "@/components/purchase-records-page";
 import { readSalePayments } from "@/lib/depot/sale-payments";
 import { salePaymentStatus } from "@/domain/depot-sale-payments";
 import { RecordsFilterPanel } from "@/components/records-filter-panel";
@@ -199,6 +200,7 @@ export default async function DepotRecordsPage({ params, searchParams }: {
   const saleHref=canSell?base+"/sales":null;
   return <div className="mx-auto w-full max-w-3xl min-w-0 space-y-4 pb-10">
     <RecordsHeader eyebrow={null} description={indexUnavailable?"Find saved sales and debt payments for this depot.":"Find sales, debt payments, empties returns and opening balances."} saleHref={saleHref}/>
+    <PurchaseRecordsLink recordsPath={path}/>
     <RecordsSearch path={path} saleHref={saleHref} query={search} fields={{kind,range,...(customDates?{from,to}:{})}}>
       <RecordsFilterPanel key={JSON.stringify({kind,range,from,to,search,customDates})} kind={shownKind} method="all"
         range={range} from={from} to={to} query={search} customDates={customDates} path={path}

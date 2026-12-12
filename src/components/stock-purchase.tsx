@@ -1,15 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { breweryLabels } from "@/domain/brewery-surplus-empty-stock";
+import { breweryLabels, type Brewery } from "@/domain/brewery-surplus-empty-stock";
 import { useEffect, useState, useTransition } from "react";
 import { classifyCataloguePurchaseChoices, firstCataloguePurchaseKey, purchaseCatalogueMatches, purchasePackageLabel, type CataloguePurchaseChoice } from "@/domain/purchase-catalogue";
 import { CustomerIcon } from "@/components/customer-icon";
 import { parsePurchaseDraft, purchaseDraftKey } from "@/domain/purchase-draft";
 import { PurchaseFirstCatalogue } from "@/components/purchase-first-catalogue";
+import { PurchaseBreweryEmpties } from "@/components/purchase-brewery-empties";
 import { ProductImage } from "@/components/product-image";
 import { SaleIcon } from "@/components/sale-icon";
-import { completeBreweryChoices, deliveryMoney, mediumNbQuickSelection, positiveWhole, purchaseCount, purchaseLineCost, purchaseQuantity, reviewDelivery, type DeliveryAttempt, type DeliveryEntry, type DeliveryProduct, type DeliveryReceipt } from "@/domain/stock-deliveries";
+import { applyPooledPurchaseCounts, pooledPurchaseGroups, completeBreweryChoices, deliveryMoney, mediumNbQuickSelection, plannedPurchaseProducts, positiveWhole, purchaseCount, purchaseLineCost, purchaseReceiptBreweryTotals, purchaseQuantity, reviewDelivery, type DeliveryAttempt, type DeliveryEntry, type DeliveryProduct, type DeliveryReceipt } from "@/domain/stock-deliveries";
 import { dismissStockPurchase, resumeStockPurchase, reviewStockPurchase, saveStockDelivery, type DeliverySave } from "@/lib/depot/delivery-actions";
 
 type Review = ReturnType<typeof reviewDelivery>;
@@ -23,10 +24,11 @@ function Receipt({ receipt }: { receipt: DeliveryReceipt }) {
     </summary>
     <ul className="divide-y divide-stone-100">
       {receipt.lines.map(line => <li key={line.productId} className="flex justify-between gap-2 py-3 text-sm">
-        <span>{line.name}{line.alternateCratesOut ? <span className="block text-xs text-stone-600">{line.alternateCratesOut} × {line.alternateCrateName} out</span> : null}{line.breweryReturnsOut ? <span className="block text-xs text-stone-600">{line.breweryReturnsOut} complete brewery sets out</span> : null}<span className="block text-stone-600">{purchaseQuantity(line.crates, line.looseBottles ?? 0, line.bottlesPerCrate ?? 1, line.returnable, line.packKind)} · {deliveryMoney(line.costPerCrate)}/{line.packKind ? purchasePackageLabel(line.packKind) : line.returnable === false ? "pack" : "crate"}</span>{((line.extraCratesOut ?? 0) > 0 || (line.emptyBottlesOut ?? 0) > 0) && <span className="block text-xs text-stone-600">{[line.extraCratesOut ? `${line.extraCratesOut} empty crates` : "", line.emptyBottlesOut ? `${line.emptyBottlesOut} loose empties` : ""].filter(Boolean).join(" + ")} out</span>}</span>
+        <span>{line.name}{line.alternateCratesOut ? <span className="block text-xs text-stone-600">{line.alternateCratesOut} × {line.alternateCrateName} out</span> : null}<span className="block text-stone-600">{purchaseQuantity(line.crates, line.looseBottles ?? 0, line.bottlesPerCrate ?? 1, line.returnable, line.packKind)} · {deliveryMoney(line.costPerCrate)}/{line.packKind ? purchasePackageLabel(line.packKind) : line.returnable === false ? "pack" : "crate"}</span>{((line.extraCratesOut ?? 0) > 0 || (line.emptyBottlesOut ?? 0) > 0) && <span className="block text-xs text-stone-600">{[line.extraCratesOut ? `${line.extraCratesOut} empty crates` : "", line.emptyBottlesOut ? `${line.emptyBottlesOut} loose empties` : ""].filter(Boolean).join(" + ")} out</span>}</span>
         <strong className="shrink-0">{deliveryMoney(line.subtotal)}</strong>
       </li>)}
     </ul>
+    <PurchaseBreweryEmpties groups={purchaseReceiptBreweryTotals(receipt.lines)} />
   </details>;
 }
 
@@ -52,6 +54,9 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
   const [date, setDate] = useState(today);
   const [query, setQuery] = useState("");
   const [showAll, setShowAll] = useState(false);
+  const [emptiesDetails, setEmptiesDetails] = useState(false);
+  const [pooledCounts, setPooledCounts] = useState<Partial<Record<Brewery, string>>>({});
+  const [pooledReview, setPooledReview] = useState(false);
   const [editEmpties, setEditEmpties] = useState<string[]>([]);
   const [verified, setVerified] = useState<Review>();
   const [requestId, setRequestId] = useState<string>();
@@ -59,17 +64,18 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
   const [result, setResult] = useState<DeliverySave | undefined>(() =>
     initialAttempt?.receipt ? { state: "saved", receipt: initialAttempt.receipt } : undefined);
   const [pending, start] = useTransition();
-  const productsById = new Map(products.map(product => [product.id, product]));
+  const planned = plannedPurchaseProducts(catalogue);
+  const productsById = new Map([...products, ...planned].map(product => [product.id, product]));
   const active = edit ? productsById.get(edit.productId) : undefined;
   const entered = new Map(entries.map(e => [e.productId, e]));
   function entryQuantity(entry: DeliveryEntry, product: DeliveryProduct) {
-    return purchaseQuantity(Number(entry.crates), entry.loose ?? 0, product.bottlesPerCrate, product.returnable);
+    return purchaseQuantity(Number(entry.crates), entry.loose ?? 0, product.bottlesPerCrate, product.returnable, product.packKind);
   }
   const totals = entries.reduce((sum, entry) =>
     sum + purchaseLineCost(Number(entry.crates), entry.loose ?? 0,
       productsById.get(entry.productId)?.bottlesPerCrate ?? 1, Number(entry.cost)), 0);
-  const matches = products.filter(p => purchaseCatalogueMatches(p.name, query));
-  const { first, unavailable } = classifyCataloguePurchaseChoices(catalogue ?? [], products, query, businessId !== null);
+  const matches = [...products, ...planned].filter(p => purchaseCatalogueMatches(p.name, query));
+  const { first, unavailable } = classifyCataloguePurchaseChoices(catalogue ?? [], [...products, ...planned], query, businessId !== null);
   const rowLimit = showAll ? undefined : 8;
   const visibleProducts = matches.slice(0, rowLimit);
   // A searched first-purchase match must not be buried below the browse limit.
@@ -80,7 +86,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
       try {
         const draft = parsePurchaseDraft(localStorage.getItem(draftKey));
         if (draft) {
-          const currentIds = new Set(products.map(product => product.id));
+          const currentIds = new Set([...products, ...plannedPurchaseProducts(catalogue)].map(product => product.id));
           const carry = draft.entries.filter(line => currentIds.has(line.productId));
           setEntries(carry);
           if (initialProduct && currentIds.has(initialProduct)) {
@@ -129,6 +135,9 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
     setScreen(next);
     window.scrollTo(0, 0);
   }
+  function resetPurchaseEmpties(line: DeliveryEntry): DeliveryEntry {
+    return { productId: line.productId, cost: line.cost, crates: line.crates, loose: line.loose };
+  }
   function changeDrink(id: string) {
     setEdit(entered.get(id) ?? blank(id));
     setMessage("");
@@ -137,6 +146,8 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
   function startReview() {
     if (!entries.length || pending) return;
     setMessage("");
+    setPooledCounts({});
+    setPooledReview(false);
     start(async () => {
       const answer = await reviewStockPurchase(businessId, ownerId, entries, true)
         .catch(() => ({ message: "Couldn’t check the empties. Try again." }));
@@ -144,6 +155,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
       setVerified(answer.draft);
       setRequestId(undefined);
       setResult(undefined);
+      setEmptiesDetails(entries.some(line => [line.fullCratesOut, line.outCrates, line.outBottles, line.returnedOut, line.swapOut].some(v => Number(v) > 0)));
       move("empties");
     });
   }
@@ -225,7 +237,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
         </button>
         <div className="mb-4 mt-2 flex items-center gap-3">
           <span className="size-12 shrink-0 overflow-hidden rounded-xl"><ProductImage name={active.name} src={active.image} /></span>
-          <div><h2 className="text-xl font-extrabold">{active.name}</h2><p className="text-xs text-stone-600">{active.bottlesPerCrate} per {active.returnable ? "crate" : "pack"}</p></div>
+          <div><h2 className="text-xl font-extrabold">{active.name}</h2><p className="text-xs text-stone-600">{active.bottlesPerCrate} per {active.returnable ? "crate" : purchasePackageLabel(active.packKind ?? "pack_bottles")}</p></div>
         </div>
         <form className="space-y-3" onSubmit={event => {
           event.preventDefault();
@@ -233,17 +245,21 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
             setMessage("Enter a valid quantity and cost.");
             return;
           }
-          setEntries(items => items.some(item => item.productId === edit.productId)
-            ? items.map(item => item.productId === edit.productId ? edit : item) : [...items, edit]);
+          setEntries(items => {
+            const previous = items.find(item => item.productId === edit.productId);
+            const next = previous ? items.map(item => item.productId === edit.productId ? edit : item) : [...items, edit];
+            return businessId && (!previous || previous.crates !== edit.crates || previous.loose !== edit.loose)
+              ? next.map(resetPurchaseEmpties) : next;
+          });
           setEdit(null); setQuery(""); setMessage(""); window.scrollTo(0, 0);
         }}>
           <div className="grid grid-cols-2 gap-3">
-            <label className="text-sm font-semibold">{active.returnable ? "Full crates" : "Packs received"}<input className="mt-1 w-full" value={edit.crates} placeholder="0" inputMode="numeric"
+            <label className="text-sm font-semibold">{active.returnable ? "Full crates" : active.packKind === "carton_cans" ? "Cartons received" : "Packs received"}<input className="mt-1 w-full" value={edit.crates} placeholder="0" inputMode="numeric"
               maxLength={10} pattern="[0-9]*" onChange={e => setEdit({ ...edit, crates: e.target.value })} /></label>
-            <label className="text-sm font-semibold">{active.returnable ? "Cost per crate (₦)" : "Cost per pack (₦)"}<input className="mt-1 w-full" value={edit.cost} required inputMode="numeric"
+            <label className="text-sm font-semibold">{active.returnable ? "Cost per crate (₦)" : active.packKind === "carton_cans" ? "Cost per carton (₦)" : "Cost per pack (₦)"}<input className="mt-1 w-full" value={edit.cost} required inputMode="numeric"
               maxLength={9} pattern="[0-9]+" onChange={e => setEdit({ ...edit, cost: e.target.value })} /></label>
           </div>
-          {active.returnable && active.bottlesPerCrate % 2 === 0 && <fieldset>
+          {active.returnable && !active.firstCatalogueId && active.bottlesPerCrate % 2 === 0 && <fieldset>
             <legend className="mb-1.5 text-sm font-semibold">Part of a crate</legend>
             <div className="flex gap-1.5">
               {["None", "¼", "½", "¾"].map((label, index) => {
@@ -266,19 +282,33 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
           {alert}
           <button type="submit" disabled={subtotal === null || subtotal > 999999999999} className="primary min-h-12 w-full">{entered.has(edit.productId) ? "Update drink" : "Add to purchase"}</button>
           {entered.has(edit.productId) && <button type="button" className="secondary min-h-11 w-full"
-            onClick={() => { setEntries(items => items.filter(item => item.productId !== edit.productId)); setEdit(null); setMessage(""); }}>Remove drink</button>}
+            onClick={() => { setEntries(items => { const next = items.filter(item => item.productId !== edit.productId); return businessId ? next.map(resetPurchaseEmpties) : next; }); setEdit(null); setMessage(""); }}>Remove drink</button>}
         </form>
       </section>
     </div>;
   }
 
-  function confirmEmpties() {
+  function confirmEmpties(nextEntries = entries, usePool = false) {
     if (pending) return;
+    const missing = businessId && fullReturnable.find(({ product }) => !nextEntries.find(line => line.productId === product.id)?.fullCratesOut?.trim());
+    if (missing) { setMessage(`Enter how many full empties went out for ${missing.product.name}.`); return; }
+    // A stocked cart’s established writer represents a fully matching
+    // exchange by omission. Keep explicit zero, partial, pooled and planned
+    // counts intact; keep the actual owner choice visible when going back.
+    const legacyExactMatch = businessId && verified && !verified.items.some(({ product }) => product.firstCatalogueId);
+    const reviewedEntries = legacyExactMatch ? nextEntries.map(line => {
+      const item = fullReturnable.find(({ product }) => product.id === line.productId);
+      return item && !item.product.purchaseOnly && Number(line.fullCratesOut) === item.crates
+        && !(Number(line.returnedOut) > 0 || Number(line.swapOut) > 0)
+        ? { ...line, fullCratesOut: undefined } : line;
+    }) : nextEntries;
     setMessage("");
     start(async () => {
-      const answer = await reviewStockPurchase(businessId, ownerId, entries)
+      const answer = await reviewStockPurchase(businessId, ownerId, reviewedEntries)
         .catch(() => ({ message: "Couldn’t check the empties. Try again." }));
       if ("message" in answer) { setMessage(answer.message); return; }
+      setEntries(nextEntries);
+      setPooledReview(usePool);
       setVerified(answer.draft);
       setRequestId(crypto.randomUUID());
       move("review");
@@ -305,12 +335,96 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
       : line));
     setMessage("");
   }
+  const simpleEmpties = businessId !== null && !emptiesDetails;
+  const fullReturnable = verified?.items.filter(({ product, crates }) => product.returnable && crates > 0) ?? [];
+  const matchingCount = fullReturnable.reduce((count, { crates }) => count + crates, 0);
+  const pooledGroups = pooledPurchaseGroups(fullReturnable);
+  const willReplaceDetails = entries.some(line => Number(line.outCrates) > 0 || Number(line.outBottles) > 0 ||
+    Number(line.swapOut) > 0 || (Number(line.fullCratesOut) || 0) > (Number(line.returnedOut) || 0));
+  function confirmPooledEmpties() {
+    if (!verified) return;
+    try {
+      const apportioned = applyPooledPurchaseCounts(entries, verified.items, pooledCounts);
+      if (!apportioned.some(line => !!line.returnedOut)) {
+        setMessage("Enter what went out, or choose None sent.");
+        return;
+      }
+      confirmEmpties(apportioned, true);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Check how many complete sets you sent.");
+    }
+  }
+  function quickEmpties(mode: "none" | "matching" | "brewery") {
+    const counts = new Map(fullReturnable.map(({ product, crates }) => [product.id, mode === "none" ? 0 : crates]));
+    return entries.map(line => ({
+      ...line, fullCratesOut: counts.get(line.productId)?.toString(),
+      outCrates: undefined, outBottles: undefined, returnedOut: mode === "brewery" ? counts.get(line.productId)?.toString() : undefined, swapOut: undefined,
+    }));
+  }
+  const brewery = fullReturnable[0]?.product.brewery;
+  const wholeBrewery = brewery && fullReturnable.every(({ product }) =>
+    product.brewery === brewery && (product.returnedSets ?? 0) >= matchingCount) ? brewery : undefined;
+  let canConfirmBrewery = false;
+  let matchingEmpties: Review["empties"] = [];
+  if (screen === "empties" && simpleEmpties && matchingCount > 0 && verified && verified.loose === 0) {
+    try {
+      const checked = reviewDelivery(quickEmpties("matching"), verified.items.map(item => item.product));
+      matchingEmpties = checked.empties;
+    } catch { /* Show details instead of offering an unverified shortcut. */ }
+    if (wholeBrewery) {
+      try {
+        reviewDelivery(quickEmpties("brewery"), verified.items.map(item => item.product));
+        canConfirmBrewery = true;
+      } catch { /* Do not infer a mixed or unsupported source. */ }
+    }
+  }
   if (screen === "empties" && emptyView) return <div className="space-y-4">
     <div aria-label="Purchase progress" className="flex items-center gap-2 text-xs font-semibold text-stone-600">
       <span className="text-emerald-900">2 of 3</span><span aria-hidden="true">·</span><span>Empties</span>
     </div>
     <section>
-      <h2 className="text-xl font-extrabold">What went out?</h2>
+      <h2 className="text-xl font-extrabold">{simpleEmpties ? "Did you send empties?" : "What went out?"}</h2>
+      {simpleEmpties ? <div className="mt-3 space-y-2">
+        <p className="text-sm text-[var(--review-muted)]">Only count the crates or bottles the supplier took.</p>
+        <button type="button" disabled={pending} className="secondary min-h-12 w-full justify-start" onClick={() => confirmEmpties(quickEmpties("none"))}>
+          <CustomerIcon name="crate" className="size-4 opacity-50" /> None sent
+        </button>
+        {canConfirmBrewery && wholeBrewery && <button type="button" disabled={pending} className="secondary min-h-12 w-full justify-start"
+          onClick={() => confirmEmpties(quickEmpties("brewery"))}>
+          <CustomerIcon name="crate" className="size-4" /> Sent {matchingCount} complete {breweryLabels[wholeBrewery]} {matchingCount === 1 ? "set" : "sets"}
+        </button>}
+        {matchingEmpties.length > 0 && <div>
+          <button type="button" disabled={pending} className="secondary min-h-12 w-full justify-start" aria-describedby="matching-empties-exact"
+            onClick={() => confirmEmpties(quickEmpties("matching"))}>
+            <CustomerIcon name="crate" className="size-4" /> Sent {matchingCount} matching {matchingCount === 1 ? "crate" : "crates"}
+          </button>
+          <p id="matching-empties-exact" className="mt-1 text-xs text-[var(--review-muted)]">{matchingEmpties.map(row => row.used + " × " + row.name).join(" · ")}</p>
+        </div>}
+        {pooledGroups.length > 0 && <details className="border-b border-[var(--rule)] pb-2">
+          <summary className="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-semibold">
+            <CustomerIcon name="crate" className="size-4" /> Count complete sets by brewery
+          </summary>
+          <p className="mb-2 text-xs text-[var(--review-muted)]">Use this for sets from the shared brewery balance only. For separately tracked crates or loose bottles, use Enter empties sent.</p>
+          {pooledGroups.map(group => <label key={group.brewery} className="grid grid-cols-[1fr_auto] items-center gap-x-3 border-t border-[var(--rule)] py-2 text-sm">
+            <span className="font-semibold">{group.label}<small className="block font-normal text-[var(--review-muted)]">Up to {group.max} for this purchase</small></span>
+            <input aria-label={`${group.label} complete sets sent`} inputMode="numeric" placeholder="0" maxLength={10} disabled={pending}
+              className="w-20! text-right tabular-nums" value={pooledCounts[group.brewery] ?? ""}
+              onChange={event => { const value = event.target.value; setPooledCounts(current => ({ ...current, [group.brewery]: value })); setMessage(""); }} />
+          </label>)}
+          {willReplaceDetails && <p className="text-xs font-semibold text-amber-900">This replaces matching crates and loose empties you entered. Keep them in Enter empties sent if they also went out.</p>}
+          <button type="button" className="primary mt-2 min-h-11 w-full" disabled={pending} onClick={confirmPooledEmpties}>
+            {willReplaceDetails ? "Replace detailed counts and review" : "Review sets sent"}
+          </button>
+        </details>}
+        <button type="button" disabled={pending} className="depot-flow-control min-h-11" onClick={() => { setEmptiesDetails(true); setMessage(""); }}>
+          <CustomerIcon name="chevron" className="size-4" /> Enter empties sent
+        </button>
+      </div> : <>
+      {businessId && <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3">
+        <p className="text-sm text-[var(--review-muted)]">Enter 0 only where none went out.</p>
+        <button type="button" disabled={pending} className="depot-flow-control min-h-11"
+          onClick={() => { setEmptiesDetails(false); setMessage(""); }}>Change empties choice</button>
+      </div>}
       {businessId && emptyView.items.filter(({ product, crates }) => product.returnable && crates > 0).map(({ product, crates, fullOut }) => {
         const entry = entered.get(product.id);
         const reservedNbSets = breweryChoices.find(group => group.brewery === "NB")?.selected ?? 0;
@@ -318,10 +432,12 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
         return <div key={product.id} className="mt-2 grid grid-cols-[1fr_auto] items-center gap-x-3 border-b border-[var(--rule)] pb-2">
           <label className="mb-0 text-sm font-semibold" htmlFor={`purchase-out-${product.id}`}>{product.name} · Full empties sent</label>
           <input id={`purchase-out-${product.id}`} inputMode="numeric" maxLength={10} disabled={pending}
-            className="w-20! text-right tabular-nums" value={entry?.fullCratesOut ?? String(product.purchaseOnly ? 0 : crates)}
+            className="w-20! text-right tabular-nums" value={entry?.fullCratesOut ?? ""}
             onChange={e => changeOut(product.id, { fullCratesOut: e.target.value, returnedOut: "", swapOut: "" })}
-            onBlur={e => { if (e.target.value === "") changeOut(product.id, { fullCratesOut: String(product.purchaseOnly ? 0 : crates) }); }} />
-          <small className="col-span-2 text-stone-600">Enter 0 if you didn’t send any full empties.</small>
+            />
+          {product.purchaseOnly && product.brewery==="GN" && (product.returnedSets ?? 0)>0 && fullOut>0 && <small className="col-span-2 text-[var(--review-muted)]">
+            If you sent complete Guinness returns instead of matching crates, choose that source below.
+          </small>}
           {shortcut && <button type="button" className="depot-flow-control col-span-2 justify-self-start px-0 font-semibold"
             disabled={pending} onClick={() => changeOut(product.id, shortcut)}>
             <CustomerIcon name="crate" className="size-4" /> Use {crates} complete NB {crates === 1 ? "set" : "sets"}
@@ -341,7 +457,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
           {group.canUseAll && group.selected < group.required && <>
             <p className="mt-1 text-xs text-[var(--review-muted)]">Confirm the supplier took {group.required} complete sets.</p>
             <button type="button" disabled={pending || !!emptyInputMessage} className="primary mt-2 min-h-11 w-full"
-              onClick={() => chooseBrewery(group)}>Use {group.required} complete sets</button>
+              onClick={() => chooseBrewery(group)}>Use {group.required} complete {group.required===1 ? "set" : "sets"}</button>
           </>}
           {group.selected > 0 && <button type="button" disabled={pending} className="mt-1 min-h-9 text-xs font-semibold"
             onClick={() => chooseBrewery(group, true)}>Clear this selection</button>}
@@ -383,7 +499,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
       ))}
         </div>
       </details>}
-      {!emptyInputMessage && emptyView.loose === 0 && emptyView.empties.length === 0 && <p className="mt-1 text-sm text-stone-600">No empties going out.</p>}
+      {!emptyInputMessage && (!businessId || fullReturnable.every(({ product }) => entered.get(product.id)?.fullCratesOut?.trim())) && emptyView.loose === 0 && emptyView.empties.length === 0 && <p className="mt-1 text-sm text-stone-600">No empties going out.</p>}
       {emptyView.items.filter(item => item.loose > 0).map(({ product, crates, loose }) => {
         const open = editEmpties.includes(product.id);
         const line = entered.get(product.id);
@@ -419,13 +535,14 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
           </div>}
         </div>;
       })}
+      </>}
     </section>
     {alert}
     <div className="sticky sale-sticky-actions z-10 flex gap-2 rounded-xl bg-[var(--surface)] py-2">
       <button type="button" className="secondary min-h-12 min-w-12" aria-label="Back" disabled={pending} onClick={() => move("drinks")}>
         <CustomerIcon name="chevron" className="size-4 rotate-180" />
       </button>
-      <button type="button" className="primary min-h-12 flex-1" disabled={pending} onClick={confirmEmpties}>{pending ? "Checking…" : "Review purchase"}</button>
+      {!simpleEmpties && <button type="button" className="primary min-h-12 flex-1" disabled={pending} onClick={() => confirmEmpties()}>{pending ? "Checking…" : "Review purchase"}</button>}
     </div>
   </div>;
 
@@ -437,8 +554,8 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
       </label>
       <ul className="divide-y divide-[var(--rule)]">
         {verified.items.map(({ product, crates, loose, cost, subtotal, returnedOut, swapOut }) => <li key={product.id} className="flex justify-between gap-3 py-3">
-          <div className="min-w-0"><strong className="block">{product.name}</strong><p className="text-sm text-stone-600">{purchaseQuantity(crates, loose, product.bottlesPerCrate, product.returnable)} · {deliveryMoney(cost)}/{product.returnable ? "crate" : "pack"}</p>
-            {(swapOut > 0 || returnedOut > 0) && <p className="text-xs text-stone-600">
+          <div className="min-w-0"><strong className="block">{product.name}</strong><p className="text-sm text-stone-600">{purchaseQuantity(crates, loose, product.bottlesPerCrate, product.returnable, product.packKind)} · {deliveryMoney(cost)}/{product.returnable ? "crate" : purchasePackageLabel(product.packKind ?? "pack_bottles")}</p>
+            {(swapOut > 0 || (!pooledReview && returnedOut > 0)) && <p className="text-xs text-stone-600">
               {[swapOut ? `${swapOut} × ${product.compatibleEmpty!.name}` : "",
                 returnedOut ? `${returnedOut} returned ${returnedOut === 1 ? "set" : "sets"}` : ""].filter(Boolean).join(" + ")} out
             </p>}
@@ -446,6 +563,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
           <strong className="shrink-0 tabular-nums">{deliveryMoney(subtotal)}</strong>
         </li>)}
       </ul>
+      {pooledReview && <PurchaseBreweryEmpties groups={verified.returnedEmpties} />}
       <div className="my-3 flex items-baseline justify-between gap-2 rounded-xl bg-emerald-50 px-3 py-3 text-emerald-950">
         <span className="text-sm font-semibold">Total cost</span><strong className="text-xl tabular-nums">{deliveryMoney(verified.total)}</strong>
       </div>
@@ -490,7 +608,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
             disabled={pending || (!entered.has(product.id) && entries.length >= 50)} onClick={() => changeDrink(product.id)}>
             <span aria-hidden="true" className="size-9 shrink-0 overflow-hidden rounded-lg"><ProductImage name={product.name} src={product.image} /></span>
             <span className="min-w-0 flex-1"><strong className="block text-sm">{product.name}</strong>
-              <span className="text-xs text-stone-600">{entered.has(product.id) ? `${entryQuantity(entered.get(product.id)!, product)} added` : `${product.bottlesPerCrate} per ${product.returnable ? "crate" : "pack"}${product.stock === 0 ? " · Out of stock" : ""}`}</span>
+              <span className="text-xs text-stone-600">{entered.has(product.id) ? `${entryQuantity(entered.get(product.id)!, product)} added` : `${product.bottlesPerCrate} per ${product.returnable ? "crate" : purchasePackageLabel(product.packKind ?? "pack_bottles")}${product.firstCatalogueId ? "" : product.stock === 0 ? " · Out of stock" : ""}`}</span>
             </span>
             <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-900">
               <SaleIcon name={entered.has(product.id) ? "edit" : "plus"} className="size-4" />
