@@ -245,6 +245,56 @@ export function completeBreweryChoices(items: Pick<ReturnType<typeof reviewDeliv
   }));
 }
 
+type PurchaseItem = Pick<ReturnType<typeof reviewDelivery>["items"][number], "product" | "crates">;
+
+/** These are actual sets from the shared brewery balance, not identified crates. */
+export function pooledPurchaseGroups(items: PurchaseItem[]) {
+  const full = items.filter(({ product, crates }) => product.returnable && product.crateTypeId && crates > 0);
+  return completeBreweryChoices(full.map(item => ({ ...item, fullOut: item.crates, returnedOut: 0, swapOut: 0 })))
+    .map(group => ({ ...group, max: Math.min(group.available, group.required) }));
+}
+
+export function applyPooledPurchaseCounts(entries: DeliveryEntry[], items: PurchaseItem[], counts: Partial<Record<Brewery, string>>) {
+  const groups = new Map(pooledPurchaseGroups(items).map(group => [group.brewery, group]));
+  const remaining = new Map<Brewery, number>();
+  for (const [key, value] of Object.entries(counts)) {
+    const brewery = key as Brewery;
+    const count = emptyOutCount(value);
+    const group = groups.get(brewery);
+    if (!group || count === null || count > group.max)
+      throw new Error(group ? `Enter up to ${group.max} complete ${group.label} sets.` : "That brewery balance cannot be used for this purchase.");
+    remaining.set(brewery, count);
+  }
+  const allocations = new Map<string, number>();
+  for (const { product, crates } of [...items].sort((a, b) =>
+    (a.product.crateTypeId ?? "").localeCompare(b.product.crateTypeId ?? "") || a.product.id.localeCompare(b.product.id))) {
+    if (!product.returnable || crates <= 0) continue;
+    const brewery = product.brewery;
+    const pending = brewery && product.crateTypeId ? remaining.get(brewery) ?? 0 : 0;
+    const count = Math.min(crates, pending);
+    allocations.set(product.id, count);
+    if (brewery && count) remaining.set(brewery, pending - count);
+  }
+  return entries.map(({ productId, crates, cost, loose }) => {
+    const count = allocations.get(productId);
+    return { productId, crates, cost, loose, ...(count !== undefined ? { fullCratesOut: String(count) } : {}),
+      ...(count ? { returnedOut: String(count) } : {}) };
+  });
+}
+
+export function purchaseReceiptBreweryTotals(lines: DeliveryReceipt["lines"]) {
+  const counts = new Map<Brewery, number>();
+  for (const { brewery, breweryReturnsOut } of lines) {
+    if (!brewery || !Object.hasOwn(breweryLabels, brewery) || !breweryReturnsOut) continue;
+    counts.set(brewery, (counts.get(brewery) ?? 0) + breweryReturnsOut);
+  }
+  return Object.keys(breweryLabels).flatMap(key => {
+    const brewery = key as Brewery;
+    const used = counts.get(brewery);
+    return used ? [{ brewery, name: breweryLabels[brewery], used }] : [];
+  });
+}
+
 export function readDeliveryReceipt(value: unknown): DeliveryReceipt | null {
   if (!value || typeof value !== "object") return null;
   const r = value as DeliveryReceipt;

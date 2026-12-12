@@ -112,13 +112,22 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await page.getByLabel("Cost per crate (₦)",{exact:true}).fill("18500");
   await page.getByRole("button",{name:"Add to purchase",exact:true}).click();
   await page.getByRole("button",{name:"Next: Empties",exact:true}).click();
-  const sent=page.getByLabel("Medium Heineken · Full empties sent",{exact:true});
-  await sent.waitFor();
-  assert.equal(await sent.inputValue(),"0");
-  await page.getByRole("button",{name:"Use 1 complete NB set",exact:true}).click();
-  await page.getByText("1 complete sets out",{exact:true}).waitFor();
-  assert.equal(await sent.inputValue(),"1");
-  await page.getByRole("button",{name:"Review purchase",exact:true}).click();
+  await page.getByRole("heading",{name:"Did you send empties?",exact:true}).waitFor();
+  assert.equal(await page.getByLabel(/Full empties sent/).count(),0,"Do not show individual fields before a choice");
+  await page.getByRole("button",{name:"None sent",exact:true}).click();
+  await page.getByText(/No empties out/).waitFor();
+  assert.deepEqual(await proof(40,poolBefore),initial,"A quick choice only prepares the review");
+  await page.getByRole("button",{name:"Back",exact:true}).click();
+  await page.getByRole("button",{name:"Sent 1 complete Nigerian Breweries set",exact:true}).click();
+  await page.getByText("1 returned set out",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Back",exact:true}).click();
+  await page.getByRole("button",{name:"None sent",exact:true}).click();
+  await page.getByText(/No empties out/).waitFor();
+  assert.equal(await page.getByText("1 returned set out",{exact:true}).count(),0);
+  assert.deepEqual(await proof(40,poolBefore),initial,"Changing the source on review must not spend empties");
+  await page.getByRole("button",{name:"Back",exact:true}).click();
+  await page.getByRole("button",{name:"Sent 1 complete Nigerian Breweries set",exact:true}).click();
+  await page.getByText("1 returned set out",{exact:true}).waitFor();
   const save=page.getByRole("button",{name:"Save purchase",exact:true});
   await save.waitFor();
   assert.deepEqual(await proof(40,poolBefore),initial,"Review must not write a purchase");
@@ -181,6 +190,7 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await page.getByLabel("Cost per crate (₦)",{exact:true}).fill("18500");
   await page.getByRole("button",{name:"Add to purchase",exact:true}).click();
   await page.getByRole("button",{name:"Next: Empties",exact:true}).click();
+  await page.getByRole("button",{name:"Enter empties sent",exact:true}).click();
   const bigOut=page.getByLabel("Big Ice · Full empties sent",{exact:true});
   assert.equal(await bigOut.inputValue(),"");
   await page.getByRole("button",{name:"Review purchase",exact:true}).click();
@@ -302,7 +312,8 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await saved.locator("summary").click();
   await saved.getByText("Amstel Can",{exact:true}).waitFor();
   await saved.getByText("Big Ice",{exact:true}).waitFor();
-  await saved.getByText("1 full empties out",{exact:true}).waitFor();
+  await saved.getByRole("list",{name:"Complete sets sent",exact:true})
+    .getByRole("listitem").filter({hasText:/Guinness.*1 complete set out/}).waitFor();
   await saved.getByText("No full empties sent",{exact:true}).waitFor();
   assert.equal(await saved.getByText("Full empties not itemized on this receipt",{exact:true}).count(),0);
   assert.equal(await saved.getByText(`Reference: ${recovered.data.requestId}`,{exact:true}).count(),1);
@@ -326,9 +337,7 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await page.getByLabel("Cost per crate (₦)",{exact:true}).fill("16900");
   await page.getByRole("button",{name:"Add to purchase",exact:true}).click();
   await page.getByRole("button",{name:"Next: Empties",exact:true}).click();
-  await page.getByLabel("Big Ice · Full empties sent",{exact:true}).fill("1");
-  await page.getByRole("button",{name:"Use 1 complete set",exact:true}).click();
-  await page.getByRole("button",{name:"Review purchase",exact:true}).click();
+  await page.getByRole("button",{name:"Sent 1 complete Guinness set",exact:true}).click();
   await save.click();
   await page.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor();
   const again=await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot});
@@ -348,5 +357,94 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   assert.ifError(replay.error);
   assert.deepEqual(replay.data.recent,again.data.recent,"Reload must not create another receipt.");
   console.log("PASS: a second actual Big Ice receipt spends one complete return without enabling sales or changing exact crates.");
+  // More drinks came in than the owner actually exchanged. Count the pooled
+  // empties by brewery, without making the owner allocate them to drinks.
+  const extraGuinness=await ownerClient.rpc("record_customer_empty_intake",{
+    p_business_id:depot,p_customer_id:"a7300000-0000-4000-9000-000000000051",p_request_id:crypto.randomUUID(),
+    p_business_date:receiptDate,p_complete:[{brewery:"GN",quantity:2}],p_bare:[],p_loose:[],p_credits:[]
+  });
+  assert.ifError(extraGuinness.error);
+  const beforeGroups=await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot});
+  assert.ifError(beforeGroups.error);
+  assert.equal(beforeGroups.data.returnedCrateStock.GN,2);
+  const exactCounts=()=>sql(`select coalesce(json_agg(to_jsonb(s) order by s.crate_type_id),'[]')
+    from public.empty_crate_stock s where s.business_id='${depot}'`);
+  const exactBefore=exactCounts();
+  await page.getByRole("button",{name:"Record another purchase",exact:true}).click();
+  await search.waitFor();
+  for(const [name,qty,cost] of [["Medium Heineken","3","18600"],["Big Ice","2","17000"]]){
+    await search.fill(name);
+    await drinks.getByRole("button",{name:new RegExp("^"+name+".*per crate","i")}).click();
+    await page.getByLabel("Full crates",{exact:true}).fill(qty);
+    await page.getByLabel("Cost per crate (₦)",{exact:true}).fill(cost);
+    await page.getByRole("button",{name:"Add to purchase",exact:true}).click();
+  }
+  await page.getByRole("button",{name:"Next: Empties",exact:true}).click();
+  await page.getByText("Count complete sets by brewery",{exact:true}).click();
+  assert.equal(await page.getByLabel(/Full empties sent/).count(),0);
+  await page.getByLabel("Nigerian Breweries complete sets sent",{exact:true}).fill("2");
+  await page.getByLabel("Guinness complete sets sent",{exact:true}).fill("1");
+  await page.getByRole("button",{name:"Review sets sent",exact:true}).click();
+  const aggregate=page.getByRole("list",{name:"Complete sets sent",exact:true});
+  await aggregate.getByRole("listitem").filter({hasText:/Nigerian Breweries.*2 complete sets out/}).waitFor();
+  await aggregate.getByRole("listitem").filter({hasText:/Guinness.*1 complete set out/}).waitFor();
+  assert.deepEqual((await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot})).data.recent,
+    beforeGroups.data.recent,"Review must not save two-brewery stock.");
+  await save.click();
+  await page.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor();
+  const afterGroups=await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot});
+  assert.ifError(afterGroups.error);
+  assert.ok(beforeGroups.data.returnedCrateStock.NB>=2,"The fixture must have returned NB sets before the purchase");
+  assert.equal(afterGroups.data.returnedCrateStock.NB??0,beforeGroups.data.returnedCrateStock.NB-2);
+  assert.equal(afterGroups.data.returnedCrateStock.GN,1);
+  assert.equal(exactCounts(),exactBefore,"Pooled counts must not spend identified crates.");
+  assert.equal(readStock(sql),120);
+  assert.equal(sql(`select total_bottles from public.stock where product_id='${ice.productId}'`),"48");
+  const grouped=afterGroups.data.recent.find(r=>!beforeGroups.data.recent.some(old=>old.id===r.id));
+  assert.ok(grouped&&grouped.total===89800&&grouped.lines.length===2);
+  assert.deepEqual(grouped.lines.map(line=>[line.brewery,line.breweryReturnsOut]).sort(),[["GN",1],["NB",2]]);
+  await page.reload();
+  assert.deepEqual((await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot})).data.recent,
+    afterGroups.data.recent,"Reload must not post the two-brewery purchase again.");
+  const onReceipt=page.getByRole("status").getByRole("list",{name:"Complete sets sent",exact:true});
+  await page.getByRole("status").locator("details > summary").click();
+  await onReceipt.getByRole("listitem").filter({hasText:/Nigerian Breweries.*2 complete sets out/}).waitFor();
+  assert.equal(await onReceipt.getByRole("listitem").count(),2);
+  assert.equal((await page.goto(`${depotHome}/records`)).status(),200);
+  await page.getByRole("link",{name:"Purchases",exact:true}).click();
+  const recorded=page.getByLabel("Saved purchase receipts").locator("details").filter({hasText:grouped.id});
+  await recorded.locator("summary").click();
+  const outgoing=recorded.getByRole("list",{name:"Complete sets sent",exact:true});
+  await outgoing.getByRole("listitem").filter({hasText:/Nigerian Breweries.*2 complete sets out/}).waitFor();
+  await outgoing.getByRole("listitem").filter({hasText:/Guinness.*1 complete set out/}).waitFor();
+  assert.equal(await outgoing.getByRole("listitem").count(),2);
+  assert.equal(await recorded.getByText(/returned sets used|matching full empt/).count(),0);
+  assert.deepEqual((await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot})).data.recent,
+    afterGroups.data.recent,"Reopening Records must not rewrite the receipt.");
+  console.log("PASS: Android saves actual partial counts for two breweries as one receipt without using identified crates.");
+
+  await page.getByRole("link",{name:"Record purchase",exact:true}).click();
+  await page.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Record another purchase",exact:true}).click();
+  await search.waitFor();
+  await search.fill("Medium Heineken");
+  await drinks.getByRole("button",{name:/^Medium Heineken.*20 per crate/i}).click();
+  await page.getByLabel("Full crates",{exact:true}).fill("1");
+  await page.getByLabel("Cost per crate (₦)",{exact:true}).fill("18700");
+  await page.getByRole("button",{name:"Add to purchase",exact:true}).click();
+  await page.getByRole("button",{name:"Next: Empties",exact:true}).click();
+  await page.getByRole("button",{name:"None sent",exact:true}).click();
+  await page.getByText(/crates? in · No empties out$/).waitFor();
+  await save.click();
+  await page.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor();
+  const noOut=await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot});
+  assert.ifError(noOut.error);
+  assert.deepEqual(noOut.data.returnedCrateStock,afterGroups.data.returnedCrateStock);
+  assert.equal(exactCounts(),exactBefore);
+  assert.equal(readStock(sql),140);
+  const newNone=noOut.data.recent.find(r=>!afterGroups.data.recent.some(old=>old.id===r.id));
+  assert.ok(newNone&&newNone.lines.length===1&&newNone.lines[0].fullCratesOut===0);
+  console.log("PASS: None sent saves a full-crate purchase without deducting any empties.");
+
 
 }

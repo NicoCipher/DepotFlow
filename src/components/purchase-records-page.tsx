@@ -1,6 +1,7 @@
 import Link from "next/link";
+import { PurchaseBreweryEmpties } from "@/components/purchase-brewery-empties";
 import { CustomerIcon } from "@/components/customer-icon";
-import { deliveryMoney, purchaseQuantity, readDeliveryReceipt, type DeliveryReceipt } from "@/domain/stock-deliveries";
+import { deliveryMoney, purchaseQuantity, purchaseReceiptBreweryTotals, readDeliveryReceipt, type DeliveryReceipt } from "@/domain/stock-deliveries";
 import { purchasePackageLabel } from "@/domain/purchase-catalogue";
 import { isUuid } from "@/domain/ids";
 import { recordDate } from "@/domain/records";
@@ -29,8 +30,10 @@ function RecordReceipt({purchase}: {purchase:DeliveryReceipt}) {
     <ul className="divide-y divide-[var(--rule)] border-t border-[var(--rule)]" aria-label="Purchase receipt">
       {purchase.lines.map(line => {
         const unit=line.packKind ? purchasePackageLabel(line.packKind) : line.returnable===false ? "pack" : "crate";
+        const exactFull = line.fullCratesOut === undefined ? undefined
+          : line.fullCratesOut - (line.breweryReturnsOut ?? 0) - (line.alternateCratesOut ?? 0);
         const sent=[
-          (line.fullCratesOut ?? 0)>0 ? `${line.fullCratesOut} full empties` : "",
+          (exactFull ?? 0)>0 ? `${exactFull} matching full ${exactFull === 1 ? "empty" : "empties"}` : "",
           (line.extraCratesOut ?? 0)>0 ? `${line.extraCratesOut} extra empty crates` : "",
           (line.emptyBottlesOut ?? 0)>0 ? `${line.emptyBottlesOut} loose empties` : "",
         ].filter(Boolean);
@@ -42,12 +45,12 @@ function RecordReceipt({purchase}: {purchase:DeliveryReceipt}) {
             {line.returnable===true&&line.crates>0&&line.fullCratesOut===0
               &&<p className="text-xs text-[var(--review-muted)]">No full empties sent</p>}
             {sent.length>0&&<p className="text-xs text-[var(--review-muted)]">{sent.join(" + ")} out</p>}
-            {(line.breweryReturnsOut??0)>0&&<p className="text-xs text-[var(--review-muted)]">{line.breweryReturnsOut} returned sets used</p>}
             {(line.alternateCratesOut??0)>0&&<p className="text-xs text-[var(--review-muted)]">{line.alternateCratesOut} × {line.alternateCrateName} used</p>}
           </div><strong className="shrink-0 tabular-nums">{deliveryMoney(line.subtotal)}</strong>
         </li>;
       })}
     </ul>
+    <PurchaseBreweryEmpties groups={purchaseReceiptBreweryTotals(purchase.lines)} />
     <p className="break-all border-t border-[var(--rule)] py-2 text-xs text-[var(--review-muted)]">Reference: {purchase.id}</p>
   </details>;
 }
