@@ -38,6 +38,11 @@ try {
   await assert.rejects(issue([a,v,c,t,2,0]), /Not enough verified bare crates/);
   await assert.rejects(issue([b,s,d,u,1,0]), /Packing sale not found/);
   const receipt = async (business, sale) => (await db.query("select private.packing_crates_for_receipt($1,$2) as items",[business,sale])).rows[0].items;
+  const account = async (business, customer) => (await db.query("select private.packing_crates_for_account($1,$2) as account",[business,customer])).rows[0].account;
+  const initialLoan = {saleId:s,crateTypeId:t,name:"Packing crate",quantityOwed:2,depositPerCrate:1200};
+  assert.deepEqual(await account(a,c),{outstandingCrates:2,loans:[initialLoan]});
+  assert.deepEqual(await account(b,c),{outstandingCrates:0,loans:[]});
+  assert.deepEqual(await account(a,d),{outstandingCrates:0,loans:[]});
   const initialReceipt = [{crateTypeId:t,name:"Packing crate",quantity:2,depositPerCrate:1200,depositTotal:2400}];
   assert.deepEqual(await receipt(a,s),initialReceipt);
   assert.deepEqual(await receipt(b,s),[]);
@@ -48,17 +53,21 @@ try {
   const first = (await intake(partial)).rows[0];
   assert.equal(first.refund_eligible,1200);
   assert.deepEqual((await intake(partial)).rows[0],first);
+  assert.deepEqual(await account(a,c),{outstandingCrates:1,loans:[{...initialLoan,quantityOwed:1}]});
   await assert.rejects(intake([a,r,s,c,t,2]), /return changed/);
   assert.equal(await stock(a,t),2);
   await assert.rejects(intake([b,n,s,d,u,1]), /Packing loan not found/);
   await assert.rejects(intake([a,n,s,d,t,1]), /Packing loan not found/);
   await intake([a,n,s,c,t,1]);
+  assert.deepEqual(await account(a,c),{outstandingCrates:0,loans:[]});
   assert.deepEqual(await receipt(a,s),initialReceipt);
   await assert.rejects(intake([a,z,s,c,t,1]), /still owed/);
   assert.equal(await stock(a,t),3);
   await issue([a,v,c,t,1,0]);
   assert.deepEqual(await receipt(a,v),[{crateTypeId:t,name:"Renamed",quantity:1,depositPerCrate:0,depositTotal:0}]);
+  assert.deepEqual(await account(a,c),{outstandingCrates:1,loans:[{saleId:v,crateTypeId:t,name:"Renamed",quantityOwed:1,depositPerCrate:0}]});
   assert.equal((await intake([a,z,v,c,t,1])).rows[0].refund_eligible,0);
+  assert.deepEqual(await account(a,c),{outstandingCrates:0,loans:[]});
   assert.equal(await stock(a,t),3);
   assert.equal(await stock(b,u),9);
   await db.exec("begin");
@@ -89,8 +98,9 @@ try {
     has_function_privilege(role, 'private.issue_packing_crate(uuid,uuid,uuid,uuid,integer,integer)','execute') as can_issue,
     has_function_privilege(role, 'private.return_packing_crate(uuid,uuid,uuid,uuid,uuid,integer)','execute') as can_return,
     has_function_privilege(role, 'private.reclassify_packing_bare_crates(uuid,uuid,uuid,integer,integer)','execute') as can_reclassify,
-    has_function_privilege(role, 'private.packing_crates_for_receipt(uuid,uuid)','execute') as can_read_receipt
+    has_function_privilege(role, 'private.packing_crates_for_receipt(uuid,uuid)','execute') as can_read_receipt,
+    has_function_privilege(role, 'private.packing_crates_for_account(uuid,uuid)','execute') as can_read_account
     from (values ('anon'), ('authenticated'), ('service_role')) as roles(role)`);
-  assert.ok(grants.rows.every(x=>!x.can_read&&!x.can_issue&&!x.can_return&&!x.can_reclassify&&!x.can_read_receipt));
-  console.log("Packing ledger: exact stock, no/paid deposits, partial return, retries, rollback, depot isolation, no double counting, immutable receipt lines, and private access passed.");
+  assert.ok(grants.rows.every(x=>!x.can_read&&!x.can_issue&&!x.can_return&&!x.can_reclassify&&!x.can_read_receipt&&!x.can_read_account));
+  console.log("Packing ledger: exact stock, no/paid deposits, partial return, retries, rollback, depot isolation, no double counting, immutable receipts, scoped outstanding crates, and private access passed.");
 } finally { await db.close(); }

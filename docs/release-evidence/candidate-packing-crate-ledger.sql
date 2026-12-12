@@ -208,4 +208,22 @@ as $body$
   where business_id = p_business and sale_id = p_sale;
 $body$;
 revoke all on function private.packing_crates_for_receipt(uuid,uuid) from public, anon, authenticated, service_role;
+
+-- Outstanding alone, separately from ordinary empty returns and money owed.
+-- Readers must authorize the exact depot/customer before invoking this
+-- private routine; no browser/API role may call it directly.
+create function private.packing_crates_for_account(p_business uuid, p_customer uuid)
+returns jsonb language sql stable set search_path = ''
+as $body$
+  select jsonb_build_object(
+    'outstandingCrates', coalesce(sum(issued - returned),0),
+    'loans', coalesce(jsonb_agg(jsonb_build_object(
+      'saleId', sale_id, 'crateTypeId', crate_type_id, 'name', crate_label,
+      'quantityOwed', issued - returned, 'depositPerCrate', deposit_per_crate
+    ) order by created_at, sale_id, crate_type_id), '[]'::jsonb)
+  )
+  from private.packing_crate_loans
+  where business_id = p_business and customer_id = p_customer and returned < issued;
+$body$;
+revoke all on function private.packing_crates_for_account(uuid,uuid) from public, anon, authenticated, service_role;
 commit;

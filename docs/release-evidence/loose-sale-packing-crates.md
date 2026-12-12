@@ -38,3 +38,14 @@ Run the lock fixture with `node scripts/test-packing-crate-race.mjs` and locally
 ### Keep the issued receipt stable
 
 The scoped packing receipt lines now read the originally issued quantity, crate name and crate-only deposit from the loan snapshot. Renaming the stock type or returning the crate does not change the issued lines. No packing loan produces an empty list, not a change to the existing drink receipt. Neither the private routine nor the ledger is exposed to API roles. The future receipt route must place these lines alongside, not inside, drink charges, after authorizing the exact sale.
+
+### Return the original loan from the existing customer account
+
+The private account query returns only still-owed packing crates. It keeps the
+exact customer scope, sale/type identity, and original amount held per crate;
+it does not turn a deposit into money owed. A partial return decrements the
+outstanding count. A fully returned crate disappears from the owed list
+without changing the original receipt. Use the existing crate balance card
+and breakdown rather than adding a second balance row. The application reader
+must authorize the account and count this independent balance once, not
+mirror it into ordinary crate debt.
