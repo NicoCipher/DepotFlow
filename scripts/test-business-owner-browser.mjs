@@ -1069,9 +1069,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     if (fill) {
       await tab.getByLabel("Full crates", { exact: true }).fill("1");
       await tab.getByLabel("Cost per crate (₦)", { exact: true }).fill("6000");
-      // A prior rehearsal or same-profile tab can have staged this same drink.
-      // Both routes must still create a fresh, independent stock review.
-      await tab.getByRole("button", { name: /^(Add to purchase|Update drink)$/ }).click();
+      await tab.getByRole("button", { name: "Add to purchase", exact: true }).click();
     }
     await tab.getByRole("button", { name: "Next: Empties" }).click();
     if (choice === "retained") {
@@ -1090,6 +1088,10 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     const second = { stock: 43, empties: 0, receipts: 2, movements: 2, requests: 2 };
     assert.deepEqual(receiptSnapshot(), opening);
     for (const tab of [receiving, otherReceiving]) {
+      // Each review represents a separately entered purchase. Earlier rehearsal
+      // edits and the other tab share this disposable browser's editable draft.
+      // Isolate only that draft; leave server-side saved/uncertain attempts intact.
+      await page.evaluate((key) => localStorage.removeItem(key), `depotflow:purchase-draft:v1:${actorId}:${businessId}`);
       assert.equal((await tab.goto(receiveURL))?.status(), 200);
       await verifyReview(tab);
     }
