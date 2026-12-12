@@ -118,7 +118,7 @@ export function CustomerAccountBalances({ money, crates, bottles, attention, dep
     ...(crates === undefined ? [] : [{ label: "Empty crates owed", icon: "crate" as const, value: crates ?? "Unavailable" }]),
     ...(bottles === undefined ? [] : [{ label: "Empty bottles owed", icon: "bottle" as const, value: bottles ?? "Unavailable" }]),
   ];
-  const oneLine = compact && tiles.length === 1 && attention === undefined && deposit === undefined;
+  const oneLine = compact === true && tiles.length === 1 && attention === undefined && deposit === undefined;
   return <section aria-labelledby="customer-balances" className="min-w-0">
     <div className={oneLine ? "sr-only" : "mb-2 flex flex-wrap items-center justify-between gap-2"}>
       <h2 id="customer-balances" className="text-xl font-semibold">Current balances</h2>
