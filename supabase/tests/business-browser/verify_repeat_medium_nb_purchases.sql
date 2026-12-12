@@ -65,6 +65,18 @@ begin
     or not (public.stock_delivery_overview(d)->'returnedCrateStock' @> '{"NB":2}')
     or (select total_bottles from public.stock where business_id=d and product_id=medium_row.id)<>60
  then raise exception 'Two receipts did not keep distinct cost, stock, pool and retry results'; end if;
+ -- In a second tab, the draft still shows three sets after another receipt spent one.
+ -- Use the current drink stock so only the stale NB snapshot can explain rejection.
+ begin
+  perform public.record_stock_delivery(d,gen_random_uuid(),dt,
+    jsonb_build_array((lines->0) || '{"expected_stock":60}'::jsonb));
+  raise exception 'Stale repeat purchase could spend from the NB pool';
+ exception when invalid_parameter_value then
+  if sqlerrm not like '%Returned crate counts changed%' then raise; end if;
+ end;
+ if not (public.stock_delivery_overview(d)->'returnedCrateStock' @> '{"NB":2}')
+    or (select total_bottles from public.stock where business_id=d and product_id=medium_row.id)<>60
+ then raise exception 'Stale repeat purchase changed stock or the pool'; end if;
  perform public.record_first_catalogue_purchase(d,gen_random_uuid(),life,dt,1,9000,12,0);
  select * into strict life_row from public.products where business_id=d and catalogue_product_id=life;
  begin
