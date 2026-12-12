@@ -15,6 +15,9 @@ try {
     create role service_role;
     create table public.customers(business_id uuid not null, id uuid primary key, unique(business_id,id));
     create table public.crate_types(business_id uuid not null, id uuid primary key, unique(business_id,id));
+    create table public.empty_crate_stock(business_id uuid not null, crate_type_id uuid not null,
+      quantity integer not null check(quantity >= 0), primary key(business_id,crate_type_id),
+      foreign key(business_id,crate_type_id) references public.crate_types(business_id,id));
     create table public.sales(business_id uuid not null, id uuid primary key, customer_id uuid not null,
       unique(business_id,id), foreign key(business_id,customer_id) references public.customers(business_id,id));
   `);
@@ -55,10 +58,29 @@ try {
   await db.exec("rollback");
   assert.equal(await stock(b,u),9);
   assert.equal((await db.query("select count(*)::int as total from private.packing_crate_loans where business_id=$1",[b])).rows[0].total,0);
+  await db.query("insert into public.empty_crate_stock values ($1,$2,1),($3,$4,1)",[a,t,b,u]);
+  const exact = async (business,crate) => (await db.query("select quantity from public.empty_crate_stock where business_id=$1 and crate_type_id=$2",[business,crate])).rows[0].quantity;
+  const classify = (args) => db.query("select * from private.reclassify_packing_bare_crates($1,$2,$3,$4,$5)",args);
+  const spend = (business,crate) => db.query("update public.empty_crate_stock set quantity=quantity-1 where business_id=$1 and crate_type_id=$2 and quantity>=1 returning quantity",[business,crate]);
+  const review = [a,id(41),t,1,1];
+  const saved = (await classify(review)).rows[0];
+  assert.equal(await exact(a,t),0);
+  assert.equal(await stock(a,t),4);
+  assert.equal((await spend(a,t)).rows.length,0);
+  assert.deepEqual((await classify(review)).rows[0],saved);
+  assert.equal(await stock(a,t),4);
+  await assert.rejects(classify([a,id(41),u,1,1]),/already used/);
+  await assert.rejects(classify([b,id(43),t,1,1]),/Exact crate stock changed/);
+  // Purchase wins the opposite ordering: old review cannot open a second bucket.
+  assert.equal((await spend(b,u)).rows[0].quantity,0);
+  await assert.rejects(classify([b,id(42),u,1,1]),/Exact crate stock changed/);
+  assert.equal(await stock(b,u),9);
+  assert.equal(await exact(b,u),0);
   const grants = await db.query(`select role, has_table_privilege(role,'private.packing_crate_loans','select') as can_read,
     has_function_privilege(role, 'private.issue_packing_crate(uuid,uuid,uuid,uuid,integer,integer)','execute') as can_issue,
-    has_function_privilege(role, 'private.return_packing_crate(uuid,uuid,uuid,uuid,uuid,integer)','execute') as can_return
+    has_function_privilege(role, 'private.return_packing_crate(uuid,uuid,uuid,uuid,uuid,integer)','execute') as can_return,
+    has_function_privilege(role, 'private.reclassify_packing_bare_crates(uuid,uuid,uuid,integer,integer)','execute') as can_reclassify
     from (values ('anon'), ('authenticated'), ('service_role')) as roles(role)`);
-  assert.ok(grants.rows.every(x=>!x.can_read&&!x.can_issue&&!x.can_return));
-  console.log("Packing ledger: exact stock, no/paid deposits, partial return, retries, rollback, depot isolation and private access passed.");
+  assert.ok(grants.rows.every(x=>!x.can_read&&!x.can_issue&&!x.can_return&&!x.can_reclassify));
+  console.log("Packing ledger: exact stock, no/paid deposits, partial return, retries, rollback, depot isolation, no double counting, and private access passed.");
 } finally { await db.close(); }

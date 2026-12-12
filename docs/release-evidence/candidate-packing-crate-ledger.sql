@@ -128,4 +128,63 @@ end;
 $body$;
 revoke all on function private.issue_packing_crate(uuid,uuid,uuid,uuid,integer,integer),
   private.return_packing_crate(uuid,uuid,uuid,uuid,uuid,integer) from public, anon, authenticated, service_role;
+
+-- This workflow is deliberately unavailable to application roles. Future
+-- integration must use an owner-authorized, one-time physical review ID and
+-- the existing audited stock-write contract. A typed stock count alone is
+-- not evidence that any of its crates are unpaired. No stock is copied by
+-- installing this candidate.
+create table private.packing_crate_reclassifications (
+  business_id uuid not null,
+  review_id uuid not null,
+  crate_type_id uuid not null,
+  exact_before integer not null check (exact_before >= 0),
+  quantity integer not null check (quantity > 0 and quantity <= exact_before),
+  recorded_at timestamptz not null default clock_timestamp(),
+  primary key (business_id, review_id),
+  foreign key (business_id, crate_type_id)
+    references private.packing_bare_crate_stock(business_id, crate_type_id)
+);
+create index packing_crate_reclassifications_stock
+  on private.packing_crate_reclassifications(business_id, crate_type_id);
+alter table private.packing_crate_reclassifications enable row level security;
+revoke all on private.packing_crate_reclassifications from public, anon, authenticated, service_role;
+
+create function private.reclassify_packing_bare_crates(p_business uuid, p_review uuid, p_type uuid,
+  p_expected_exact integer, p_verified_bare integer)
+returns private.packing_crate_reclassifications language plpgsql set search_path = ''
+as $body$
+declare v_transfer private.packing_crate_reclassifications;
+begin
+  if p_business is null or p_review is null or p_type is null
+    or p_expected_exact is null or p_verified_bare is null
+    or p_verified_bare < 1 or p_expected_exact < p_verified_bare then
+    raise exception 'Invalid physical packing crate review' using errcode = '22023';
+  end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('packing-reclassify:' || p_business::text || ':' || p_review::text, 0));
+  select * into v_transfer from private.packing_crate_reclassifications
+    where business_id = p_business and review_id = p_review;
+  if found then
+    if v_transfer.crate_type_id <> p_type or v_transfer.exact_before <> p_expected_exact
+      or v_transfer.quantity <> p_verified_bare then
+      raise exception 'Packing crate review already used' using errcode = '22023';
+    end if;
+    return v_transfer;
+  end if;
+  -- Conditional update locks the same exact row that an ordinary purchase
+  -- spends. A wait on another transaction must recheck the reviewed count.
+  update public.empty_crate_stock set quantity = quantity - p_verified_bare
+    where business_id = p_business and crate_type_id = p_type and quantity = p_expected_exact;
+  if not found then raise exception 'Exact crate stock changed; review the physical count again' using errcode = '40001'; end if;
+  insert into private.packing_bare_crate_stock(business_id, crate_type_id, quantity)
+    values(p_business, p_type, p_verified_bare)
+    on conflict (business_id, crate_type_id) do update
+      set quantity = packing_bare_crate_stock.quantity + excluded.quantity;
+  insert into private.packing_crate_reclassifications(business_id, review_id, crate_type_id, exact_before, quantity)
+    values(p_business, p_review, p_type, p_expected_exact, p_verified_bare) returning * into v_transfer;
+  return v_transfer;
+end;
+$body$;
+revoke all on function private.reclassify_packing_bare_crates(uuid,uuid,uuid,integer,integer)
+  from public, anon, authenticated, service_role;
 commit;
