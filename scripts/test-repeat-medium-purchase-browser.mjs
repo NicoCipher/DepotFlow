@@ -100,6 +100,13 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await drinks.getByRole("button",{name:/Medium Heineken.*20 per crate/i}).click();
   await page.getByLabel("Full crates",{exact:true}).fill("1");
   await page.getByLabel("Cost per crate (₦)",{exact:true}).fill("18500");
+  assert.equal((await page.goto(`${base}/businesses/${depot}/stock`)).status(),200);
+  assert.equal((await page.goto(route)).status(),200);
+  await page.getByLabel("Cost per crate (₦)",{exact:true}).waitFor();
+  assert.equal(await page.getByLabel("Full crates",{exact:true}).inputValue(),"1");
+  assert.equal(await page.getByLabel("Cost per crate (₦)",{exact:true}).inputValue(),"18500");
+  assert.deepEqual(await proof(40,poolBefore),initial,"A restored draft cannot write a purchase");
+  console.log("PASS: Android regular purchase restores unsaved quantity/cost after visiting Stock, without a receipt or movement.");
   await page.getByRole("button",{name:"Add to purchase",exact:true}).click();
   await page.getByRole("button",{name:"Next: Empties",exact:true}).click();
   const sent=page.getByLabel("Medium Heineken · Full empties sent",{exact:true});
@@ -136,6 +143,12 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   assert.equal(await page.getByRole("group",{name:"What went out?"}).count(),0);
   await page.getByLabel("Cartons received",{exact:true}).fill("2");
   await page.getByLabel("Cost per carton (₦)",{exact:true}).fill("14000");
+  assert.equal((await page.goto(`${base}/businesses/${depot}/stock`)).status(),200);
+  assert.equal((await page.goto(route)).status(),200);
+  await page.getByRole("heading",{name:"Amstel Can",exact:true}).waitFor();
+  assert.equal(await page.getByLabel("Cartons received",{exact:true}).inputValue(),"2");
+  assert.equal(await page.getByLabel("Cost per carton (₦)",{exact:true}).inputValue(),"14000");
+  console.log("PASS: Android first catalogue purchase restores a carton draft, without submitting it.");
   await page.getByRole("button",{name:"Review purchase",exact:true}).click();
   await page.getByText(/2 cartons · 48 cans/).waitFor();
   assert.deepEqual(await proof(60,poolBefore-1),after,"Sealed-pack review must not write a purchase");
@@ -150,6 +163,7 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   assert.equal(sql(`select s.total_bottles from public.stock s join public.products p on p.id=s.product_id
         where p.id='${canReceipt.lines[0].productId}' and p.crate_type_id is null and p.purchase_only and not p.is_active`),"48");
   await page.reload();
+  await search.waitFor();
   assert.deepEqual(await proof(60,poolBefore-1),withCans,"Sealed purchase was duplicated on reload");
   console.log("PASS: real Android-sized first sealed Amstel purchase writes one receipt, adds 48 cans and uses zero empties.");
 }
