@@ -108,8 +108,9 @@ export function CustomerAccountHeader({ name, phone, subtitle, archived, manageH
   </header>;
 }
 
-export function CustomerAccountBalances({ money, crates, bottles, attention, deposit, compact, moneyUnavailable }: Balances & {
+export function CustomerAccountBalances({ money, crates, bottles, attention, deposit, compact, moneyUnavailable, breakdown }: Balances & {
   attention?: boolean; deposit?: number; compact?: boolean; moneyUnavailable?: boolean;
+  breakdown?: Partial<Record<"money" | "crate" | "bottle", ReactNode>>;
 }) {
   const tiles = [
     { label: "Money owed", icon: "money" as const, value: moneyUnavailable ? "Unavailable" : money === null ? "Not recorded" : formatNaira(money), highlight: (money ?? 0) > 0 },
@@ -123,13 +124,23 @@ export function CustomerAccountBalances({ money, crates, bottles, attention, dep
       {attention !== undefined && <Attention value={attention}/>}
     </div>
     <div className={`grid gap-2 ${tiles.length > 1 ? "grid-cols-2 sm:grid-cols-3" : ""}`}>
-      {tiles.map((tile, i) => <div key={tile.label} data-balance-tone={"highlight" in tile && tile.highlight ? "due" : "neutral"}
-        className={`customer-account-balance min-w-0 rounded-xl border px-3 py-2.5 ${oneLine ? "flex flex-wrap items-center justify-between gap-x-3 gap-y-1" : ""} ${i === 0 && tiles.length > 1 ? "col-span-2 sm:col-span-1" : ""}`}>
-        <div data-balance-label className="flex items-center gap-2 text-sm font-semibold">
-          <CustomerIcon name={tile.icon} className="size-4 shrink-0"/>{tile.label}
-        </div>
-        <p className={`max-w-full wrap-break-word font-bold tracking-tight tabular-nums ${oneLine ? "text-xl" : "mt-1 text-2xl sm:text-3xl"}`}>{tile.value}</p>
-      </div>)}
+      {tiles.map((tile, i) => {
+        const detail = breakdown?.[tile.icon];
+        const tone = "highlight" in tile && tile.highlight ? "due" : "neutral";
+        const shell = `customer-account-balance min-w-0 rounded-xl border ${i === 0 && tiles.length > 1 ? "col-span-2 sm:col-span-1" : ""}`;
+        const inset = `px-3 py-2.5 ${oneLine ? "flex flex-wrap items-center justify-between gap-x-3 gap-y-1" : ""}`;
+        const body = <>
+          <div data-balance-label className="flex items-center gap-2 text-sm font-semibold">
+            <CustomerIcon name={tile.icon} className="size-4 shrink-0"/>{tile.label}
+            {detail && <CustomerIcon name="chevron" className="ml-auto size-4 shrink-0 group-open/customer-tile:rotate-90"/>}
+          </div>
+          <p className={`max-w-full wrap-break-word font-bold tracking-tight tabular-nums ${oneLine ? "text-xl" : "mt-1 text-2xl sm:text-3xl"}`}>{tile.value}</p>
+        </>;
+        return detail ? <details key={tile.label} data-balance-tone={tone} className={`group/customer-tile ${shell}`}>
+          <summary className={`list-none cursor-pointer rounded-xl [&::-webkit-details-marker]:hidden ${inset}`}>{body}</summary>
+          <div className="mx-3 space-y-2 border-t border-[var(--rule)] py-2 text-xs">{detail}</div>
+        </details> : <div key={tile.label} data-balance-tone={tone} className={`${shell} ${inset}`}>{body}</div>;
+      })}
     </div>
     {deposit !== undefined && <p className="mt-2 px-1 text-sm text-stone-600">
       Deposit held: <strong className="text-stone-900">{formatNaira(deposit)}</strong>
