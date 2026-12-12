@@ -1,14 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { breweryLabels } from "@/domain/brewery-surplus-empty-stock";
+import { breweryLabels, type Brewery } from "@/domain/brewery-surplus-empty-stock";
 import { useEffect, useState, useTransition } from "react";
 import { classifyCataloguePurchaseChoices, firstCataloguePurchaseKey, purchaseCatalogueMatches, purchasePackageLabel, type CataloguePurchaseChoice } from "@/domain/purchase-catalogue";
 import { CustomerIcon } from "@/components/customer-icon";
 import { PurchaseFirstCatalogue } from "@/components/purchase-first-catalogue";
 import { ProductImage } from "@/components/product-image";
 import { SaleIcon } from "@/components/sale-icon";
-import { completeBreweryChoices, deliveryMoney, mediumNbQuickSelection, plannedPurchaseProducts, positiveWhole, purchaseCount, purchaseLineCost, purchaseQuantity, reviewDelivery, type DeliveryAttempt, type DeliveryEntry, type DeliveryProduct, type DeliveryReceipt } from "@/domain/stock-deliveries";
+import { applyPooledPurchaseCounts, pooledPurchaseGroups, completeBreweryChoices, deliveryMoney, mediumNbQuickSelection, plannedPurchaseProducts, positiveWhole, purchaseCount, purchaseLineCost, purchaseQuantity, reviewDelivery, type DeliveryAttempt, type DeliveryEntry, type DeliveryProduct, type DeliveryReceipt } from "@/domain/stock-deliveries";
 import { dismissStockPurchase, resumeStockPurchase, reviewStockPurchase, saveStockDelivery, type DeliverySave } from "@/lib/depot/delivery-actions";
 
 type Review = ReturnType<typeof reviewDelivery>;
@@ -48,6 +48,8 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
   const [query, setQuery] = useState("");
   const [showAll, setShowAll] = useState(false);
   const [emptiesDetails, setEmptiesDetails] = useState(false);
+  const [pooledCounts, setPooledCounts] = useState<Partial<Record<Brewery, string>>>({});
+  const [pooledReview, setPooledReview] = useState(false);
   const [editEmpties, setEditEmpties] = useState<string[]>([]);
   const [verified, setVerified] = useState<Review>();
   const [requestId, setRequestId] = useState<string>();
@@ -101,6 +103,8 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
   function startReview() {
     if (!entries.length || pending) return;
     setMessage("");
+    setPooledCounts({});
+    setPooledReview(false);
     start(async () => {
       const answer = await reviewStockPurchase(businessId, ownerId, entries, true)
         .catch(() => ({ message: "Couldn’t check the empties. Try again." }));
@@ -237,7 +241,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
     </div>;
   }
 
-  function confirmEmpties(nextEntries = entries) {
+  function confirmEmpties(nextEntries = entries, usePool = false) {
     if (pending) return;
     const missing = businessId && fullReturnable.find(({ product }) => !nextEntries.find(line => line.productId === product.id)?.fullCratesOut?.trim());
     if (missing) { setMessage(`Enter how many full empties went out for ${missing.product.name}.`); return; }
@@ -257,6 +261,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
         .catch(() => ({ message: "Couldn’t check the empties. Try again." }));
       if ("message" in answer) { setMessage(answer.message); return; }
       setEntries(nextEntries);
+      setPooledReview(usePool);
       setVerified(answer.draft);
       setRequestId(crypto.randomUUID());
       move("review");
@@ -286,6 +291,20 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
   const simpleEmpties = businessId !== null && !emptiesDetails;
   const fullReturnable = verified?.items.filter(({ product, crates }) => product.returnable && crates > 0) ?? [];
   const matchingCount = fullReturnable.reduce((count, { crates }) => count + crates, 0);
+  const pooledGroups = pooledPurchaseGroups(fullReturnable);
+  function confirmPooledEmpties() {
+    if (!verified) return;
+    try {
+      const apportioned = applyPooledPurchaseCounts(entries, verified.items, pooledCounts);
+      if (!apportioned.some(line => !!line.returnedOut)) {
+        setMessage("Enter what went out, or choose None sent.");
+        return;
+      }
+      confirmEmpties(apportioned, true);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Check how many complete sets you sent.");
+    }
+  }
   function quickEmpties(mode: "none" | "matching" | "brewery") {
     const counts = new Map(fullReturnable.map(({ product, crates }) => [product.id, mode === "none" ? 0 : crates]));
     return entries.map(line => ({
@@ -332,6 +351,19 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
           </button>
           <p id="matching-empties-exact" className="mt-1 text-xs text-[var(--review-muted)]">{matchingEmpties.map(row => row.used + " × " + row.name).join(" · ")}</p>
         </div>}
+        {pooledGroups.length > 0 && <details className="border-b border-[var(--rule)] pb-2">
+          <summary className="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-semibold">
+            <CustomerIcon name="crate" className="size-4" /> Count complete sets by brewery
+          </summary>
+          <p className="mb-2 text-xs text-[var(--review-muted)]">Use this for sets from the shared brewery balance only. For separately tracked crates or loose bottles, use Enter empties sent.</p>
+          {pooledGroups.map(group => <label key={group.brewery} className="grid grid-cols-[1fr_auto] items-center gap-x-3 border-t border-[var(--rule)] py-2 text-sm">
+            <span className="font-semibold">{group.label}<small className="block font-normal text-[var(--review-muted)]">Up to {group.max} for this purchase</small></span>
+            <input aria-label={`${group.label} complete sets sent`} inputMode="numeric" placeholder="0" maxLength={10} disabled={pending}
+              className="w-20! text-right tabular-nums" value={pooledCounts[group.brewery] ?? ""}
+              onChange={event => { const value = event.target.value; setPooledCounts(current => ({ ...current, [group.brewery]: value })); setMessage(""); }} />
+          </label>)}
+          <button type="button" className="primary mt-2 min-h-11 w-full" disabled={pending} onClick={confirmPooledEmpties}>Review sets sent</button>
+        </details>}
         <button type="button" disabled={pending} className="depot-flow-control min-h-11" onClick={() => { setEmptiesDetails(true); setMessage(""); }}>
           <CustomerIcon name="chevron" className="size-4" /> Enter empties sent
         </button>
@@ -471,7 +503,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
       <ul className="divide-y divide-[var(--rule)]">
         {verified.items.map(({ product, crates, loose, cost, subtotal, returnedOut, swapOut }) => <li key={product.id} className="flex justify-between gap-3 py-3">
           <div className="min-w-0"><strong className="block">{product.name}</strong><p className="text-sm text-stone-600">{purchaseQuantity(crates, loose, product.bottlesPerCrate, product.returnable, product.packKind)} · {deliveryMoney(cost)}/{product.returnable ? "crate" : purchasePackageLabel(product.packKind ?? "pack_bottles")}</p>
-            {(swapOut > 0 || returnedOut > 0) && <p className="text-xs text-stone-600">
+            {(swapOut > 0 || (!pooledReview && returnedOut > 0)) && <p className="text-xs text-stone-600">
               {[swapOut ? `${swapOut} × ${product.compatibleEmpty!.name}` : "",
                 returnedOut ? `${returnedOut} returned ${returnedOut === 1 ? "set" : "sets"}` : ""].filter(Boolean).join(" + ")} out
             </p>}
@@ -479,6 +511,11 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
           <strong className="shrink-0 tabular-nums">{deliveryMoney(subtotal)}</strong>
         </li>)}
       </ul>
+      {pooledReview && <ul aria-label="Complete sets sent" className="mt-3 border-t border-[var(--rule)] pt-2 text-sm">
+        {verified.returnedEmpties.map(group => <li key={group.brewery} className="flex justify-between gap-2">
+          <span>{group.name}</span><strong>{group.used} complete {group.used === 1 ? "set" : "sets"} out</strong>
+        </li>)}
+      </ul>}
       <div className="my-3 flex items-baseline justify-between gap-2 rounded-xl bg-emerald-50 px-3 py-3 text-emerald-950">
         <span className="text-sm font-semibold">Total cost</span><strong className="text-xl tabular-nums">{deliveryMoney(verified.total)}</strong>
       </div>
