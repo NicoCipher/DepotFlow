@@ -1065,19 +1065,19 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     'movements', (select count(*) from public.stock_movements where business_id='${businessId}' and product_id='${openingProductId}' and movement_type='receive'),
     'requests', (select count(*) from private.business_receiving_requests where business_id='${businessId}' and product_id='${openingProductId}')
   )`));
-  const verifyReview = async (tab, fill = true) => {
+  const verifyReview = async (tab, { fill = true, choice = "matching" } = {}) => {
     if (fill) {
       await tab.getByLabel("Full crates", { exact: true }).fill("1");
       await tab.getByLabel("Cost per crate (₦)", { exact: true }).fill("6000");
       await tab.getByRole("button", { name: "Add to purchase" }).click();
     }
     await tab.getByRole("button", { name: "Next: Empties" }).click();
-    if (fill) {
-      await tab.getByRole("heading", { name: "Did you send empties?" }).waitFor();
-      await tab.getByRole("button", { name: "Sent 1 matching crate", exact: true }).click();
-    } else {
+    if (choice === "retained") {
       await tab.getByRole("heading", { name: "What went out?", exact: true }).waitFor();
       await tab.getByRole("button", { name: "Review purchase", exact: true }).click();
+    } else {
+      await tab.getByRole("heading", { name: "Did you send empties?", exact: true }).waitFor();
+      await tab.getByRole("button", { name: choice === "none" ? "None sent" : "Sent 1 matching crate", exact: true }).click();
     }
     await tab.getByRole("button", { name: "Save purchase" }).waitFor();
   };
@@ -1103,7 +1103,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     assert.deepEqual(receiptSnapshot(), first, "A stale confirm must not post stock, receipt, movement or request");
     assert.equal(await receiving.getByRole("button", { name: "Save purchase" }).isDisabled(), true);
     await receiving.getByRole("button", { name: "Check again" }).click();
-    await verifyReview(receiving, false);
+    await verifyReview(receiving, { fill: false, choice: "retained" });
     await receiving.getByText("1 matching empties out", { exact: false }).waitFor();
     console.log("PASS: fresh stock review rejects stale purchases without changing any records.");
 
@@ -1178,7 +1178,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     await receiving.getByLabel("Cost per crate (₦)", { exact: true }).fill("6001");
     await receiving.getByText("₦3,000.50", { exact: true }).waitFor();
     await receiving.getByRole("button", { name: "Add to purchase", exact: true }).click();
-    await verifyReview(receiving, false);
+    await verifyReview(receiving, { fill: false, choice: "none" });
     await receiving.getByText("10 loose bottles in", { exact: false }).waitFor();
     await receiving.getByRole("button", { name: "Save purchase" }).click();
     await receiving.getByRole("heading", { name: "Purchase saved", exact: true }).waitFor();
