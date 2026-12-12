@@ -120,6 +120,7 @@ export function reviewDelivery(entries: DeliveryEntry[], products: DeliveryProdu
   if (entries.length < 1 || entries.length > 50) throw new Error("Add 1 to 50 drinks to this delivery.");
   const byId = new Map(products.map(product => [product.id, product]));
   const used = new Set<string>();
+  const mixed = entries.some(entry => byId.get(entry.productId)?.firstCatalogueId);
   const items = entries.map(entry => {
     const product = byId.get(entry.productId);
     if (!product || used.has(product.id)) throw new Error("Choose each available drink once.");
@@ -133,9 +134,9 @@ export function reviewDelivery(entries: DeliveryEntry[], products: DeliveryProdu
     if (subtotal > 999999999999 || product.stock + crates * product.bottlesPerCrate + loose > 2147483647)
       throw new Error(`Check the quantity and cost for ${product.name}.`);
     const explicitFullOut = entry.fullCratesOut !== undefined && entry.fullCratesOut !== "";
-    if (product.firstCatalogueId && product.returnable && !draftEmpties && !explicitFullOut)
+    if (mixed && product.returnable && crates > 0 && !draftEmpties && !explicitFullOut)
       throw new Error(`Enter how many full empties went out for ${product.name}.`);
-    const fullOut = explicitFullOut ? emptyOutCount(entry.fullCratesOut) : product.returnable && !product.purchaseOnly ? crates : 0;
+    const fullOut = explicitFullOut ? emptyOutCount(entry.fullCratesOut) : product.returnable && !product.purchaseOnly && !mixed ? crates : 0;
     const outCrates = emptyOutCount(entry.outCrates);
     const outBottles = emptyOutCount(entry.outBottles);
     const returnedOut = emptyOutCount(entry.returnedOut);
@@ -200,7 +201,7 @@ export function reviewDelivery(entries: DeliveryEntry[], products: DeliveryProdu
       byBottle.set(type, expectedEmptyBottles - outBottles);
     }
     return {
-      product_id: product.id, ...(product.firstCatalogueId ? { catalogue_id: product.firstCatalogueId } : {}), crates, ...((explicitFullOut || (product.purchaseOnly && product.returnable)) ? { full_crates_out: fullOut } : {}), ...(loose ? { loose_bottles: loose, extra_crates_out: outCrates,
+      product_id: product.id, ...(product.firstCatalogueId ? { catalogue_id: product.firstCatalogueId } : {}), crates, ...((explicitFullOut || ((product.purchaseOnly || mixed) && product.returnable)) ? { full_crates_out: fullOut } : {}), ...(loose ? { loose_bottles: loose, extra_crates_out: outCrates,
         empty_bottles_out: outBottles, expected_empty_bottles: expectedEmptyBottles } : {}), cost_per_crate: cost, crate_type_id: product.crateTypeId,
       ...(swapOut ? { alternate_crate_id: alternative!.id, alternate_crates_out: swapOut, expected_alternate_crates: expectedAlternate } : {}),
       ...(returnedOut ? { brewery_returns_out: returnedOut, expected_brewery_returns: expectedReturns } : {}),

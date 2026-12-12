@@ -181,7 +181,9 @@ test("a first drink and stocked drink share the exact empty crate count on one r
     { productId: stocked.id, crates: "2", cost: "9300" }];
   assert.throws(() => reviewDelivery(cart, [ice, stocked]), /how many full empties went out for Big Ice/);
   assert.equal(reviewDelivery(cart, [ice, stocked], true).total, 35450);
-  const sent = [{ ...cart[0], fullCratesOut: "1" }, cart[1]];
+  const missingStockedOut = [{ ...cart[0], fullCratesOut: "1" }, cart[1]];
+  assert.throws(() => reviewDelivery(missingStockedOut, [ice, stocked]), /how many full empties went out for Trophy/);
+  const sent = [missingStockedOut[0], { ...cart[1], fullCratesOut: "2" }];
   const reviewed = reviewDelivery(sent, [ice, stocked]);
   assert.equal(reviewed.total, 35450);
   assert.equal(reviewed.cratesOut, 3);

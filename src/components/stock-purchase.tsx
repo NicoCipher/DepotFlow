@@ -58,6 +58,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
   const productsById = new Map([...products, ...planned].map(product => [product.id, product]));
   const active = edit ? productsById.get(edit.productId) : undefined;
   const entered = new Map(entries.map(e => [e.productId, e]));
+  const mixedPurchase = entries.some(entry => productsById.get(entry.productId)?.firstCatalogueId);
   function entryQuantity(entry: DeliveryEntry, product: DeliveryProduct) {
     return purchaseQuantity(Number(entry.crates), entry.loose ?? 0, product.bottlesPerCrate, product.returnable, product.packKind);
   }
@@ -274,9 +275,9 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
         return <div key={product.id} className="mt-2 grid grid-cols-[1fr_auto] items-center gap-x-3 border-b border-[var(--rule)] pb-2">
           <label className="mb-0 text-sm font-semibold" htmlFor={`purchase-out-${product.id}`}>{product.name} · Full empties sent</label>
           <input id={`purchase-out-${product.id}`} inputMode="numeric" maxLength={10} disabled={pending}
-            className="w-20! text-right tabular-nums" value={entry?.fullCratesOut ?? (product.firstCatalogueId ? "" : String(product.purchaseOnly ? 0 : crates))}
+            className="w-20! text-right tabular-nums" value={entry?.fullCratesOut ?? (mixedPurchase ? "" : String(product.purchaseOnly ? 0 : crates))}
             onChange={e => changeOut(product.id, { fullCratesOut: e.target.value, returnedOut: "", swapOut: "" })}
-            onBlur={e => { if (e.target.value === "" && !product.firstCatalogueId) changeOut(product.id, { fullCratesOut: String(product.purchaseOnly ? 0 : crates) }); }} />
+            onBlur={e => { if (e.target.value === "" && !mixedPurchase) changeOut(product.id, { fullCratesOut: String(product.purchaseOnly ? 0 : crates) }); }} />
           <small className="col-span-2 text-stone-600">Enter 0 if you didn’t send any full empties.</small>
           {shortcut && <button type="button" className="depot-flow-control col-span-2 justify-self-start px-0 font-semibold"
             disabled={pending} onClick={() => changeOut(product.id, shortcut)}>

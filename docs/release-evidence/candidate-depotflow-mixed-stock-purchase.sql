@@ -199,6 +199,10 @@ begin
      end if;
      normalized:=normalized||jsonb_build_array(staged);
    else
+     if (j->>'expects_empties')::boolean and (j->>'crates')::numeric>0
+        and j->>'full_crates_out' is null then
+       raise exception 'Enter the actual number of full empties sent' using errcode='22023';
+     end if;
      normalized:=normalized||jsonb_build_array(j);
    end if;
  end loop;

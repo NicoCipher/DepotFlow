@@ -56,6 +56,12 @@ begin
  or exists(select from public.products where business_id=d and catalogue_product_id=big_ice) then
   raise exception 'First drink survived a failed second line';
  end if;
+ begin
+  perform pg_temp.mixed_test_attempt(d,req,dt,jsonb_build_array(a,b-'full_crates_out'));
+  raise exception 'Missing explicit stocked empties were accepted';
+ exception when invalid_parameter_value then
+  if sqlerrm not like '%actual number of full empties%' then raise; end if;
+ end;
  r:=pg_temp.mixed_test_attempt(d,req,dt,jsonb_build_array(a,b));
  select * into strict q from public.products where business_id=d and catalogue_product_id=big_ice;
  if r->>'total'<>'35450' or jsonb_array_length(r->'lines')<>2 or q.crate_type_id<>p.crate_type_id or q.is_active

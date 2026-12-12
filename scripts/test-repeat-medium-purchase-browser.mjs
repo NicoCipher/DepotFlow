@@ -161,8 +161,12 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await page.getByLabel("Full crates",{exact:true}).fill("1");
   await page.getByLabel("Cost per crate (₦)",{exact:true}).fill("16850");
   await page.getByRole("button",{name:"Add to purchase",exact:true}).click();
-  await search.fill("Medium Heineken");
-  await drinks.getByRole("button",{name:/Medium Heineken.*20 per crate/i}).click();
+  const stocked=prior.data.receipt.lines[0];
+  assert.equal(sql(`select is_active from public.products where business_id='${depot}' and id='${stocked.productId}'`),"t");
+  const activeStock=()=>Number(sql(`select total_bottles from public.stock where business_id='${depot}' and product_id='${stocked.productId}'`));
+  const stockedBefore=activeStock();
+  await search.fill(stocked.name);
+  await drinks.getByRole("button").filter({has:page.locator("strong").getByText(stocked.name,{exact:true})}).click();
   await page.getByLabel("Full crates",{exact:true}).fill("1");
   await page.getByLabel("Cost per crate (₦)",{exact:true}).fill("18500");
   await page.getByRole("button",{name:"Add to purchase",exact:true}).click();
@@ -172,13 +176,39 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await page.getByRole("button",{name:"Review purchase",exact:true}).click();
   await page.getByRole("alert").getByText(/how many full empties went out for Big Ice/i).waitFor();
   await bigOut.fill("1");
+  const stockedOut=page.getByLabel(stocked.name+" · Full empties sent",{exact:true});
+  assert.equal(await stockedOut.inputValue(),"");
+  await page.getByRole("button",{name:"Review purchase",exact:true}).click();
+  await page.getByRole("alert").getByText("Enter how many full empties went out for "+stocked.name+".",{exact:true}).waitFor();
+  assert.equal(await stockedOut.inputValue(),"","Blur must not assume any outgoing crates.");
+  await stockedOut.fill("0");
   await page.getByRole("button",{name:"Review purchase",exact:true}).click();
   await save.waitFor();
   assert.deepEqual(await proof(60,poolBefore-1),after,"Mixed review must not write a purchase");
   assert.equal(sql(`select quantity from public.empty_crate_stock where crate_type_id='${gn}'`),"2");
+  // Execute the signed save, but deliberately lose its HTTP response on this
+  // disposable localhost page. Retry must reopen the committed receipt.
+  let responseLost=false;
+  const loseSaveResponse=async intercepted=>{
+    if(intercepted.request().method()!=="POST"||!intercepted.request().headers()["next-action"])
+      return intercepted.continue();
+    const upstream=await intercepted.fetch();
+    assert.ok(upstream.ok());
+    responseLost=true;
+    await intercepted.abort("failed");
+  };
+  await page.route(route,loseSaveResponse);
   await save.click();
+  const retry=page.getByRole("button",{name:"Retry same purchase",exact:true});
+  await retry.waitFor();
+  assert.ok(responseLost,"Did not intercept the post-save response.");
+  await page.unroute(route,loseSaveResponse);
+  const recovered=await ownerClient.rpc("stock_delivery_attempt",{p_business_id:depot});
+  assert.ifError(recovered.error);
+  assert.equal(recovered.data?.receipt?.total,63350,"The first save must already have succeeded before retry.");
+  await retry.click();
   await page.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor();
-  const withCans=await proof(80,poolBefore-1);
+  const withCans=await proof(60,poolBefore-1);
   assert.equal(withCans.length,after.length+1);
   const mixed=withCans.find(r=>!after.some(prior=>prior.id===r.id));
   assert.equal(mixed.total,63350);
@@ -187,21 +217,24 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   const ice=mixed.lines.find(l=>l.name==="Big Ice");
   assert.equal(cans.packKind,"carton_cans");
   assert.equal(ice.fullCratesOut,1);
+  assert.equal(mixed.id,recovered.data.requestId);
+  assert.equal(mixed.lines.find(l=>l.productId===stocked.productId).fullCratesOut,0);
+  assert.equal(activeStock(),stockedBefore+stocked.bottlesPerCrate);
   assert.equal(sql(`select s.total_bottles from public.stock s join public.products p on p.id=s.product_id
         where p.id='${cans.productId}' and p.crate_type_id is null and p.purchase_only and not p.is_active`),"48");
   assert.equal(sql(`select s.total_bottles from public.stock s join public.products p on p.id=s.product_id
         where p.id='${ice.productId}' and p.crate_type_id='${gn}' and p.purchase_only and not p.is_active`),"12");
   await page.reload();
   await page.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor();
-  assert.deepEqual(await proof(80,poolBefore-1),withCans,"Mixed purchase was duplicated on reload");
+  assert.deepEqual(await proof(60,poolBefore-1),withCans,"Mixed purchase was duplicated on reload");
   assert.equal(sql(`select quantity from public.empty_crate_stock where crate_type_id='${gn}'`),"1");
-  console.log("PASS: one Android purchase adds Big Ice, sealed Amstel and stocked Medium; one exact Guinness empty leaves once.");
+  console.log("PASS: one Android purchase adds Big Ice, sealed Amstel and a stocked returnable; one exact Guinness empty leaves once, and retry after a lost response recovers the same receipt.");
   const depotHome = `${base}/businesses/${depot}`;
   assert.equal((await page.goto(`${depotHome}/stock`)).status(),200);
   const stockItem=page.getByRole("list",{name:"Drinks on hand",exact:true})
     .getByRole("listitem").filter({has:page.getByRole("heading",{name:"Medium Heineken",exact:true})});
   await stockItem.getByRole("link",{name:"Set selling price for Medium Heineken",exact:true}).waitFor();
-  assert.equal(readStock(sql),80,"An unpriced drink must still be in current stock.");
+  assert.equal(readStock(sql),60,"An unpriced drink must still be in current stock.");
   assert.equal((await page.goto(depotHome)).status(),200);
   const attention=page.getByRole("region",{name:"Needs attention",exact:true});
   await attention.getByRole("link",{name:/Set selling prices/}).click();
@@ -217,7 +250,7 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   const afterPrice=await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot});
   assert.ifError(afterPrice.error);
   assert.deepEqual(afterPrice.data.recent,withCans,"Setting the selling price changed existing receipts.");
-  assert.equal(readStock(sql),80,"Setting the selling price changed physical stock.");
+  assert.equal(readStock(sql),60,"Setting the selling price changed physical stock.");
   console.log("PASS: Android Home links to first selling price; unpriced Stock is visible; saving clears notice without changing stock or receipts.");
 
 }
