@@ -57,7 +57,27 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   assert.equal((await page.goto(route)).status(), 200);
   assert.equal(new URL(page.url()).origin, base);
   await page.getByRole("heading", {name:"Record purchase",exact:true}).waitFor();
-  await page.getByRole("searchbox", {name:"Find a drink"}).fill("Medium Heineken");
+  // The ordinary purchase earlier in this job left a saved recovery entry.
+  // Close it through the owner UI, not a SQL reset or an unsafe retry.
+  const prior = await ownerClient.rpc("stock_delivery_attempt", {p_business_id:depot});
+  assert.ifError(prior.error);
+  assert.ok(prior.data?.receipt?.total === 8200 &&
+    initial.some(r => r.id === prior.data.requestId && r.total === 8200),
+    "Expected the existing signed-in ordinary purchase receipt before opening a new purchase");
+  await page.getByRole("heading", {name:"Purchase saved",exact:true}).waitFor({timeout:10000});
+  const search = page.getByRole("searchbox", {name:"Find a drink",exact:true});
+  await page.getByRole("button", {name:"Record another purchase",exact:true}).click();
+  try {
+    await search.waitFor({timeout:10000});
+  } catch (error) {
+    const heading = (await page.getByRole("heading").allTextContents()).join(" | ");
+    throw new Error("Purchase picker did not open after closing the saved receipt. Headings: "+heading,{cause:error});
+  }
+  const cleared = await ownerClient.rpc("stock_delivery_attempt", {p_business_id:depot});
+  assert.ifError(cleared.error);
+  assert.equal(cleared.data,null,"Closing the saved receipt should only dismiss its recovery entry");
+  assert.deepEqual(await proof(40,poolBefore),initial,"Opening a new purchase must not change receipts or stock");
+  await search.fill("Medium Heineken");
   const drinks = page.getByRole("list",{name:"Drinks available for purchase",exact:true});
   await drinks.getByRole("button",{name:/Medium Heineken.*20 per crate/i}).click();
   await page.getByLabel("Full crates",{exact:true}).fill("1");
