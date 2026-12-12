@@ -34,6 +34,8 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
     "supabase/tests/business-browser/verify_new_depot_first_purchase_shared_crate.sql",
     "docs/release-evidence/candidate-depotflow-mixed-stock-purchase.sql",
     "supabase/tests/business-browser/verify_depotflow_mixed_stock_purchase.sql",
+    "docs/release-evidence/candidate-owner-purchase-records.sql",
+    "supabase/tests/business-browser/verify_owner_purchase_records.sql",
   ];
   for (const file of fixtureFiles) {
     execFileSync("psql", [dbUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-f", file], {stdio:"inherit"});
@@ -252,5 +254,25 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   assert.deepEqual(afterPrice.data.recent,withCans,"Setting the selling price changed existing receipts.");
   assert.equal(readStock(sql),60,"Setting the selling price changed physical stock.");
   console.log("PASS: Android Home links to first selling price; unpriced Stock is visible; saving clears notice without changing stock or receipts.");
+
+  assert.equal((await page.goto(`${depotHome}/records`)).status(),200);
+  await page.getByRole("link",{name:"Purchases",exact:true}).click();
+  await page.getByRole("heading",{name:"Purchases",exact:true}).waitFor();
+  const history=page.getByLabel("Saved purchase receipts");
+  const saved=history.locator("details").filter({hasText:mixed.id});
+  await saved.locator("summary").click();
+  await saved.getByText("Amstel Can",{exact:true}).waitFor();
+  await saved.getByText("Big Ice",{exact:true}).waitFor();
+  await saved.getByText("1 full empties out",{exact:true}).waitFor();
+  await saved.getByText("No full empties sent",{exact:true}).waitFor();
+  assert.equal(await saved.getByText("Full empties not itemized on this receipt",{exact:true}).count(),0);
+  assert.equal(await saved.getByText(`Reference: ${recovered.data.requestId}`,{exact:true}).count(),1);
+  const oldRecorded=history.locator("details").filter({hasText:prior.data.requestId});
+  await oldRecorded.locator("summary").click();
+  await oldRecorded.getByText("Full empties not itemized on this receipt",{exact:true}).waitFor();
+  assert.equal(await oldRecorded.getByText("No full empties sent",{exact:true}).count(),0);
+  assert.deepEqual((await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot})).data.recent,withCans,
+    "Viewing old and mixed receipts must not change the ledger.");
+  console.log("PASS: one exact mixed receipt reopened in Android Records; older receipts distinguish unknown empties from zero.");
 
 }
