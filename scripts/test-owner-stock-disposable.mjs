@@ -235,4 +235,7 @@ console.log("PASS: owner packing return restores one crate and records refund du
 await go("docs/release-evidence/candidate-packing-refund-record.sql");
 await go("docs/release-evidence/verify-packing-refund-record.sql");
 console.log("PASS: owner records packing refund once without moving stock or money; transfer evidence cannot be reused.");
+await go("docs/release-evidence/candidate-packing-checkout-options.sql");
+await go("docs/release-evidence/verify-packing-checkout-options.sql");
+console.log("PASS: packing options default off and exclude unverified stock.");
 } finally {await db.close();}
