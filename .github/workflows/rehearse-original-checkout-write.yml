@@ -6,6 +6,9 @@ on:
       - "scripts/install-ci-chromium.sh"
       - "scripts/test-original-checkout-supabase-ci.mjs"
       - "scripts/seed-full-checkout-ci.mjs"
+      - "scripts/test-repeat-medium-purchase-browser.mjs"
+      - "supabase/tests/business-browser/seed_repeat_medium_purchase_browser.sql"
+      - "docs/release-evidence/candidate-repeat-medium-nb-purchases.sql"
       - "src/domain/exact-checkout-*.ts"
       - "src/components/sale-builder.tsx"
       - "docs/release-evidence/candidate-exact-*.sql"
@@ -38,6 +41,13 @@ jobs:
           cp supabase/tests/business-browser/config.toml "$RUNNER_TEMP/depotflow-business-e2e/supabase/config.toml"
           cp -R supabase/migrations "$RUNNER_TEMP/depotflow-business-e2e/supabase/migrations"
           test "$(find "$RUNNER_TEMP/depotflow-business-e2e/supabase/migrations" -name '*.sql' | wc -l)" -gt 100
+          # The canonical catalogue ID is assigned explicitly in hosted data.
+          # Pin the ID before any FK exists, in the disposable copy only.
+          test "${GITHUB_ACTIONS}" = "true"
+          catalogue="$RUNNER_TEMP/depotflow-business-e2e/supabase/migrations/20260929110631_business_product_cost_catalogue.sql"
+          anchor='-- Deliberately leave Desperado'
+          test "$(grep -Fc -- "$anchor" "$catalogue")" = 1
+          sed -i "/^$anchor/i update public.product_catalogue set id='8c0fed6f-0241-4f32-b8fa-a35b16da2e69' where name='Medium Heineken';" "$catalogue"
           # Production Supabase projects have this platform-owned event-trigger
           # function before project migrations run. This test-only stub exists
           # solely in the disposable project copy.
