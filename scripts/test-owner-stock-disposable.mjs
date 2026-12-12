@@ -243,4 +243,7 @@ await go("docs/release-evidence/verify-packing-checkout-options.sql");
 console.log("PASS: packing options default off and exclude unverified stock.");
 await go("docs/release-evidence/verify-no-deposit-packing-tenders.sql");
 console.log("PASS: no-deposit carry crate preserves mixed tenders and prior balance.");
+await go("docs/release-evidence/candidate-review-scoped-packing.sql");
+await go("docs/release-evidence/verify-review-scoped-packing.sql");
+console.log("PASS: packing review quotes actual crate-only terms or zero without writing a sale.");
 } finally {await db.close();}
