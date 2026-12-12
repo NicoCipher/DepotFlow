@@ -30,6 +30,8 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
     "supabase/tests/business-browser/verify_depotflow_sealed_pack_purchases.sql",
     "docs/release-evidence/candidate-owner-depot-crate-selling-prices.sql",
     "docs/release-evidence/candidate-owner-first-crate-price.sql",
+    "docs/release-evidence/candidate-depotflow-first-purchase-shared-crate.sql",
+    "supabase/tests/business-browser/verify_new_depot_first_purchase_shared_crate.sql",
   ];
   for (const file of fixtureFiles) {
     execFileSync("psql", [dbUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-f", file], {stdio:"inherit"});
