@@ -16,7 +16,15 @@ for(const file of fs.readdirSync("supabase/migrations").filter(f=>f.endsWith(".s
  if(file.startsWith("20261030100000")) await go("supabase/tests/fixtures/tenant_client_maintenance_acl_before.sql");
  if(file.startsWith("20261018112000")) await db.exec("alter table auth.users owner to supabase_auth_admin; grant usage on schema auth to supabase_auth_admin");
  if(file.startsWith("20261018124000")) await db.exec("update private.legacy_creation_cutover_gate set authorized=true,authorized_at=now() where singleton; begin; set local depotflow.legacy_creation_cutover_attempt='confirmed'");
- await go("supabase/migrations/"+file);
+ // The release validates the canonical Medium Heineken catalogue identity.
+ // Set that identity in the throwaway migration text before any FK can use it.
+ // This never edits an applied migration or connects to another database.
+ if(file==="20260929110631_business_product_cost_catalogue.sql") {
+   const fixture=fs.readFileSync("supabase/migrations/"+file,"utf8");
+   const fence="-- Deliberately leave Desperado";
+   if(fixture.split(fence).length!==2) throw new Error("Synthetic catalogue anchor changed");
+   await db.exec(fixture.replace(fence, "update public.product_catalogue set id='8c0fed6f-0241-4f32-b8fa-a35b16da2e69' where name='Medium Heineken';\n"+fence));
+ } else await go("supabase/migrations/"+file);
 }
 for(const file of ["candidate-confirm-saved-opening-crates.sql","candidate-invited-depot-setup.sql","candidate-owner-starting-stock.sql"]) await go("docs/release-evidence/"+file);
 await go("docs/release-evidence/candidate-post-on-hand-opening-stock.sql");
@@ -190,4 +198,11 @@ console.log("PASS: all brewery returns are posted once and can be spent explicit
 await go("docs/release-evidence/candidate-opening-brewery-stock-carry-forward.sql");
 await go("supabase/tests/business-browser/verify_opening_brewery_stock_carry_forward.sql");
 console.log("PASS: confirmed opening sets carry forward once by brewery; loose, stale and oversized records are excluded.");
+await go("docs/release-evidence/candidate-first-catalogue-purchases.sql");
+await go("docs/release-evidence/candidate-first-catalogue-linked-returns.sql");
+await go("docs/release-evidence/candidate-first-medium-nb-pool-purchase.sql");
+await go("supabase/tests/business-browser/verify_first_medium_nb_pool_purchase.sql");
+await go("docs/release-evidence/candidate-repeat-medium-nb-purchases.sql");
+await go("supabase/tests/business-browser/verify_repeat_medium_nb_purchases.sql");
+console.log("PASS: exact Medium NB SQL preserves repeat receipts, stock, stale checks and depot isolation");
 } finally {await db.close();}
