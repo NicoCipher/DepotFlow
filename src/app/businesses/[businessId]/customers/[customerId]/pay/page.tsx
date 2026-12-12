@@ -2,7 +2,7 @@ import { CustomerAccountPage } from "@/components/customer-account-page";
 import { customerEmptiesRpc } from "@/lib/depot/customer-empties-access";
 import { Suspense } from "react";
 import { DepotCustomerEmptiesOwed } from "@/components/depot-customer-empties-owed";
-import { CustomerAccountActivity, CustomerAccountBalances, CustomerBalanceDetail, CustomerActivityRow, CustomerReturnActions } from "@/components/customer-account-ui";
+import { CustomerAccountActivity, CustomerAccountBalances, CustomerActivityRow, CustomerReturnActions } from "@/components/customer-account-ui";
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -128,9 +128,7 @@ export default async function BusinessCustomerPaymentPage({
   const returnLinks = <CustomerReturnActions returnPath={returnPath} canReturnEmpties={canReturnEmpties}
     canReturnDeposits={canReturnDeposits} alignEnd={showPayment}/>;
   const moneyDetails = (
-paymentAvailable && !balanceFailed ? <CustomerBalanceDetail icon="money" label="Money owed" tone={(owed ?? 0) > 0 ? "due" : "neutral"}
-          value={owed === null ? "Not recorded" : formatNaira(owed)}>
-          {(priorEntry?.data || moneyChanges.length > 0 || moneyHistoryMissing || (owed ?? 0) > 0) && <>
+    paymentAvailable && !balanceFailed ? ((priorEntry?.data || moneyChanges.length > 0 || moneyHistoryMissing || (owed ?? 0) > 0) ? <>
             <p className="text-[var(--review-muted)]">Recent changes, not a full statement.</p>
             {priorEntry?.data && <p className="flex flex-wrap justify-between gap-2">
               <span>Opening balance · {formatBusinessDate(priorEntry.data.business_date)}</span>
@@ -148,10 +146,9 @@ paymentAvailable && !balanceFailed ? <CustomerBalanceDetail icon="money" label="
             </ul>}
             {moneyHistoryMissing ? <p role="status">Some balance history couldn’t load.</p> :
               !priorEntry?.data && !moneyChanges.length && <p>No balance changes found in recent activity.</p>}
-          </>}
-        </CustomerBalanceDetail> : <CustomerBalanceDetail icon="money" label="Money owed" value="Unavailable">
-          {paymentAccess.error || balanceFailed ? "The balance couldn’t load. Refresh to try again." : "Money balances aren’t available for this depot yet."}
-        </CustomerBalanceDetail>
+          </> : null) : (
+      <p>{paymentAccess.error || balanceFailed ? "The balance couldn’t load. Refresh to try again." : "Money balances aren’t available for this depot yet."}</p>
+    )
   );
   const moneyUnavailable = !paymentAvailable || balanceFailed;
   return <CustomerAccountPage
