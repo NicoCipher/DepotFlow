@@ -16,6 +16,8 @@ on:
       - "supabase/tests/business-browser/verify_depotflow_mixed_stock_purchase.sql"
       - "docs/release-evidence/candidate-owner-purchase-records.sql"
       - "supabase/tests/business-browser/verify_owner_purchase_records.sql"
+      - "docs/release-evidence/candidate-first-big-ice-returned-sets.sql"
+      - "supabase/tests/business-browser/verify_first_big_ice_returned_sets.sql"
       - "supabase/tests/business-browser/verify_new_depot_first_purchase_shared_crate.sql"
       - "supabase/tests/business-browser/verify_owner_first_crate_price.sql"
       - "supabase/tests/business-browser/verify_depotflow_sealed_pack_purchases.sql"

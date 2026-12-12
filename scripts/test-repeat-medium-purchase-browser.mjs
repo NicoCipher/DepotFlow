@@ -36,6 +36,8 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
     "supabase/tests/business-browser/verify_depotflow_mixed_stock_purchase.sql",
     "docs/release-evidence/candidate-owner-purchase-records.sql",
     "supabase/tests/business-browser/verify_owner_purchase_records.sql",
+    "docs/release-evidence/candidate-first-big-ice-returned-sets.sql",
+    "supabase/tests/business-browser/verify_first_big_ice_returned_sets.sql",
   ];
   for (const file of fixtureFiles) {
     execFileSync("psql", [dbUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-f", file], {stdio:"inherit"});
@@ -150,6 +152,12 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
     alter table public.crate_types enable trigger legacy_scope_business_write;
     alter table public.empty_crate_stock enable trigger legacy_scope_business_write;
     commit;`);
+  const receiptDate=after[0].receivedOn;
+  const poolIntake=await ownerClient.rpc("record_customer_empty_intake",{
+    p_business_id:depot,p_customer_id:"a7300000-0000-4000-9000-000000000051",p_request_id:crypto.randomUUID(),
+    p_business_date:receiptDate,p_complete:[{brewery:"GN",quantity:1}],p_bare:[],p_loose:[],p_credits:[]
+  });
+  assert.ifError(poolIntake.error);
   await page.getByRole("button",{name:"Record another purchase",exact:true}).click();
   await search.waitFor();
   await search.fill("Amstel Can");
@@ -184,6 +192,7 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await page.getByRole("alert").getByText("Enter how many full empties went out for "+stocked.name+".",{exact:true}).waitFor();
   assert.equal(await stockedOut.inputValue(),"","Blur must not assume any outgoing crates.");
   await stockedOut.fill("0");
+  await page.getByRole("button",{name:"Use 1 complete set",exact:true}).click();
   await page.getByRole("button",{name:"Review purchase",exact:true}).click();
   await save.waitFor();
   assert.deepEqual(await proof(60,poolBefore-1),after,"Mixed review must not write a purchase");
@@ -219,6 +228,8 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   const ice=mixed.lines.find(l=>l.name==="Big Ice");
   assert.equal(cans.packKind,"carton_cans");
   assert.equal(ice.fullCratesOut,1);
+  assert.equal(ice.breweryReturnsOut,1);
+  assert.equal(ice.brewery,"GN");
   assert.equal(mixed.id,recovered.data.requestId);
   assert.equal(mixed.lines.find(l=>l.productId===stocked.productId).fullCratesOut,0);
   assert.equal(activeStock(),stockedBefore+stocked.bottlesPerCrate);
@@ -229,8 +240,10 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await page.reload();
   await page.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor();
   assert.deepEqual(await proof(60,poolBefore-1),withCans,"Mixed purchase was duplicated on reload");
-  assert.equal(sql(`select quantity from public.empty_crate_stock where crate_type_id='${gn}'`),"1");
-  console.log("PASS: one Android purchase adds Big Ice, sealed Amstel and a stocked returnable; one exact Guinness empty leaves once, and retry after a lost response recovers the same receipt.");
+  const gnAfter=(await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot})).data?.returnedCrateStock?.GN??0;
+  assert.equal(gnAfter,0,"The one declared complete Guinness return must be deducted once.");
+  assert.equal(sql(`select quantity from public.empty_crate_stock where crate_type_id='${gn}'`),"2");
+  console.log("PASS: one Android purchase adds Big Ice, sealed Amstel and a stocked returnable; one declared complete Guinness return leaves once, and retry after a lost response recovers the same receipt.");
   const depotHome = `${base}/businesses/${depot}`;
   assert.equal((await page.goto(`${depotHome}/stock`)).status(),200);
   const stockItem=page.getByRole("list",{name:"Drinks on hand",exact:true})

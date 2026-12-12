@@ -279,6 +279,9 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
             onChange={e => changeOut(product.id, { fullCratesOut: e.target.value, returnedOut: "", swapOut: "" })}
             onBlur={e => { if (e.target.value === "" && !mixedPurchase) changeOut(product.id, { fullCratesOut: String(product.purchaseOnly ? 0 : crates) }); }} />
           <small className="col-span-2 text-stone-600">Enter 0 if you didn’t send any full empties.</small>
+          {product.firstCatalogueId && product.brewery==="GN" && (product.returnedSets ?? 0)>0 && fullOut>0 && <small className="col-span-2 text-[var(--review-muted)]">
+            If you sent complete Guinness returns instead of matching crates, choose that source below.
+          </small>}
           {shortcut && <button type="button" className="depot-flow-control col-span-2 justify-self-start px-0 font-semibold"
             disabled={pending} onClick={() => changeOut(product.id, shortcut)}>
             <CustomerIcon name="crate" className="size-4" /> Use {crates} complete NB {crates === 1 ? "set" : "sets"}
@@ -298,7 +301,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
           {group.canUseAll && group.selected < group.required && <>
             <p className="mt-1 text-xs text-[var(--review-muted)]">Confirm the supplier took {group.required} complete sets.</p>
             <button type="button" disabled={pending || !!emptyInputMessage} className="primary mt-2 min-h-11 w-full"
-              onClick={() => chooseBrewery(group)}>Use {group.required} complete sets</button>
+              onClick={() => chooseBrewery(group)}>Use {group.required} complete {group.required===1 ? "set" : "sets"}</button>
           </>}
           {group.selected > 0 && <button type="button" disabled={pending} className="mt-1 min-h-9 text-xs font-semibold"
             onClick={() => chooseBrewery(group, true)}>Clear this selection</button>}

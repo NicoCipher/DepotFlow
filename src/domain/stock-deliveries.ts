@@ -293,6 +293,7 @@ export function plannedPurchaseProducts(catalogue: CataloguePurchaseChoice[] | n
     if (!pack?.ready || pack.alreadySetUp || !planned) return [];
     return [{id:planned.id, catalogueId:row.id, firstCatalogueId:row.id, packKind:pack.packKind, purchaseOnly:true,
       name:row.name, image:row.image, crateTypeId:planned.crateId, crateName:planned.crateName,
-      bottlesPerCrate:pack.units, stock:0, empties:planned.empties, returnable:!pack.packKind}];
+      bottlesPerCrate:pack.units, stock:0, empties:planned.empties, returnable:!pack.packKind,
+      ...(planned.guinnessSets!==undefined ? { brewery:"GN" as const,returnedSets:planned.guinnessSets } : {})}];
   });
 }

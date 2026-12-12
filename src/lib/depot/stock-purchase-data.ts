@@ -75,7 +75,9 @@ export async function purchaseCatalogueChoices(
           Number.isSafeInteger(row.plannedEmptyCount) && row.plannedEmptyCount >= 0
           ? { planned: {id:row.plannedProductId,crateId:row.plannedCrateId,
               crateName:typeof row.plannedCrateName === "string" ? row.plannedCrateName : "Matching empties",
-              empties:row.plannedEmptyCount} } : {})});
+              empties:row.plannedEmptyCount,
+              ...(Number.isSafeInteger(row.plannedGuinnessSets) && row.plannedGuinnessSets>=0
+                ? {guinnessSets:row.plannedGuinnessSets} : {})} } : {})});
     }
   }
   return result.data.map(row => ({ id: row.id, name: row.name, image: catalogueImageUrl(row.image_path), firstPurchase: first.get(row.id) }));
