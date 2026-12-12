@@ -13,6 +13,7 @@ on:
       - "docs/release-evidence/candidate-depotflow-complete-family-purchase-policy.sql"
       - "docs/release-evidence/candidate-depotflow-tiger-family-purchases.sql"
       - "supabase/tests/business-browser/verify_tiger_family_purchases.sql"
+      - "supabase/tests/business-browser/seed_tiger_shared_radler_crate.sql"
       - "supabase/tests/business-browser/verify_depotflow_sealed_pack_purchases.sql"
       - "src/domain/exact-checkout-*.ts"
       - "src/components/sale-builder.tsx"

@@ -28,6 +28,7 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
       "depotflow-complete-family-purchase-policy", "depotflow-tiger-family-purchases",
     ].map(name => `docs/release-evidence/candidate-${name}.sql`),
     "supabase/tests/business-browser/verify_depotflow_complete_family_purchase_policy.sql",
+    "supabase/tests/business-browser/seed_tiger_shared_radler_crate.sql",
     "supabase/tests/business-browser/verify_tiger_family_purchases.sql",
     "supabase/tests/business-browser/seed_repeat_medium_purchase_browser.sql",
     "supabase/tests/business-browser/verify_depotflow_sealed_pack_purchases.sql",
@@ -108,9 +109,9 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   const sent=page.getByLabel("Medium Heineken · Full empties sent",{exact:true});
   await sent.waitFor();
   assert.equal(await sent.inputValue(),"0");
-  await sent.fill("1");
-  await page.getByRole("button",{name:"Use 1 complete sets",exact:true}).click();
+  await page.getByRole("button",{name:"Use 1 complete NB set",exact:true}).click();
   await page.getByText("1 complete sets out",{exact:true}).waitFor();
+  assert.equal(await sent.inputValue(),"1");
   await page.getByRole("button",{name:"Review purchase",exact:true}).click();
   const save=page.getByRole("button",{name:"Save purchase",exact:true});
   await save.waitFor();
@@ -176,7 +177,8 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   assert.equal(tigerReceipt.lines[0].breweryReturnsOut,1);
   assert.equal(tigerReceipt.lines[0].bottlesPerCrate,20);
   assert.equal(sql(`select s.total_bottles from public.stock s join public.products p on p.id=s.product_id
-    where p.id='${tigerReceipt.lines[0].productId}' and p.purchase_only and not p.is_active`),"20");
+    where p.id='${tigerReceipt.lines[0].productId}' and p.purchase_only and not p.is_active
+      and p.crate_type_id='e2258000-0000-4000-9000-000000000393' and p.bottle_type='Tiger'`),"20");
   await page.reload();
   assert.deepEqual(await proof(60,poolBefore-2),tigerFirst,"Tiger reload duplicated the first receipt");
   console.log("PASS: Android Tiger first purchase adds 20 bottles and one receipt, spends one NB set once and leaves Sales disabled.");

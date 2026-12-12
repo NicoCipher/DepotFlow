@@ -1,4 +1,25 @@
 begin;
+do $shared_identity$
+declare
+ d constant uuid:='a7300000-0000-4000-9000-000000000001';
+ shared constant uuid:='e2258000-0000-4000-9000-000000000393';
+ link private.depot_crate_reference_links%rowtype;
+ sku uuid:=(select id from public.product_catalogue where name='Tiger');
+begin
+ delete from private.depot_crate_reference_links where business_id=d and crate_type_id=shared returning * into strict link;
+ if private.tiger_shared_nb20_crate(d) is not null
+    or exists(select 1 from private.first_catalogue_purchase_identity(d,sku)) then
+   raise exception 'Same-size unlinked physical crate was inferred from its name or pockets';
+ end if;
+ insert into private.depot_crate_reference_links select (link).*;
+ if private.tiger_shared_nb20_crate(d) is distinct from shared
+   or not exists(select 1 from private.first_catalogue_purchase_identity(d,sku) where crate_id=shared)
+   or exists(select 1 from private.first_catalogue_purchase_identity(d,
+     (select id from public.product_catalogue where name='Goldberg Black' and manufacturer='NB'))) then
+   raise exception 'Shared link failed or a tentative sibling mapping was activated';
+ end if;
+end
+$shared_identity$;
 update private.full_checkout_pilot set business_id='a7300000-0000-4000-9000-000000000001',enabled=true where singleton;
 alter table public.crate_types disable trigger legacy_scope_business_write;
 insert into public.crate_types(id,business_id,name,empty_family,pocket_count,variant,is_legacy)
@@ -33,6 +54,8 @@ declare
  without_empties jsonb;
  lines jsonb;
  tiger_row public.products%rowtype;
+ shared constant uuid:='e2258000-0000-4000-9000-000000000393';
+ crates_before bigint:=(select count(*) from public.crate_types where business_id=d);
  life uuid:=(select id from public.product_catalogue where name='Life');
  life_row public.products%rowtype;
  dt date:=(now() at time zone 'Africa/Lagos')::date;
@@ -65,6 +88,11 @@ begin
        where p.business_id=d and p.catalogue_product_id=tiger and p.purchase_only and not p.is_active and s.total_bottles=40)
  then raise exception 'Wrong NB pool, price, inventory, or receipt replay: %',r; end if;
  select * into strict tiger_row from public.products where business_id=d and catalogue_product_id=tiger;
+ if tiger_row.crate_type_id is distinct from shared or tiger_row.bottle_type is distinct from 'Tiger'
+    or crates_before<>(select count(*) from public.crate_types where business_id=d)
+    or not exists(select from public.crate_types where id=shared and name='Star Radler crate') then
+  raise exception 'Tiger must reuse the linked NB20 crate without renaming it, creating a crate, or sharing bottle identity';
+ end if;
  lines:=jsonb_build_array(jsonb_build_object('product_id',tiger_row.id,'crates',1,'full_crates_out',1,
     'brewery_returns_out',1,'expected_brewery_returns',3,'cost_per_crate',18500,'expected_stock',40,'expected_empties',0,'bottles_per_crate',20,
     'crate_type_id',tiger_row.crate_type_id,'expects_empties',true));

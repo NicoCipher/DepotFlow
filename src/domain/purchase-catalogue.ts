@@ -54,7 +54,7 @@ export function purchaseOnlyNbPoolIdentity(catalogueId: string | null, units: nu
   if (units !== 20) return null;
   switch (catalogueId) {
     case "8c0fed6f-0241-4f32-b8fa-a35b16da2e69": return "medium-heineken20";
-    case "2293e9e3-f9a3-4216-940d-07a644710868": return "nb-tiger20";
+    case "2293e9e3-f9a3-4216-940d-07a644710868": return "nb-radler20";
     default: return null;
   }
 }
