@@ -162,7 +162,26 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   assert.equal(readStock(sql),60,"An unpriced drink must still be in current stock.");
   assert.equal((await page.goto(depotHome)).status(),200);
   const attention=page.getByRole("region",{name:"Needs attention",exact:true});
-  await attention.getByRole("link",{name:/Set selling prices/}).click();
+  await page.evaluate((depotId)=>{
+    // Existing signed-in CI fixture only; no sale or production data.
+    const owner=Object.keys(localStorage).find(key=>key.startsWith("depotflow:depot-sale-drafts:v1:")&&key.endsWith(":"+depotId));
+    if(!owner)throw new Error("Original checkout did not leave its typed draft key");
+    localStorage.setItem(owner,JSON.stringify({version:2,active:null,paused:[{
+      id:"attention-browser-fixture",pausedAt:"2026-12-12T10:00:00Z",
+      draft:{step:"drinks",fraction:0,eighths:0,customerId:"fixture",editingId:"",crates:"0",bottles:"0",customerQuery:"",productQuery:"",lines:[]}
+    }]}));
+    window.dispatchEvent(new Event("depotflow-sale-drafts"));
+  },depot);
+  const quickPrice=attention.getByRole("link",{name:/^Set prices:/});
+  await quickPrice.waitFor();
+  const summary=attention.locator("summary");
+  assert.ok((await summary.boundingBox()).y < (await page.getByRole("heading",{name:"Quick actions",exact:true}).boundingBox()).y);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+  await summary.press("Enter");
+  await attention.getByRole("link",{name:/Paused sales/}).waitFor();
+  await summary.press("Enter");
+  assert.equal(await attention.getByRole("link",{name:/Paused sales/}).count(),0);
+  await quickPrice.click();
   await page.getByRole("heading",{name:"Set selling prices",exact:true}).waitFor();
   const priceItem=page.getByRole("listitem").filter({hasText:"Medium Heineken"});
   const field=priceItem.getByLabel("New crate price (₦)",{exact:true});
