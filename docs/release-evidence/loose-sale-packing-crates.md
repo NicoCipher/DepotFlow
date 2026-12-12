@@ -49,3 +49,18 @@ without changing the original receipt. Use the existing crate balance card
 and breakdown rather than adding a second balance row. The application reader
 must authorize the account and count this independent balance once, not
 mirror it into ordinary crate debt.
+
+### Transaction proof for ordinary no-deposit packing
+
+The private wrapper reuses the ordinary named sale writer instead of posting a
+second browser request. It shares the existing sale request lock, stores the
+exact canonical packing selection, and uses saved sale-item quantities so
+half-crates can be packed. If the crate cannot be issued, the original drinks
+sale rolls back. Same-request replay verifies both the original sale and
+packing selection; a posted ordinary sale cannot be retrofitted.
+
+The miniature test uses a stand-in drinks sale writer. This is **not** the
+released checkout entry point. Before UI or deployment, run the full signed
+depot checkout fixture on the real schema, bind the no-deposit decision to
+owner terms, make lost-response recovery show the original packing lines, and
+add paid deposits through the existing tender/liability transaction.

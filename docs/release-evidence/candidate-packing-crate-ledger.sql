@@ -226,4 +226,107 @@ as $body$
   where business_id = p_business and customer_id = p_customer and returned < issued;
 $body$;
 revoke all on function private.packing_crates_for_account(uuid,uuid) from public, anon, authenticated, service_role;
+
+-- The request record belongs to the same transaction as the original named
+-- sale, packing stock, and customer obligation. This candidate is private and
+-- only demonstrates the ordinary no-deposit path; no public grant or caller.
+create table private.packing_sale_requests (
+  business_id uuid not null,
+  request_id uuid not null,
+  sale_id uuid not null,
+  customer_id uuid not null,
+  selection jsonb not null,
+  primary key (business_id, request_id),
+  unique (business_id, sale_id),
+  foreign key (business_id, sale_id) references public.sales(business_id, id),
+  foreign key (business_id, customer_id) references public.customers(business_id, id),
+  check (jsonb_typeof(selection) = 'array')
+);
+alter table private.packing_sale_requests enable row level security;
+revoke all on private.packing_sale_requests from public, anon, authenticated, service_role;
+
+create function private.save_named_sale_with_no_deposit_packing(p_business uuid, p_request uuid,
+  p_customer uuid, p_date date, p_paid numeric, p_method text, p_lines jsonb, p_returned_crates jsonb,
+  p_returned_bottles jsonb, p_packing jsonb)
+returns jsonb language plpgsql set search_path = ''
+as $body$
+declare
+  v_entry jsonb;
+  v_type uuid;
+  v_qty integer;
+  v_ordered jsonb;
+  v_prior private.packing_sale_requests;
+  v_sale uuid;
+  v_result jsonb;
+  v_uncrated bigint;
+begin
+  if p_business is null or p_request is null or p_customer is null
+    or jsonb_typeof(p_packing) is distinct from 'array' then
+    raise exception 'Choose a named customer and packing crates' using errcode = '22023';
+  end if;
+  if jsonb_array_length(p_packing) not between 1 and 50 then
+    raise exception 'Review the packing crate selection' using errcode = '22023';
+  end if;
+  for v_entry in select value from jsonb_array_elements(p_packing) loop
+    if jsonb_typeof(v_entry) is distinct from 'object'
+      or jsonb_typeof(v_entry->'crateTypeId') is distinct from 'string'
+      or jsonb_typeof(v_entry->'quantity') is distinct from 'number'
+      or v_entry - array['crateTypeId','quantity'] <> '{}'::jsonb
+      or coalesce(v_entry->>'quantity','') !~ '^[1-9][0-9]{0,8}$'
+      or coalesce(v_entry->>'crateTypeId','') !~ '^[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$' then
+      raise exception 'Review the packing crate selection' using errcode = '22023';
+    end if;
+  end loop;
+  if exists(select 1 from jsonb_array_elements(p_packing) e
+    group by (e->>'crateTypeId')::uuid having count(*) > 1) then
+    raise exception 'Choose each packing crate type once' using errcode = '22023';
+  end if;
+  select jsonb_agg(jsonb_build_object('crateTypeId',(e->>'crateTypeId')::uuid,
+    'quantity',(e->>'quantity')::integer) order by (e->>'crateTypeId')::uuid)
+    into v_ordered from jsonb_array_elements(p_packing) e;
+
+  -- This is the same lock as the underlying ordinary sale path. The existing
+  -- writer still rechecks authorization and the original entire drink payload.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_business::text||':'||p_request::text,0));
+  select * into v_prior from private.packing_sale_requests where business_id=p_business and request_id=p_request;
+  if found then
+    if v_prior.customer_id is distinct from p_customer or v_prior.selection is distinct from v_ordered then
+      raise exception 'Packing details changed on an existing sale' using errcode = '22023';
+    end if;
+    v_result := public.save_business_sale_v2(p_business,p_request,p_customer,p_date,p_paid,p_method,p_lines,
+      p_returned_crates,p_returned_bottles);
+    if (v_result->>'id')::uuid is distinct from v_prior.sale_id then
+      raise exception 'Packing sale receipt changed' using errcode = '23514';
+    end if;
+    return v_result || jsonb_build_object('packing',private.packing_crates_for_receipt(p_business,v_prior.sale_id));
+  end if;
+  if exists(select 1 from public.sales where business_id=p_business and request_id=p_request) then
+    raise exception 'Cannot add packing crates to a posted sale' using errcode = '22023';
+  end if;
+
+  v_result := public.save_business_sale_v2(p_business,p_request,p_customer,p_date,p_paid,p_method,p_lines,
+    p_returned_crates,p_returned_bottles);
+  v_sale := (v_result->>'id')::uuid;
+  perform 1 from public.sales where business_id=p_business and id=v_sale and request_id=p_request and customer_id=p_customer;
+  if not found then raise exception 'Packing sale receipt unavailable' using errcode = '23514'; end if;
+
+  -- Use the saved sale-item facts, not client-supplied unit counts or prices.
+  -- Includes half-crates or other fractions in the uncrated bottle quantity.
+  select coalesce(sum(greatest(total_bottles::bigint - whole_crates::bigint * bottles_per_crate,0)),0)
+    into v_uncrated from public.sale_items where business_id=p_business and sale_id=v_sale;
+  if (select sum((e->>'quantity')::integer) from jsonb_array_elements(v_ordered) e) > v_uncrated then
+    raise exception 'Choose packing crates only for uncrated drinks' using errcode = '22023';
+  end if;
+  for v_entry in select value from jsonb_array_elements(v_ordered) loop
+    v_type := (v_entry->>'crateTypeId')::uuid;
+    v_qty := (v_entry->>'quantity')::integer;
+    perform private.issue_packing_crate(p_business,v_sale,p_customer,v_type,v_qty,0);
+  end loop;
+  insert into private.packing_sale_requests(business_id,request_id,sale_id,customer_id,selection)
+    values(p_business,p_request,v_sale,p_customer,v_ordered);
+  return v_result || jsonb_build_object('packing',private.packing_crates_for_receipt(p_business,v_sale));
+end;
+$body$;
+revoke all on function private.save_named_sale_with_no_deposit_packing(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb,jsonb)
+  from public, anon, authenticated, service_role;
 commit;
