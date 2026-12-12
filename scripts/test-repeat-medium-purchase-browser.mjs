@@ -77,8 +77,17 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   assert.ifError(cleared.error);
   assert.equal(cleared.data,null,"Closing the saved receipt should only dismiss its recovery entry");
   assert.deepEqual(await proof(40,poolBefore),initial,"Opening a new purchase must not change receipts or stock");
-  await search.fill("Medium Heineken");
   const drinks = page.getByRole("list",{name:"Drinks available for purchase",exact:true});
+  await search.fill("Life");
+  await drinks.getByRole("button",{name:/^Life.*12 per crate/i}).click();
+  await page.getByRole("heading",{name:"Life",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Back to drinks",exact:true}).click();
+  await search.fill("Amstel Can");
+  const unavailable = page.getByRole("list",{name:"Drinks unavailable for purchase",exact:true});
+  await unavailable.getByText("Amstel Can",{exact:true}).waitFor();
+  assert.equal(await drinks.getByRole("button",{name:/Amstel Can/i}).count(),0);
+  assert.deepEqual(await proof(40,poolBefore),initial,"Inspecting catalogue availability must not change stock or receipts");
+  await search.fill("Medium Heineken");
   await drinks.getByRole("button",{name:/Medium Heineken.*20 per crate/i}).click();
   await page.getByLabel("Full crates",{exact:true}).fill("1");
   await page.getByLabel("Cost per crate (₦)",{exact:true}).fill("18500");

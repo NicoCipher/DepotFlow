@@ -16,6 +16,24 @@ export function unavailablePurchaseChoices(
   return catalogue.filter(p => !availableIds.has(p.id) && purchaseCatalogueMatches(p.name, query));
 }
 
+export function classifyCataloguePurchaseChoices(
+  catalogue: readonly CataloguePurchaseChoice[],
+  listed: readonly { catalogueId?: string | null }[],
+  query: string,
+  firstPurchaseAvailable: boolean,
+) {
+  const first: CataloguePurchaseChoice[] = [];
+  const unavailable: CataloguePurchaseChoice[] = [];
+  for (const product of unavailablePurchaseChoices(catalogue, listed, query)) {
+    if (firstPurchaseAvailable && product.firstPurchase?.ready && !product.firstPurchase.alreadySetUp) {
+      first.push(product);
+    } else {
+      unavailable.push(product);
+    }
+  }
+  return { first, unavailable };
+}
+
 export function firstCataloguePurchaseKey(ownerId: string, depotId: string, catalogueId: string) {
   return `depotflow:catalogue-purchase:v1:${ownerId}:${depotId}:${catalogueId}`;
 }
