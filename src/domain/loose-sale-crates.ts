@@ -14,6 +14,7 @@ export function planLooseSaleCrates(looseBottles: number, requested: readonly Lo
   if (!count(looseBottles) || requested.length > 50) throw new Error("Check the loose bottles and crates.");
   if (requested.length && looseBottles === 0) throw new Error("Add loose bottles before including a packing crate.");
   const byType = new Map(stock.map(row => [row.crateTypeId, row]));
+  if (requested.length && byType.size !== stock.length) throw new Error("Packing crate stock could not be verified.");
   const seen = new Set<string>();
   let crates = 0;
   let pockets = 0;
@@ -70,4 +71,49 @@ export function planPackingCrateReturn(loan: PackingCrateLoan, input: PackingCra
     remainingCrates: loan.issued - loan.returned - input.quantity,
     refundEligible,
   };
+}
+
+type PackingCrateTerms = { crateTypeId: string; depositRequired: boolean; rateNaira: number | null };
+
+type PackingSaleContext = { businessId: string; customerId: string | null; requestId: string };
+
+/**
+ * Canonical packing portion of a named sale's request. The commit must derive
+ * loose bottles, verified bare stock and owner deposit terms server-side and
+ * persist this portion alongside (not instead of) the existing sale payload.
+ * A same-request retry reads and matches the saved snapshot before any stock
+ * or rate revalidation: the original sale has already changed that stock.
+ */
+export function snapshotPackingCrateCheckout(context: PackingSaleContext,
+  plan: ReturnType<typeof planLooseSaleCrates>, terms: readonly PackingCrateTerms[],
+  collectDeposit: boolean) {
+  if (!isUuid(context.businessId) || !isUuid(context.requestId))
+    throw new Error("Reload this depot's checkout.");
+  if (!plan.items.length) {
+    if (collectDeposit) throw new Error("Choose a packing crate before recording its deposit.");
+    return null;
+  }
+  if (!context.customerId || !isUuid(context.customerId))
+    throw new Error("Choose a customer to keep track of the packing crate.");
+  const rates = new Map(terms.map(term => [term.crateTypeId, term]));
+  if (rates.size !== terms.length) throw new Error("Packing crate deposit terms could not be verified.");
+  let depositNaira = 0;
+  const items = plan.items.map(({crateTypeId, pocketCount, quantity}) => {
+    const term = rates.get(crateTypeId);
+    if (!term) throw new Error("Packing crate deposit terms could not be verified.");
+    if (term.depositRequired && !collectDeposit) throw new Error("Collect the required packing crate deposit.");
+    let depositPerCrate = 0;
+    if (collectDeposit) {
+      const rate = term.rateNaira;
+      if (rate === null || !Number.isSafeInteger(rate) || rate < 1)
+        throw new Error("Set the refundable deposit for this crate before collecting it.");
+      depositPerCrate = rate;
+    }
+    depositNaira += quantity * depositPerCrate;
+    if (!Number.isSafeInteger(depositNaira) || depositNaira > 2_147_483_647)
+      throw new Error("The packing crate deposit is too large.");
+    return {crateTypeId, pocketCount, quantity, depositPerCrate};
+  }).sort((a, b) => a.crateTypeId.localeCompare(b.crateTypeId));
+  return {businessId: context.businessId, customerId: context.customerId,
+    requestId: context.requestId, items, depositNaira};
 }
