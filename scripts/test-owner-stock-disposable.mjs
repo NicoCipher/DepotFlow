@@ -232,4 +232,7 @@ console.log("PASS: split drink tender, previous balance, and both deposit receip
 await go("docs/release-evidence/candidate-owner-packing-return.sql");
 await go("docs/release-evidence/verify-owner-packing-return.sql");
 console.log("PASS: owner packing return restores one crate and records refund due without paying it.");
+await go("docs/release-evidence/candidate-packing-refund-record.sql");
+await go("docs/release-evidence/verify-packing-refund-record.sql");
+console.log("PASS: owner records packing refund once without moving stock or money; transfer evidence cannot be reused.");
 } finally {await db.close();}
