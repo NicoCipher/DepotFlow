@@ -217,4 +217,7 @@ console.log("PASS: scoped v4 named packing saves exactly once with original rece
 await go("docs/release-evidence/candidate-packing-deposit-quote.sql");
 await go("docs/release-evidence/verify-packing-deposit-quote.sql");
 console.log("PASS: packing quote uses exact owner crate-only rates; stale, changed, and forged terms are rejected.");
+await go("docs/release-evidence/candidate-paid-packing-checkout.sql");
+await go("docs/release-evidence/verify-paid-packing-checkout.sql");
+console.log("PASS: scoped paid packing records a separate tender exactly once, never adds to drink revenue or customer debt.");
 } finally {await db.close();}
