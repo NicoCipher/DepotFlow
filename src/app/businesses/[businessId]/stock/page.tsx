@@ -62,6 +62,8 @@ export default async function NewDepotStockPage({
     const family = familyResult.error ? null : parseBrewerySurplusRead(familyResult.data);
     const drinks = (products.data ?? []).map(p => ({ id: p.id, name: p.name, size: p.size, image: currentProductImage(p),
       stock: p.stock?.total_bottles ?? null, purchaseOnly: p.is_active === false, units: p.bottles_per_crate, returnable: p.bottles_returnable,
+      price: p.is_active === false && p.bottles_returnable
+        ? `${prefix}/prices/manage?pending=1&q=${encodeURIComponent(p.name)}` : undefined,
       receive: canReceive ? `${prefix}/stock/receive?drink=${p.id}` : undefined }));
     return <StockOverview name={business.business_name} drinks={drinks} drinkCount={drinks.length}
       complete={family?.totals ?? null} crates={empties.crates} bottles={empties.bottles}

@@ -10,6 +10,8 @@ on:
       - "supabase/tests/business-browser/seed_repeat_medium_purchase_browser.sql"
       - "docs/release-evidence/candidate-repeat-medium-nb-purchases.sql"
       - "docs/release-evidence/candidate-depotflow-sealed-pack-purchases.sql"
+      - "docs/release-evidence/candidate-owner-first-crate-price.sql"
+      - "supabase/tests/business-browser/verify_owner_first_crate_price.sql"
       - "supabase/tests/business-browser/verify_depotflow_sealed_pack_purchases.sql"
       - "src/domain/exact-checkout-*.ts"
       - "src/components/sale-builder.tsx"
