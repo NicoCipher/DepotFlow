@@ -87,3 +87,57 @@ begin
   then raise exception 'Recovery wrote a count or overwrote newer stock'; end if;
 end;
 $unchanged$;
+
+update private.business_crate_count_gate set enabled=true where singleton;
+-- Exercise the close-first and writer-first orders in the same owner fixture.
+update private.businesses set status='active' where id='89b00000-0000-4000-9000-000000000021';
+do $close_grants$
+begin
+  if has_function_privilege('anon','public.close_business_empty_crate_count(uuid,uuid)','EXECUTE')
+  or has_function_privilege('service_role','public.close_business_empty_crate_count(uuid,uuid)','EXECUTE')
+  or not has_function_privilege('authenticated','public.close_business_empty_crate_count(uuid,uuid)','EXECUTE')
+  or has_table_privilege('authenticated','private.business_empty_crate_count_fences','INSERT')
+  then raise exception 'Count close grants are incorrect'; end if;
+end;
+$close_grants$;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','89b00000-0000-4000-8000-000000000002',true);
+do $close_paths$
+declare
+  v_business constant uuid := '89b00000-0000-4000-9000-000000000021';
+  v_crate constant uuid := '89b00000-0000-4000-9000-000000000031';
+  v_closed constant uuid := '89b00000-0000-4000-9000-000000000107';
+  v_saved constant uuid := '89b00000-0000-4000-9000-000000000101';
+  v_terminal jsonb;
+begin
+  begin
+    perform public.close_business_empty_crate_count('89b00000-0000-4000-9000-000000000022',v_closed);
+    raise exception 'Foreign depot count request was closed' using errcode='PT113';
+  exception when insufficient_privilege then null;
+  end;
+  if public.close_business_empty_crate_count(v_business,v_saved) is distinct from
+     public.check_business_empty_crate_count(v_business,v_saved)
+  then raise exception 'Close failed to return an already committed receipt'; end if;
+
+  v_terminal:=public.close_business_empty_crate_count(v_business,v_closed);
+  if v_terminal is distinct from pg_catalog.jsonb_build_object('status','closed','businessId',v_business,'requestId',v_closed)
+     or public.close_business_empty_crate_count(v_business,v_closed) is distinct from v_terminal
+  then raise exception 'Close did not return one durable, repeatable result'; end if;
+  begin
+    perform public.count_business_empty_crates(v_business,v_closed,v_crate,99,4,'2026-10-18');
+    raise exception 'A late write bypassed the closed count fence' using errcode='PT113';
+  exception when check_violation then
+    if sqlerrm<>'This empty-crate count was closed and cannot be saved' then raise; end if;
+  end;
+  if (select quantity from public.empty_crate_stock where crate_type_id=v_crate)<>4
+  then raise exception 'The fenced write changed physical stock before rejecting the receipt'; end if;
+end;
+$close_paths$;
+reset role;
+do $close_integrity$
+begin
+  if (select count(*) from private.business_empty_crate_count_fences)<>1 or
+     (select count(*) from private.business_empty_crate_counts)<>4
+  then raise exception 'The close or late write changed the audit ledger incorrectly'; end if;
+end;
+$close_integrity$;

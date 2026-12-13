@@ -417,15 +417,20 @@ jobs:
           fixture = Path("supabase/tests/tenant_empty_crate_count_atomic.sql").read_text()
           candidate = Path("docs/release-evidence/candidate-check-business-empty-crate-count.sql").read_text()
           verification = Path("docs/release-evidence/verify-check-business-empty-crate-count.sql").read_text()
-          candidate, begin_count = re.subn(r"(?m)^begin;[ \t]*$", "", candidate)
-          candidate, end_count = re.subn(r"(?m)^commit;[ \t]*$", "", candidate)
+          close = Path("docs/release-evidence/candidate-close-business-empty-crate-count.sql").read_text()
+          def without_transaction(source):
+              source, start = re.subn(r"(?m)^begin;[ \t]*$", "", source)
+              source, end = re.subn(r"(?m)^commit;[ \t]*$", "", source)
+              if (start, end) != (1, 1):
+                  raise SystemExit("Unexpected crate-count candidate transaction boundaries")
+              return source
           fixture, rollback_count = re.subn(r"\nrollback;\s*\Z", "\n", fixture)
-          if (begin_count, end_count, rollback_count) != (1, 1, 1):
+          if rollback_count != 1:
               raise SystemExit("Unexpected crate-count fixture transaction boundaries")
-          print(fixture, candidate, verification, "rollback;", sep="\n")
+          print(fixture, without_transaction(candidate), without_transaction(close), verification, "rollback;", sep="\n")
           PY
           remaining="$(psql -h /tmp -p 55439 -d postgres -X -At -v ON_ERROR_STOP=1 -c \
-            "select to_regprocedure('public.check_business_empty_crate_count(uuid,uuid)') is null;")"
+            "select to_regprocedure('public.check_business_empty_crate_count(uuid,uuid)') is null and to_regclass('private.business_empty_crate_count_fences') is null;")"
           test "$remaining" = t
 
       - name: Run real-concurrency checks
