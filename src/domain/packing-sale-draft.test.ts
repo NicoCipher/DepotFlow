@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readSaleDraft, emptySaleDraft, changeSaleCustomer, saleSaveConfirmationKey } from "./sale-builder.ts";
 import { updateActiveSale, parkActiveSale, readSaleDrafts, emptySaleDrafts } from "./sale-drafts.ts";
-import { matchesNoDepositPackingReceipt, matchesPackingReceipt, readPackingDepositQuote, readTestNoDepositPackingItems } from "./packing-sale-draft.ts";
+import { matchesNoDepositPackingReceipt, matchesPackingReceipt, readPackingDepositQuote, readTestNoDepositPackingItems, readTestPackingReceipt } from "./packing-sale-draft.ts";
 import { prepareSharedDepotSale } from "./shared-depot-checkout.ts";
 
 const id = (n:string)=>`a7300000-0000-4000-9000-${n.padStart(12,"0")}`;
@@ -64,4 +64,20 @@ test("packing quote cannot replace the customer, crate, or deposit amount",()=>{
  assert.deepEqual(readPackingDepositQuote(quote,customerId,packing.selected),{state:"deposit_due",amount:1000,revision:1});
  for(const bad of [{...quote,customerId:id("4")},{...quote,amount:999},{...quote,crates:[{...quote.crates[0],quantity:2}]}])
    assert.equal(readPackingDepositQuote(bad,customerId,packing.selected),null);
+});
+
+test("owner rehearsal receipt shows a separate exact packing deposit or fails closed",()=>{
+ const [{crateTypeId,quantity}]=packing.selected;
+ const crate={crateTypeId,quantity,name:"NB crate",depositTotal:1000};
+ const payment={amount:1000,termsRevision:4,method:"pos"};
+ const parsed=readTestPackingReceipt([crate],payment);
+ assert.deepEqual(parsed,{items:[{id:crateTypeId,quantity,name:"NB crate"}],deposit:{amount:1000,revision:4,method:"pos"}});
+ assert.equal(readTestPackingReceipt([crate],null),null);
+ assert.equal(readTestPackingReceipt([{...crate,depositTotal:0}],payment),null);
+ assert.equal(readTestPackingReceipt([crate],{...payment,amount:999}),null);
+ assert.equal(readTestPackingReceipt([crate],{...payment,method:"mixed"}),null);
+ assert.equal(readTestPackingReceipt([crate],{...payment,termsRevision:0}),null);
+ assert.equal(readTestPackingReceipt([],payment),null);
+ assert.equal(readTestPackingReceipt(null,null),null);
+ assert.deepEqual(readTestPackingReceipt([{...crate,depositTotal:0}],null)?.deposit,null);
 });

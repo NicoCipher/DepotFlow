@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
-import { readTestNoDepositPackingItems } from "@/domain/packing-sale-draft";
+import { readTestPackingReceipt } from "@/domain/packing-sale-draft";
 import { randomUUID } from "node:crypto";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import { readSalePayments } from "@/lib/depot/sale-payments";
@@ -73,8 +73,10 @@ export default async function BusinessSaleReceiptPage({
     p_business:businessId,p_request:sale.request_id,
   }) : null;
   const fixtureData=fixtureReceipt?.data;
-  const carryCrates=fixtureReceipt && !fixtureReceipt.error && fixtureData?.status==="saved" && fixtureData.saleId===sale.id
-    ? readTestNoDepositPackingItems(fixtureData.packing ?? []) : null;
+  const packingReceipt=fixtureReceipt && !fixtureReceipt.error && fixtureData?.status==="saved" && fixtureData.saleId===sale.id
+    ? readTestPackingReceipt(fixtureData.packing ?? [],fixtureData.packingDeposit) : null;
+  const carryCrates=packingReceipt?.items??null;
+  const packingDeposit=packingReceipt?.deposit;
   const carryCrateSharingBlocked=Boolean(packingFixture && (carryCrates===null || carryCrates.length));
   const detail=snapshot?.data;
   const knownOldSchema=Boolean(snapshot?.error && ["PGRST202","42883"].includes(snapshot.error.code));
@@ -201,7 +203,12 @@ export default async function BusinessSaleReceiptPage({
           <ul className="mt-2 space-y-1">
             {carryCrates.map(crate=><li key={crate.id} className="flex justify-between gap-3"><span>{crate.name}</span><strong>{crate.quantity}</strong></li>)}
           </ul>
-          <p className="mt-2">No crate deposit collected.</p>
+          {packingDeposit ? (
+            <dl className="mt-2 flex justify-between gap-3">
+              <dt>Carry-crate deposit{sale.receipt_status==="voided" ? " (voided)" : " collected"}</dt>
+              <dd className="text-right font-bold tabular-nums">{formatSaleTicketNaira(packingDeposit.amount)} · {packingDeposit.method==="pos" ? "POS" : packingDeposit.method==="cash" ? "Cash" : "Transfer"}</dd>
+            </dl>
+          ) : <p className="mt-2">No crate deposit collected.</p>}
         </section>
       )}
       {deposit && <DepositReceiptSummary formatAmount={formatSaleTicketNaira} payment={deposit} voided={sale.receipt_status==="voided"} empties={empties} />}
@@ -219,6 +226,7 @@ export default async function BusinessSaleReceiptPage({
         <SalePaymentForm depot={businessId} sale={saleId} request={randomUUID()} saleDay={sale.business_date}
           today={businessDateInLagos()} remaining={settled.remaining} offers={allocations.data.offers} />}
       {!shareAllowed && <p role="status" className="rounded-xl border border-[var(--rule)] p-4 text-sm">Sharing is unavailable until the payment can be verified on the customer’s copy.</p>}
+      {packingFixture && carryCrates===null && <p role="status" className="text-sm">Could not verify the carry-crate details. Try again.</p>}
       {carryCrateSharingBlocked && <p role="status" className="text-sm">Sharing is off in this carry-crate test.</p>}
       {shareAllowed && !carryCrateSharingBlocked && <section aria-label="Receipt sharing" className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] p-3 sm:p-4"><ShareReceipt
         url={url}

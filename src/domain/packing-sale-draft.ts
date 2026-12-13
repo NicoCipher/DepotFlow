@@ -69,19 +69,33 @@ export function matchesNoDepositPackingReceipt(value:unknown,selected:readonly P
  return matchesPackingReceipt(value,selected,undefined);
 }
 
-export function readTestNoDepositPackingItems(value:unknown): {id:string;name:string;quantity:number}[] | null {
+export function readTestPackingReceipt(
+ value: unknown, payment: unknown,
+): {items: {id:string;name:string;quantity:number}[]; deposit:PackingDepositConfirmation|null} | null {
  if (!Array.isArray(value) || value.length>20) return null;
+ const deposit=payment==null?null:record(payment)
+   ? readPackingDepositConfirmation({revision:payment.termsRevision,amount:payment.amount,method:payment.method})
+   : null;
+ if (payment!=null&&!deposit) return null;
  const seen=new Set<string>();
- const result:{id:string;name:string;quantity:number}[]=[];
- for(const row of value) {
-   if (!record(row)||typeof row.crateTypeId!=="string"||!isUuid(row.crateTypeId)||seen.has(row.crateTypeId)
+ const items:{id:string;name:string;quantity:number}[]=[];
+ for (const row of value) {
+   if (!record(row)||typeof row.crateTypeId!=="string"||!isUuid(row.crateTypeId)
      ||typeof row.name!=="string"||!row.name.trim()||row.name.length>150
-     ||typeof row.quantity!=="number"||!Number.isSafeInteger(row.quantity)||row.quantity<1
-     ||row.depositTotal!==0) return null;
-   seen.add(row.crateTypeId);
-   result.push({id:row.crateTypeId,name:row.name,quantity:row.quantity});
+     ||typeof row.quantity!=="number"||!Number.isSafeInteger(row.quantity)||row.quantity<1||row.quantity>2147483647) return null;
+   const id=row.crateTypeId.toLowerCase();
+   if (seen.has(id)) return null;
+   seen.add(id);
+   items.push({id,name:row.name,quantity:row.quantity});
  }
- return result;
+ if (!items.length) return deposit?null:{items,deposit};
+ const selection=items.map(({id,quantity})=>({crateTypeId:id,quantity}));
+ if (!matchesPackingReceipt(value,selection,payment,deposit??undefined)) return null;
+ return {items,deposit};
+}
+
+export function readTestNoDepositPackingItems(value:unknown): {id:string;name:string;quantity:number}[] | null {
+ return readTestPackingReceipt(value,null)?.items??null;
 }
 
 export type PackingDepositQuote =
