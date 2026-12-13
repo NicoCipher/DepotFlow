@@ -13,7 +13,7 @@ A wholesale or retail loose-bottle line can leave the depot inside a reusable ph
 - Existing customer terms decide whether a separately itemized refundable **crate-only** deposit is mandatory. A recorded packing crate does not imply a deposit was collected and never silently creates drink debt or a crate-and-bottles deposit. Keep existing independent bottle obligations unchanged. Retain the current anonymous walk-in restriction until there is an authorized returnable-holder path; if a crate or deposit needs tracking, identify or add the customer without leaving the sale.
 - Persist/recover same request and quote, reject stale stock or rate without posting anything; verify different packing counts cannot replay an old receipt. No balance or stock backfill. Record which exact crate left and the optional deposit separately in Records and receipt. Add exact-schema and Android fixtures for no deposit, required crate-only deposit, later return, two-depot isolation, insufficient stock and lost-response retry.
 
-This draft adds only read-only packing/return planning contracts and deterministic tests. A return yields refund eligibility from the original packing-crate snapshot; it does not post a refund or movement. It does not wire a UI, permit a stock write, or implement a database migration.
+This is an unreleased candidate. It includes staged SQL for an atomic sale and physical movement, sale-linked returns, and separately recorded refunds; none is a production migration. A return establishes refund eligibility from the original issue and does not itself pay the customer. Review the application, database staging, and site activation as distinct changes.
 
 ## Integration boundary verified on #399 production source
 
@@ -66,33 +66,48 @@ owner terms, make lost-response recovery show the original packing lines, and
 add paid deposits through the existing tender/liability transaction.
 
 
-### Shared refund-reference stage (do not activate with checkout)
+### Separate refund-reference stage and enrollment
 
-Packing refunds and ordinary refunds must not record the same bank transfer
-twice within a depot. The candidate bridge seeds one claim per historical
-ordinary transfer and adds a trigger to ordinary refunds across **all** depots.
-Issuance being off does not stop that trigger. Receipt history and payout
-references are never reinterpreted or repaired by this change.
+Packing and ordinary refunds must not claim the same bank transfer inside
+the enrolled depot. The scoped SQL stage does **not** install an ordinary
+refund trigger or copy historical claims. A separate private enrollment
+operation first takes a non-waiting ordinary-writer table lock, validates
+the exact expected index and canonical history, seeds only one named active
+depot, and installs a trigger whose fixed predicate matches only that depot's
+transfer refunds. It still installs relation-wide metadata; neither staging
+nor enrollment is approved by a green test. Other depots' transfer writes
+do not claim references. Cash and card refunds do not claim bank references.
 
-The read-only `verify-packing-refund-claims-preflight.sql` reports only counts
-and schema/lock status. Run first on fixtures; a future live preflight requires
-separate scoped approval. A missing relation, timeout, index drift, suspect
-history, pre-existing/partial installation, or observed write activity means
-stop, not auto-fix. A clear result is a point-in-time observation, not an
-approval or assurance that the subsequent lock will be free. The candidate
-itself has a five-second lock timeout and a sixty-second statement timeout;
-prove the work fits an approved change window before installing it.
+Run the count-only `verify-scoped-packing-refund-activation.sql` against
+disposable fixtures first. Any future production preflight requires separate
+approval for one named depot. Missing objects, index or history drift, lock
+contention, and partial or unknown installation mean stop rather than retry
+blindly or auto-repair. The preflight neither acquires the enrollment lock
+nor authorizes any operation.
 
-`scripts/test-packing-refund-claims-race.mjs` uses a disposable loopback
-PostgreSQL 17 database with `embedded-postgres@17.12.0-beta.19`. It rehearses
-lock-timeout rollback, preservation of an already-recorded ordinary refund,
-both transfer-reference race orders, scope, and grants. It seeds deliberately
-drifted **synthetic** history to verify the report raises a blocker without
-showing the reference. The signed mobile fixture is separate. Neither test
-proves the volume or shape of live history.
+`scripts/test-packing-refund-claims-race.mjs` uses a disposable PostgreSQL
+17 instance to rehearse scope, lock contention, rollback, both writers' race
+orders, and older repeatable-read snapshots and prepared plans. The signed
+mobile recovery fixture is separate. Neither proves live history or traffic.
 
-Post-cutover rollback must stop **new issuance** without hiding existing
-receipts or preventing authorized returns and refund recording. Do not remove
-the reference bridge while either refund path can still write, and do not
-reuse its install script as a rollback. A partial or uncertain install requires
-read-only reconciliation of exact objects and committed receipts first.
+### Scoped activation and pause checklist
+
+1. Match the proposed app and staged SQL to the actual deployed artifacts.
+   In a disposable replay, verify the registered quote/save/check surface and
+   exact Count recovery; check the ordinary flow on the selected depot and a
+   second owner. No production flags, data, or writes in this step.
+2. Identify a legitimately verified bare-crate opening balance, without
+   treating ordinary empties or brewery return pools as bare stock. Require
+   dated count history and a recoverable, atomic split before offering new issues.
+3. Review account/receipt read access, return recording, refund recording and
+   issuance separately. The app can read the exact account and check old sale
+   attempts with one selected account setting. New Sales also needs an
+   independently matching issuance setting, the exact price version, ready
+   original checkout and the enabled database issue gate. Nothing is enabled
+   in production by this document.
+4. Pause new issues first if rollback is needed; leave the owner's existing
+   receipt and order recovery available and handle recorded returns/refunds
+   through their own service switches. Do not remove the reference bridge while
+   either refund ledger can still write. Reconcile any uncertain action by its
+   original request before allowing another attempt. Preserve all receipts and
+   stock history; do not use installation as a rollback script.
