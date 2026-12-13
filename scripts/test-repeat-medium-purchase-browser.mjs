@@ -466,5 +466,12 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   assert.ok(newNone&&newNone.lines.length===1&&newNone.lines[0].fullCratesOut===0);
   console.log("PASS: None sent saves a full-crate purchase without deducting any empties.");
 
+  // This suite installed the actual surplus RPC; the earlier packing
+  // rehearsal intentionally uses only its own stock and receipt candidates.
+  assert.equal((await page.goto(`${base}/businesses/${depot}/stock/empties`)).status(),200);
+  await page.getByRole("heading",{name:"Add surplus empties",exact:true}).waitFor();
+  assert.equal(await page.getByRole("heading",{name:"Count empty crates",exact:true}).count(),0);
+  console.log("PASS: ordinary Stock → Empties still opens the signed surplus screen.");
+
 
 }

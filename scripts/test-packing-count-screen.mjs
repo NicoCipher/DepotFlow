@@ -73,8 +73,6 @@ export async function verifyPackingCountScreen({signIn,sql,app,depot,crateTypeId
     assert.equal(await ownerPage.evaluate(k=>localStorage.getItem(k),key),null);
     assert.equal(saved(),String(ordinary));
     assert.deepEqual(read(),[ordinary,packing,start[2]+1,start[3]+1]);
-    assert.equal((await ownerPage.goto(app+path)).status(),200);
-    await ownerPage.getByRole("heading",{name:"Add surplus empties",exact:true}).waitFor();
     console.log("PASS: existing signed mobile Count screen recovers a combined receipt and explicitly cancels a noncommit.");
   } finally { await Promise.all([ownerPage.context().close(),otherPage.context().close()]); }
 }
