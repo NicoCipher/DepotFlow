@@ -206,7 +206,7 @@ export default async function BusinessSaleReceiptPage({
           {packingDeposit ? (
             <dl className="mt-2 flex justify-between gap-3">
               <dt>Carry-crate deposit{sale.receipt_status==="voided" ? " (voided)" : " collected"}</dt>
-              <dd className="text-right font-bold tabular-nums">{formatSaleTicketNaira(packingDeposit.amount)} · {packingDeposit.method==="pos" ? "POS" : packingDeposit.method==="cash" ? "Cash" : "Transfer"}</dd>
+              <dd className="text-right font-bold tabular-nums">{formatSaleTicketNaira(packingDeposit.amount)} · {methodLabel(packingDeposit.method)}</dd>
             </dl>
           ) : <p className="mt-2">No crate deposit collected.</p>}
         </section>
