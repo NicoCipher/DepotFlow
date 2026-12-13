@@ -2079,8 +2079,17 @@ try{
      const endId="a7390000-0000-4000-9000-000000000013";
      const range=`between '${startId}' and '${endId}'`;
      sql(`begin;
-       insert into public.crate_types(id,business_id,name,empty_family,pocket_count)
-       select ${idExpr},'${depot}','Paging fixture '||i,'NBL',12 from generate_series(1,13) i;
+       do $paging_fixtures$
+       declare prior boolean;
+       begin
+         select enabled into strict prior from private.business_assortment_setup_gate where singleton for update;
+         update private.business_assortment_setup_gate set enabled=true where singleton;
+         perform set_config('request.jwt.claim.sub','${packingActor}',true);
+         insert into public.crate_types(id,business_id,name,empty_family,pocket_count)
+         select ${idExpr},'${depot}','Paging fixture '||i,'NBL',12 from generate_series(1,13) i;
+         update private.business_assortment_setup_gate set enabled=prior where singleton;
+       end;
+       $paging_fixtures$;
        insert into private.packing_bare_crate_stock(business_id,crate_type_id,quantity)
        select '${depot}',${idExpr},0 from generate_series(1,13) i;
        insert into private.packing_crate_loans(business_id,sale_id,customer_id,crate_type_id,crate_label,issued,deposit_per_crate,created_at)
@@ -2117,7 +2126,6 @@ try{
          sql(`begin;
            delete from private.packing_crate_loans where business_id='${depot}' and sale_id='${receiptId}' and crate_type_id ${range};
            delete from private.packing_bare_crate_stock where business_id='${depot}' and crate_type_id ${range};
-           delete from public.crate_types where business_id='${depot}' and id ${range};
            commit;`);
        }
      }
