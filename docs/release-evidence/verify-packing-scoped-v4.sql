@@ -164,41 +164,30 @@ begin
 end;
 $combined_count$;
 
--- Baseline compatibility rehearsal. Do not activate packing and the ordinary
--- counter together until this legacy write is refused for reserved stock.
--- Deliberately unwind the write and its receipt in a subtransaction.
-do $legacy_count_baseline$
+-- New ordinary writes are fenced without changing the owner's RPC grant.
+do $legacy_count_fence$
 declare
  d constant uuid:='a7300000-0000-4000-9000-000000000001';
  t constant uuid:='a7300000-0000-4000-9000-000000000031';
  r constant uuid:='a7300000-0000-4000-9000-000000000411';
  day date:=(now() at time zone 'Africa/Lagos')::date;
- receipt jsonb;
- combined integer;
 begin
  if not pg_catalog.has_function_privilege('authenticated',
    'public.count_business_empty_crates(uuid,uuid,uuid,integer,integer,date)','EXECUTE')
- then raise exception 'Expected normal owner RPC is not routed'; end if;
-
+  or pg_catalog.has_table_privilege('authenticated','private.combined_crate_count_context','INSERT')
+  or pg_catalog.has_table_privilege('service_role','private.combined_crate_count_context','INSERT')
+ then raise exception 'Ordinary count or private authority ACL drift'; end if;
  begin
-  receipt:=public.count_business_empty_crates(d,r,t,3,2,day);
-  select o.quantity+p.quantity into strict combined
-   from public.empty_crate_stock o join private.packing_bare_crate_stock p
-   on (p.business_id,p.crate_type_id)=(o.business_id,o.crate_type_id)
-   where o.business_id=d and o.crate_type_id=t;
-  if not receipt @> '{"quantity":3}' or combined<>4 then
-   raise exception 'Expected legacy-count overstatement was not reproduced';
-  end if;
-  raise exception 'Unwind synthetic legacy count' using errcode='PT022';
- exception when sqlstate 'PT022' then
-  raise notice 'Baseline reproduced: normal count of physical 3 alongside a reserved crate produced 4; write rolled back';
+  perform public.count_business_empty_crates(d,r,t,3,2,day);
+  raise exception 'Legacy count double-counted the reserved crate' using errcode='PT022';
+ exception when serialization_failure then
+  if sqlerrm<>'Review the combined physical crate count' then raise; end if;
  end;
-
  if (select quantity from public.empty_crate_stock where business_id=d and crate_type_id=t) is distinct from 2
   or (select quantity from private.packing_bare_crate_stock where business_id=d and crate_type_id=t) is distinct from 1
   or exists(select from private.business_empty_crate_counts where business_id=d and request_id=r)
- then raise exception 'Synthetic legacy probe leaked a stock change or receipt'; end if;
+  or exists(select from private.combined_crate_count_context)
+ then raise exception 'Refused count changed stock, receipt, or left writer authority'; end if;
 end;
-$legacy_count_baseline$;
-
+$legacy_count_fence$;
 rollback;
