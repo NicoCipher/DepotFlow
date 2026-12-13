@@ -1,3 +1,4 @@
+import { checkDepotCrateCountReceipt, submitReviewedDepotCrateCount } from "./depot-crate-count-submit.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { reserveDepotCrateCount, acknowledgeDepotCrateCount } from "./depot-crate-count-session.ts";
@@ -58,4 +59,43 @@ test("unknown or wrong receipts cannot clear the marker; stale acknowledgment ca
   assert.equal((await reserveDepotCrateCount(storage, locks, scope, later)).kind, "reserved");
   assert.equal(await acknowledgeDepotCrateCount(storage, locks, scope, first, receipt), false);
   assert.deepEqual(await reserveDepotCrateCount(storage, locks, scope, first), { kind: "held", count: later });
+});
+
+test("a lost response can only be recovered through the original receipt, never by re-submitting", async () => {
+  const { storage, locks } = fixture();
+  const writes: Record<string, unknown>[] = [];
+  let checks = 0;
+  const rpc = {
+    async write(args: Record<string, unknown>) {
+      writes.push(args);
+      throw new Error("Response lost");
+    },
+    async lookup(args: Record<string, unknown>) {
+      checks++;
+      assert.deepEqual(args, { p_business_id: depotId, p_request_id: first.requestId });
+      return receipt;
+    },
+  };
+  assert.deepEqual(await submitReviewedDepotCrateCount(storage, locks, scope, first, rpc),
+    { kind: "awaiting_receipt" });
+  assert.deepEqual(await submitReviewedDepotCrateCount(storage, locks, scope, later, rpc),
+    { kind: "held", count: first });
+  assert.deepEqual(writes, [{ p_business_id: depotId, p_request_id: first.requestId,
+    p_crate_type_id: first.crateTypeId, p_quantity: 0, p_expected_quantity: 8,
+    p_business_date: "2026-12-13" }]);
+  assert.equal(checks, 0);
+  assert.deepEqual(await checkDepotCrateCountReceipt(rpc.lookup, first), { kind: "recorded", receipt });
+  assert.equal(checks, 1);
+  assert.equal(writes.length, 1);
+  assert.deepEqual(await reserveDepotCrateCount(storage, locks, scope, later), { kind: "held", count: first });
+});
+
+test("a successful write reply alone cannot prove the exact dated count", async () => {
+  const { storage, locks } = fixture();
+  const result = await submitReviewedDepotCrateCount(storage, locks, scope, first, {
+    write: async () => receipt,
+    lookup: async () => ({ ...receipt, businessDate: "2026-12-12" }),
+  });
+  assert.deepEqual(result, { kind: "awaiting_receipt" });
+  assert.deepEqual(await reserveDepotCrateCount(storage, locks, scope, later), { kind: "held", count: first });
 });
