@@ -405,6 +405,29 @@ jobs:
           $post_sql_fixture$;
           SQL
 
+      - name: Rehearse dated empty-crate count recovery on the disposable database
+        run: |
+          set -euo pipefail
+          # Combine the existing rollback-only fixture and the candidate in one
+          # transaction so neither fixture rows nor the new RPC survive.
+          python3 - <<'PY' | psql -h /tmp -p 55439 -d postgres -X -v ON_ERROR_STOP=1
+          from pathlib import Path
+          import re
+
+          fixture = Path("supabase/tests/tenant_empty_crate_count_atomic.sql").read_text()
+          candidate = Path("docs/release-evidence/candidate-check-business-empty-crate-count.sql").read_text()
+          verification = Path("docs/release-evidence/verify-check-business-empty-crate-count.sql").read_text()
+          candidate, begin_count = re.subn(r"(?m)^begin;[ \t]*$", "", candidate)
+          candidate, end_count = re.subn(r"(?m)^commit;[ \t]*$", "", candidate)
+          fixture, rollback_count = re.subn(r"\nrollback;\s*\Z", "\n", fixture)
+          if (begin_count, end_count, rollback_count) != (1, 1, 1):
+              raise SystemExit("Unexpected crate-count fixture transaction boundaries")
+          print(fixture, candidate, verification, "rollback;", sep="\n")
+          PY
+          remaining="$(psql -h /tmp -p 55439 -d postgres -X -At -v ON_ERROR_STOP=1 -c \
+            "select to_regprocedure('public.check_business_empty_crate_count(uuid,uuid)') is null;")"
+          test "$remaining" = t
+
       - name: Run real-concurrency checks
         run: |
           set -euo pipefail
