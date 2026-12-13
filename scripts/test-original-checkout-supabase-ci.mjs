@@ -1581,6 +1581,7 @@ try{
    for(const name of ["packing-crate-ledger","packing-deposit-quote","paid-packing-checkout",
      "packing-checkout-recovery","packing-checkout-options","scoped-packing-save","review-scoped-packing","owner-packing-return","packing-refund-record"])
      execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","docs/release-evidence/candidate-"+name+".sql"],{stdio:"inherit"});
+   execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","docs/release-evidence/candidate-owner-service-packing-obligations.sql"],{stdio:"inherit"});
    execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","supabase/tests/business-browser/install_disposable_packing_review.sql"],{stdio:"inherit"});
    execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","supabase/tests/business-browser/install_disposable_packing_save.sql"],{stdio:"inherit"});
    const packingOwner=await own.auth.getUser();
@@ -1873,6 +1874,10 @@ try{
    // Signed-in paid carry-crate checkout: keep the drinks charge separate
    // from the collected crate deposit, then exercise post-commit recovery.
    sql(`update private.packing_bare_crate_stock set quantity=1 where business_id='${depot}' and crate_type_id='${fixtureCrate.id}'`);
+
+   const serviceGate=sql("select enabled from private.full_checkout_pilot where singleton");
+   const issueGate=sql(`select enabled from private.packing_checkout_gate where business_id='${depot}'`);
+   assert.match(serviceGate,/^[tf]$/); assert.match(issueGate,/^[tf]$/);
    const paidPhone=await signIn("rehearsal-owner-a@example.test");
    try {
      const initialSales=Number(sql(`select count(*) from public.sales where business_id='${depot}'`));
@@ -1949,6 +1954,11 @@ try{
      assert.equal(await paidPhone.getByRole("region",{name:"Receipt sharing",exact:true}).count(),0);
      assert.equal(Number(sql(`select count(*) from public.sales where business_id='${depot}'`)),initialSales+1);
      console.log("PASS: mobile mixed drink tenders and a separate carry-crate deposit recover the original receipt after a lost response, without duplicate deductions.");
+     // Rehearse rollback: stop new sales at both gates before servicing the
+     // exact already-issued crate via the same customer Returns screen.
+     sql(`update private.full_checkout_pilot set enabled=false where singleton;
+       update private.packing_checkout_gate set enabled=false where business_id='${depot}'`);
+     assert.equal(sql(`select enabled from private.packing_checkout_gate where business_id='${depot}'`),"f");
      await paidPhone.getByRole("link",{name:"View carry-crate returns",exact:true}).click();
      const carryReturn=paidPhone.getByRole("region",{name:"Carry crates from this sale",exact:true});
      await carryReturn.getByText(fixtureCrate.label,{exact:true}).waitFor();
@@ -1962,7 +1972,9 @@ try{
        +coalesce((select sum(issued-returned) from private.packing_crate_loans where business_id='${depot}' and customer_id='${client}'),0)`));
      assert.equal(balanceBefore,totalBefore);
      const target={p_business:depot,p_customer:client,p_sale:receiptId};
-     const outstanding=await own.rpc("disposable_preview_packing_return",target);
+     const unauthorized=await foreign.rpc("owner_preview_packing_return",target);
+     assert.equal(unauthorized.error?.code,"42501");
+     const outstanding=await own.rpc("owner_preview_packing_return",target);
      assert.ifError(outstanding.error);
      assert.deepEqual(outstanding.data,[{crateTypeId:fixtureCrate.id,crateLabel:fixtureCrate.label,outstanding:1}]);
      const returnsPath=new URL(paidPhone.url()).pathname;
@@ -1981,14 +1993,14 @@ try{
      const returnId=sql(`select request_id from private.packing_crate_returns where business_id='${depot}' and sale_id='${receiptId}'`);
      assert.match(returnId,/^[0-9a-f-]{36}$/);
      const returned={...target,p_request:returnId,p_type:fixtureCrate.id,p_qty:1,p_reviewed:1};
-     const receiveRetry=await own.rpc("disposable_record_packing_return",returned);
+     const receiveRetry=await own.rpc("owner_record_packing_return",returned);
      assert.ifError(receiveRetry.error);
      assert.equal(receiveRetry.data.requestId,returnId);
      assert.equal(receiveRetry.data.stillOwed,0);
      assert.equal(receiveRetry.data.refundDue,1000);
      assert.equal(sql(`select count(*) from private.packing_crate_returns where business_id='${depot}' and sale_id='${receiptId}'`),"1");
      assert.equal(returnDropped,true);
-     const afterReturn=await own.rpc("disposable_preview_packing_return",target);
+     const afterReturn=await own.rpc("owner_preview_packing_return",target);
      assert.ifError(afterReturn.error);
      assert.deepEqual(afterReturn.data,[]);
      await paidPhone.reload();
@@ -2000,7 +2012,7 @@ try{
      }
      assert.equal(sql(`select quantity from private.packing_bare_crate_stock where business_id='${depot}' and crate_type_id='${fixtureCrate.id}'`),"1");
      assert.equal(sql(`select count(*) from private.packing_refund_paid where business_id='${depot}' and return_request_id='${returned.p_request}'`),"0");
-     const refundDue=await own.rpc("disposable_preview_packing_refunds",target);
+     const refundDue=await own.rpc("owner_preview_packing_refunds",target);
      assert.ifError(refundDue.error);
      assert.deepEqual(refundDue.data,[{returnId:returned.p_request,amount:1000,paid:false}]);
      const refundPanel=carryReturn.getByRole("list",{name:"Carry-crate refunds",exact:true});
@@ -2025,14 +2037,18 @@ try{
      assert.equal(refundDropped,true);
      await paidPhone.reload();
      await refundPanel.getByText("Carry-crate refund paid: ₦1000.",{exact:true}).waitFor();
-     const refundRecorded=await own.rpc("disposable_preview_packing_refunds",target);
+     const refundRecorded=await own.rpc("owner_preview_packing_refunds",target);
      assert.ifError(refundRecorded.error);
      assert.deepEqual(refundRecorded.data,[{returnId:returned.p_request,amount:1000,paid:true}]);
      assert.equal(sql(`select count(*) from private.packing_refund_paid where business_id='${depot}' and return_request_id='${returned.p_request}'`),"1");
      assert.equal(sql(`select quantity from private.packing_bare_crate_stock where business_id='${depot}' and crate_type_id='${fixtureCrate.id}'`),"1");
      assert.deepEqual(getStock(),[initialStock[0]-1,initialStock[1]]);
-     console.log("PASS: signed owner returns the crate from that exact mobile receipt; refund recording is separate and both operations replay once.");
-   } finally { await paidPhone.context().close(); }
+     console.log("PASS: signed owner services the exact mobile carry-crate return and separate refund after both issuance gates close; each replays once.");
+   } finally {
+     sql(`update private.full_checkout_pilot set enabled=${serviceGate==="t"} where singleton;
+       update private.packing_checkout_gate set enabled=${issueGate==="t"} where business_id='${depot}'`);
+     await paidPhone.context().close();
+   }
 
  }
 

@@ -22,12 +22,12 @@ export async function recordDisposablePackingRefund(scope:Scope,requestId:string
   const {data:{user},error:authError}=await supabase.auth.getUser();
   if(authError||user?.id!==scope.actorId) return "unconfirmed";
   const client=supabase as SupabaseClient;
-  const preview=await client.rpc("disposable_preview_packing_refunds",{
+  const preview=await client.rpc("owner_preview_packing_refunds",{
     p_business:scope.businessId,p_customer:scope.customerId,p_sale:scope.saleId,
   });
   if(preview.error||!Array.isArray(preview.data)||
     !preview.data.some(row=>row?.returnId===scope.returnId&&row.amount===amount)) return "unconfirmed";
-  const {data,error}=await client.rpc("disposable_record_packing_refund",{
+  const {data,error}=await client.rpc("owner_record_packing_refund",{
     p_business:scope.businessId,p_customer:scope.customerId,p_return:scope.returnId,p_request:requestId,
     p_amount:amount,p_method:method,p_ref:ref||null,
   });

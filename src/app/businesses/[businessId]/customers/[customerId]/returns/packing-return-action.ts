@@ -19,7 +19,7 @@ export async function recordDisposablePackingReturn(
   const supabase=await createClient();
   const {data:{user},error:authError}=await supabase.auth.getUser();
   if(authError||user?.id!==scope.actorId) return {status:"unconfirmed"};
-  const {data,error}=await (supabase as SupabaseClient).rpc("disposable_record_packing_return",{
+  const {data,error}=await (supabase as SupabaseClient).rpc("owner_record_packing_return",{
     p_business:scope.businessId,p_customer:scope.customerId,p_sale:scope.saleId,p_type:scope.crateTypeId,
     p_request:requestId,p_qty:1,p_reviewed:outstanding,
   });

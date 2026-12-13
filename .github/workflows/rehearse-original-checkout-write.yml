@@ -6,6 +6,8 @@ on:
       - "scripts/install-ci-chromium.sh"
       - "scripts/test-original-checkout-supabase-ci.mjs"
       - "scripts/test-packing-count-screen.mjs"
+      - "docs/release-evidence/candidate-owner-service-packing-obligations.sql"
+      - "src/app/businesses/**/customers/**/returns/**"
       - "src/app/businesses/**/stock/empties/**"
       - "src/domain/*crate-count*.ts"
       - "scripts/seed-full-checkout-ci.mjs"

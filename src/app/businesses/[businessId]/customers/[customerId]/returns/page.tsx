@@ -77,12 +77,12 @@ export default async function CustomerReturnsPage({params,searchParams}:{
   const receipts=history.error?null:parseDepositReturnReceipts(history.data,businessId,customerId);
   const openReceipts=open.error?null:parseDepositReturnReceipts(open.data,businessId,customerId);
   if (!receipts||!openReceipts) notFound();
-  const packingPreview=packingSale ? await (supabase as SupabaseClient).rpc("disposable_preview_packing_return",{
+  const packingPreview=packingSale ? await (supabase as SupabaseClient).rpc("owner_preview_packing_return",{
     p_business:businessId,p_customer:customerId,p_sale:packingSale,
   }) : null;
   if (packingPreview?.error?.code==="42501") notFound();
   const packingRows=packingPreview&&!packingPreview.error ? readPackingReturnPreview(packingPreview.data) : null;
-  const packingRefundPreview=packingSale ? await (supabase as SupabaseClient).rpc("disposable_preview_packing_refunds",{
+  const packingRefundPreview=packingSale ? await (supabase as SupabaseClient).rpc("owner_preview_packing_refunds",{
     p_business:businessId,p_customer:customerId,p_sale:packingSale,
   }) : null;
   if(packingRefundPreview?.error?.code==="42501") notFound();
