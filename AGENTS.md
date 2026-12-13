@@ -9,13 +9,13 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 <!-- END:nextjs-agent-rules -->
 
 
-# Drinks Wholesaler App
+# DepotFlow
 
 ## Purpose
 
-Build an extremely simple mobile-first sales and stock app for a Nigerian drinks wholesaler.
+Build a simple, mobile-first sales, purchases and stock app for Nigerian drinks depots.
 
-The primary user is one shop owner.
+Use one shared app, screens and business rules for single- and multi-depot setups. Walnik is a pilot, not a separate product. Each depot manages its prices, stock and customers. DepotFlow owns the drink catalogue, exact variants, pack sizes and empty-container rules.
 
 This is not an ERP, accounting package, warehouse management system, or generic POS.
 
@@ -40,18 +40,9 @@ Exceptions may require additional steps.
 
 ## User
 
-V1 has one authenticated owner.
+Design for authenticated depot owners first. Enforce owner access and depot isolation on the server. Do not enable staff or manager roles without explicit approval.
 
-Do not implement:
-
-* employees
-* staff roles
-* permissions
-* multi-branch support
-* customer accounts
-* customer login
-
-Customers are records inside the owner's system.
+Customers are records within a depot's authorized scope, not users with accounts or logins.
 
 ## Language
 
@@ -67,7 +58,7 @@ Prefer:
 * Bottles Owed
 * Still Owing
 * Paid
-* Add Stock
+* Record Purchase
 * Empty Crates
 * Empty Bottles
 
@@ -93,13 +84,15 @@ Requirements:
 * large touch targets
 * very little typing
 * plain English
+* familiar icons with clear labels where the action could be misunderstood
+* important counts and actions visible at a glance
 * strong visual hierarchy
 * product image + short product name
 * one screen should generally have one main job
 * important actions reachable with one hand
 * no dense tables on mobile
 * no unnecessary confirmation dialogs
-* preserve the user's work when navigating backward
+* preserve the user's work when navigating backward or leaving an unfinished sale or purchase
 * before a sale is saved, its contents must remain editable
 
 The owner should rarely need instructions to understand a screen.
@@ -153,17 +146,13 @@ Each product may have:
 * image
 * bottles per crate
 * full crate price
-* half-crate price
-* quarter-crate price
-* bottle price
+* retail bottle price
 * stock quantity
 * whether bottles are returnable
 
 Prices use Nigerian naira.
 
-Practical prices are normally in ₦50 increments.
-
-Do not use decimal currency.
+Keep purchase cost separate from selling price. Record the actual cost per crate or pack for each purchase line; do not overwrite historical purchase costs when prices change.
 
 ## Quantity model
 
@@ -231,23 +220,11 @@ Never require restarting a sale because an item changes.
 
 ## Empties
 
-Track separately:
+Track drink stock, empty crates and bottles physically on hand, held or unallocated returns, and crates and bottles customers owe separately. Held returns are not available stock. Do not silently apply a new return to older obligations.
 
-1. full drinks stock
-2. empty crates physically in the shop
-3. empty bottles physically in the shop
-4. crates customers owe
-5. bottles customers owe
+### Crate rule
 
-Do not merge these concepts.
-
-### Full crate rule
-
-Only full-crate quantities create crate obligations.
-
-Example:
-
-2½ crates creates 2 crate obligations, not 2½.
+A sale of 2½ crates normally sends out 2 full crates. If an additional packing crate actually leaves with partial crates or loose bottles, record its type and count even if no deposit is collected. Never infer a packing crate solely from bottle quantity.
 
 ### Bottle rule
 
@@ -270,13 +247,11 @@ Prefer:
 
 "Did they bring all the empties?"
 
-* Yes, all
-* No / Some missing
+* Yes, all: continue without asking again.
+* No, none: record no returns; do not open an edit panel.
+* Something different: open the detail controls for the actual return.
 
-If all returned:
-continue immediately.
-
-Only ask for more detail when quantities do not tally.
+Only ask for crate details when needed, including when a packing crate actually leaves.
 
 ## Empty presentation
 
@@ -284,7 +259,7 @@ The owner naturally thinks about empties using brewery families such as:
 
 * NB
 * Guinness
-* Trophy
+* IB (International Breweries)
 
 Use those simple labels in owner-facing screens.
 
@@ -308,9 +283,7 @@ Compatible returns should be accepted silently.
 
 Only surface an exception when something does not match.
 
-Do not invent compatibility rules.
-
-Leave rules configurable until confirmed from the business owner.
+Use confirmed brewery rules for complete sets and exact physical types for loose bottles, incomplete sets and bare crates. Do not infer compatibility from pocket count or brewery alone. Unconfirmed pack sizes or compatibility rules must not be guessed or configured separately by depots.
 
 ## Customers
 
@@ -346,6 +319,8 @@ Still owing = ₦16,500
 
 Calculate this automatically.
 
+Separate drink payments, deposits and older-balance payments in records and receipts. For wholesale loose bottles, use crate price ÷ pack size without rounding the unit rate first. Round each complete sale line up to the next ₦10 only when needed; exact multiples stay unchanged. Sum the rounded lines without rounding the total again. Do not apply this rule to deposits or older balances. Tickets show whole naira without commas or decimals.
+
 ## Data integrity
 
 Never trust only client-side calculations for:
@@ -365,7 +340,7 @@ Saving a sale should not leave half-updated:
 * customer debt
 * empty obligations
 
-Design schema and transactions accordingly.
+Design schema and transactions accordingly. After a lost save response, check for the original receipt before retrying. Retrying the same save must not duplicate a receipt, payment, stock movement or obligation.
 
 ## Offline direction
 
@@ -431,6 +406,11 @@ Test especially:
 * money owed
 * crate obligations
 * bottle obligations
+* signed-in phone-sized workflows, including back navigation, drafts and interrupted saves
+* single- and multi-depot route parity, and isolation with two independent depot owners when relevant
+* the combined checkout or purchase path when changes touch the same flow; separate green PRs are not proof they work together
+
+Use disposable data to test stock, money and interrupted saves. Do not use live transactions as test fixtures.
 
 ## Working method for Codex
 
@@ -449,6 +429,8 @@ Before implementing a task:
    * remaining blocker, if any
 
 Do not produce long explanations unless requested.
+
+Distinguish what was tested, what is live and what still needs approval. Do not change production data, enable broad access or release outside the approved scope.
 
 Do not repeatedly restate this AGENTS.md in responses.
 
