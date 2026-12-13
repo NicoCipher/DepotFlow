@@ -329,6 +329,9 @@ console.log("PASS: armed synthetic actor can review and recover with no other cl
 await go("supabase/tests/business-browser/install_disposable_packing_save.sql");
 await go("supabase/tests/business-browser/verify_disposable_packing_save_acl.sql");
 console.log("PASS: disposable carry-crate save blocks unrelated role access.");
+await go("docs/release-evidence/candidate-packing-service-write-scope.sql");
+await go("docs/release-evidence/verify-packing-service-write-scope.sql");
+console.log("PASS: registered return and refund writes are guarded independently; saved state remains readable on pause.");
 } finally {await db.close();}
 
 await import("./test-owner-packing-account-window.mjs");

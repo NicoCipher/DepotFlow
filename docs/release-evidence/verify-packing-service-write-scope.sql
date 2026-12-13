@@ -1,0 +1,63 @@
+begin;
+do $test$
+declare
+ d constant uuid:='a7300000-0000-4000-9000-000000000001';
+ owner constant text:='a7300000-0000-4000-8000-000000000002';
+ other constant text:='a7300000-0000-4000-8000-000000000003';
+ ret constant uuid:='a7300000-0000-4000-9000-000000000691';
+ payout constant uuid:='a7300000-0000-4000-9000-000000000692';
+ c uuid; s uuid; t uuid; r jsonb; p jsonb; q integer;
+begin
+ select sale_id,customer_id into strict s,c from private.packing_deposit_receipts
+ where business_id=d and request_id='a7300000-0000-4000-9000-000000000411';
+ select crate_type_id into strict t from private.packing_crate_loans where business_id=d and sale_id=s;
+ select quantity into strict q from private.packing_bare_crate_stock where business_id=d and crate_type_id=t;
+ update private.full_checkout_pilot set enabled=false where singleton;
+ update private.packing_checkout_gate set enabled=false where business_id=d;
+ if has_function_privilege('authenticated','public.owner_record_packing_return(uuid,uuid,uuid,uuid,uuid,integer,integer)','execute')
+   or has_function_privilege('authenticated','public.owner_record_packing_refund(uuid,uuid,uuid,uuid,integer,text,text)','execute')
+   or has_function_privilege('anon','public.owner_record_registered_packing_return(uuid,uuid,uuid,uuid,uuid,integer,integer)','execute')
+   or has_function_privilege('service_role','public.owner_record_registered_packing_refund(uuid,uuid,uuid,uuid,uuid,integer,text,text)','execute')
+ then raise exception 'Packing writer alternate grant remains'; end if;
+ set local role authenticated;
+ perform set_config('request.jwt.claim.sub',owner,true);
+ begin
+   perform public.owner_record_registered_packing_return(d,ret,s,c,t,1,1);
+   raise exception 'Unconfigured service was writable' using errcode='PT001';
+ exception when insufficient_privilege then null; end;
+ reset role;
+ insert into private.packing_service_write_gate values(d,true,false);
+ set local role authenticated;
+ perform set_config('request.jwt.claim.sub',other,true);
+ begin
+   perform public.owner_record_registered_packing_return(d,ret,s,c,t,1,1);
+   raise exception 'Configured service let another owner write' using errcode='PT001';
+ exception when insufficient_privilege then null; end;
+ perform set_config('request.jwt.claim.sub',owner,true);
+ r:=public.owner_record_registered_packing_return(d,ret,s,c,t,1,1);
+ if r->>'refundDue'<>'1000' or public.owner_record_registered_packing_return(d,ret,s,c,t,1,1) is distinct from r
+ then raise exception 'Allowed return or exact replay failed'; end if;
+ begin
+   perform public.owner_record_registered_packing_refund(d,s,c,ret,payout,1000,'cash');
+   raise exception 'Return rollout also enabled refunds' using errcode='PT001';
+ exception when insufficient_privilege then null; end;
+ reset role;
+ update private.packing_service_write_gate set return_enabled=false,refund_enabled=true where business_id=d;
+ set local role authenticated;
+ if not public.owner_preview_packing_refunds(d,c,s) @> '[{"amount":1000,"paid":false}]' then
+   raise exception 'Pending refund not readable during return pause'; end if;
+ p:=public.owner_record_registered_packing_refund(d,s,c,ret,payout,1000,'cash');
+ if p->>'state'<>'owner_recorded' or public.owner_record_registered_packing_refund(d,s,c,ret,payout,1000,'cash') is distinct from p
+ then raise exception 'Allowed refund or replay failed'; end if;
+ reset role;
+ update private.packing_service_write_gate set refund_enabled=false where business_id=d;
+ set local role authenticated;
+ if not public.owner_preview_packing_refunds(d,c,s) @> '[{"amount":1000,"paid":true}]' then
+   raise exception 'Pausing refund writes hid saved historical evidence'; end if;
+ reset role;
+ if (select quantity from private.packing_bare_crate_stock where business_id=d and crate_type_id=t)<>q+1
+   or (select count(*) from private.packing_refund_paid where business_id=d and return_request_id=ret)<>1
+ then raise exception 'Service applied more than once'; end if;
+end
+$test$;
+rollback;
