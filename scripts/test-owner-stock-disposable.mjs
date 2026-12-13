@@ -261,6 +261,16 @@ await go("docs/release-evidence/candidate-paid-packing-checkout.sql");
 await go("docs/release-evidence/candidate-packing-checkout-recovery.sql");
 await go("docs/release-evidence/candidate-packing-checkout-options.sql");
 await go("docs/release-evidence/candidate-scoped-packing-save.sql");
+await go("docs/release-evidence/candidate-owner-save-packing-checkout.sql");
+await go("docs/release-evidence/verify-owner-save-packing-checkout-acl.sql");
+const scopedPackingPath="docs/release-evidence/verify-scoped-packing-save.sql";
+const scopedPackingFixture=fs.readFileSync(scopedPackingPath,"utf8");
+if(!scopedPackingFixture.includes("private.save_scoped_paid_packing(")||!scopedPackingFixture.includes("private.save_scoped_no_deposit_packing(")
+   ||!/\nrollback;\s*$/.test(scopedPackingFixture)) throw new Error("Unexpected scoped packing fixture");
+await db.exec(scopedPackingFixture
+ .replace(/(?<!\x27)private\.save_scoped_paid_packing\(/g,"public.owner_save_paid_packing_checkout(")
+ .replace(/(?<!\x27)private\.save_scoped_no_deposit_packing\(/g,"public.owner_save_no_deposit_packing_checkout("));
+console.log("PASS: owner packing write candidates preserve scope, pause, exact paid receipt and replay without a fallback.");
 await go("docs/release-evidence/verify-scoped-packing-save.sql");
 console.log("PASS: packing save honors the scoped pause and can recover the original receipt.");
 const packingPaidFixture=fs.readFileSync("docs/release-evidence/verify-paid-packing-checkout.sql","utf8");
@@ -272,6 +282,13 @@ console.log("PASS: scoped paid packing records a separate tender exactly once, n
 await go("docs/release-evidence/verify-combined-packing-deposits.sql");
 console.log("PASS: distinct ordinary and packing deposits commit together or both roll back; recovery and retry preserve each amount.");
 await go("docs/release-evidence/verify-packing-split-and-old-balance.sql");
+const mixedPackingFixture=fs.readFileSync("docs/release-evidence/verify-packing-split-and-old-balance.sql","utf8");
+const exactOwnerAnchor=" perform set_config('request.jwt.claim.sub',owner,true);";
+if(mixedPackingFixture.split(exactOwnerAnchor).length!==2||!mixedPackingFixture.includes("private.save_named_sale_with_paid_packing(")
+   ||!/\nrollback;\s*$/.test(mixedPackingFixture)) throw new Error("Unexpected mixed packing fixture");
+await db.exec(mixedPackingFixture
+ .replace(exactOwnerAnchor,exactOwnerAnchor+"\n insert into private.packing_checkout_gate(business_id,enabled) values(d,true) on conflict(business_id) do update set enabled=true;")
+ .replaceAll("private.save_named_sale_with_paid_packing(","public.owner_save_paid_packing_checkout("));
 console.log("PASS: split drink tender, previous balance, and both deposit receipts save and recover atomically.");
 await go("docs/release-evidence/candidate-owner-packing-return.sql");
 await go("docs/release-evidence/verify-owner-packing-return.sql");
@@ -285,6 +302,11 @@ console.log("PASS: owner records packing refund once without moving stock or mon
 await go("docs/release-evidence/verify-packing-checkout-options.sql");
 console.log("PASS: packing options default off and exclude unverified stock.");
 await go("docs/release-evidence/verify-no-deposit-packing-tenders.sql");
+const noDepositFixture=fs.readFileSync("docs/release-evidence/verify-no-deposit-packing-tenders.sql","utf8");
+if(!noDepositFixture.includes("private.save_scoped_no_deposit_packing(")||!/\nrollback;\s*$/.test(noDepositFixture))
+ throw new Error("Unexpected no-deposit packing fixture");
+await db.exec(noDepositFixture.replace(/(?<!\x27)private\.save_scoped_no_deposit_packing\(/g,"public.owner_save_no_deposit_packing_checkout("));
+console.log("PASS: public packing write candidates preserve mixed tender, old balance, and separate ordinary and packing deposits.");
 console.log("PASS: no-deposit carry crate preserves mixed tenders and prior balance.");
 await go("docs/release-evidence/candidate-review-scoped-packing.sql");
 await go("docs/release-evidence/verify-review-scoped-packing.sql");
