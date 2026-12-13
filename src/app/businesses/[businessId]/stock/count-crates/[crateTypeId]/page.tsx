@@ -6,7 +6,7 @@ import { isUuid } from "@/domain/ids";
 import { isConfiguredPackingAccountDepot } from "@/domain/packing-account-access";
 import { readRegisteredPackingCountPreview } from "@/domain/packing-physical-crate-count";
 import { getDepotPageSession } from "@/lib/businesses/depot-page-session";
-import { PausedPackingCountRecovery } from "./paused-recovery";
+import { PackingCountRecovery } from "./paused-recovery";
 
 export default async function RegisteredStockCountPreview({params}: {
   params:Promise<{businessId:string;crateTypeId:string}>;
@@ -34,7 +34,7 @@ export default async function RegisteredStockCountPreview({params}: {
       <h1 className="flex items-center gap-2 text-2xl font-extrabold">
         <CustomerIcon name="crate" className="size-6 text-emerald-800"/> Crate count paused
       </h1>
-      <PausedPackingCountRecovery businessId={businessId} crateTypeId={crateTypeId} ownerId={user.id}/>
+      <PackingCountRecovery businessId={businessId} crateTypeId={crateTypeId} ownerId={user.id} paused/>
     </section>;
   }
   const number=(value:number)=>value.toLocaleString("en-NG");
@@ -54,6 +54,7 @@ export default async function RegisteredStockCountPreview({params}: {
       <div className="flex justify-between gap-3 py-2"><dt>Bare crates set aside for packing</dt>
         <dd className="font-semibold tabular-nums">{number(preview.packing)}</dd></div>
     </dl>
+    <PackingCountRecovery businessId={businessId} crateTypeId={crateTypeId} ownerId={user.id}/>
     <p className="text-sm text-[var(--review-muted)]">Complete sets (a crate with all its empty bottles) are tracked separately. This is a preview; no stock is changed here.</p>
   </section>;
 }

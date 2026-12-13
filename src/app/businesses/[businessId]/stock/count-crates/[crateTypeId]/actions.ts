@@ -6,14 +6,14 @@ import { registeredCountActionReceipt, registeredCountCommand } from "@/domain/r
 import { createClient } from "@/lib/supabase/server";
 
 async function runRegisteredCountAction(
-  operation: "save" | "check", businessId: string, crateTypeId: string, proposal: unknown,
+  operation: "save" | "check" | "close", businessId: string, crateTypeId: string, proposal: unknown,
 ) {
   if (typeof businessId !== "string" || !isUuid(businessId) ||
       typeof crateTypeId !== "string" || !isUuid(crateTypeId)) return null;
   const supabase = await createClient();
   const auth = await supabase.auth.getUser();
   if (auth.error || !auth.data.user) return null;
-  const command = registeredCountCommand(operation, {
+  const command = registeredCountCommand(operation === "close" ? "check" : operation, {
     account: process.env.DEPOTFLOW_PACKING_ACCOUNT_DEPOT,
     count: process.env.DEPOTFLOW_PACKING_COUNT_DEPOT,
     write: process.env.DEPOTFLOW_PACKING_COUNT_WRITE_DEPOT,
@@ -31,8 +31,18 @@ async function runRegisteredCountAction(
   }
   const { data, error } = operation === "save"
     ? await rpc.rpc("owner_save_registered_packing_count", command.save)
-    : await rpc.rpc("check_business_empty_crate_count", command.check);
-  return error ? null : registeredCountActionReceipt(data, command.pending);
+    : operation === "close"
+      ? await rpc.rpc("owner_close_registered_packing_count", {
+        p_business: command.pending.businessId, p_type: command.pending.crateTypeId,
+        p_request: command.pending.requestId,
+      })
+      : await rpc.rpc("check_business_empty_crate_count", command.check);
+  if (error) return null;
+  if (operation === "close" && data?.status === "closed" &&
+      data.businessId === command.pending.businessId && data.requestId === command.pending.requestId) {
+    return { status: "closed" as const, businessId: command.pending.businessId, requestId: command.pending.requestId };
+  }
+  return registeredCountActionReceipt(data, command.pending);
 }
 
 export async function saveRegisteredPackingCount(businessId: string, crateTypeId: string, proposal: unknown) {
@@ -41,4 +51,11 @@ export async function saveRegisteredPackingCount(businessId: string, crateTypeId
 
 export async function checkRegisteredPackingCount(businessId: string, crateTypeId: string, proposal: unknown) {
   return runRegisteredCountAction("check", businessId, crateTypeId, proposal);
+}
+
+export async function closeRegisteredPackingCount(
+  businessId: string, crateTypeId: string, proposal: unknown, confirmed: unknown,
+) {
+  if (confirmed !== "close_without_saving") return null;
+  return runRegisteredCountAction("close", businessId, crateTypeId, proposal);
 }

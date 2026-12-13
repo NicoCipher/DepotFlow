@@ -123,6 +123,10 @@ export async function verifyRegisteredCountApi({app,sql,signIn,owner,other,depot
     assert.deepEqual(still.data,after.data);
     assert.equal(countRows(),initialRows+1);
 
+    const unsaved=countPayload(after.data,randomUUID(),1);
+    const unsavedIntent=await register(owner,unsaved);
+    assert.ifError(unsavedIntent.error);
+    assert.equal(unsavedIntent.data,true);
     setScope(false,false);
     await expectAccess("paused");
     await expectNoAccess(access(other));
@@ -169,6 +173,30 @@ export async function verifyRegisteredCountApi({app,sql,signIn,owner,other,depot
       assert.equal(await phone.evaluate(key=>localStorage.getItem(key),slot),null);
       assert.equal(countRows(),initialRows+1);
       console.log("PASS: signed mobile Stock Count recovers and acknowledges the original dated receipt while paused without another write.");
+      const cancelDraft={...pending,requestId:unsaved.p_request,totalPhysical:unsaved.p_total,
+        ordinary:unsaved.p_ordinary,ordinaryRevision:unsaved.p_ordinary_revision,
+        packing:unsaved.p_packing,packingRevision:unsaved.p_packing_revision};
+      await phone.evaluate(({slot,cancelDraft})=>localStorage.setItem(slot,JSON.stringify(cancelDraft)),{slot,cancelDraft});
+      assert.equal((await phone.reload()).status(),200);
+      const cancel=panel.getByRole("button",{name:"Cancel this count",exact:true});
+      await cancel.click();
+      await panel.getByRole("button",{name:"Keep count",exact:true}).click();
+      const beforeConfirmation=await owner.rpc("check_business_empty_crate_count",checkArgs(unsaved.p_request));
+      assert.ifError(beforeConfirmation.error);
+      assert.equal(beforeConfirmation.data.status,"unresolved");
+      await cancel.click();
+      await panel.getByRole("button",{name:"Close without saving",exact:true}).click();
+      await panel.getByRole("status").waitFor();
+      assert.equal(await panel.getByRole("status").innerText(),"Count closed. Stock was not changed.");
+      assert.deepEqual(await phone.evaluate(key=>JSON.parse(localStorage.getItem(key)),slot),cancelDraft);
+      const closedByPhone=await closeScoped(owner,unsaved.p_request);
+      assert.ifError(closedByPhone.error);
+      assert.equal(closedByPhone.data.status,"closed");
+      await panel.getByRole("button",{name:"Done",exact:true}).click();
+      await panel.getByRole("button",{name:"Done",exact:true}).waitFor({state:"detached"});
+      assert.equal(await phone.evaluate(key=>localStorage.getItem(key),slot),null);
+      assert.equal(countRows(),initialRows+1);
+      console.log("PASS: signed mobile Count closes only after confirmation, retains the pending marker until Done, and does not touch stock.");
     } finally {
       await Promise.all([phone.context().close(),foreignPhone.context().close()]);
     }
