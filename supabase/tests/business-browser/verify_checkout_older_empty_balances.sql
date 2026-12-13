@@ -313,7 +313,7 @@ declare
   req constant uuid := 'aac00000-0000-4000-8000-000000000095';
   product constant uuid := 'aac00000-0000-4000-8000-000000000041';
   credit constant jsonb := '[{"kind":"bottle","type":"Synthetic Trophy","quantity":2,"expectedOutstanding":16}]';
-  terms constant jsonb := '{"currentReturns":{"crates":[],"bottles":[]},"held":[],"credits":[{"kind":"bottle","type":"Synthetic Trophy","quantity":2,"expectedOutstanding":16}]}';
+  terms constant jsonb := '{"currentReturns":{"crates":[],"bottles":[]},"held":[{"kind":"bottle","type":"Synthetic Trophy","quantity":1,"disposition":"hold"}],"credits":[{"kind":"bottle","type":"Synthetic Trophy","quantity":2,"expectedOutstanding":16}]}';
   v_date date := (now() at time zone 'Africa/Lagos')::date;
   v_sale uuid;
   v_receipt jsonb;
@@ -345,6 +345,14 @@ begin
   v_sale:=(v_receipt->>'id')::uuid;
   perform private.attach_checkout_older_empty_credit_receipt(depot,customer,req,v_sale);
   set constraints private.require_checkout_older_empty_credit_receipt immediate;
+  begin
+    set constraints private.require_checkout_extra_empty_input_sale immediate;
+    raise exception 'Sale passed without its held bottle receipt' using errcode='PT130';
+  exception when check_violation then
+    if sqlerrm<>'Held returns do not match the saved checkout receipt' then raise; end if;
+  end;
+  perform private.attach_checkout_held_empty_receipt(depot,customer,req,v_sale);
+  perform private.attach_checkout_held_empty_receipt(depot,customer,req,v_sale);
   set constraints private.require_checkout_extra_empty_input_sale immediate;
   if private.reserve_checkout_extra_empty_input(depot,customer,req,terms)<>'recorded'
   then raise exception 'Exact retry did not identify the already recorded sale'; end if;
@@ -365,6 +373,10 @@ begin
     or (select count(*) from private.checkout_extra_empty_receipt_lines
          where sale_id=v_sale and business_id=depot and disposition='older_debt'
            and previous_owed=16 and quantity=2 and remaining_before_sale=14)<>1
+    or (select count(*) from private.checkout_extra_empty_receipt_lines
+         where sale_id=v_sale and business_id=depot and disposition='hold'
+           and previous_owed is null and quantity=1)<>1
+    or exists(select from public.empty_bottle_stock where business_id=depot)
   then raise exception 'Previous bottles and today''s sale did not compose atomically: %',v_receipt; end if;
 end;
 $real_checkout$;
