@@ -1,12 +1,16 @@
 "use client";
 
 import { useId,useRef,useState } from "react";
+import { useRouter } from "next/navigation";
+import { recordPackingServiceFromBrowser } from "./packing-service-browser";
 import { formatSaleTicketNaira } from "@/domain/sale-ticket-money";
 import { recordDisposablePackingRefund } from "./packing-refund-action";
 
-type Props=Parameters<typeof recordDisposablePackingRefund>[0]&{amount:number;paid:boolean};
+type Props=Parameters<typeof recordDisposablePackingRefund>[0]&{amount:number;paid:boolean;mode:"registered"|"rehearsal"};
 
-export function DisposablePackingRefundRow({amount,paid,...scope}:Props) {
+export function DisposablePackingRefundRow({amount,paid,mode,...scope}:Props) {
+  const router=useRouter();
+  const [blocked,setBlocked]=useState<string|null>(null);
   const methodId=useId();
   const referenceId=useId();
   const [open,setOpen]=useState(false);
@@ -18,11 +22,19 @@ export function DisposablePackingRefundRow({amount,paid,...scope}:Props) {
   const inFlight=useRef(false);
   const valid=confirmed&&(method==="cash"||/^[A-Z0-9][A-Z0-9._/-]{2,79}$/.test(ref.trim().toUpperCase()));
   async function record() {
-    if(!valid||inFlight.current||phase==="recorded") return;
+    if(!valid||inFlight.current||phase==="recorded"||(mode==="registered"&&phase==="unconfirmed")) return;
     inFlight.current=true;
     const id=request.current??=crypto.randomUUID();
+    setBlocked(null);
     setPhase("saving");
-    try { setPhase(await recordDisposablePackingRefund(scope,id,amount,method,method==="transfer"?ref:"")); }
+    try {
+      if(mode==="registered") {
+        const value=await recordPackingServiceFromBrowser(scope,{kind:"refund",requestId:id,returnId:scope.returnId,amount,method},method==="transfer"?ref:null);
+        if(value==="recorded") {setRef("");setPhase("recorded");router.refresh();}
+        else if(value==="unknown") {setRef("");setPhase("unconfirmed");}
+        else {setPhase("idle");setBlocked(value==="already-pending" ? "Check the previous save first." : "This browser could not prepare a recoverable save. Nothing was submitted.");}
+      } else setPhase(await recordDisposablePackingRefund(scope,id,amount,method,method==="transfer"?ref:""));
+    }
     catch {setPhase("unconfirmed");}
     finally {inFlight.current=false;}
   }
@@ -42,10 +54,11 @@ export function DisposablePackingRefundRow({amount,paid,...scope}:Props) {
         </div>}
         <label className="flex items-center gap-2"><input type="checkbox" checked={confirmed} disabled={locked}
           onChange={event=>setConfirmed(event.target.checked)} /> I already paid this refund</label>
-        {phase==="unconfirmed"&&<p role="status">Could not confirm the refund. Check the same record before trying again.</p>}
-        <button type="button" className="depot-flow-control" disabled={!valid||phase==="saving"} onClick={()=>{void record();}}>
+        {phase==="unconfirmed"&&<p role="status">{mode==="registered" ? "Could not confirm the refund. Use Check saved record above." : "Could not confirm the refund. Check the same record before trying again."}</p>}
+        {blocked&&<p role="status">{blocked}</p>}
+        {(mode!=="registered"||phase!=="unconfirmed")&&<button type="button" className="depot-flow-control" disabled={!valid||phase==="saving"} onClick={()=>{void record();}}>
           {phase==="unconfirmed"?"Check refund":phase==="saving"?"Checking refund…":"Confirm refund record"}
-        </button>
+        </button>}
         {!locked&&<button type="button" className="depot-flow-control" onClick={()=>{setOpen(false);setConfirmed(false);}}>Cancel</button>}
       </div>}
     </>}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clearConfirmedPackingService, packingServicePendingKey, parsePendingPackingService, readPackingServiceStatus, reservePackingService } from "./packing-service-pending.ts";
+import { clearConfirmedPackingService, packingServicePendingKey, parsePendingPackingService, readPackingServiceCapability, readPackingServiceStatus, reservePackingService } from "./packing-service-pending.ts";
 
 const id = (ending: number) => `abcd0000-0000-4000-9000-${String(ending).padStart(12, "0")}`;
 const scope = { actorId: id(1), businessId: id(2), customerId: id(3), saleId: id(4) };
@@ -71,4 +71,12 @@ test("no recoverable local record means no new save", () => {
   const noPersistence = { ...denied, getItem: () => null };
   assert.equal(reservePackingService(denied, key, refund), "unavailable");
   assert.equal(reservePackingService(noPersistence, key, refund), "unavailable");
+});
+
+test("presentation gates require explicit booleans and can be enabled independently", () => {
+  assert.deepEqual(readPackingServiceCapability({ returns: true, refunds: false }), { returns: true, refunds: false });
+  assert.deepEqual(readPackingServiceCapability({ returns: false, refunds: true }), { returns: false, refunds: true });
+  for (const v of [null, [], {}, true, { returns: true }, { returns: "false", refunds: true }]) {
+    assert.equal(readPackingServiceCapability(v), null);
+  }
 });

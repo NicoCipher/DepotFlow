@@ -1,3 +1,4 @@
+import { readPackingServiceCapability } from "@/domain/packing-service-pending";
 import { PackingServiceRecovery } from "./packing-service-recovery";
 import { DisposablePackingRefundRow } from "./packing-refund-row";
 import { DisposablePackingReturnRow } from "./packing-return-row";
@@ -79,18 +80,22 @@ export default async function CustomerReturnsPage({params,searchParams}:{
   const packingSale=(packingWriteRehearsal||configuredPacking)&&typeof query.packingSale==="string"&&isUuid(query.packingSale) ? query.packingSale : null;
   const packingAccount=packingWriteRehearsal&&(packingSale!==null||query.packingAccount==="1");
   const canPaginatePacking=packingAccount||configuredPacking;
-  const allowPackingServiceWrite=packingWriteRehearsal&&!configuredPacking;
+  const rehearsalWrite=packingWriteRehearsal&&!configuredPacking;
   const packingAfter=canPaginatePacking ? readPackingCursor({at:query.packingAt,saleId:query.packingAfterSale,crateTypeId:query.packingAfterType}) : null;
   if (canPaginatePacking && !packingAfter && [query.packingAt,query.packingAfterSale,query.packingAfterType].some(value=>value!==undefined)) notFound();
   const receipts=history.error?null:parseDepositReturnReceipts(history.data,businessId,customerId);
   const openReceipts=open.error?null:parseDepositReturnReceipts(open.data,businessId,customerId);
   if (!receipts||!openReceipts) notFound();
   const packingArgs=packingSale ? {p_business:businessId,p_customer:customerId,p_sale:packingSale} : null;
-  const [packingPreview,packingRefundPreview]=packingArgs ? await Promise.all([
+  const [packingPreview,packingRefundPreview,serviceCapability]=packingArgs ? await Promise.all([
     (supabase as SupabaseClient).rpc("owner_preview_packing_return",packingArgs),
     (supabase as SupabaseClient).rpc("owner_preview_packing_refunds",packingArgs),
-  ]) : [null,null];
+    configuredPacking ? (supabase as SupabaseClient).rpc("owner_read_registered_packing_service",packingArgs) : null,
+  ]) : [null,null,null];
   if (packingPreview?.error?.code==="42501"||packingRefundPreview?.error?.code==="42501") notFound();
+  const service=serviceCapability&&!serviceCapability.error ? readPackingServiceCapability(serviceCapability.data) : null;
+  const returnMode=rehearsalWrite ? "rehearsal" : service?.returns ? "registered" : null;
+  const refundMode=rehearsalWrite ? "rehearsal" : service?.refunds ? "registered" : null;
   const packingRows=packingPreview&&!packingPreview.error ? readPackingReturnPreview(packingPreview.data) : null;
   const packingRefundRows=packingRefundPreview&&!packingRefundPreview.error ? readPackingRefundPreview(packingRefundPreview.data) : null;
   const refundsDue=refunds.error?null:parseCustomerRefundsDue(refunds.data);
@@ -115,19 +120,19 @@ export default async function CustomerReturnsPage({params,searchParams}:{
       {configuredPacking && <PackingServiceRecovery key={`${user.id}:${businessId}:${customerId}:${packingSale}`} scope={{businessId,customerId,saleId:packingSale,actorId:user.id}} />}
       {!packingRows ? <p role="status">Could not check the carry crates. Reload to try again.</p>
         : packingRows.length===0 ? <p>No carry crates still owed on this sale.</p>
-        : <ul className="mt-1 space-y-1 text-sm">{packingRows.map(row=>allowPackingServiceWrite
-          ? <DisposablePackingReturnRow key={row.crateTypeId} {...row} businessId={businessId} customerId={customerId}
+        : <ul className="mt-1 space-y-1 text-sm">{packingRows.map(row=>returnMode
+          ? <DisposablePackingReturnRow key={returnMode==="registered" ? `${row.crateTypeId}:${row.outstanding}` : row.crateTypeId} mode={returnMode} {...row} businessId={businessId} customerId={customerId}
               saleId={packingSale} actorId={user.id} />
           : <li key={row.crateTypeId} className="flex justify-between gap-3 py-1">
               <span>{row.crateLabel}</span><strong>{row.outstanding} owed</strong>
             </li>)}</ul>}
       {!packingRefundRows ? <p role="status">Could not check carry-crate refunds. Reload to try again.</p>
-        : packingRefundRows.length>0 && <ul aria-label="Carry-crate refunds" className="mt-2 space-y-2 text-sm">{packingRefundRows.map(row=>allowPackingServiceWrite
-          ? <DisposablePackingRefundRow key={row.returnId} {...row} businessId={businessId} customerId={customerId}
+        : packingRefundRows.length>0 && <ul aria-label="Carry-crate refunds" className="mt-2 space-y-2 text-sm">{packingRefundRows.map(row=>refundMode
+          ? <DisposablePackingRefundRow key={row.returnId} mode={refundMode} {...row} businessId={businessId} customerId={customerId}
               saleId={packingSale} actorId={user.id} />
           : <li key={row.returnId}>{row.paid ? "Carry-crate refund paid" : "Carry-crate refund due"}: <strong>{naira(row.amount)}</strong>.</li>)}</ul>}
-      {!allowPackingServiceWrite && (Boolean(packingRows?.length)||packingRefundRows?.some(row=>!row.paid)) &&
-        <p className="mt-2 text-sm text-[var(--review-muted)]">Carry-crate returns and refunds can only be viewed here for now.</p>}
+      {((!returnMode && Boolean(packingRows?.length)) || (!refundMode && packingRefundRows?.some(row=>!row.paid))) &&
+        <p className="mt-2 text-sm text-[var(--review-muted)]">{returnMode||refundMode ? "Some carry-crate records can only be viewed here for now." : "Carry-crate returns and refunds can only be viewed here for now."}</p>}
     </section>}
     <GuidedDepositReturn rows={openReceipts.items} moreReceipts={openReceipts.hasMore||openPage>1}
       recording={capability.data===true?{businessId,customerId,actorId:user.id}:null} refundsAvailable={refundsDue!==null} />

@@ -77,3 +77,10 @@ export function clearConfirmedPackingService(storage: PendingStorage, key: strin
     return storage.getItem(key) === null;
   } catch { return false; }
 }
+
+export function readPackingServiceCapability(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const cap = value as Record<string, unknown>;
+  if (typeof cap.returns !== "boolean" || typeof cap.refunds !== "boolean") return null;
+  return { returns: cap.returns, refunds: cap.refunds };
+}
