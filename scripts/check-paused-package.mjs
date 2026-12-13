@@ -95,6 +95,11 @@ if (process.env.DEPOTFLOW_VERIFY_EMPTY_AGREEMENT === "1") {
   const fixture="supabase/tests/business-browser/verify_owner_agreed_empty_settlement.sql";
   if (!/\nrollback;\s*$/.test(fs.readFileSync(fixture,"utf8"))) throw new Error("Agreement fixture must roll back");
   await go(fixture);
+  await go("docs/release-evidence/candidate-checkout-older-empty-balances.sql");
+  const extrasFixture="supabase/tests/business-browser/verify_checkout_older_empty_balances.sql";
+  if (!/\nrollback;\s*$/.test(fs.readFileSync(extrasFixture,"utf8"))) throw new Error("Checkout quote fixture must roll back");
+  await go(extrasFixture);
+  console.log("PASS: checkout older empties quote is scoped to the owner, customer and exact requested physical types.");
   await go("supabase/tests/business-browser/verify_brewery_surplus_empty_stock.sql");
   console.log("PASS: agreed settlement and surplus stock compose without cross-depot or duplicate writes.");
 }

@@ -1,0 +1,91 @@
+begin;
+
+insert into auth.users(id) values
+ ('aac00000-0000-4000-8000-000000000001'),
+ ('aac00000-0000-4000-8000-000000000002'),
+ ('aac00000-0000-4000-8000-000000000003');
+insert into private.shop_owner(user_id) values ('aac00000-0000-4000-8000-000000000003');
+select private.link_legacy_shop_business();
+select private.backfill_legacy_shop_rows(private.legacy_scope_snapshot());
+select private.enable_legacy_write_scope(private.legacy_scope_snapshot());
+insert into private.businesses(id,status) values
+ ('aac00000-0000-4000-8000-000000000011','active'),
+ ('aac00000-0000-4000-8000-000000000012','active');
+insert into private.business_memberships(business_id,user_id,member_kind,status) values
+ ('aac00000-0000-4000-8000-000000000011','aac00000-0000-4000-8000-000000000001','owner','active'),
+ ('aac00000-0000-4000-8000-000000000012','aac00000-0000-4000-8000-000000000002','owner','active');
+select set_config('request.jwt.claim.sub','aac00000-0000-4000-8000-000000000001',true);
+insert into public.customers(id,business_id,name,phone) values
+ ('aac00000-0000-4000-8000-000000000021','aac00000-0000-4000-8000-000000000011','Synthetic customer','08000000001');
+update private.business_assortment_setup_gate set enabled=true;
+insert into public.crate_types(id,business_id,name,empty_family,pocket_count,is_legacy)
+values('aac00000-0000-4000-8000-000000000031','aac00000-0000-4000-8000-000000000011','Synthetic IB','International Breweries',12,false);
+insert into public.products(id,business_id,name,bottles_per_crate,full_crate_price,bottle_price,bottles_returnable,bottle_type,crate_type_id,empty_family)
+values('aac00000-0000-4000-8000-000000000041','aac00000-0000-4000-8000-000000000011','Synthetic Trophy',12,9300,1000,true,'Synthetic Trophy','aac00000-0000-4000-8000-000000000031','International Breweries');
+-- Seed an old balance only in the disposable transaction. Restore its live
+-- protection before executing any intake or cross-tenant checks.
+alter table public.bottle_obligations disable trigger legacy_scope_business_write;
+insert into public.bottle_obligations(customer_id,business_id,bottle_type,quantity) values
+ ('aac00000-0000-4000-8000-000000000021','aac00000-0000-4000-8000-000000000011','Synthetic Trophy',18);
+alter table public.bottle_obligations enable trigger legacy_scope_business_write;
+
+alter table public.crate_obligations disable trigger legacy_scope_business_write;
+insert into public.crate_obligations(customer_id,business_id,crate_type_id,crate_type,quantity) values
+ ('aac00000-0000-4000-8000-000000000021','aac00000-0000-4000-8000-000000000011',
+  'aac00000-0000-4000-8000-000000000031','Synthetic IB',1);
+alter table public.crate_obligations enable trigger legacy_scope_business_write;
+
+
+-- Append to the rollback-only agreement fixture just after its synthetic
+-- old crate and bottle balances are seeded, before any settlement.
+do $grants$
+begin
+  if has_function_privilege('anon','public.preview_checkout_older_empty_balances(uuid,uuid,uuid[],text[])','EXECUTE')
+   or has_function_privilege('service_role','public.preview_checkout_older_empty_balances(uuid,uuid,uuid[],text[])','EXECUTE')
+   or not has_function_privilege('authenticated','public.preview_checkout_older_empty_balances(uuid,uuid,uuid[],text[])','EXECUTE')
+  then raise exception 'Checkout empty-balance preview grants escaped owner scope'; end if;
+end;
+$grants$;
+set local role authenticated;
+do $quote$
+declare
+  depot constant uuid := 'aac00000-0000-4000-8000-000000000011';
+  customer constant uuid := 'aac00000-0000-4000-8000-000000000021';
+  crate constant uuid := 'aac00000-0000-4000-8000-000000000031';
+  v_preview jsonb;
+begin
+  v_preview:=public.preview_checkout_older_empty_balances(depot,customer,array[crate],array['Synthetic Trophy']);
+  if v_preview is distinct from jsonb_build_object('depotId',depot,'customerId',customer,'balances',
+    jsonb_build_array(
+      jsonb_build_object('depotId',depot,'customerId',customer,'kind','bottle','type','Synthetic Trophy','outstanding',18),
+      jsonb_build_object('depotId',depot,'customerId',customer,'kind','crate','type',crate,'outstanding',1)))
+  then raise exception 'Wrong physical pre-sale balances: %',v_preview; end if;
+  v_preview:=public.preview_checkout_older_empty_balances(depot,customer,'{}',array['Different Trophy bottle']);
+  if v_preview->'balances' is distinct from '[]'::jsonb
+  then raise exception 'Quote leaked a type absent from the requested extras'; end if;
+  begin
+    perform public.preview_checkout_older_empty_balances(depot,crate,array[crate],'{}');
+    raise exception 'Quote accepted a non-customer identity' using errcode='PT130';
+  exception when insufficient_privilege then null;
+  end;
+  perform set_config('request.jwt.claim.sub','aac00000-0000-4000-8000-000000000002',true);
+  begin
+    perform public.preview_checkout_older_empty_balances(depot,customer,array[crate],'{}');
+    raise exception 'Another depot owner read the quote' using errcode='PT130';
+  exception when insufficient_privilege then null;
+  end;
+end;
+$quote$;
+reset role;
+
+do $unchanged$
+begin
+  if (select quantity from public.crate_obligations where customer_id='aac00000-0000-4000-8000-000000000021')<>1
+    or (select quantity from public.bottle_obligations where customer_id='aac00000-0000-4000-8000-000000000021')<>18
+    or exists(select from public.empty_crate_stock where business_id='aac00000-0000-4000-8000-000000000011')
+    or exists(select from public.empty_bottle_stock where business_id='aac00000-0000-4000-8000-000000000011')
+  then raise exception 'Preview changed balances or stock'; end if;
+end;
+$unchanged$;
+
+rollback;
