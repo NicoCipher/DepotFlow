@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { planPackingPhysicalCrateCount as plan, readPackingCountRecovery as recover } from "./packing-physical-crate-count.ts";
+import { planPackingPhysicalCrateCount as plan, readPackingCountRecovery as recover, readPendingPackingCount } from "./packing-physical-crate-count.ts";
 
 const initial={
  businessId:"a7300000-0000-4000-9000-000000000001",crateTypeId:"a7300000-0000-4000-9000-000000000031",
@@ -43,4 +43,20 @@ test("recovery proves exactly the original dated reviewed physical count",()=>{
   {businessId:"a7300000-0000-4000-9000-000000000002"},
  ]) assert.deepEqual(recover({...response,...patch},pending),{kind:"invalid"});
  assert.deepEqual(recover(response,{...pending,businessDate:"2026-02-31"}),{kind:"invalid"});
+});
+
+test("combined pending state shares the old slot and rejects another owner",()=>{
+ const ownerId="a7300000-0000-4000-8000-000000000003";
+ const requestId="a7300000-0000-4000-9000-000000000041";
+ const scope={depotId:initial.businessId,ownerId};
+ const row={...initial,version:2,ownerId,requestId,totalPhysical:3,businessDate:"2026-12-13"};
+ const read=(data:unknown)=>readPendingPackingCount(JSON.stringify(data),scope);
+ assert.deepEqual(read(row),{kind:"packing",pending:row});
+ assert.deepEqual(readPendingPackingCount(null,scope),{kind:"empty"});
+ assert.deepEqual(read({version:1,ownerId,depotId:initial.businessId}),{kind:"ordinary"});
+ for(const delta of [
+  {packingRevision:"9223372036854775808"},{ordinaryRevision:7},{totalPhysical:0},
+  {businessDate:"2026-02-31"},{version:3},{ownerId:requestId},{businessId:requestId},{requestId:null},
+ ]) assert.deepEqual(read({...row,...delta}),{kind:"invalid"});
+ assert.deepEqual(readPendingPackingCount("{",scope),{kind:"invalid"});
 });
