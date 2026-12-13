@@ -21,7 +21,7 @@ async function openRehearsal(businessId: string, ownerId: string) {
     ci: process.env.GITHUB_ACTIONS, enabled: process.env.DEPOTFLOW_CRATE_COUNT_E2E,
     loopback: process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
     supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL, businessId,
-  }) || typeof ownerId !== "string" || !isUuid(ownerId)) return null;
+  }) || typeof ownerId !== "string" || !isUuid(ownerId) || ownerId !== process.env.DEPOTFLOW_CRATE_COUNT_E2E_OWNER) return null;
   const client = await createClient();
   const auth = await client.auth.getUser();
   if (auth.error || auth.data.user?.id !== ownerId) return null;

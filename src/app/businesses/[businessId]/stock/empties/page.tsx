@@ -18,12 +18,12 @@ export default async function StockEmptiesPage({ params, searchParams }: {
   if (!isUuid(businessId)) notFound();
   const { supabase, user, authError } = await getDepotPageSession();
   if (!user || authError) notFound();
-  if (rehearseCount === "1" && canRunCrateCountRehearsal({
+  if (rehearseCount === "1" && user.id === process.env.DEPOTFLOW_CRATE_COUNT_E2E_OWNER && canRunCrateCountRehearsal({
     ci: process.env.GITHUB_ACTIONS, enabled: process.env.DEPOTFLOW_CRATE_COUNT_E2E,
     loopback: process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
     supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL, businessId,
   })) {
-    const crateTypeId = "a7300000-0000-4000-9000-000000000041";
+    const crateTypeId = "a7310000-0000-4000-9000-000000000041";
     // Use the signed-in owner read policy on the exact synthetic crate.
     const [crate, stock] = await Promise.all([
       supabase.from("crate_types").select("name").eq("business_id", businessId)

@@ -6,6 +6,10 @@ on:
       - "scripts/install-ci-chromium.sh"
       - "scripts/test-original-checkout-supabase-ci.mjs"
       - "scripts/seed-full-checkout-ci.mjs"
+      - "scripts/test-crate-count-browser.mjs"
+      - "src/domain/depot-crate-count-*.ts"
+      - "src/app/businesses/**/stock/empties/**"
+      - "docs/release-evidence/candidate-*-business-empty-crate-count.sql"
       - "scripts/test-repeat-medium-purchase-browser.mjs"
       - "supabase/tests/business-browser/seed_repeat_medium_purchase_browser.sql"
       - "docs/release-evidence/candidate-repeat-medium-nb-purchases.sql"
@@ -35,6 +39,7 @@ jobs:
     env:
       DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY: I_VERIFY_DISPOSABLE_LOOPBACK_ONLY
       DEPOTFLOW_EXACT_CHECKOUT_E2E: "true"
+      DEPOTFLOW_CRATE_COUNT_E2E: I_VERIFY_SYNTHETIC_CRATE_COUNT_ONLY
       DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE: I_VERIFY_SYNTHETIC_WRITES_ONLY
     steps:
       - uses: actions/checkout@v4
@@ -130,6 +135,9 @@ jobs:
           export NEXT_PUBLIC_SITE_URL=http://127.0.0.1:3000
           npm install --no-save --package-lock=false pg@8.16.3 playwright@1.58.2
           node scripts/seed-full-checkout-ci.mjs
+          test "${DB_URL}" = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f docs/release-evidence/candidate-check-business-empty-crate-count.sql
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f docs/release-evidence/candidate-close-business-empty-crate-count.sql
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -c "notify pgrst, 'reload schema'"
           node scripts/test-original-checkout-supabase-ci.mjs
       - name: Stop and delete disposable Supabase services
