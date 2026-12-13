@@ -26,6 +26,7 @@ begin
     or (v_paid.sale_id is not null and v_paid.sale_id is distinct from v_sale)
     or (v_unpaid.sale_id is not null and v_unpaid.sale_id is distinct from v_sale)
   then raise exception 'Packing receipt does not match the saved sale' using errcode='23514'; end if;
+  v_status := private.with_packing_ordinary_deposit_proof(p_business,p_request,v_sale,v_status);
   v_items := private.packing_crates_for_receipt(p_business,v_sale);
   if v_items='[]'::jsonb then
     raise exception 'Saved packing receipt has no issued crates' using errcode='23514';

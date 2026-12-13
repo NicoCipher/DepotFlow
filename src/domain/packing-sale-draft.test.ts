@@ -101,3 +101,13 @@ test("carry crate quote and collected confirmation are scoped to the exact revie
  assert.equal(packingDepositCheck(identity,review,"mixed"),null);
  assert.equal(packingDepositCheck(identity,{...review,quote:{state:"no_deposit",amount:0}},"cash"),null);
 });
+
+test("an ordinary deposit stays in a combined frozen draft, never as carry-crate payment",()=>{
+ const deposit={revision:3,amount:1000,method:"transfer" as const};
+ const ordinaryDeposit={revision:4,amount:300,method:"pos" as const};
+ const combined={...packing,deposit,ordinaryDeposit};
+ const restore=(value:unknown)=>readSaleDraft(JSON.stringify({...draft,packing:value})).packing;
+ assert.deepEqual(restore(combined),combined);
+ assert.equal(restore({...combined,deposit:undefined}),"needs_review");
+ assert.equal(restore({...combined,ordinaryDeposit:{...ordinaryDeposit,revision:0}}),"needs_review");
+});

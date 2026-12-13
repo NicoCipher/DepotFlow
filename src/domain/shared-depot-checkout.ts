@@ -147,7 +147,7 @@ export function prepareDisposablePackingSale(
  if (!packing || packing==="needs_review" || confirmed?.exactPricing!==true)
    throw new Error(packingSaveNeedsReview);
  const input=prepareSharedDepotSale(scope,requestId,{...draft,packing:undefined},confirmed,true);
- if (input.previous || input.deposit)
+ if (input.previous || input.deposit || packing.ordinaryDeposit)
    throw new Error("Record ordinary deposits or previous balances separately from this carry-crate sale.");
  if (input.paymentMethod==="mixed" && !packing.deposit)
    throw new Error("Mixed drink payment here requires a confirmed carry-crate deposit.");

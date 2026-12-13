@@ -3,7 +3,7 @@ import type { PackingSelection } from "./packing-crate-selection.ts";
 
 export type PackingDepositConfirmation = { revision:number; amount:number; method:"cash"|"transfer"|"pos" };
 export type PackingSaleDraft =
-  | { customerId: string; selected: PackingSelection[]; deposit?: PackingDepositConfirmation }
+  | { customerId: string; selected: PackingSelection[]; deposit?: PackingDepositConfirmation; ordinaryDeposit?: PackingDepositConfirmation }
   | "needs_review";
 
 export const packingSaveNeedsReview =
@@ -33,7 +33,9 @@ export function readPackingSaleDraft(value: unknown, customerId: string): Packin
   }
   const deposit=value.deposit===undefined?undefined:readPackingDepositConfirmation(value.deposit);
   if (value.deposit!==undefined&&!deposit) return "needs_review";
-  return {customerId,selected,...(deposit?{deposit}:{})};
+  const ordinaryDeposit=value.ordinaryDeposit===undefined?undefined:readPackingDepositConfirmation(value.ordinaryDeposit);
+  if (value.ordinaryDeposit!==undefined&&(!ordinaryDeposit||!deposit)) return "needs_review";
+  return {customerId,selected,...(deposit?{deposit}:{}),...(ordinaryDeposit?{ordinaryDeposit}:{})};
 }
 
 export function readPackingDepositConfirmation(value:unknown): PackingDepositConfirmation | null {
@@ -63,6 +65,15 @@ export function matchesPackingReceipt(
  if (!expected) return payment==null && total===0;
  return record(payment)&&payment.amount===expected.amount&&payment.termsRevision===expected.revision
    &&payment.method===expected.method&&total===expected.amount;
+}
+
+/** An ordinary shortage deposit on a paid carry-crate sale has its own
+ * immutable receipt. A missing, extra, or mismatched receipt is uncertain. */
+export function matchesPackingOrdinaryDeposit(
+ value:unknown,expected?:PackingDepositConfirmation,
+):boolean {
+ if (!expected) return value===null||value===undefined;
+ return record(value)&&value.amount===expected.amount&&value.method===expected.method&&value.termsRevision===expected.revision;
 }
 
 export function matchesNoDepositPackingReceipt(value:unknown,selected:readonly PackingSelection[]):boolean {

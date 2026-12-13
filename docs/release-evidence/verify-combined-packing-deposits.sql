@@ -53,7 +53,9 @@ begin
  result:=private.save_named_sale_with_paid_packing(d,request,customer,dt,2800,'cash',
    lines,'[]',bottles,packing,revision,1200,'transfer',revision,300,'pos');
  sale:=(result->>'id')::uuid;
- if not result @> '{"total":2800,"paid":2800,"owing":0,"deposit":{"amount":300,"method":"pos"},"packingDeposit":{"amount":1200,"method":"transfer"}}'
+ if (result->'deposit'->>'termsRevision')::bigint is distinct from revision
+   or (private.check_packing_checkout(d,request)->'deposit'->>'termsRevision')::bigint is distinct from revision
+   or not result @> '{"total":2800,"paid":2800,"owing":0,"deposit":{"amount":300,"method":"pos"},"packingDeposit":{"amount":1200,"method":"transfer"}}'
    or not exists(select from private.sale_deposit_liabilities where business_id=d and sale_id=sale
       and amount=300 and components @> '[{"kind":"loose-bottle","quantity":3,"unitAmount":100}]'
       and not components @> '[{"kind":"bare-crate"}]')
@@ -68,6 +70,13 @@ begin
    lines,'[]',bottles,packing,revision,1200,'transfer');
   raise exception 'Ordinary deposit could be stripped on retry' using errcode='PT001';
  exception when invalid_parameter_value then null; end;
+ terms:=private.save_owner_depot_deposit_terms(d,revision,150,jsonb_build_array(
+  jsonb_build_object('crateTypeId',pk,'completeAmount',3100,'crateOnlyAmount',1300)));
+ if (terms->>'revision')::bigint=revision
+   or (private.check_packing_checkout(d,request)->'deposit'->>'termsRevision')::bigint is distinct from revision
+   or not private.check_packing_checkout(d,request) @>
+      '{"deposit":{"amount":300,"method":"pos"},"packingDeposit":{"amount":1200,"method":"transfer"}}'
+ then raise exception 'A later rate edit changed the two original deposit snapshots'; end if;
  if (select total_bottles from public.stock where business_id=d and product_id=product)<>stock-7
   or (select quantity from private.packing_bare_crate_stock where business_id=d and crate_type_id=pk)<>before_crates-1
   or (select amount from public.money_owed where business_id=d and customer_id=customer) is distinct from before_debt

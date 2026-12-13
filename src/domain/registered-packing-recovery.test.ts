@@ -40,3 +40,19 @@ test("only affirmative missing evidence offers close and a close must be termina
   assert.equal("code" in registeredPackingRecovery({status:"closed"},reviewed,true),true);
   assert.match(JSON.stringify(registeredPackingRecovery({status:"closed"},reviewed,true)),/sale_not_saved/);
 });
+
+
+test("combined recovery needs each deposit's exact method, amount and revision", () => {
+ const ordinaryDeposit={amount:300,method:"pos" as const,revision:5};
+ const both={...paid,ordinaryDeposit};
+ const saved={status:"saved",saleId,packing:[{crateTypeId,quantity:1,depositTotal:1000}],
+  packingDeposit:{amount:1000,method:"transfer",termsRevision:3},
+  deposit:{amount:300,method:"pos",termsRevision:5}};
+ assert.deepEqual(registeredPackingRecovery(saved,both,false),{recovered:{saleId}});
+ for(const deposit of [undefined,null,{amount:299,method:"pos",termsRevision:5},
+   {amount:300,method:"transfer",termsRevision:5},{amount:300,method:"pos",termsRevision:3},
+   {amount:300,method:"pos"}]){
+  assert.equal("recovered" in registeredPackingRecovery({...saved,deposit},both,false),false);
+ }
+ assert.equal("recovered" in registeredPackingRecovery(saved,paid,false),false);
+});

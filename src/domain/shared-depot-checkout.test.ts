@@ -158,3 +158,12 @@ test("paid packing rehearsal keeps two drink tenders separate from the crate dep
  assert.deepEqual(out.packingDeposit,packing.deposit);
  assert.throws(()=>prepareDisposablePackingSale(scope,request,{...d,packing:{...packing,deposit:undefined}},confirmed),/confirmed carry-crate deposit/);
 });
+
+test("the rehearsal writer cannot silently drop a frozen ordinary deposit",()=>{
+ const paid={customerId:id(6),selected:[{crateTypeId:id(5),quantity:1}],
+  deposit:{revision:2,amount:1000,method:"transfer" as const},
+  ordinaryDeposit:{revision:3,amount:100,method:"pos" as const}};
+ const d=draft({packing:paid,lines:[{...recipe,priceMode:"wholesale",quantity:{crates:0,fraction:0,bottles:1}}],paid:"400"});
+ assert.throws(()=>prepareDisposablePackingSale(scope,request,d,
+  {exactPricing:true,exactPriceVersion:"exact-naira10-per-line-v4"}),/ordinary deposit/);
+});

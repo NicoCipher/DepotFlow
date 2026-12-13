@@ -23,6 +23,32 @@ create table private.packing_deposit_receipts (
 alter table private.packing_deposit_receipts enable row level security;
 revoke all on private.packing_deposit_receipts from public,anon,authenticated,service_role;
 
+-- Candidate-only packing receipts use the immutable ordinary deposit
+-- ledger, not today's rate or the carry-crate deposit's terms.
+create function private.with_packing_ordinary_deposit_proof(
+ p_business uuid,p_request uuid,p_sale uuid,p_receipt jsonb
+) returns jsonb language plpgsql stable set search_path=''
+as $ordinary_proof$
+declare v_deposit private.sale_deposit_liabilities%rowtype;
+begin
+ select * into v_deposit from private.sale_deposit_liabilities
+ where (business_id,request_id,sale_id)=(p_business,p_request,p_sale);
+ if not found then
+  if coalesce(p_receipt->'deposit','null'::jsonb) is distinct from 'null'::jsonb then
+   raise exception 'Ordinary deposit proof does not match the saved sale' using errcode='23514'; end if;
+  return p_receipt;
+ end if;
+ if v_deposit.actor_id is distinct from auth.uid()
+  or (p_receipt->'deposit'->>'amount',p_receipt->'deposit'->>'method')
+   is distinct from (v_deposit.amount::text,v_deposit.payment_method)
+ then raise exception 'Ordinary deposit proof does not match the saved sale' using errcode='23514'; end if;
+ return p_receipt || pg_catalog.jsonb_build_object('deposit',pg_catalog.jsonb_build_object(
+   'amount',v_deposit.amount,'method',v_deposit.payment_method,'termsRevision',v_deposit.terms_revision));
+end;
+$ordinary_proof$;
+revoke all on function private.with_packing_ordinary_deposit_proof(uuid,uuid,uuid,jsonb)
+ from public,anon,authenticated,service_role;
+
 create function private.save_named_sale_with_paid_packing(
   p_business uuid,p_request uuid,p_customer uuid,p_date date,p_paid numeric,p_method text,
   p_lines jsonb,p_returned_crates jsonb,p_returned_bottles jsonb,p_packing jsonb,
@@ -90,6 +116,7 @@ begin
     v_result := public.save_business_sale_v2(p_business,p_request,p_customer,p_date,p_paid,p_method,
       p_lines,p_returned_crates,p_returned_bottles);
   end if;
+  v_result:=private.with_packing_ordinary_deposit_proof(p_business,p_request,(v_result->>'id')::uuid,v_result);
   if v_saved.sale_id is not null then
     if (v_result->>'id')::uuid is distinct from v_saved.sale_id
     then raise exception 'Packing receipt changed' using errcode='23514'; end if;
