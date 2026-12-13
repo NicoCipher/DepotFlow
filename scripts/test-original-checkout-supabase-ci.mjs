@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
+import { verifyRegisteredPackingSales } from "./test-registered-packing-sales-browser.mjs";
 import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
 const api="http://127.0.0.1:54321",app="http://127.0.0.1:3000",db="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 assert.equal(process.env.GITHUB_ACTIONS,"true");
@@ -2515,6 +2516,13 @@ try{
    console.log("PASS: configured signed mobile recovers a committed return and transfer refund after reply loss, reload and pause; one stock increase, one payout record and no bank reference in browser recovery.");
 
  } finally { await configuredPhone.context().close(); }
+
+ // Only the named disposable depot receives the independent issuance setting.
+ await stopApp();
+ child=startApp({...process.env,DEPOTFLOW_PACKING_ACCOUNT_DEPOT:depot,
+   DEPOTFLOW_PACKING_SALES_DEPOT:depot,DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE:""});
+ await waitForApp();
+ await verifyRegisteredPackingSales({app,sql,signIn,depot,route,interrupted:interruptedPackingDraft});
 }finally{
  if(b) await b.close();
  child.kill();
