@@ -70,6 +70,17 @@ create table private.registered_packing_count_intents (
 alter table private.registered_packing_count_intents enable row level security;
 revoke all on private.registered_packing_count_intents from public,anon,authenticated,service_role;
 
+-- Only packing registration reads these tombstones. They cannot close or
+-- reject an ordinary Count even if an imported ordinary ID happens to match.
+create table private.abandoned_unstarted_packing_counts (
+ business_id uuid not null, request_id uuid not null, actor_id uuid not null, crate_type_id uuid not null,
+ abandoned_at timestamptz not null default pg_catalog.now(),
+ primary key (business_id,request_id),
+ foreign key (business_id,crate_type_id) references private.packing_count_review_scope(business_id,crate_type_id)
+);
+alter table private.abandoned_unstarted_packing_counts enable row level security;
+revoke all on private.abandoned_unstarted_packing_counts from public,anon,authenticated,service_role;
+
 -- An ordinary writer may not claim an already bound packing request.
 create function private.require_registered_packing_count_context()
 returns trigger language plpgsql volatile security definer set search_path='' as $context$
@@ -109,6 +120,9 @@ begin
   and not t.is_legacy and t.pocket_count>0 for share of d,m,s;
  if not found then raise exception 'Physical Count intent unavailable' using errcode='42501'; end if;
  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_business::text||':'||p_request::text,0));
+ if exists(select from private.abandoned_unstarted_packing_counts
+   where (business_id,request_id)=(p_business,p_request))
+ then raise exception 'This physical Count was closed before it could start' using errcode='23514'; end if;
  select * into v_bound from private.registered_packing_count_intents
  where (business_id,request_id)=(p_business,p_request);
  if found then
@@ -232,4 +246,41 @@ end;
 $close$;
 revoke all on function public.owner_close_registered_packing_count(uuid,uuid,uuid) from public,anon,authenticated,service_role;
 grant execute on function public.owner_close_registered_packing_count(uuid,uuid,uuid) to authenticated;
+-- Explicit recovery for a request held on the phone that never registered.
+-- The shared request lock decides registration vs abandonment; this function
+-- never calls ordinary Close or writes to the ordinary Count fence or ledger.
+create function public.owner_abandon_unstarted_packing_count(p_business uuid,p_type uuid,p_request uuid)
+returns jsonb language plpgsql volatile security definer set search_path='' as $abandon$
+declare
+ v_actor uuid:=auth.uid();
+ v_prior private.abandoned_unstarted_packing_counts%rowtype;
+begin
+ if p_request is null or v_actor is null or pg_catalog.current_setting('transaction_isolation')<>'read committed' then
+  raise exception 'Physical Count status unavailable' using errcode='42501'; end if;
+ perform 1 from private.businesses d join private.business_memberships m on m.business_id=d.id
+ join private.packing_count_review_scope s on s.business_id=d.id
+ join public.crate_types t on (t.business_id,t.id)=(s.business_id,s.crate_type_id)
+ where (d.id,s.crate_type_id)=(p_business,p_type) and d.legacy_singleton is null and d.status='active'
+  and m.member_kind='owner' and m.status='active' and m.user_id=v_actor
+  and not t.is_legacy and t.pocket_count>0 for share of d,m,s;
+ if not found then raise exception 'Physical Count status unavailable' using errcode='42501'; end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_business::text||':'||p_request::text,0));
+ select * into v_prior from private.abandoned_unstarted_packing_counts
+ where (business_id,request_id)=(p_business,p_request);
+ if found then
+  if (v_prior.actor_id,v_prior.crate_type_id) is distinct from (v_actor,p_type) then
+   raise exception 'Physical Count status unavailable' using errcode='42501'; end if;
+ else
+  if exists(select from private.registered_packing_count_intents where (business_id,request_id)=(p_business,p_request))
+   or exists(select from private.business_empty_crate_counts where (business_id,request_id)=(p_business,p_request))
+   or exists(select from private.business_empty_crate_count_fences where (business_id,request_id)=(p_business,p_request))
+  then raise exception 'This Count already has a record. Check it again.' using errcode='40001'; end if;
+  insert into private.abandoned_unstarted_packing_counts(business_id,request_id,actor_id,crate_type_id)
+  values (p_business,p_request,v_actor,p_type);
+ end if;
+ return pg_catalog.jsonb_build_object('status','closed','businessId',p_business,'requestId',p_request);
+end;
+$abandon$;
+revoke all on function public.owner_abandon_unstarted_packing_count(uuid,uuid,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.owner_abandon_unstarted_packing_count(uuid,uuid,uuid) to authenticated;
 commit;

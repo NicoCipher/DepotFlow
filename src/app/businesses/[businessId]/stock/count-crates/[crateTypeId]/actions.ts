@@ -29,14 +29,21 @@ async function runRegisteredCountAction(
     const intent = await rpc.rpc("owner_register_packing_count_intent", command.save);
     if (intent.error || intent.data !== true) return null;
   }
-  const { data, error } = operation === "save"
+  const closeScope = {
+    p_business: command.pending.businessId, p_type: command.pending.crateTypeId,
+    p_request: command.pending.requestId,
+  };
+  let result = operation === "save"
     ? await rpc.rpc("owner_save_registered_packing_count", command.save)
     : operation === "close"
-      ? await rpc.rpc("owner_close_registered_packing_count", {
-        p_business: command.pending.businessId, p_type: command.pending.crateTypeId,
-        p_request: command.pending.requestId,
-      })
+      ? await rpc.rpc("owner_close_registered_packing_count", closeScope)
       : await rpc.rpc("check_business_empty_crate_count", command.check);
+  if (operation === "close" && result.error?.code === "42501") {
+    // Only after the same explicit Cancel. The second RPC may close a
+    // never-started packing request; it cannot create an ordinary fence.
+    result = await rpc.rpc("owner_abandon_unstarted_packing_count", closeScope);
+  }
+  const { data, error } = result;
   if (error) return null;
   if (operation === "close" && data?.status === "closed" &&
       data.businessId === command.pending.businessId && data.requestId === command.pending.requestId) {

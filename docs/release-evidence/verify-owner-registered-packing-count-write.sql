@@ -4,6 +4,7 @@ declare
  t constant uuid:='a7300000-0000-4000-9000-000000000031';
  a constant text:='a7300000-0000-4000-8000-000000000002';
  request uuid:=gen_random_uuid();
+ abandoned uuid:=gen_random_uuid();
  day date:=(now() at time zone 'Africa/Lagos')::date;
  ordinary integer; packing integer; orv text; prv text;
  receipt jsonb;
@@ -36,6 +37,10 @@ begin
  exception when insufficient_privilege then null; end;
  perform set_config('request.jwt.claim.sub','a7300000-0000-4000-8000-000000000003',true);
  begin
+  perform public.owner_abandon_unstarted_packing_count(d,t,abandoned);
+  raise exception 'Another owner could abandon Count' using errcode='PT029';
+ exception when insufficient_privilege then null; end;
+ begin
   perform public.owner_save_registered_packing_count(d,request,t,day,ordinary+packing+1,ordinary,orv,packing,prv);
   raise exception 'Another owner inherited scoped Count authorization' using errcode='PT029';
  exception when insufficient_privilege then null; end;
@@ -44,6 +49,23 @@ begin
   raise exception 'Another owner could see Count access' using errcode='PT029';
  exception when insufficient_privilege then null; end;
  perform set_config('request.jwt.claim.sub',a,true);
+ -- Closing a never-sent packing Count does not touch the ordinary fence.
+ if has_table_privilege('authenticated','private.abandoned_unstarted_packing_counts','insert')
+  or has_function_privilege('anon','public.owner_abandon_unstarted_packing_count(uuid,uuid,uuid)','execute')
+ then raise exception 'Unexpected abandonment privileges'; end if;
+ receipt:=public.owner_abandon_unstarted_packing_count(d,t,abandoned);
+ if receipt is distinct from pg_catalog.jsonb_build_object('status','closed','businessId',d,'requestId',abandoned)
+  or receipt is distinct from public.owner_abandon_unstarted_packing_count(d,t,abandoned) then
+  raise exception 'Abandonment did not return an exact immutable terminal result'; end if;
+ if exists(select from private.business_empty_crate_count_fences where (business_id,request_id)=(d,abandoned))
+  or exists(select from private.business_empty_crate_counts where (business_id,request_id)=(d,abandoned))
+ then raise exception 'Abandonment affected ordinary Count'; end if;
+ begin
+  perform public.owner_register_packing_count_intent(d,abandoned,t,day,ordinary+packing+1,ordinary,orv,packing,prv);
+  raise exception 'Late registration passed abandonment' using errcode='PT029';
+ exception when check_violation then
+  if sqlerrm<>'This physical Count was closed before it could start' then raise; end if;
+ end;
  begin
   perform public.owner_registered_packing_count_access(d,'a7300000-0000-4000-9000-000000000032');
   raise exception 'Another crate type could see Count access' using errcode='PT029';
@@ -62,6 +84,10 @@ begin
  exception when insufficient_privilege then null; end;
  perform public.owner_register_packing_count_intent(d,request,t,day,ordinary+packing+1,ordinary,orv,packing,prv);
  perform public.owner_register_packing_count_intent(d,request,t,day,ordinary+packing+1,ordinary,orv,packing,prv);
+ begin
+  perform public.owner_abandon_unstarted_packing_count(d,t,request);
+  raise exception 'A started Count was abandoned as unstarted' using errcode='PT029';
+ exception when serialization_failure then null; end;
  if (select count(*) from private.registered_packing_count_intents where (business_id,request_id)=(d,request))<>1
  then raise exception 'Count review did not bind exactly once'; end if;
  begin

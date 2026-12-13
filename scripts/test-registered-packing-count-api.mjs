@@ -19,6 +19,9 @@ export async function verifyRegisteredCountApi({app,sql,signIn,owner,other,depot
   const closeScoped=(client,id,crate=type)=>client.rpc("owner_close_registered_packing_count",{
     p_business:depot,p_type:crate,p_request:id,
   });
+  const abandon=(client,id,crate=type)=>client.rpc("owner_abandon_unstarted_packing_count",{
+    p_business:depot,p_type:crate,p_request:id,
+  });
   const access=(client,crate=type,business=depot)=>client.rpc("owner_registered_packing_count_access",{
     p_business:business,p_type:crate,
   });
@@ -127,6 +130,8 @@ export async function verifyRegisteredCountApi({app,sql,signIn,owner,other,depot
     const unsavedIntent=await register(owner,unsaved);
     assert.ifError(unsavedIntent.error);
     assert.equal(unsavedIntent.data,true);
+    assert.equal((await abandon(owner,unsaved.p_request)).error?.code,"40001");
+    const neverStarted=countPayload(after.data,randomUUID(),1);
     setScope(false,false);
     await expectAccess("paused");
     await expectNoAccess(access(other));
@@ -197,6 +202,29 @@ export async function verifyRegisteredCountApi({app,sql,signIn,owner,other,depot
       assert.equal(await phone.evaluate(key=>localStorage.getItem(key),slot),null);
       assert.equal(countRows(),initialRows+1);
       console.log("PASS: signed mobile Count closes only after confirmation, retains the pending marker until Done, and does not touch stock.");
+      // No save or registration reached the server for this local marker.
+      const neverDraft={...cancelDraft,requestId:neverStarted.p_request};
+      assert.equal((await abandon(other,neverStarted.p_request)).error?.code,"42501");
+      assert.equal((await abandon(owner,neverStarted.p_request,randomUUID())).error?.code,"42501");
+      await phone.evaluate(({slot,neverDraft})=>localStorage.setItem(slot,JSON.stringify(neverDraft)),{slot,neverDraft});
+      assert.equal((await phone.reload()).status(),200);
+      await panel.getByRole("button",{name:"Cancel this count",exact:true}).click();
+      await panel.getByRole("button",{name:"Close without saving",exact:true}).click();
+      await panel.getByRole("status").waitFor();
+      assert.equal(await panel.getByRole("status").innerText(),"Count closed. Stock was not changed.");
+      assert.deepEqual(await phone.evaluate(key=>JSON.parse(localStorage.getItem(key)),slot),neverDraft);
+      assert.equal(sql(`select count(*) from private.business_empty_crate_count_fences
+        where (business_id,request_id)=('${depot}','${neverStarted.p_request}')`),"0");
+      await panel.getByRole("button",{name:"Done",exact:true}).click();
+      await panel.getByRole("button",{name:"Done",exact:true}).waitFor({state:"detached"});
+      assert.equal(await phone.evaluate(key=>localStorage.getItem(key),slot),null);
+      setScope(true,true);
+      const blockedLate=await register(owner,neverStarted);
+      assert.equal(blockedLate.error?.code,"23514");
+      assert.match(blockedLate.error?.message,/closed before it could start/);
+      setScope(false,false);
+      assert.equal(countRows(),initialRows+1);
+      console.log("PASS: signed mobile closes a Count that never reached the server without fencing ordinary Counts or allowing a late packing save.");
     } finally {
       await Promise.all([phone.context().close(),foreignPhone.context().close()]);
     }
