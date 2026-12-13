@@ -1861,6 +1861,9 @@ try{
      await carryReturn.getByText("No carry crates still owed on this sale.",{exact:true}).waitFor();
      assert.equal(sql(`select quantity from private.packing_bare_crate_stock where business_id='${depot}' and crate_type_id='${fixtureCrate.id}'`),"1");
      assert.equal(sql(`select count(*) from private.packing_refund_paid where business_id='${depot}' and return_request_id='${returned.p_request}'`),"0");
+     const refundDue=await own.rpc("disposable_preview_packing_refunds",target);
+     assert.ifError(refundDue.error);
+     assert.deepEqual(refundDue.data,[{returnId:returned.p_request,amount:1000,paid:false}]);
      const refund={p_business:depot,p_customer:client,p_return:returned.p_request,p_request:randomUUID(),p_amount:1000,p_method:"transfer",p_ref:"BROWSER-PACKING-RETURN-1"};
      const payout=await own.rpc("disposable_record_packing_refund",refund);
      assert.ifError(payout.error);
@@ -1869,6 +1872,9 @@ try{
      const refundRetry=await own.rpc("disposable_record_packing_refund",refund);
      assert.ifError(refundRetry.error);
      assert.deepEqual(refundRetry.data,payout.data);
+     const refundRecorded=await own.rpc("disposable_preview_packing_refunds",target);
+     assert.ifError(refundRecorded.error);
+     assert.deepEqual(refundRecorded.data,[{returnId:returned.p_request,amount:1000,paid:true}]);
      assert.equal(sql(`select count(*) from private.packing_refund_paid where business_id='${depot}' and return_request_id='${returned.p_request}'`),"1");
      assert.equal(sql(`select quantity from private.packing_bare_crate_stock where business_id='${depot}' and crate_type_id='${fixtureCrate.id}'`),"1");
      assert.deepEqual(getStock(),[initialStock[0]-1,initialStock[1]]);

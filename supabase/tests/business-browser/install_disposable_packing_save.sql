@@ -63,4 +63,14 @@ grant execute on function public.disposable_preview_packing_return(uuid,uuid,uui
  public.disposable_record_packing_return(uuid,uuid,uuid,uuid,uuid,integer,integer),
  public.disposable_record_packing_refund(uuid,uuid,uuid,uuid,integer,text,text)
  to authenticated;
+create function public.disposable_preview_packing_refunds(p_business uuid,p_customer uuid,p_sale uuid)
+ returns jsonb language plpgsql stable security definer set search_path='' as $fixture$
+begin
+ perform private.assert_disposable_packing_actor(p_business);
+ return private.preview_owner_packing_refunds(p_business,p_customer,p_sale);
+end;
+$fixture$;
+revoke all on function public.disposable_preview_packing_refunds(uuid,uuid,uuid)
+ from public,anon,authenticated,service_role;
+grant execute on function public.disposable_preview_packing_refunds(uuid,uuid,uuid) to authenticated;
 commit;

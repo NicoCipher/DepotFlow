@@ -83,4 +83,22 @@ end
 $pay$;
 revoke all on function private.record_packing_refund_paid(uuid,uuid,uuid,uuid,integer,text,text)
  from public,anon,authenticated,service_role;
+-- Return evidence follows the exact returned crate, not an aggregate customer balance.
+create function private.preview_owner_packing_refunds(p_business uuid,p_customer uuid,p_sale uuid)
+ returns jsonb language plpgsql stable set search_path='' as $preview$
+begin
+ perform private.preview_owner_packing_return(p_business,p_customer,p_sale);
+ return coalesce((
+   select jsonb_agg(jsonb_build_object('returnId',e.request_id,'amount',e.refund_eligible,
+      'paid',f.return_request_id is not null) order by e.request_id)
+   from private.owner_packing_returns r
+   join private.packing_crate_returns e using (business_id,request_id)
+   join private.packing_crate_loans l using (business_id,sale_id,crate_type_id)
+   left join private.packing_refund_paid f on f.business_id=e.business_id and f.return_request_id=e.request_id
+   where e.business_id=p_business and e.sale_id=p_sale and l.customer_id=p_customer and e.refund_eligible>0
+ ),'[]'::jsonb);
+end;
+$preview$;
+revoke all on function private.preview_owner_packing_refunds(uuid,uuid,uuid)
+ from public,anon,authenticated,service_role;
 commit;
