@@ -1,0 +1,48 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { planCheckoutExtraEmpties } from "./checkout-extra-empties.ts";
+
+const id = (tail: string) => "5b100000-0000-4000-9000-0000000000" + tail;
+const scope = { depotId: id("11"), customerId: id("12") };
+const crate = { kind: "crate" as const, type: id("21"), quantity: 1 };
+const bottles = { kind: "bottle" as const, type: "Goldberg 60cl", quantity: 2 };
+const extras = { unmatchedCrates: { [crate.type]: 1 }, unmatchedBottles: { [bottles.type]: 2 } };
+const oldNB = { ...scope, kind: crate.kind, type: crate.type, debtId: id("31"), outstanding: 3 };
+const hold = { ...bottles, disposition: "hold" as const };
+const older = { ...crate, disposition: "older_debt" as const, debtId: oldNB.debtId, expectedOutstanding: 3 };
+const unallocated = { ...crate, disposition: "unallocated" as const };
+
+test("Castle Lite checkout: Goldberg bottles stay held, NB crate credits only the chosen old NB debt", () => {
+  const plan = planCheckoutExtraEmpties(scope, extras, [hold, older], [oldNB]);
+  assert.deepEqual(plan, { quarantined: [{ ...scope, ...hold }], olderCredits: [{ ...scope, ...older }] });
+  assert.deepEqual(plan, planCheckoutExtraEmpties(scope, extras, [older, hold], [oldNB]));
+  assert.equal(extras.unmatchedBottles[bottles.type], 2);
+});
+
+test("the same NB crate can instead stay unallocated without any debt credit", () => {
+  assert.deepEqual(planCheckoutExtraEmpties(scope, extras, [hold, unallocated], [oldNB]), {
+    quarantined: [{ ...scope, ...hold }, { ...scope, ...unallocated }], olderCredits: [],
+  });
+  assert.throws(() => planCheckoutExtraEmpties(scope, extras, [hold], [oldNB]), /each returned empty/);
+});
+
+test("stale quantity, foreign balance, exact bottle mismatch and double disposition cannot pass", () => {
+  assert.throws(() => planCheckoutExtraEmpties(scope, extras, [hold, older], [{ ...oldNB, outstanding: 2 }]), /changed/);
+  assert.throws(() => planCheckoutExtraEmpties(scope, extras, [hold, older],
+    [{ ...oldNB, customerId: id("13") }]), /could not be confirmed/);
+  assert.throws(() => planCheckoutExtraEmpties(scope, extras, [hold, older],
+    [{ ...oldNB, depotId: id("14") }]), /could not be confirmed/);
+  const castle = { ...scope, kind: "bottle" as const, type: "Castle Lite", debtId: id("32"), outstanding: 2 };
+  assert.throws(() => planCheckoutExtraEmpties(scope, extras, [
+    { ...bottles, disposition: "older_debt", debtId: castle.debtId, expectedOutstanding: 2 }, unallocated,
+  ], [castle]), /different physical type/);
+  assert.throws(() => planCheckoutExtraEmpties(scope, extras, [hold, older, unallocated], [oldNB]), /twice/);
+});
+
+test("partial hold needs one explicit disposition per physical bottle; malformed quantities fail", () => {
+  const first = { ...hold, quantity: 1 };
+  const second = { ...bottles, quantity: 1, disposition: "unallocated" as const };
+  assert.equal(planCheckoutExtraEmpties(scope, extras, [first, second, older], [oldNB]).quarantined.length, 2);
+  assert.throws(() => planCheckoutExtraEmpties(scope, extras, [first, first, older], [oldNB]), /duplicate/);
+  assert.throws(() => planCheckoutExtraEmpties(scope, extras, [{ ...hold, quantity: 1.5 }, older], [oldNB]), /twice/);
+});
