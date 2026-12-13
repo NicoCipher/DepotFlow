@@ -313,6 +313,7 @@ declare
   req constant uuid := 'aac00000-0000-4000-8000-000000000095';
   product constant uuid := 'aac00000-0000-4000-8000-000000000041';
   credit constant jsonb := '[{"kind":"bottle","type":"Synthetic Trophy","quantity":2,"expectedOutstanding":16}]';
+  terms constant jsonb := '{"currentReturns":{"crates":[],"bottles":[]},"held":[],"credits":[{"kind":"bottle","type":"Synthetic Trophy","quantity":2,"expectedOutstanding":16}]}';
   v_date date := (now() at time zone 'Africa/Lagos')::date;
   v_sale uuid;
   v_receipt jsonb;
@@ -328,6 +329,9 @@ begin
   end if;
   update private.business_selection_gate set enabled=true where singleton;
   set constraints private.require_checkout_older_empty_credit_receipt deferred;
+  set constraints private.require_checkout_extra_empty_input_sale deferred;
+  if private.reserve_checkout_extra_empty_input(depot,customer,req,terms)<>'reserved'
+  then raise exception 'First request was not reserved'; end if;
   perform private.apply_checkout_older_empty_credits(depot,customer,req,credit);
   if (select quantity from public.bottle_obligations where business_id=depot and customer_id=customer)<>14
   then raise exception 'The older credit did not reduce the previous 16 bottles first'; end if;
@@ -341,6 +345,19 @@ begin
   v_sale:=(v_receipt->>'id')::uuid;
   perform private.attach_checkout_older_empty_credit_receipt(depot,customer,req,v_sale);
   set constraints private.require_checkout_older_empty_credit_receipt immediate;
+  set constraints private.require_checkout_extra_empty_input_sale immediate;
+  if private.reserve_checkout_extra_empty_input(depot,customer,req,terms)<>'recorded'
+  then raise exception 'Exact retry did not identify the already recorded sale'; end if;
+  begin
+    perform private.reserve_checkout_extra_empty_input(depot,customer,req,jsonb_set(terms,'{credits,0,quantity}','1'));
+    raise exception 'Changed physical credit reused a saved request' using errcode='PT130';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform private.reserve_checkout_extra_empty_input(depot,customer,'aac00000-0000-4000-8000-000000000099',terms);
+    raise exception 'A new envelope persisted without a sale' using errcode='PT130';
+  exception when check_violation then
+    if sqlerrm<>'Extra returns require the same saved checkout' then raise; end if;
+  end;
   if v_sale is null or v_receipt->>'total'<>'2000'
     or (select quantity from public.bottle_obligations where business_id=depot and customer_id=customer)<>16
     or (select total_bottles from public.stock where product_id=product and business_id=depot)<>38
