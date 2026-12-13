@@ -605,6 +605,17 @@ try{
  assert.equal((await p.goto(app+ordinaryReceipt)).status(),200);
  await p.getByRole("heading",{name:"Sale receipt",exact:true}).waitFor();
  await p.getByRole("button",{name:"Save PNG",exact:true}).waitFor();
+ const assertVerifiedTenderRows=async (page,section,rows)=>{
+   const breakdown=page.getByRole("region",{name:section,exact:true});
+   await breakdown.waitFor();
+   assert.equal(await breakdown.locator("dt").count(),rows.length);
+   for(const [method,amount] of rows) {
+     const label=breakdown.getByText(method,{exact:true});
+     assert.equal(await label.locator("xpath=following-sibling::dd[1]").innerText(),"₦"+amount);
+   }
+ };
+ const ordinaryTenders=[["Cash",firstLeg],["Bank transfer",secondLeg]];
+ await assertVerifiedTenderRows(p,"Verified payment methods",ordinaryTenders);
  // Cover the owner opening an existing receipt after losing their session.
  const resumed=await signIn("rehearsal-owner-a@example.test",ordinaryReceipt);
  try {
@@ -620,9 +631,7 @@ try{
  assert.equal((await customerReceipt.goto(app+"/verify/"+normalToken)).status(),200);
  await customerReceipt.getByRole("heading",{name:"Sale receipt",exact:true}).waitFor();
  await customerReceipt.getByText("₦"+ordinaryPrice,{exact:true}).first().waitFor();
- const confirmedLegs=customerReceipt.getByRole("region",{name:"Verified payment methods"});
- await confirmedLegs.getByText("Cash",{exact:true}).waitFor();
- await confirmedLegs.getByText(/Transfer/i).waitFor();
+ await assertVerifiedTenderRows(customerReceipt,"Verified payment methods",ordinaryTenders);
  await customerReceipt.close();
  // The new Home must read this depot's ledger, and Records must link to
  // the same saved receipt, without borrowing any old single-shop route.
@@ -859,6 +868,8 @@ try{
  assert.equal(sql("select amount from public.money_owed where business_id='"+depot+"' and customer_id='a7300000-0000-4000-9000-000000000051'"),String(storedOpening-500));
  await p.goto(app+route+"/"+info.id+"/receipt");
  await p.getByRole("region",{name:"Payment breakdown"}).getByText("₦14500",{exact:true}).waitFor();
+
+ await assertVerifiedTenderRows(p,"Verified payment methods",[["Cash",3500],["POS",1500],["Bank transfer",2500]]);
 
  // The owner can reconcile the combined checkout from their own workspace.
  // Derive the exact payment from the immutable scoped receipt, not time or amount alone.
@@ -1399,6 +1410,9 @@ try{
    const publicPage=await (await b.newContext({viewport:{width:393,height:852},isMobile:true,hasTouch:true})).newPage();
    assert.equal((await publicPage.goto(app+"/verify/"+number)).status(),200);
    for(const value of ["₦13740"]) await publicPage.getByText(value,{exact:true}).first().waitFor();
+   const exactTenders=[["Cash",8000],["Bank transfer",5740]];
+   await assertVerifiedTenderRows(exact,"Verified payment methods",exactTenders);
+   await assertVerifiedTenderRows(publicPage,"Split payment for drinks",exactTenders);
    await exact.evaluate(()=>{
      window.receiptDrawnText=[];
      const original=CanvasRenderingContext2D.prototype.fillText;
@@ -1411,7 +1425,7 @@ try{
    await exact.getByRole("button",{name:/Save PNG|Save image/}).click();
    assert.match((await download).suggestedFilename(),/\.png$/);
    const drawn=await exact.evaluate(()=>window.receiptDrawnText);
-   for(const value of ["₦13740"]) assert.ok(drawn.includes(value),value+" missing from receipt PNG");
+   for(const value of ["₦13740","Cash","₦8000","Bank transfer","₦5740"]) assert.ok(drawn.includes(value),value+" missing from receipt PNG");
    for (const page of [exact, publicPage]) {
      assert.doesNotMatch(await page.locator("body").innerText(), /₦-?\d+[.,]\d/);
    }
