@@ -1,3 +1,4 @@
+import { PackingServiceRecovery } from "./packing-service-recovery";
 import { DisposablePackingRefundRow } from "./packing-refund-row";
 import { DisposablePackingReturnRow } from "./packing-return-row";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -111,6 +112,7 @@ export default async function CustomerReturnsPage({params,searchParams}:{
     <Suspense><DepotCustomerEmptiesOwed businessId={businessId} customerId={customerId} initiallyOpen packingRehearsal={packingAccount} packingAfter={packingAfter} packingSale={packingSale} /></Suspense>
     {packingSale && <section aria-labelledby="carry-return-heading" className="border-b border-[var(--rule)] pb-3">
       <h2 id="carry-return-heading" className="font-bold">Carry crates from this sale</h2>
+      {configuredPacking && <PackingServiceRecovery key={`${user.id}:${businessId}:${customerId}:${packingSale}`} scope={{businessId,customerId,saleId:packingSale,actorId:user.id}} />}
       {!packingRows ? <p role="status">Could not check the carry crates. Reload to try again.</p>
         : packingRows.length===0 ? <p>No carry crates still owed on this sale.</p>
         : <ul className="mt-1 space-y-1 text-sm">{packingRows.map(row=>allowPackingServiceWrite

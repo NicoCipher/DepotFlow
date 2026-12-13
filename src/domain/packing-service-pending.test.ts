@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { packingServicePendingKey, parsePendingPackingService } from "./packing-service-pending.ts";
+import { packingServicePendingKey, parsePendingPackingService, readPackingServiceStatus } from "./packing-service-pending.ts";
 
 const id = (ending: number) => `abcd0000-0000-4000-9000-${String(ending).padStart(12, "0")}`;
 const scope = { actorId: id(1), businessId: id(2), customerId: id(3), saleId: id(4) };
@@ -33,4 +33,16 @@ test("invalid scope payloads and quantities do not become a pending recovery req
   const returned = { kind: "return", requestId: id(8), crateTypeId: id(9), outstanding: 2 };
   assert.deepEqual(parsePendingPackingService(returned), returned);
   assert.equal(parsePendingPackingService({ ...returned, outstanding: 0 }), null);
+});
+
+test("check confirms only the exact committed operation and never guesses on unknown", () => {
+  const pending = parsePendingPackingService(refund)!;
+  const receipt = { state: "owner_recorded", returnId: refund.returnId, payoutId: refund.requestId, amount: refund.amount, method: refund.method };
+  assert.equal(readPackingServiceStatus(scope, pending, { status: "recorded", receipt }), "recorded");
+  assert.equal(readPackingServiceStatus(scope, pending, { status: "unknown", receipt }), "unknown");
+  assert.equal(readPackingServiceStatus(scope, pending, { status: "recorded", receipt: { ...receipt, payoutId: id(99) } }), "unknown");
+  const returned = { kind: "return" as const, requestId: id(11), crateTypeId: id(12), outstanding: 1 };
+  const returnReceipt = { requestId: returned.requestId, crateTypeId: returned.crateTypeId, saleId: scope.saleId, returned: 1, stillOwed: 0 };
+  assert.equal(readPackingServiceStatus(scope, returned, { status: "recorded", receipt: returnReceipt }), "recorded");
+  assert.equal(readPackingServiceStatus(scope, returned, { status: "recorded", receipt: { ...returnReceipt, saleId: id(99) } }), "unknown");
 });

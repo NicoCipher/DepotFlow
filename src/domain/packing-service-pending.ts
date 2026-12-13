@@ -35,3 +35,20 @@ export function parsePendingPackingService(value: unknown): PendingPackingServic
     return { kind: "refund", requestId: row.requestId, returnId: row.returnId, amount: row.amount, method: row.method };
   return null;
 }
+
+export function readPackingServiceStatus(
+  scope: PackingServiceScope, request: PendingPackingService, payload: unknown,
+): "recorded" | "unknown" {
+  if (!payload || typeof payload !== "object") return "unknown";
+  const status = payload as { status?: unknown; receipt?: unknown };
+  if (status.status !== "recorded" || !status.receipt || typeof status.receipt !== "object") return "unknown";
+  const entry = status.receipt as Record<string, unknown>;
+  if (request.kind === "return") {
+    return entry.requestId === request.requestId && entry.saleId === scope.saleId &&
+      entry.crateTypeId === request.crateTypeId && entry.returned === 1 && entry.stillOwed === request.outstanding - 1
+      ? "recorded" : "unknown";
+  }
+  return entry.state === "owner_recorded" && entry.returnId === request.returnId &&
+    entry.payoutId === request.requestId && entry.amount === request.amount && entry.method === request.method
+    ? "recorded" : "unknown";
+}
