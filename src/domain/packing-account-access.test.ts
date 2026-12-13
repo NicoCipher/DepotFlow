@@ -1,0 +1,20 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { packingAccountRpc } from "./packing-account-access.ts";
+
+const depot = "a7300000-0000-4000-9000-000000000001";
+const another = "a7300000-0000-4000-9000-000000000002";
+
+test("unselected depots take the ordinary path without any packing call", () => {
+  for (const configured of [undefined, "", "*", "1", true, another, `${another},${depot}`]) {
+    assert.equal(packingAccountRpc(depot, configured, false), null);
+  }
+});
+test("the exact server-configured depot always uses the independently scoped read", () => {
+  assert.equal(packingAccountRpc(depot, depot.toUpperCase(), false), "owner_read_registered_packing_account");
+  assert.equal(packingAccountRpc(depot, depot, true), "owner_read_registered_packing_account");
+  assert.equal(packingAccountRpc(another, depot, false), null);
+});
+test("synthetic rehearsal remains a separate opt-in path", () => {
+  assert.equal(packingAccountRpc(depot, undefined, true), "owner_packing_account_summary");
+});

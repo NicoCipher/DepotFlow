@@ -1,5 +1,5 @@
 -- Candidate only. Reading existing custody is distinct from issuing a crate.
--- Install after the packing ledger and scoped checkout gate; no flags or rows change.
+-- Install after the packing ledger, scoped gate, and account summary; no flags or rows change.
 begin;
 set local lock_timeout='5s';
 set local statement_timeout='60s';
@@ -22,4 +22,22 @@ returns boolean language sql stable security definer set search_path='' as $acce
 $access$;
 revoke all on function public.can_read_owner_packing_account(uuid) from public,anon,authenticated,service_role;
 grant execute on function public.can_read_owner_packing_account(uuid) to authenticated;
+
+-- One request and one snapshot: do not make an eligibility round trip before
+-- fetching totals or let a lost registration look like a zero balance.
+create function public.owner_read_registered_packing_account(
+ p_business uuid,p_customer uuid,p_after_at timestamptz default null,
+ p_after_sale uuid default null,p_after_type uuid default null
+) returns jsonb language plpgsql stable security invoker set search_path='' as $read$
+begin
+ if not public.can_read_owner_packing_account(p_business) then
+   raise exception 'Packing account unavailable' using errcode='42501';
+ end if;
+ return public.owner_packing_account_summary(p_business,p_customer,p_after_at,p_after_sale,p_after_type);
+end
+$read$;
+revoke all on function public.owner_read_registered_packing_account(uuid,uuid,timestamptz,uuid,uuid)
+ from public,anon,authenticated,service_role;
+grant execute on function public.owner_read_registered_packing_account(uuid,uuid,timestamptz,uuid,uuid) to authenticated;
+
 commit;
