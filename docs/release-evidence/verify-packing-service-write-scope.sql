@@ -7,6 +7,8 @@ declare
  ret constant uuid:='a7300000-0000-4000-9000-000000000691';
  payout constant uuid:='a7300000-0000-4000-9000-000000000692';
  lost constant uuid:='a7300000-0000-4000-9000-000000000693';
+ closed_return constant uuid:='a7300000-0000-4000-9000-000000000694';
+ closed_refund constant uuid:='a7300000-0000-4000-9000-000000000695';
  c uuid; s uuid; t uuid; r jsonb; p jsonb; q integer;
 begin
  select sale_id,customer_id into strict s,c from private.packing_deposit_receipts
@@ -32,6 +34,10 @@ begin
  exception when insufficient_privilege then null; end;
  if public.owner_check_registered_packing_return(d,ret,s,c,t,1,1) is distinct from '{"status":"unknown"}'::jsonb
  then raise exception 'Missing return was falsely confirmed'; end if;
+ begin
+   perform public.owner_close_registered_packing_attempt(d,c,s,closed_return,'return',t,1);
+   raise exception 'Unregistered sale received a closed attempt' using errcode='PT001';
+ exception when insufficient_privilege then null; end;
  reset role;
  insert into private.packing_service_write_gate values(d,true,false);
  set local role authenticated;
@@ -51,6 +57,13 @@ begin
    perform public.owner_read_registered_packing_service(d,ret,s);
    raise exception 'Wrong customer could read service capability' using errcode='PT001';
  exception when insufficient_privilege then null; end;
+ if public.owner_close_registered_packing_attempt(d,c,s,closed_return,'return',t,1) is distinct from
+    jsonb_build_object('status','closed','requestId',closed_return) then
+   raise exception 'Pending return not safely closed'; end if;
+ begin
+   perform public.owner_record_registered_packing_return(d,closed_return,s,c,t,1,1);
+   raise exception 'Late closed return recorded' using errcode='PT001';
+ exception when object_not_in_prerequisite_state then null; end;
  r:=public.owner_record_registered_packing_return(d,ret,s,c,t,1,1);
  if r->>'refundDue'<>'1000' or public.owner_record_registered_packing_return(d,ret,s,c,t,1,1) is distinct from r
  then raise exception 'Allowed return or exact replay failed'; end if;
@@ -65,6 +78,13 @@ begin
    raise exception 'Pending refund not readable during return pause'; end if;
  if public.owner_read_registered_packing_service(d,c,s) is distinct from '{"returns":false,"refunds":true}'::jsonb
  then raise exception 'Refund-only capability was not exact'; end if;
+ if public.owner_close_registered_packing_attempt(d,c,s,closed_refund,'refund',ret,1000,'transfer') is distinct from
+    jsonb_build_object('status','closed','requestId',closed_refund) then
+   raise exception 'Pending refund not safely closed'; end if;
+ begin
+   perform public.owner_record_registered_packing_refund(d,s,c,ret,closed_refund,1000,'transfer','STAGE-REFERENCE-A730');
+   raise exception 'Late closed refund recorded' using errcode='PT001';
+ exception when object_not_in_prerequisite_state then null; end;
  p:=public.owner_record_registered_packing_refund(d,s,c,ret,payout,1000,'transfer','STAGE-REFERENCE-A730');
  if p->>'state'<>'owner_recorded' or public.owner_record_registered_packing_refund(d,s,c,ret,payout,1000,'transfer','STAGE-REFERENCE-A730') is distinct from p
  then raise exception 'Allowed refund or replay failed'; end if;
@@ -87,6 +107,19 @@ begin
    perform public.owner_check_registered_packing_refund(d,s,c,ret,payout,990,'transfer');
    raise exception 'Changed refund amount was confirmed' using errcode='PT001';
  exception when serialization_failure then null; end;
+ if public.owner_close_registered_packing_attempt(d,c,s,ret,'return',t,1)->'receipt' is distinct from r
+    or public.owner_close_registered_packing_attempt(d,c,s,payout,'refund',ret,1000,'transfer')->'receipt' is distinct from p
+    or public.owner_check_registered_packing_return(d,closed_return,s,c,t,1,1) is distinct from
+      jsonb_build_object('status','closed','requestId',closed_return)
+    or public.owner_check_registered_packing_refund(d,s,c,ret,closed_refund,1000,'transfer') is distinct from
+      jsonb_build_object('status','closed','requestId',closed_refund)
+    or public.owner_close_registered_packing_attempt(d,c,s,closed_refund,'refund',ret,1000,'transfer') is distinct from
+      jsonb_build_object('status','closed','requestId',closed_refund)
+ then raise exception 'Committed receipt or closed marker changed after pause'; end if;
+ begin
+   perform public.owner_close_registered_packing_attempt(d,c,s,closed_refund,'refund',ret,900,'transfer');
+   raise exception 'Changed closed amount was accepted' using errcode='PT001';
+ exception when serialization_failure then null; end;
  if p ? 'transferReference' or p ? 'transfer_reference'
     or public.owner_check_registered_packing_refund(d,s,c,ret,payout,1000,'transfer')::text like '%STAGE-REFERENCE-A730%'
  then raise exception 'Status disclosed bank transfer reference'; end if;
@@ -98,6 +131,10 @@ begin
  begin
    perform public.owner_check_registered_packing_refund(d,s,c,ret,payout,1000,'transfer');
    raise exception 'Other depot owner read refund status' using errcode='PT001';
+ exception when insufficient_privilege then null; end;
+ begin
+   perform public.owner_close_registered_packing_attempt(d,c,s,closed_return,'return',t,1);
+   raise exception 'Other owner closed this attempt' using errcode='PT001';
  exception when insufficient_privilege then null; end;
  reset role;
  if (select quantity from private.packing_bare_crate_stock where business_id=d and crate_type_id=t)<>q+1
