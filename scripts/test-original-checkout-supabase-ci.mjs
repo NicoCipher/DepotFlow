@@ -1690,6 +1690,45 @@ try{
      assert.equal(Number(sql(`select count(*) from public.sales where business_id='${depot}'`)),mobileCount+1);
      console.log("PASS: mobile Confirm & save issues one crate; after lost response and reload Check Sale opens that same original receipt.");
    } finally { await actualPhone.context().close(); }
+   // Paid customers use the exact crate-only rate, never the drink or complete
+   // crate rate. This uses the same opt-in local owner and one new test crate.
+   sql(`begin;
+     update private.packing_bare_crate_stock set quantity=1 where business_id='${depot}' and crate_type_id='${fixtureCrate.id}';
+     select set_config('request.jwt.claim.sub','${packingActor}',true);
+     select private.save_owner_depot_deposit_terms('${depot}',
+       (private.owner_depot_deposit_terms('${depot}')->>'revision')::bigint,200,
+       jsonb_build_array(jsonb_build_object('crateTypeId','${fixtureCrate.id}','completeAmount',3000,'crateOnlyAmount',1000)));
+     commit;`);
+   const paidReview=await own.rpc("disposable_packing_review",{p_business:depot,p_customer:client,p_selection:packingRequest.p_selection});
+   assert.ifError(paidReview.error);
+   assert.equal(paidReview.data.state,"deposit_due");
+   assert.equal(paidReview.data.amount,1000);
+   const paidStart=getStock();
+   const paidInput={...packingRequest,p_customer:client,p_request:randomUUID(),
+     p_lines:[{...reviewedLine,expected:{...reviewedLine.expected,stock:paidStart[0]}}],
+     p_revision:paidReview.data.termsRevision,p_received:1000,p_deposit_method:"transfer"};
+   const paidSave=(caller,payload=paidInput)=>caller.rpc("disposable_save_paid_packing",payload);
+   assert.equal((await paidSave(foreign)).error?.code,"42501");
+   assert.equal((await paidSave(own,{...paidInput,p_received:999})).error?.code,"22023");
+   assert.equal(sql(`select count(*) from public.sales where business_id='${depot}' and request_id='${paidInput.p_request}'`),"0");
+   assert.deepEqual(getStock(),paidStart);
+   const paidResult=await paidSave(own);
+   assert.ifError(paidResult.error);
+   assert.equal(paidResult.data.total,110);
+   assert.equal(paidResult.data.paid,110);
+   assert.equal(paidResult.data.packingDeposit.amount,1000);
+   assert.equal(paidResult.data.packingDeposit.method,"transfer");
+   assert.ok(paidResult.data.deposit==null,"Packing deposit must be separate from any standard empties deposit.");
+   const paidRepeat=await paidSave(own);
+   assert.ifError(paidRepeat.error);
+   assert.deepEqual(paidRepeat.data,paidResult.data);
+   const paidCheck=await own.rpc("disposable_packing_check",{p_business:depot,p_request:paidInput.p_request});
+   assert.ifError(paidCheck.error);
+   assert.equal(paidCheck.data.saleId,paidResult.data.id);
+   assert.deepEqual(paidCheck.data.packingDeposit,paidResult.data.packingDeposit);
+   assert.deepEqual(getStock(),[paidStart[0]-1,paidStart[1]]);
+   assert.equal(sql(`select quantity from private.packing_bare_crate_stock where business_id='${depot}' and crate_type_id='${fixtureCrate.id}'`),"0");
+   console.log("PASS: authenticated packing deposit is quoted, saved and recovered separately from the drink payment.");
  }
 
 

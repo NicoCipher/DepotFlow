@@ -15,4 +15,19 @@ revoke all on function public.disposable_save_no_deposit_packing(uuid,uuid,uuid,
  from public,anon,authenticated,service_role;
 grant execute on function public.disposable_save_no_deposit_packing(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb,jsonb)
  to authenticated;
+create function public.disposable_save_paid_packing(
+ p_business uuid,p_request uuid,p_customer uuid,p_date date,p_paid numeric,p_method text,
+ p_lines jsonb,p_returned_crates jsonb,p_returned_bottles jsonb,p_selection jsonb,
+ p_revision bigint,p_received integer,p_deposit_method text
+) returns jsonb language plpgsql volatile security definer set search_path='' as $fixture$
+begin
+ perform private.assert_disposable_packing_actor(p_business);
+ return private.save_scoped_paid_packing(p_business,p_request,p_customer,p_date,p_paid,p_method,
+  p_lines,p_returned_crates,p_returned_bottles,p_selection,p_revision,p_received,p_deposit_method);
+end
+$fixture$;
+revoke all on function public.disposable_save_paid_packing(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb,jsonb,bigint,integer,text)
+ from public,anon,authenticated,service_role;
+grant execute on function public.disposable_save_paid_packing(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb,jsonb,bigint,integer,text)
+ to authenticated;
 commit;
