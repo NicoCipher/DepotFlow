@@ -30,4 +30,37 @@ revoke all on function public.disposable_save_paid_packing(uuid,uuid,uuid,date,n
  from public,anon,authenticated,service_role;
 grant execute on function public.disposable_save_paid_packing(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb,jsonb,bigint,integer,text,jsonb)
  to authenticated;
+
+-- Signed disposable owner actions for the existing customer return flow.
+create function public.disposable_preview_packing_return(p_business uuid,p_customer uuid,p_sale uuid)
+returns jsonb language plpgsql stable security definer set search_path='' as $fixture$
+begin
+ perform private.assert_disposable_packing_actor(p_business);
+ return private.preview_owner_packing_return(p_business,p_customer,p_sale);
+end
+$fixture$;
+create function public.disposable_record_packing_return(
+ p_business uuid,p_request uuid,p_sale uuid,p_customer uuid,p_type uuid,p_qty integer,p_reviewed integer
+) returns jsonb language plpgsql volatile security definer set search_path='' as $fixture$
+begin
+ perform private.assert_disposable_packing_actor(p_business);
+ return private.record_owner_packing_return(p_business,p_request,p_sale,p_customer,p_type,p_qty,p_reviewed);
+end
+$fixture$;
+create function public.disposable_record_packing_refund(
+ p_business uuid,p_customer uuid,p_return uuid,p_request uuid,p_amount integer,p_method text,p_ref text default null
+) returns jsonb language plpgsql volatile security definer set search_path='' as $fixture$
+begin
+ perform private.assert_disposable_packing_actor(p_business);
+ return private.record_packing_refund_paid(p_business,p_customer,p_return,p_request,p_amount,p_method,p_ref);
+end
+$fixture$;
+revoke all on function public.disposable_preview_packing_return(uuid,uuid,uuid),
+ public.disposable_record_packing_return(uuid,uuid,uuid,uuid,uuid,integer,integer),
+ public.disposable_record_packing_refund(uuid,uuid,uuid,uuid,integer,text,text)
+ from public,anon,authenticated,service_role;
+grant execute on function public.disposable_preview_packing_return(uuid,uuid,uuid),
+ public.disposable_record_packing_return(uuid,uuid,uuid,uuid,uuid,integer,integer),
+ public.disposable_record_packing_refund(uuid,uuid,uuid,uuid,integer,text,text)
+ to authenticated;
 commit;

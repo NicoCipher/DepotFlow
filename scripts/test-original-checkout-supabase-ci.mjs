@@ -1536,7 +1536,7 @@ try{
    }
    // Use the actual locally signed-in API to supply the exact bare stock.
    for(const name of ["packing-crate-ledger","packing-deposit-quote","paid-packing-checkout",
-     "packing-checkout-recovery","packing-checkout-options","scoped-packing-save","review-scoped-packing"])
+     "packing-checkout-recovery","packing-checkout-options","scoped-packing-save","review-scoped-packing","owner-packing-return","packing-refund-record"])
      execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","docs/release-evidence/candidate-"+name+".sql"],{stdio:"inherit"});
    execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","supabase/tests/business-browser/install_disposable_packing_review.sql"],{stdio:"inherit"});
    execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","supabase/tests/business-browser/install_disposable_packing_save.sql"],{stdio:"inherit"});
@@ -1823,6 +1823,36 @@ try{
      assert.equal(await paidPhone.getByRole("region",{name:"Receipt sharing",exact:true}).count(),0);
      assert.equal(Number(sql(`select count(*) from public.sales where business_id='${depot}'`)),initialSales+1);
      console.log("PASS: mobile mixed drink tenders and a separate carry-crate deposit recover the original receipt after a lost response, without duplicate deductions.");
+     const target={p_business:depot,p_customer:client,p_sale:receiptId};
+     const outstanding=await own.rpc("disposable_preview_packing_return",target);
+     assert.ifError(outstanding.error);
+     assert.deepEqual(outstanding.data,[{crateTypeId:fixtureCrate.id,crateLabel:fixtureCrate.label,outstanding:1}]);
+     const returned={...target,p_request:randomUUID(),p_type:fixtureCrate.id,p_qty:1,p_reviewed:1};
+     const receive=await own.rpc("disposable_record_packing_return",returned);
+     assert.ifError(receive.error);
+     assert.equal(receive.data.requestId,returned.p_request);
+     assert.equal(receive.data.stillOwed,0);
+     assert.equal(receive.data.refundDue,1000);
+     const receiveRetry=await own.rpc("disposable_record_packing_return",returned);
+     assert.ifError(receiveRetry.error);
+     assert.deepEqual(receiveRetry.data,receive.data);
+     const afterReturn=await own.rpc("disposable_preview_packing_return",target);
+     assert.ifError(afterReturn.error);
+     assert.deepEqual(afterReturn.data,[]);
+     assert.equal(sql(`select quantity from private.packing_bare_crate_stock where business_id='${depot}' and crate_type_id='${fixtureCrate.id}'`),"1");
+     assert.equal(sql(`select count(*) from private.packing_refund_paid where business_id='${depot}' and return_request_id='${returned.p_request}'`),"0");
+     const refund={p_business:depot,p_customer:client,p_return:returned.p_request,p_request:randomUUID(),p_amount:1000,p_method:"transfer",p_ref:"BROWSER-PACKING-RETURN-1"};
+     const payout=await own.rpc("disposable_record_packing_refund",refund);
+     assert.ifError(payout.error);
+     assert.equal(payout.data.state,"owner_recorded");
+     assert.equal(payout.data.amount,1000);
+     const refundRetry=await own.rpc("disposable_record_packing_refund",refund);
+     assert.ifError(refundRetry.error);
+     assert.deepEqual(refundRetry.data,payout.data);
+     assert.equal(sql(`select count(*) from private.packing_refund_paid where business_id='${depot}' and return_request_id='${returned.p_request}'`),"1");
+     assert.equal(sql(`select quantity from private.packing_bare_crate_stock where business_id='${depot}' and crate_type_id='${fixtureCrate.id}'`),"1");
+     assert.deepEqual(getStock(),[initialStock[0]-1,initialStock[1]]);
+     console.log("PASS: signed owner returns the crate from that exact mobile receipt; refund recording is separate and both operations replay once.");
    } finally { await paidPhone.context().close(); }
 
  }
