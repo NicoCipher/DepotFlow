@@ -74,6 +74,19 @@ try {
  await db.exec("rollback to savepoint pilot_handoff;");
 } catch(e) {console.error("Pilot handoff",e.message,e.code,e.detail,e.where);throw new Error("Pilot opening acceptance failed");}
 console.log("PASS: exact owner attestation, missing returns, stale review, audited activation, and sales still paused");
+await db.exec("savepoint packing_opening_provenance;");
+await db.exec(pilotTable);
+await db.exec(pilotActivation);
+for (const name of ["packing-crate-ledger", "packing-source-revision"]) {
+  const candidate = fs.readFileSync("docs/release-evidence/candidate-" + name + ".sql","utf8");
+  if (!/^begin;/m.test(candidate) || !/\ncommit;\s*$/.test(candidate))
+    throw new Error("Packing candidate transaction shape changed");
+  await db.exec(candidate.replace(/^begin;$/m,"").replace(/\ncommit;\s*$/,""));
+}
+await go("docs/release-evidence/verify-packing-opening-provenance.sql");
+await db.exec("rollback to savepoint packing_opening_provenance;");
+console.log("PASS: a held opening crate cannot move into packing; verified posting and active transfer conserve one crate.");
+
 await db.exec(`${reconcile}\n${depositTerms}\n${depositSettings}\nrollback;`);
 console.log("PASS: tenant-owned deposit rates, exact packaging, isolated settings saves and stale-write protection");
 console.log("PASS: verified bare-crate reconciliation, audit replay and stock conflict protection");
