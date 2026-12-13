@@ -65,6 +65,7 @@ const startApp=(env)=>spawn(process.execPath,["node_modules/next/dist/bin/next",
 let child=startApp(process.env);
 let b;
 let signedPaidPackingSale;
+let interruptedPackingDraft;
 let registeredServiceSale;
 async function waitForApp(){
  for(let i=0;i<90;i++){
@@ -1988,6 +1989,9 @@ try{
      await checkout.getByRole("button",{name:"Confirm & save sale",exact:true}).click();
      await disconnected;
      await checkout.getByRole("button",{name:"Check Sale",exact:true}).waitFor();
+     interruptedPackingDraft=await paidPhone.evaluate(key=>JSON.parse(localStorage.getItem(key)||"null")?.active,draftKey);
+     assert.ok(interruptedPackingDraft?.saveUncertain&&interruptedPackingDraft.draft?.packing?.deposit);
+     assert.match(interruptedPackingDraft.id,/^[0-9a-f-]{36}$/);
      assert.equal(Number(sql(`select count(*) from public.sales where business_id='${depot}'`)),initialSales+1);
      assert.deepEqual(getStock(),[initialStock[0]-1,initialStock[1]]);
      // Verify recovery from the actual paused Sales screen, not a still-open
@@ -2266,6 +2270,97 @@ try{
    await configuredPhone.getByRole("button",{name:"Save PNG",exact:true}).waitFor();
    assert.equal(await configuredPhone.getByRole("region",{name:"Carry crates",exact:true}).count(),0);
    console.log("PASS: configured signed mobile reopens the original carry-crate deposit after return, keeps sharing off for incomplete proof, and leaves ordinary receipt sharing intact.");
+
+   // Replay the real device draft captured after the committed response was
+   // dropped, now through the NORMAL signed route with no rehearsal query.
+   assert.ok(interruptedPackingDraft);
+   const who=await clients.get(depot).auth.getUser();
+   assert.ifError(who.error);
+   const packingKey="depotflow:depot-sale-drafts:v1:"+who.data.user.id+":"+depot;
+   const storePackingDraft=active=>configuredPhone.evaluate(({key,active})=>
+     localStorage.setItem(key,JSON.stringify({version:2,active,paused:[]})),{key:packingKey,active});
+   const readPackingDraft=()=>configuredPhone.evaluate(key=>JSON.parse(localStorage.getItem(key)||"null")?.active,packingKey);
+   const packingIssueState=sql(`select enabled from private.packing_checkout_gate where business_id='${depot}'`);
+   const normalSalesState=sql("select enabled from private.full_checkout_pilot where singleton");
+   assert.match(packingIssueState,/^[tf]$/);
+   assert.match(normalSalesState,/^[tf]$/);
+   const balances=()=>sql(`select
+     (select count(*) from public.sales where business_id='${depot}')||'|'||
+     (select count(*) from public.stock_movements where business_id='${depot}')||'|'||
+     (select count(*) from private.packing_deposit_receipts where business_id='${depot}')||'|'||
+     (select coalesce(sum(quantity),0) from private.packing_bare_crate_stock where business_id='${depot}')`);
+   const beforeRecovery=balances();
+   const savedPath=app+packingPath;
+   const signedRoute=app+route;
+   const openNormal=async active=>{
+     await storePackingDraft(active);
+     assert.equal((await configuredPhone.goto(signedRoute)).status(),200);
+     assert.equal(new URL(configuredPhone.url()).search,"");
+   };
+   const paused=()=>configuredPhone.getByRole("region",{name:"Paused original checkout",exact:true});
+   const check=panel=>panel.getByRole("button",{name:"Check Sale",exact:true});
+   const recoverySignature="public.owner_resolve_registered_packing_checkout(uuid,uuid,uuid,jsonb,boolean)";
+   try {
+     sql(`update private.full_checkout_pilot set enabled=false where singleton;
+       update private.packing_checkout_gate set enabled=false where business_id='${depot}'`);
+     await openNormal(interruptedPackingDraft);
+     await paused().getByRole("heading",{name:"Original checkout paused",exact:true}).waitFor();
+     assert.equal(await configuredPhone.getByRole("button",{name:"Confirm & save sale",exact:true}).count(),0);
+     sql(`revoke execute on function ${recoverySignature} from authenticated`);
+     try {
+       await check(paused()).click();
+       await paused().getByText(/Could not verify this sale yet/).waitFor();
+       assert.equal((await readPackingDraft()).id,interruptedPackingDraft.id);
+       assert.equal(await paused().getByRole("link",{name:"View original receipt",exact:true}).count(),0);
+     } finally { sql(`grant execute on function ${recoverySignature} to authenticated`); }
+     const wrongTender=structuredClone(interruptedPackingDraft);
+     wrongTender.draft.packing.deposit.method="cash";
+     await openNormal(wrongTender);
+     await check(paused()).click();
+     await paused().getByText(/Could not verify this sale yet/).waitFor();
+     assert.equal((await readPackingDraft()).saveUncertain,true);
+     assert.equal(await paused().getByRole("link",{name:"View original receipt",exact:true}).count(),0);
+     await openNormal(interruptedPackingDraft);
+     await check(paused()).click();
+     await paused().getByText("Sale already recorded. No second sale was recorded.",{exact:true}).waitFor();
+     const recoveredLink=paused().getByRole("link",{name:"View original receipt",exact:true});
+     assert.equal(await recoveredLink.getAttribute("href"),packingPath);
+     await recoveredLink.click();
+     await configuredPhone.waitForURL(savedPath);
+     await configuredPhone.getByText(/₦1000.*Bank transfer/).waitFor();
+     assert.equal(balances(),beforeRecovery);
+
+     // The DB explicitly permits closing this unused exact reference.
+     // It must never turn a lost genuine receipt into a new sale draft.
+     sql("update private.full_checkout_pilot set enabled=true where singleton");
+     const unsaved={...interruptedPackingDraft,id:randomUUID()};
+     await openNormal(unsaved);
+     const normal=configuredPhone.getByRole("region",{name:"Original depot checkout",exact:true});
+     await check(normal).click();
+     await normal.getByRole("button",{name:"Close if not saved",exact:true}).click();
+     assert.equal((await readPackingDraft()).id,unsaved.id);
+     await normal.getByRole("button",{name:"Confirm close if not saved",exact:true}).click();
+     await normal.getByText(/This sale wasn’t saved\. Review it and try again/).waitFor();
+     const reopened=await readPackingDraft();
+     assert.ok(reopened?.id&&reopened.id!==unsaved.id&&!reopened.saveUncertain);
+     const otherOwner=await clients.get(second).rpc("owner_resolve_registered_packing_checkout",{
+       p_business:depot,p_request:interruptedPackingDraft.id,p_customer:unsaved.draft.customerId,
+       p_selection:unsaved.draft.packing.selected,p_close:false,
+     });
+     assert.equal(otherOwner.error?.code,"42501");
+     assert.equal(otherOwner.data,null);
+     const fenced=await clients.get(depot).rpc("owner_resolve_registered_packing_checkout",{
+       p_business:depot,p_request:unsaved.id,p_customer:unsaved.draft.customerId,
+       p_selection:unsaved.draft.packing.selected,p_close:false,
+     });
+     assert.ifError(fenced.error);
+     assert.equal(fenced.data?.status,"closed");
+     assert.equal(balances(),beforeRecovery);
+     console.log("PASS: normal signed mobile Sales checks an interrupted registered carry-crate sale while paused, rejects wrong deposit evidence and unavailable checks, and fences a distinct unsaved attempt without movement.");
+   } finally {
+     sql(`update private.full_checkout_pilot set enabled=${normalSalesState==="t"} where singleton;
+       update private.packing_checkout_gate set enabled=${packingIssueState==="t"} where business_id='${depot}'`);
+   }
 
    // Switch only this disposable, already-issued sale into the registered service path.
    assert.match(registeredServiceSale,/^[0-9a-f-]{36}$/);
