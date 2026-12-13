@@ -21,6 +21,8 @@ on:
       - "docs/release-evidence/verify-packing-scoped-v4.sql"
       - "docs/release-evidence/candidate-owner-packing-count-review.sql"
       - "docs/release-evidence/verify-owner-packing-count-review.sql"
+      - "docs/release-evidence/candidate-owner-registered-packing-count-write.sql"
+      - "docs/release-evidence/verify-owner-registered-packing-count-write.sql"
       - "docs/release-evidence/verify-composed-crate-count-recovery.sql"
       - "supabase/tests/business-browser/**"
       - "supabase/tests/legacy_creation_pre_cutover_compat.sql"

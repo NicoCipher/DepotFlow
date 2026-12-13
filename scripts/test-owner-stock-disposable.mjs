@@ -248,8 +248,11 @@ if (countRecoveryRoot) {
     await db.exec(bytes.toString("utf8"));
   }
   await go("docs/release-evidence/candidate-compose-crate-count-recovery.sql");
+  await go("docs/release-evidence/candidate-owner-registered-packing-count-write.sql");
+  const countWriteAssertions = fs.readFileSync("docs/release-evidence/verify-owner-registered-packing-count-write.sql","utf8");
   const recoveryAssertions = fs.readFileSync("docs/release-evidence/verify-composed-crate-count-recovery.sql","utf8");
-  await db.exec(scopedCountFixture.replace(/\nrollback;\s*$/, () => "\n" + recoveryAssertions + "\n" + packingCountPreviewAssertions + "\nrollback;"));
+  await db.exec(scopedCountFixture.replace(/\nrollback;\s*$/, () => "\n" + recoveryAssertions + "\n" + packingCountPreviewAssertions + "\n" + countWriteAssertions + "\nrollback;"));
+  console.log("PASS: scoped Count write works with the broad gate off; an ordinary direct count is denied and its own scoped receipt survives pause.");
   console.log("PASS: full-schema composed count recovers original date and packing split, denies another owner, and rolls back after cancellation.");
 } else {
   await db.exec(scopedCountFixture.replace(/\nrollback;\s*$/, () => "\n" + packingCountPreviewAssertions + "\nrollback;"));
