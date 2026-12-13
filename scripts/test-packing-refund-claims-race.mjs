@@ -11,6 +11,7 @@ import EmbeddedPostgres from "embedded-postgres";
 const root=resolve(process.env.PACKING_ROOT ?? process.cwd());
 const ordinarySQL=await readFile(join(root,"docs/release-evidence/candidate-deposit-refund-payout.sql"),"utf8");
 const packingSQL=await readFile(join(root,"docs/release-evidence/candidate-packing-refund-record.sql"),"utf8");
+const preflightSQL=await readFile(join(root,"docs/release-evidence/verify-packing-refund-claims-preflight.sql"),"utf8");
 const socket=createServer().listen(0,"127.0.0.1");
 await once(socket,"listening");
 const {port}=socket.address();
@@ -64,6 +65,7 @@ try {
  const packing=async(client,n,ref)=>(await client.query(
    "select private.record_packing_refund_paid($1,$2,$3,$4,100,'transfer',$5) r",
    [first,customer,id(n+100),id(n+300),ref])).rows[0].r;
+ const preflight=async()=> (await sql(preflightSQL)).find(entry=>entry.command==="SELECT").rows[0].preflight;
  const waitFor=async(waiter,holder)=>{
    for(let i=0;i<100;i++){
      if((await o.query("select $2::int=any(pg_blocking_pids($1::int)) as blocked",
@@ -81,6 +83,7 @@ try {
  // installation leaves no claim table or trigger; retry only here on fresh local evidence.
  await begin(a);
  const historical=await ordinary(a,11," before-claim ");
+ assert.equal((await preflight()).state,"observed_write_activity");
  const blockedInstall=rejected(b.query(packingSQL));
  await waitFor(b,a);
  assert.equal((await blockedInstall)?.code,"55P03");
@@ -88,7 +91,31 @@ try {
  assert.equal((await sql("select to_regclass('private.depot_refund_transfer_claims') null_claims")).rows[0].null_claims,null);
  assert.equal((await sql("select count(*)::int n from pg_trigger where tgname='claim_ordinary_refund_transfer'")).rows[0].n,0);
  await a.query("commit");
+ assert.deepEqual(await preflight(),{state:"preflight_clear_not_authorized",existingReferenceCount:1,
+   suspectReferenceRows:0,duplicateNormalizedReferenceGroups:0,
+   ordinaryIndexMatches:true,candidateObjectsPresent:false,observedRelationLocks:0});
+ await sql("drop index private.deposit_refund_transfer_once");
+ assert.equal((await preflight()).state,"index_drift");
+ await sql("create unique index deposit_refund_transfer_once on private.deposit_refund_payout_receipts"+
+   "(business_id,transfer_reference) where transfer_reference is not null");
+ // Model a historic row from a drifted schema, not a production repair.
+ const constraint=(await sql("select conname,pg_get_constraintdef(oid) as definition from pg_constraint "+
+   "where conrelid='private.deposit_refund_payout_receipts'::regclass and contype='c' "+
+   "and pg_get_constraintdef(oid) like '%transfer_reference%'")).rows[0];
+ assert.match(constraint.conname,/^[a-z0-9_]+$/);
+ await sql("alter table private.deposit_refund_payout_receipts drop constraint "+constraint.conname);
+ await o.query("insert into private.deposit_refund_payout_receipts values($1,$2,$3,$4,100,'transfer','before-claim')",
+   [first,id(18),id(218),firstOwner]);
+ const dirty=await preflight();
+ assert.equal(dirty.state,"historical_data_conflict");
+ assert.equal(dirty.suspectReferenceRows,1);
+ assert.equal(dirty.duplicateNormalizedReferenceGroups,1);
+ assert.ok(!JSON.stringify(dirty).toLowerCase().includes("before-claim"));
+ await o.query("delete from private.deposit_refund_payout_receipts where business_id=$1 and credit_request_id=$2",
+   [first,id(18)]);
+ await sql("alter table private.deposit_refund_payout_receipts add constraint "+constraint.conname+" "+constraint.definition);
  await sql(packingSQL);
+ assert.equal((await preflight()).state,"already_present_or_partial");
  assert.deepEqual(await counts("BEFORE-CLAIM"),{ordinary:1,packing:0,claims:1});
  await begin(a);
  assert.deepEqual(await ordinary(a,11,"BEFORE-CLAIM"),historical);

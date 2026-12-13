@@ -64,3 +64,35 @@ released checkout entry point. Before UI or deployment, run the full signed
 depot checkout fixture on the real schema, bind the no-deposit decision to
 owner terms, make lost-response recovery show the original packing lines, and
 add paid deposits through the existing tender/liability transaction.
+
+
+### Shared refund-reference stage (do not activate with checkout)
+
+Packing refunds and ordinary refunds must not record the same bank transfer
+twice within a depot. The candidate bridge seeds one claim per historical
+ordinary transfer and adds a trigger to ordinary refunds across **all** depots.
+Issuance being off does not stop that trigger. Receipt history and payout
+references are never reinterpreted or repaired by this change.
+
+The read-only `verify-packing-refund-claims-preflight.sql` reports only counts
+and schema/lock status. Run first on fixtures; a future live preflight requires
+separate scoped approval. A missing relation, timeout, index drift, suspect
+history, pre-existing/partial installation, or observed write activity means
+stop, not auto-fix. A clear result is a point-in-time observation, not an
+approval or assurance that the subsequent lock will be free. The candidate
+itself has a five-second lock timeout and a sixty-second statement timeout;
+prove the work fits an approved change window before installing it.
+
+`scripts/test-packing-refund-claims-race.mjs` uses a disposable loopback
+PostgreSQL 17 database with `embedded-postgres@17.12.0-beta.19`. It rehearses
+lock-timeout rollback, preservation of an already-recorded ordinary refund,
+both transfer-reference race orders, scope, and grants. It seeds deliberately
+drifted **synthetic** history to verify the report raises a blocker without
+showing the reference. The signed mobile fixture is separate. Neither test
+proves the volume or shape of live history.
+
+Post-cutover rollback must stop **new issuance** without hiding existing
+receipts or preventing authorized returns and refund recording. Do not remove
+the reference bridge while either refund path can still write, and do not
+reuse its install script as a rollback. A partial or uncertain install requires
+read-only reconciliation of exact objects and committed receipts first.
