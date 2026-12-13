@@ -299,7 +299,10 @@ await go("docs/release-evidence/candidate-owner-service-packing-obligations.sql"
 await go("docs/release-evidence/verify-owner-service-packing-obligations.sql");
 await go("docs/release-evidence/candidate-owner-packing-account-summary.sql");
 await go("docs/release-evidence/verify-owner-packing-account-summary.sql");
-console.log("PASS: authenticated owner retains an exact packing debt summary after issuance pauses, with bounded details.");
+await go("docs/release-evidence/candidate-owner-packing-account-access.sql");
+await go("docs/release-evidence/verify-owner-packing-account-access.sql");
+console.log("PASS: owner-only packing balance access survives paused or removed issuance gate; unrelated depots remain off.");
+console.log("PASS: a signed owner retains an exact packing debt summary after issuance pauses, with bounded details.");
 console.log("PASS: scoped authenticated owner can service exact carry-crate obligations while both checkout gates are off.");
 console.log("PASS: owner records packing refund once without moving stock or money; transfer evidence cannot be reused.");
 await go("docs/release-evidence/verify-packing-checkout-options.sql");
