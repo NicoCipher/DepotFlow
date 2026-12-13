@@ -1581,7 +1581,7 @@ try{
    for(const name of ["packing-crate-ledger","packing-deposit-quote","paid-packing-checkout",
      "packing-checkout-recovery","packing-checkout-options","scoped-packing-save","review-scoped-packing","owner-packing-return","packing-refund-record"])
      execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","docs/release-evidence/candidate-"+name+".sql"],{stdio:"inherit"});
-   for(const candidate of ["candidate-owner-service-packing-obligations","candidate-owner-review-packing-checkout","candidate-owner-save-packing-checkout"])
+   for(const candidate of ["candidate-owner-service-packing-obligations","candidate-owner-review-packing-checkout","candidate-owner-save-packing-checkout","candidate-owner-packing-account-summary"])
      execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f",`docs/release-evidence/${candidate}.sql`],{stdio:"inherit"});
    execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","supabase/tests/business-browser/install_disposable_packing_review.sql"],{stdio:"inherit"});
    execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","supabase/tests/business-browser/install_disposable_packing_save.sql"],{stdio:"inherit"});
@@ -1986,6 +1986,19 @@ try{
        coalesce((select sum(quantity) from public.crate_obligations where business_id='${depot}' and customer_id='${client}'),0)
        +coalesce((select sum(issued-returned) from private.packing_crate_loans where business_id='${depot}' and customer_id='${client}'),0)`));
      assert.equal(balanceBefore,totalBefore);
+     const customerPhone=await paidPhone.context().newPage();
+     try {
+       const accountUrl=new URL(`/businesses/${depot}/customers/${client}/pay?packingAccount=1`,paidPhone.url());
+       assert.equal((await customerPhone.goto(accountUrl.href)).status(),200);
+       await customerPhone.getByRole("button",{name:/^Empty crates owed/}).click();
+       const accountCount=customerPhone.getByRole("region",{name:"Crates owed",exact:true});
+       await accountCount.locator(`[data-packing-sale="${receiptId}"]`)
+         .getByText(fixtureCrate.label+" · Carry crate",{exact:true}).waitFor();
+       assert.equal(Number(await accountCount.getAttribute("data-crates-owed")),totalBefore);
+     } finally {
+       await customerPhone.close();
+     }
+     console.log("PASS: signed mobile customer balance expands the existing crate tile and includes carry crates in the exact account total.");
      const target={p_business:depot,p_customer:client,p_sale:receiptId};
      const unauthorized=await foreign.rpc("owner_preview_packing_return",target);
      assert.equal(unauthorized.error?.code,"42501");

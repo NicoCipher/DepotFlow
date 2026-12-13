@@ -24,7 +24,7 @@ export default async function BusinessCustomerPaymentPage({
   searchParams,
 }: {
   params: Promise<{ businessId: string; customerId: string }>;
-  searchParams: Promise<{ updated?: string }>;
+  searchParams: Promise<{ updated?: string; packingAccount?: string }>;
 }) {
   const { businessId, customerId } = await params;
   if (!isUuid(businessId) || !isUuid(customerId)) notFound();
@@ -124,7 +124,7 @@ export default async function BusinessCustomerPaymentPage({
   const showPayment = paymentAvailable && owed !== null && owed > 0;
   const accountPath = `/businesses/${businessId}/customers/${customerId}`;
   const returnPath = `${accountPath}/returns`;
-  const { updated } = await searchParams;
+  const { updated, packingAccount } = await searchParams;
   const returnLinks = <CustomerReturnActions returnPath={returnPath} canReturnEmpties={canReturnEmpties}
     canReturnDeposits={canReturnDeposits} alignEnd={showPayment}/>;
   const moneyDetails = (
@@ -157,7 +157,7 @@ export default async function BusinessCustomerPaymentPage({
     listHref={`/businesses/${businessId}/customers`} manageHref={`${accountPath}/edit`}
     notice={updated === "1" && <p role="status" className="text-sm font-semibold text-emerald-800">Customer details saved.</p>}
     summary={<Suspense fallback={<CustomerAccountBalances money={owed} moneyUnavailable={moneyUnavailable}/>}>
-      <DepotCustomerEmptiesOwed businessId={businessId} customerId={customerId} account includeHistory={canReturnEmpties}
+      <DepotCustomerEmptiesOwed businessId={businessId} customerId={customerId} account packingRehearsal={packingAccount === "1"} includeHistory={canReturnEmpties}
         overview={{money: owed, moneyUnavailable, moneyDetails}}/>
     </Suspense>}
     actions={!customerResult.data.archived_at && <>

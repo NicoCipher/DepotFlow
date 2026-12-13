@@ -11,6 +11,7 @@ import { CustomerRefunds } from "@/components/customer-refunds";
 import { parseCustomerRefundsDue } from "@/domain/customer-refunds-due";
 import { CustomerIcon } from "@/components/customer-icon";
 import { isUuid } from "@/domain/ids";
+import { readPackingCursor } from "@/domain/packing-account-summary";
 import { parseDepositReturnReceipts } from "@/domain/deposit-return-receipts";
 import { createClient } from "@/lib/supabase/server";
 
@@ -49,7 +50,7 @@ function readPackingRefundPreview(value:unknown) {
 
 export default async function CustomerReturnsPage({params,searchParams}:{
   params: Promise<{businessId:string;customerId:string}>;
-  searchParams: Promise<{page?:string;openPage?:string;packingSale?:string}>;
+  searchParams: Promise<{page?:string;openPage?:string;packingSale?:string;packingAccount?:string;packingAt?:string;packingAfterSale?:string;packingAfterType?:string}>;
 }) {
   const {businessId,customerId}=await params;
   if (!isUuid(businessId)||!isUuid(customerId)) notFound();
@@ -70,10 +71,12 @@ export default async function CustomerReturnsPage({params,searchParams}:{
     supabase.rpc("can_record_customer_deposit_return",{p_business_id:businessId}),
     supabase.rpc("owner_customer_refunds_due",{p_business_id:businessId,p_customer_id:customerId}),
   ]);
-  const packingSale=typeof query.packingSale==="string"&&isUuid(query.packingSale)&&
-    canWriteOriginalCheckoutRehearsal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
-      process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,businessId)
-    ? query.packingSale : null;
+  const packingEnabled=canWriteOriginalCheckoutRehearsal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
+    process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,businessId);
+  const packingSale=packingEnabled&&typeof query.packingSale==="string"&&isUuid(query.packingSale) ? query.packingSale : null;
+  const packingAccount=packingEnabled&&(packingSale!==null||query.packingAccount==="1");
+  const packingAfter=packingAccount ? readPackingCursor({at:query.packingAt,saleId:query.packingAfterSale,crateTypeId:query.packingAfterType}) : null;
+  if (packingAccount && !packingAfter && [query.packingAt,query.packingAfterSale,query.packingAfterType].some(value=>value!==undefined)) notFound();
   const receipts=history.error?null:parseDepositReturnReceipts(history.data,businessId,customerId);
   const openReceipts=open.error?null:parseDepositReturnReceipts(open.data,businessId,customerId);
   if (!receipts||!openReceipts) notFound();
@@ -103,7 +106,7 @@ export default async function CustomerReturnsPage({params,searchParams}:{
         <p className="break-words text-sm text-[var(--review-muted)]">{receipts.customerName}</p>
       </div>
     </header>
-    <Suspense><DepotCustomerEmptiesOwed businessId={businessId} customerId={customerId} initiallyOpen packingRehearsal={packingSale!==null} /></Suspense>
+    <Suspense><DepotCustomerEmptiesOwed businessId={businessId} customerId={customerId} initiallyOpen packingRehearsal={packingAccount} packingAfter={packingAfter} packingSale={packingSale} /></Suspense>
     {packingSale && <section aria-labelledby="carry-return-heading" className="border-b border-[var(--rule)] pb-3">
       <h2 id="carry-return-heading" className="font-bold">Carry crates from this sale</h2>
       {!packingRows ? <p role="status">Could not check the carry crates. Reload to try again.</p>
