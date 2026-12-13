@@ -229,6 +229,11 @@ for (const name of [
 await go("docs/release-evidence/candidate-packing-crate-ledger.sql");
 await go("docs/release-evidence/candidate-packing-source-revision.sql");
 await go("docs/release-evidence/candidate-count-physical-crates-with-packing.sql");
+await go("docs/release-evidence/candidate-owner-packing-count-review.sql");
+const scopedCountFixture = fs.readFileSync("docs/release-evidence/verify-packing-scoped-v4.sql","utf8");
+const packingCountPreviewAssertions = fs.readFileSync("docs/release-evidence/verify-owner-packing-count-review.sql","utf8");
+if (!/\nrollback;\s*$/.test(scopedCountFixture)) throw new Error("Packing Count preview fixture must roll back");
+
 const countRecoveryRoot = process.env.DEPOTFLOW_PINNED_COUNT_RECOVERY_FIXTURE;
 if (countRecoveryRoot) {
   const pin = [
@@ -243,14 +248,13 @@ if (countRecoveryRoot) {
     await db.exec(bytes.toString("utf8"));
   }
   await go("docs/release-evidence/candidate-compose-crate-count-recovery.sql");
-  const scoped = fs.readFileSync("docs/release-evidence/verify-packing-scoped-v4.sql","utf8");
-  if (!/\nrollback;\s*$/.test(scoped)) throw new Error("Packing fixture must roll back");
   const recoveryAssertions = fs.readFileSync("docs/release-evidence/verify-composed-crate-count-recovery.sql","utf8");
-  await db.exec(scoped.replace(/\nrollback;\s*$/, () => "\n" + recoveryAssertions + "\nrollback;"));
+  await db.exec(scopedCountFixture.replace(/\nrollback;\s*$/, () => "\n" + recoveryAssertions + "\n" + packingCountPreviewAssertions + "\nrollback;"));
   console.log("PASS: full-schema composed count recovers original date and packing split, denies another owner, and rolls back after cancellation.");
 } else {
-  await go("docs/release-evidence/verify-packing-scoped-v4.sql");
+  await db.exec(scopedCountFixture.replace(/\nrollback;\s*$/, () => "\n" + packingCountPreviewAssertions + "\nrollback;"));
 }
+console.log("PASS: exact registered Count preview is read-only, default disabled, and scoped to owner and crate.");
 console.log("PASS: physical count of three preserves two ordinary and one reserved packing crate.");
 console.log("PASS: packing stock reclassification rejects stale 2→1→2 reviews and preserves exact replay.");
 console.log("PASS: scoped v4 named packing saves exactly once with original receipt and rolls back on shortage.");
