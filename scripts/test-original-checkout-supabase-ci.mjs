@@ -1755,9 +1755,13 @@ try{
      const panel=checkout.getByRole("region",{name:"Carry-crate deposit",exact:true});
      const step=checkout.getByRole("button",{name:"Continue to save",exact:true});
      await panel.getByRole("button",{name:"Check crate deposit",exact:true}).click();
-     const method=panel.getByLabel("How was the crate deposit paid?",{exact:true});
+     const method=panel.getByRole("combobox",{name:"How was the crate deposit paid?",exact:true});
      const collected=panel.getByRole("checkbox",{name:/I collected the .* crate deposit/});
-     await method.selectOption("pos");
+     try {
+       await method.selectOption("pos",{timeout:10000});
+     } catch (cause) {
+       throw new Error("Paid carry-crate Review did not expose its quoted payment control: "+(await panel.innerText()).slice(0,300),{cause});
+     }
      assert.equal(await step.isEnabled(),false,"Review alone must not confirm collection");
      await collected.check();
      await method.selectOption("transfer");

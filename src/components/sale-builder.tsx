@@ -4,7 +4,7 @@ import { packingSaveNeedsReview, packingReviewIdentity, packingDepositCheck, typ
 import { SetupNewCustomerForm } from "@/components/setup-new-customer-form";
 import { WALK_IN, walkInPaymentMessage } from "@/domain/walk-in-sale";
 import Link from "next/link";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useId, useRef, useState, useTransition } from "react";
 import { originalCheckout, type CheckoutRuntime } from "./checkout-runtime";
 import { EXACT_CHECKOUT_PRICE_VERSION, LEGACY_BASKET_PRICE_VERSION } from "@/domain/exact-checkout-review";
 import { exactDraftQuote, exactQuantityPreview } from "@/domain/exact-checkout-draft";
@@ -161,6 +161,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const [checkedDepotDeposit,setCheckedDepotDeposit]=useState<string|null>(null);
   const [packingReview,setPackingReview]=useState<BoundPackingReview|null>(null);
   const [packingMethod,setPackingMethod]=useState<DrinkMethod|"">("");
+  const packingMethodId=useId();
   const [packingChecked,setPackingChecked]=useState<string|null>(null);
   const [packingRead,setPackingRead]=useState<{identity:string;state:"checking"|"unavailable"}|null>(null);
   const packingReviewSequence=useRef(0);
@@ -2507,16 +2508,15 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                   </button>
                 </> : <div className="space-y-2">
                   <p>Carry-crate deposit: <strong>{formatNaira(verifiedPackingReview.amount)}</strong></p>
-                  <label>How was the crate deposit paid?
-                    <select value={packingMethod} onChange={event=>{
-                      const method=event.target.value;
-                      setPackingMethod(isDrinkMethod(method)?method:"");
-                      setPackingChecked(null);
-                      setConfirmedSaveKey(null);
-                    }}>
-                      <option value="">Choose a method</option><option value="cash">Cash</option><option value="transfer">Bank transfer</option><option value="pos">POS</option>
-                    </select>
-                  </label>
+                  <label htmlFor={packingMethodId}>How was the crate deposit paid?</label>
+                  <select id={packingMethodId} value={packingMethod} onChange={event=>{
+                    const method=event.target.value;
+                    setPackingMethod(isDrinkMethod(method)?method:"");
+                    setPackingChecked(null);
+                    setConfirmedSaveKey(null);
+                  }}>
+                    <option value="">Choose a method</option><option value="cash">Cash</option><option value="transfer">Bank transfer</option><option value="pos">POS</option>
+                  </select>
                   <label className="flex items-center gap-2">
                     <input type="checkbox" disabled={!packingCheck} checked={Boolean(confirmedPackingDeposit)}
                       onChange={event=>{
