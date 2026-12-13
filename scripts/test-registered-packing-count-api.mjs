@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
 // Actual disposable PostgreSQL and signed owner tokens. No live connections.
-export async function verifyRegisteredCountApi({sql,owner,other,depot,interrupted}) {
+export async function verifyRegisteredCountApi({app,sql,signIn,owner,other,depot,interrupted}) {
   assert.equal(process.env.DB_URL,"postgresql://postgres:postgres@127.0.0.1:54322/postgres");
   assert.equal(process.env.NEXT_PUBLIC_SUPABASE_URL,"http://127.0.0.1:54321");
   assert.equal(depot,"a7300000-0000-4000-9000-000000000001");
@@ -119,6 +119,41 @@ export async function verifyRegisteredCountApi({sql,owner,other,depot,interrupte
     assert.equal((await other.rpc("check_business_empty_crate_count",checkArgs(winner.p_request))).error?.code,"42501");
     assert.equal(wide(),"f");
     assert.equal(countRows(),initialRows+1);
+    const auth=await owner.auth.getUser();
+    assert.ifError(auth.error);
+    const ownerId=auth.data.user?.id;
+    assert.match(ownerId,/^[0-9a-f-]{36}$/);
+    const slot=`depotflow:depot-crate-count:v1:${depot}:${ownerId}`;
+    const pending={version:2,ownerId,businessId:depot,crateTypeId:type,requestId:winner.p_request,
+      businessDate:winner.p_date,totalPhysical:winner.p_total,ordinary:winner.p_ordinary,
+      ordinaryRevision:winner.p_ordinary_revision,packing:winner.p_packing,packingRevision:winner.p_packing_revision};
+    const phone=await signIn("rehearsal-owner-a@example.test");
+    const foreignPhone=await signIn("rehearsal-owner-b@example.test");
+    try {
+      assert.equal(app,"http://127.0.0.1:3000");
+      const url=`${app}/businesses/${depot}/stock/count-crates/${type}`;
+      assert.equal((await foreignPhone.goto(url)).status(),404);
+      assert.equal((await phone.goto(url)).status(),200);
+      const panel=phone.getByRole("region",{name:"Previous crate count",exact:true});
+      await panel.getByRole("heading",{name:"Crate count paused",exact:true}).waitFor();
+      assert.equal(await panel.getByRole("button").count(),0);
+      assert.equal(await phone.getByRole("region",{name:"Physical crate count",exact:true}).count(),0);
+      assert.equal(await panel.locator("input,form,dl,time").count(),0);
+      await phone.evaluate(({slot,pending})=>localStorage.setItem(slot,JSON.stringify(pending)),{slot,pending});
+      assert.equal((await phone.reload()).status(),200);
+      await panel.getByRole("button",{name:"Check previous count",exact:true}).click();
+      await panel.getByRole("status").waitFor();
+      assert.equal(await panel.locator("time").getAttribute("datetime"),winner.p_date);
+      assert.match(await panel.getByRole("status").innerText(),new RegExp(`Count recorded: ${winner.p_total} physical crates`));
+      assert.deepEqual(await phone.evaluate(key=>JSON.parse(localStorage.getItem(key)),slot),pending);
+      await panel.getByRole("button",{name:"Done",exact:true}).click();
+      await panel.getByRole("button",{name:"Done",exact:true}).waitFor({state:"detached"});
+      assert.equal(await phone.evaluate(key=>localStorage.getItem(key),slot),null);
+      assert.equal(countRows(),initialRows+1);
+      console.log("PASS: signed mobile Stock Count recovers and acknowledges the original dated receipt while paused without another write.");
+    } finally {
+      await Promise.all([phone.context().close(),foreignPhone.context().close()]);
+    }
     console.log("PASS: registered Count access exposes only read, write or paused to the exact owner and crate type.");
     console.log("PASS: signed registered Count commits one racing request, fences the stale attempt, and recovers its original dated split during pause without a second count.");
   } finally {

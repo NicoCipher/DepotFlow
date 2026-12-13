@@ -2531,7 +2531,7 @@ try{
  if(process.env.DEPOTFLOW_PINNED_COUNT_RECOVERY_FIXTURE) {
    execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","docs/release-evidence/candidate-owner-registered-packing-count-write.sql"],{stdio:"inherit"});
    sql("notify pgrst, 'reload schema'");
-   await verifyRegisteredCountApi({sql,owner:clients.get(depot),other:clients.get(second),depot,interrupted:interruptedPackingDraft});
+   await verifyRegisteredCountApi({app,sql,signIn,owner:clients.get(depot),other:clients.get(second),depot,interrupted:interruptedPackingDraft});
  }
 
  await verifyRegisteredPackingSales({app,sql,signIn,depot,route,interrupted:interruptedPackingDraft});

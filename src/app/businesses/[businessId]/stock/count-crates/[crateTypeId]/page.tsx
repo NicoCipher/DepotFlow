@@ -6,6 +6,7 @@ import { isUuid } from "@/domain/ids";
 import { isConfiguredPackingAccountDepot } from "@/domain/packing-account-access";
 import { readRegisteredPackingCountPreview } from "@/domain/packing-physical-crate-count";
 import { getDepotPageSession } from "@/lib/businesses/depot-page-session";
+import { PausedPackingCountRecovery } from "./paused-recovery";
 
 export default async function RegisteredStockCountPreview({params}: {
   params:Promise<{businessId:string;crateTypeId:string}>;
@@ -20,7 +21,22 @@ export default async function RegisteredStockCountPreview({params}: {
     p_business:businessId,p_type:crateTypeId,
   });
   const preview=error?null:readRegisteredPackingCountPreview(data,businessId,crateTypeId);
-  if (!preview) notFound();
+  if (!preview) {
+    // A known pause is recoverable, not a way around a failed or missing read.
+    // The mode lookup never returns current stock and rechecks exact owner/type.
+    if (error?.code !== "42501") notFound();
+    const access=await (supabase as SupabaseClient).rpc("owner_registered_packing_count_access",{
+      p_business:businessId,p_type:crateTypeId,
+    });
+    if (access.error || access.data !== "paused") notFound();
+    return <section aria-label="Previous crate count" className="mx-auto w-full max-w-xl space-y-4 pb-8">
+      <Link href={`/businesses/${businessId}/stock`} className="depot-flow-control min-h-11">← Stock</Link>
+      <h1 className="flex items-center gap-2 text-2xl font-extrabold">
+        <CustomerIcon name="crate" className="size-6 text-emerald-800"/> Crate count paused
+      </h1>
+      <PausedPackingCountRecovery businessId={businessId} crateTypeId={crateTypeId} ownerId={user.id}/>
+    </section>;
+  }
   const number=(value:number)=>value.toLocaleString("en-NG");
   return <section aria-label="Physical crate count" className="mx-auto w-full max-w-xl space-y-4 pb-8">
     <Link href={`/businesses/${businessId}/stock`} className="depot-flow-control min-h-11">← Stock</Link>
