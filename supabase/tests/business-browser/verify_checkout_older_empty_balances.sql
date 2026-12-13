@@ -186,4 +186,42 @@ begin
 end;
 $receipt$;
 
+do $require_receipt$
+declare
+  b constant uuid := 'aac00000-0000-4000-8000-000000000011';
+  c constant uuid := 'aac00000-0000-4000-8000-000000000021';
+  actor constant uuid := 'aac00000-0000-4000-8000-000000000001';
+  req constant uuid := 'aac00000-0000-4000-8000-000000000082';
+  missing_sale constant uuid := 'aac00000-0000-4000-8000-000000000083';
+  exact constant jsonb := '[{"kind":"crate","type":"aac00000-0000-4000-8000-000000000031","before":1,"credited":1,"remainingBeforeTodaySale":0}]';
+begin
+  if has_table_privilege('authenticated','private.checkout_older_empty_credit_intents','INSERT')
+    or has_table_privilege('anon','private.checkout_older_empty_credit_intents','SELECT')
+    or has_table_privilege('service_role','private.checkout_older_empty_credit_intents','INSERT')
+  then raise exception 'Intent compartment leaked client access'; end if;
+  set constraints private.require_checkout_older_empty_credit_receipt deferred;
+  begin
+    insert into private.checkout_older_empty_credit_intents values(b,missing_sale,c,actor,exact);
+    set constraints private.require_checkout_older_empty_credit_receipt immediate;
+    raise exception 'A credit intent survived without a matching sale' using errcode='PT130';
+  exception when check_violation then
+    if sqlerrm<>'Empty credits require the same saved checkout' then raise; end if;
+  end;
+  set constraints private.require_checkout_older_empty_credit_receipt deferred;
+  begin
+    insert into private.checkout_older_empty_credit_intents
+    values(b,req,c,actor,jsonb_set(exact,'{0,credited}','2'));
+    set constraints private.require_checkout_older_empty_credit_receipt immediate;
+    raise exception 'Incorrect credit matched the sale receipt' using errcode='PT130';
+  exception when check_violation then
+    if sqlerrm<>'Empty credits do not match the saved checkout receipt' then raise; end if;
+  end;
+  set constraints private.require_checkout_older_empty_credit_receipt deferred;
+  insert into private.checkout_older_empty_credit_intents values(b,req,c,actor,exact);
+  set constraints private.require_checkout_older_empty_credit_receipt immediate;
+  if (select count(*) from private.checkout_older_empty_credit_intents)<>1
+  then raise exception 'Only the intent with a matching immutable receipt should survive'; end if;
+end;
+$require_receipt$;
+
 rollback;
