@@ -26,7 +26,8 @@ export async function verifyRegisteredPackingSales({app,sql,signIn,depot,route,i
     assert.equal((await phone.goto(app+route)).status(),200);
     assert.equal(new URL(phone.url()).search,"");
     const form=phone.getByRole("region",{name:"Original depot checkout",exact:true});
-    await form.getByRole("button",{name,exact:typeof name==="string"}).click();
+    // Customer cards include balances in their button name. Target the actual name text.
+    await form.getByText(name,{exact:true}).click();
     await form.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Goldberg/}).click();
     await form.getByRole("button",{name:"Add one wholesale bottle",exact:true}).click();
     await form.getByRole("button",{name:"Add to sale",exact:true}).click();
@@ -44,6 +45,7 @@ export async function verifyRegisteredPackingSales({app,sql,signIn,depot,route,i
       const form=await pick(blocked,/No Opening Balance/);
       assert.equal(await form.getByRole("button",{name:"Taking a crate?",exact:true}).count(),0);
       assert.deepEqual(counts(),before);
+      console.log("PASS: normal signed mobile hides carry crates when the DB issuance gate is paused.");
     } finally { await blocked.context().close(); }
     updateIssueGate(true);
 
@@ -87,6 +89,7 @@ export async function verifyRegisteredPackingSales({app,sql,signIn,depot,route,i
         await phone.reload();
         await phone.getByRole("region",{name:"Carry crates",exact:true}).waitFor();
         assert.deepEqual(counts(),[before[0]+1,before[1]-1,before[2]-1,before[3]+Number(paid)]);
+        console.log("PASS: normal signed mobile checkout and receipt agree for the "+(paid?"paid deposit":"no-deposit")+" carry-crate sale.");
       } finally { await phone.context().close(); }
     }
     console.log("PASS: normal signed mobile Sales issues one bare crate with or without a deposit; the DB-only pause hides the optional control and receipts never reissue it.");
