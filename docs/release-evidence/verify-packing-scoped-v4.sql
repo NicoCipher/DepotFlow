@@ -102,11 +102,32 @@ declare
  t constant uuid:='a7300000-0000-4000-9000-000000000031';
  r constant uuid:='a7300000-0000-4000-9000-000000000408';
  old_bare integer;
+ old_revision bigint;
+ fresh_revision bigint;
 begin
  perform set_config('request.jwt.claim.sub','a7300000-0000-4000-8000-000000000002',true);
  select quantity into strict old_bare from private.packing_bare_crate_stock where business_id=d and crate_type_id=t;
- perform private.reclassify_packing_bare_crates(d,r,t,2,1);
- perform private.reclassify_packing_bare_crates(d,r,t,2,1);
+ select packing_count_revision into strict old_revision from public.empty_crate_stock where business_id=d and crate_type_id=t;
+ -- Model intervening debit and credit to the same stock row. Quantity alone
+ -- returns to its earlier value, but each real row write advances its revision.
+ update public.empty_crate_stock set quantity=1 where business_id=d and crate_type_id=t;
+ update public.empty_crate_stock set quantity=2 where business_id=d and crate_type_id=t;
+ begin
+  perform private.reclassify_reviewed_packing_bare_crates(d,r,t,2,1,old_revision);
+  raise exception 'A restored quantity reused a stale review' using errcode='PT001';
+ exception when serialization_failure then null; end;
+ if exists(select from private.packing_crate_reclassifications where business_id=d and review_id=r)
+   or (select quantity from private.packing_bare_crate_stock where business_id=d and crate_type_id=t)<>old_bare
+ then raise exception 'Stale review changed stock'; end if;
+ select packing_count_revision into strict fresh_revision from public.empty_crate_stock where business_id=d and crate_type_id=t;
+ perform set_config('request.jwt.claim.sub','a7300000-0000-4000-8000-000000000003',true);
+ begin
+  perform private.reclassify_reviewed_packing_bare_crates(d,r,t,2,1,fresh_revision);
+  raise exception 'Wrong owner reclassified stock' using errcode='PT001';
+ exception when insufficient_privilege then null; end;
+ perform set_config('request.jwt.claim.sub','a7300000-0000-4000-8000-000000000002',true);
+ perform private.reclassify_reviewed_packing_bare_crates(d,r,t,2,1,fresh_revision);
+ perform private.reclassify_reviewed_packing_bare_crates(d,r,t,2,1,fresh_revision);
  if (select quantity from public.empty_crate_stock where business_id=d and crate_type_id=t)<>1
    or (select quantity from private.packing_bare_crate_stock where business_id=d and crate_type_id=t)<>old_bare+1
    or (select count(*) from private.packing_crate_reclassifications where business_id=d and review_id=r)<>1

@@ -212,7 +212,9 @@ for (const name of [
   "walk-in-exact-price-order",
 ]) await go("docs/release-evidence/candidate-"+name+".sql");
 await go("docs/release-evidence/candidate-packing-crate-ledger.sql");
+await go("docs/release-evidence/candidate-packing-source-revision.sql");
 await go("docs/release-evidence/verify-packing-scoped-v4.sql");
+console.log("PASS: packing stock reclassification rejects stale 2→1→2 reviews and preserves exact replay.");
 console.log("PASS: scoped v4 named packing saves exactly once with original receipt and rolls back on shortage.");
 await go("docs/release-evidence/candidate-packing-deposit-quote.sql");
 await go("docs/release-evidence/verify-packing-deposit-quote.sql");
