@@ -110,6 +110,13 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await drinks.getByRole("button",{name:/Medium Heineken.*20 per crate/i}).click();
   await page.getByLabel("Full crates",{exact:true}).fill("1");
   await page.getByLabel("Cost per crate (₦)",{exact:true}).fill("18500");
+  assert.equal((await page.goto(`${base}/businesses/${depot}/stock`)).status(),200);
+  assert.equal((await page.goto(route)).status(),200);
+  await page.getByLabel("Cost per crate (₦)",{exact:true}).waitFor();
+  assert.equal(await page.getByLabel("Full crates",{exact:true}).inputValue(),"1");
+  assert.equal(await page.getByLabel("Cost per crate (₦)",{exact:true}).inputValue(),"18500");
+  assert.deepEqual(await proof(40,poolBefore),initial,"A restored draft cannot write a purchase");
+  console.log("PASS: Android regular purchase restores unsaved quantity/cost after visiting Stock, without a receipt or movement.");
   await page.getByRole("button",{name:"Add to purchase",exact:true}).click();
   await page.getByRole("button",{name:"Next: Empties",exact:true}).click();
   await page.getByRole("heading",{name:"Did you send empties?",exact:true}).waitFor();
@@ -174,7 +181,20 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await page.getByRole("heading",{name:"Amstel Can",exact:true}).waitFor();
   await page.getByLabel("Cartons received",{exact:true}).fill("2");
   await page.getByLabel("Cost per carton (₦)",{exact:true}).fill("14000");
+  assert.equal((await page.goto(`${base}/businesses/${depot}/stock`)).status(),200);
+  assert.equal((await page.goto(route)).status(),200);
+  await page.getByRole("heading",{name:"Amstel Can",exact:true}).waitFor();
+  assert.equal(await page.getByLabel("Cartons received",{exact:true}).inputValue(),"2");
+  assert.equal(await page.getByLabel("Cost per carton (₦)",{exact:true}).inputValue(),"14000");
+  console.log("PASS: Android first catalogue purchase restores a carton draft, without submitting it.");
   await page.getByRole("button",{name:"Add to purchase",exact:true}).click();
+  // A new catalogue drink is not yet a stocked product; the draft must
+  // restore it from today's catalogue so a mixed purchase is not dropped.
+  assert.equal((await page.goto(`${base}/businesses/${depot}/stock`)).status(),200);
+  assert.equal((await page.goto(route)).status(),200);
+  await search.fill("Amstel Can");
+  await drinks.getByRole("button",{name:/^Amstel Can.*added/i}).waitFor();
+  assert.deepEqual(await proof(60,poolBefore-1),after,"Restoring a mixed purchase must not create a receipt");
   await search.fill("Big Ice");
   await drinks.getByRole("button",{name:/^Big Ice.*12 per crate/i}).click();
   await page.getByLabel("Full crates",{exact:true}).fill("1");

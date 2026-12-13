@@ -5,6 +5,7 @@ import { breweryLabels, type Brewery } from "@/domain/brewery-surplus-empty-stoc
 import { useEffect, useState, useTransition } from "react";
 import { classifyCataloguePurchaseChoices, firstCataloguePurchaseKey, purchaseCatalogueMatches, purchasePackageLabel, type CataloguePurchaseChoice } from "@/domain/purchase-catalogue";
 import { CustomerIcon } from "@/components/customer-icon";
+import { parsePurchaseDraft, purchaseDraftKey } from "@/domain/purchase-draft";
 import { PurchaseFirstCatalogue } from "@/components/purchase-first-catalogue";
 import { PurchaseBreweryEmpties } from "@/components/purchase-brewery-empties";
 import { ProductImage } from "@/components/product-image";
@@ -41,6 +42,10 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
   businessId: string | null; ownerId: string; products: DeliveryProduct[]; today: string;
   nbAvailable?: number; initialProduct?: string; recent: DeliveryReceipt[]; initialAttempt?: DeliveryAttempt; catalogue?: CataloguePurchaseChoice[] | null;
 }) {
+  const draftKey = purchaseDraftKey(ownerId, businessId);
+  const [loadedDraftKey, setLoadedDraftKey] = useState<string>();
+  const [restored, setRestored] = useState(false);
+  const [firstSaved, setFirstSaved] = useState(false);
   const [firstCatalogue, setFirstCatalogue] = useState<CataloguePurchaseChoice>();
   const [entries, setEntries] = useState<DeliveryEntry[]>([]);
   const [edit, setEdit] = useState<DeliveryEntry | null>(() =>
@@ -76,16 +81,52 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
   // A searched first-purchase match must not be buried below the browse limit.
   const visibleFirst = query.trim() || showAll ? first : first.slice(0, 8 - visibleProducts.length);
   useEffect(() => {
-    if (!businessId || !catalogue || initialAttempt) return;
+    if (initialAttempt || loadedDraftKey === draftKey) return;
     const timer = window.setTimeout(() => {
       try {
-        const outstanding = catalogue.filter(row => row.firstPurchase &&
-          window.localStorage.getItem(firstCataloguePurchaseKey(ownerId, businessId, row.id)));
-        if (outstanding.length === 1) setFirstCatalogue(outstanding[0]);
-      } catch { /* Do not reopen remote data when local recovery is unavailable. */ }
+        const draft = parsePurchaseDraft(localStorage.getItem(draftKey));
+        if (draft) {
+          const currentIds = new Set([...products, ...plannedPurchaseProducts(catalogue)].map(product => product.id));
+          const carry = draft.entries.filter(line => currentIds.has(line.productId));
+          setEntries(carry);
+          if (initialProduct && currentIds.has(initialProduct)) {
+            setEdit(draft.edit?.productId === initialProduct ? draft.edit :
+              carry.find(line => line.productId === initialProduct) ?? blank(initialProduct));
+          } else {
+            setEdit(draft.edit && currentIds.has(draft.edit.productId) ? draft.edit : null);
+          }
+          setDate(draft.date <= today ? draft.date : today);
+          setRestored(true);
+        }
+        if (businessId && catalogue) {
+          // A submitted request always wins over an editable draft.
+          const outstanding = catalogue.filter(row => row.firstPurchase &&
+            localStorage.getItem(firstCataloguePurchaseKey(ownerId, businessId, row.id)));
+          if (outstanding.length === 1) setFirstCatalogue(outstanding[0]);
+          else if (!outstanding.length && draft?.firstId) {
+            const existing = catalogue.find(row => row.id === draft.firstId &&
+              row.firstPurchase?.ready && !row.firstPurchase.alreadySetUp);
+            if (existing) setFirstCatalogue(existing);
+          }
+        }
+      } catch { /* Storage may be unavailable; the form still works. */ }
+      setLoadedDraftKey(draftKey);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [businessId, catalogue, ownerId, initialAttempt]);
+  }, [businessId, catalogue, draftKey, initialAttempt, initialProduct, loadedDraftKey, ownerId, products, today]);
+  useEffect(() => {
+    if (initialAttempt || loadedDraftKey !== draftKey || result?.state === "unconfirmed") return;
+    try {
+      const firstId = firstSaved ? undefined : firstCatalogue?.id;
+      if (result?.state === "saved" || (!entries.length && !edit && !firstId && date === today)) {
+        localStorage.removeItem(draftKey);
+      } else {
+        // Intention only. Never persist a confirmed quote, request ID, or
+        // expected balances here; review pulls them fresh before posting.
+        localStorage.setItem(draftKey, JSON.stringify({ date: date || today, entries, edit, firstId }));
+      }
+    } catch { /* Avoid blocking the form on a browser storage quota. */ }
+  }, [date, draftKey, edit, entries, firstCatalogue, firstSaved, initialAttempt, loadedDraftKey, result, today]);
   const keep = result?.state === "unconfirmed";
   const base = businessId ? `/businesses/${businessId}` : "";
 
@@ -134,6 +175,7 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
     start(async () => {
       const cleared = await dismissStockPurchase(businessId, id, saved).catch(() => false);
       if (cleared) {
+        try { localStorage.removeItem(draftKey); } catch { /* Posting is already confirmed. */ }
         window.location.assign(`${base}/stock/receive`);
       } else {
         setMessage("Couldn’t close this purchase. Reload to check it before starting another.");
@@ -168,12 +210,15 @@ export function StockPurchase({ businessId, ownerId, products, today, initialPro
     </button>
   </section>;
 
+  if (loadedDraftKey !== draftKey) return <p role="status" className="text-sm text-[var(--review-muted)]">Opening purchase…</p>;
+
   if (businessId && firstCatalogue?.firstPurchase) {
     return <PurchaseFirstCatalogue depotId={businessId} ownerId={ownerId} name={firstCatalogue.name} units={firstCatalogue.firstPurchase.units} packKind={firstCatalogue.firstPurchase.packKind}
-      catalogueId={firstCatalogue.id} nbAvailable={firstCatalogue.id==="8c0fed6f-0241-4f32-b8fa-a35b16da2e69"?nbAvailable:0} today={today} onBack={() => setFirstCatalogue(undefined)} />;
+      catalogueId={firstCatalogue.id} nbAvailable={firstCatalogue.id==="8c0fed6f-0241-4f32-b8fa-a35b16da2e69"?nbAvailable:0} today={today} onSaved={() => setFirstSaved(true)} onBack={() => { setFirstCatalogue(undefined); setFirstSaved(false); }} />;
   }
 
-  const alert = message ? <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">{message}</p> : null;
+  const alert = <>{restored && <p role="status" className="text-sm font-medium text-emerald-800">Purchase draft restored. Review before saving.</p>}
+    {message && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">{message}</p>}</>;
   const tabs = <ol aria-label="Purchase progress" className="grid grid-cols-3 gap-2 text-center text-xs font-bold">
     {Object.entries(labels).map(([key, label]) =>
       <li key={key} aria-current={screen === key ? "step" : undefined}
