@@ -256,4 +256,47 @@ begin
 end;
 $apply_credit$;
 
+-- Compose the real private credit updater, a synthetic parent sale, and the
+-- canonical receipt attachment in one test transaction.
+alter table public.sales disable trigger legacy_scope_business_write;
+do $attach_receipt$
+declare
+  depot constant uuid := 'aac00000-0000-4000-8000-000000000011';
+  customer constant uuid := 'aac00000-0000-4000-8000-000000000021';
+  req constant uuid := 'aac00000-0000-4000-8000-000000000092';
+  sale constant uuid := 'aac00000-0000-4000-8000-000000000093';
+  inputs constant jsonb := '[{"kind":"crate","type":"aac00000-0000-4000-8000-000000000031","quantity":1,"expectedOutstanding":1},{"kind":"bottle","type":"Synthetic Trophy","quantity":2,"expectedOutstanding":18}]';
+begin
+  if has_function_privilege('authenticated','private.attach_checkout_older_empty_credit_receipt(uuid,uuid,uuid,uuid)','EXECUTE')
+     or has_function_privilege('service_role','private.attach_checkout_older_empty_credit_receipt(uuid,uuid,uuid,uuid)','EXECUTE')
+  then raise exception 'Attachment leaked client access'; end if;
+  perform set_config('request.jwt.claim.sub','aac00000-0000-4000-8000-000000000001',true);
+  set constraints private.require_checkout_older_empty_credit_receipt deferred;
+  perform private.apply_checkout_older_empty_credits(depot,customer,req,inputs);
+  insert into public.sales(id,business_id,customer_id,total_amount,paid_amount,business_date,receipt_status,request_id)
+    values(sale,depot,customer,100,100,current_date,'valid',req);
+  begin
+    perform private.attach_checkout_older_empty_credit_receipt(depot,customer,req,customer);
+    raise exception 'Attachment accepted the wrong sale identity' using errcode='PT130';
+  exception when insufficient_privilege then null;
+  end;
+  perform private.attach_checkout_older_empty_credit_receipt(depot,customer,req,sale);
+  perform private.attach_checkout_older_empty_credit_receipt(depot,customer,req,sale);
+  set constraints private.require_checkout_older_empty_credit_receipt immediate;
+  begin
+    perform private.apply_checkout_older_empty_credits(depot,customer,req,inputs);
+    raise exception 'Same sale request reapplied an older credit' using errcode='PT130';
+  exception when serialization_failure then null; end;
+  if (select count(*) from private.checkout_extra_empty_receipt_lines where sale_id=sale and business_id=depot)<>2
+    or (select quantity from public.crate_obligations where business_id=depot and customer_id=customer)<>0
+    or (select quantity from public.bottle_obligations where business_id=depot and customer_id=customer)<>16
+    or exists(select from private.checkout_older_empty_credit_context)
+    or exists(select from public.empty_crate_stock where business_id=depot)
+    or exists(select from public.empty_bottle_stock where business_id=depot)
+  then raise exception 'Older credits were not attached exactly once to their checkout'; end if;
+end;
+$attach_receipt$;
+set constraints all immediate;
+alter table public.sales enable trigger legacy_scope_business_write;
+
 rollback;

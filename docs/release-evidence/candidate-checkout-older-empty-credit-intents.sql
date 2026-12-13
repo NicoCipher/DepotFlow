@@ -11,6 +11,7 @@ create table private.checkout_older_empty_credit_intents (
     jsonb_typeof(credits)='array' and
     case when jsonb_typeof(credits)='array' then jsonb_array_length(credits) between 1 and 100 else false end
     and octet_length(credits::text)<=32768),
+  writer_tx bigint not null default txid_current(),
   primary key(business_id,request_id),
   foreign key(business_id,customer_id) references public.customers(business_id,id)
 );

@@ -100,6 +100,7 @@ if (process.env.DEPOTFLOW_VERIFY_EMPTY_AGREEMENT === "1") {
   await go("docs/release-evidence/candidate-checkout-extra-empty-receipt-lines.sql");
   await go("docs/release-evidence/candidate-checkout-older-empty-credit-intents.sql");
   await go("docs/release-evidence/candidate-apply-checkout-older-empty-credits.sql");
+  await go("docs/release-evidence/candidate-attach-checkout-older-empty-credit-receipt.sql");
   const extrasFixture="supabase/tests/business-browser/verify_checkout_older_empty_balances.sql";
   if (!/\nrollback;\s*$/.test(fs.readFileSync(extrasFixture,"utf8"))) throw new Error("Checkout quote fixture must roll back");
   await go(extrasFixture);
