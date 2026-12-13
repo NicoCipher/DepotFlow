@@ -6,6 +6,7 @@ declare
  other constant text:='a7300000-0000-4000-8000-000000000003';
  request constant uuid:='a7300000-0000-4000-9000-000000000411';
  absent constant uuid:='a7300000-0000-4000-9000-000000000610';
+ close_only constant uuid:='a7300000-0000-4000-9000-000000000616';
  c uuid; s uuid; t uuid; ordinary uuid; selection jsonb; saved jsonb; quantity integer; n bigint;
 begin
  select sale_id,customer_id into strict s,c from private.packing_deposit_receipts
@@ -37,6 +38,10 @@ begin
    perform public.owner_check_packing_checkout(d,request);
    raise exception 'Foreign owner recovered packing sale' using errcode='PT001';
  exception when insufficient_privilege then null; end;
+ begin
+   perform public.owner_resolve_registered_packing_checkout(d,request,c,selection,true);
+   raise exception 'Foreign owner used normal packing recovery' using errcode='PT001';
+ exception when insufficient_privilege then null; end;
  perform set_config('request.jwt.claim.sub',owner,true);
  if not public.owner_packing_checkout_options(d) @> jsonb_build_array(jsonb_build_object('id',t,'available',quantity))
  then raise exception 'Verified packing stock was not used'; end if;
@@ -50,6 +55,17 @@ begin
  if not saved @> jsonb_build_object('status','saved','saleId',s)
     or not saved @> '{"packingDeposit":{"amount":1000}}'::jsonb
  then raise exception 'Saved packing receipt not recovered'; end if;
+ if public.owner_resolve_registered_packing_checkout(d,request,c,selection) is distinct from saved
+   or public.owner_resolve_registered_packing_checkout(d,request,c,selection,true) is distinct from saved
+   or public.owner_resolve_registered_packing_checkout(d,request,absent,selection,true) is distinct from '{"status":"unknown","canClose":false}'::jsonb
+   or public.owner_resolve_registered_packing_checkout(d,ordinary,c,selection,true) is distinct from '{"status":"unknown","canClose":false}'::jsonb
+   or public.owner_resolve_registered_packing_checkout(d,request,c,
+       jsonb_build_array(jsonb_build_object('crateTypeId',t,'quantity',2)),true)
+       is distinct from '{"status":"unknown","canClose":false}'::jsonb
+   or public.owner_resolve_registered_packing_checkout(d,absent,c,
+       jsonb_build_array(jsonb_build_object('crateTypeId',absent,'quantity',1)),true)
+       is distinct from '{"status":"unknown","canClose":false}'::jsonb
+ then raise exception 'Normal recovery mixed a customer, original receipt or ordinary sale'; end if;
  if public.owner_check_packing_checkout(d,ordinary) is distinct from '{"status":"unknown"}'::jsonb
  then raise exception 'Ordinary sale is not a packing resolution'; end if;
  reset role;
@@ -60,6 +76,10 @@ begin
     or public.owner_check_packing_checkout(d,request) is distinct from saved
     or public.owner_check_packing_checkout(d,absent) is distinct from '{"status":"unknown"}'::jsonb
  then raise exception 'Paused recovery or options changed'; end if;
+ if public.owner_resolve_registered_packing_checkout(d,absent,c,selection) is distinct from '{"status":"unknown","canClose":true}'::jsonb
+   or public.owner_resolve_registered_packing_checkout(d,close_only,c,selection,true) is distinct from '{"status":"closed"}'::jsonb
+   or public.owner_resolve_registered_packing_checkout(d,close_only,c,selection) is distinct from '{"status":"closed"}'::jsonb
+ then raise exception 'Paused normal packing close is not explicit or recoverable'; end if;
  begin
    perform public.owner_review_packing_checkout(d,c,selection);
    raise exception 'Paused depot obtained a new quote' using errcode='PT001';
