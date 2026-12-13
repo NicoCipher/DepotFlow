@@ -15,6 +15,11 @@ on:
       - "docs/release-evidence/candidate-owner-empty-return-handoff.sql"
       - "docs/release-evidence/candidate-brewery-returns-purchases.sql"
       - "scripts/test-owner-stock-disposable.mjs"
+      - "scripts/test-packing-count-recovery-race.mjs"
+      - "docs/release-evidence/candidate-count-physical-crates-with-packing.sql"
+      - "docs/release-evidence/candidate-compose-crate-count-recovery.sql"
+      - "docs/release-evidence/verify-packing-scoped-v4.sql"
+      - "docs/release-evidence/verify-composed-crate-count-recovery.sql"
       - "supabase/tests/business-browser/**"
       - "supabase/tests/legacy_creation_pre_cutover_compat.sql"
       - "scripts/test-business-owner-browser.mjs"
@@ -124,9 +129,22 @@ jobs:
           export NEXT_PUBLIC_SUPABASE_URL="${API_URL}"
           export NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="${PUBLISHABLE_KEY}"
           node scripts/test-business-owner-browser.mjs
+      - name: Read the pinned #403 recovery fixtures
+        if: always()
+        uses: actions/checkout@v4
+        with:
+          ref: 7d5b338b733ed386d3da97887ba3ae7124532f50
+          path: .ci-count-recovery-source
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            docs/release-evidence/candidate-check-business-empty-crate-count.sql
+            docs/release-evidence/candidate-close-business-empty-crate-count.sql
       - name: Replay two invited owner stock handoffs in isolated PostgreSQL
         if: always()
         timeout-minutes: 5
+        env:
+          DEPOTFLOW_PINNED_COUNT_RECOVERY_FIXTURE: .ci-count-recovery-source
         run: |
           npm install --no-save --package-lock=false @electric-sql/pglite@0.6.1
           node scripts/test-owner-stock-disposable.mjs
