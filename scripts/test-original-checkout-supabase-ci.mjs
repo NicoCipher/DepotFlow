@@ -1764,8 +1764,14 @@ try{
      await checkout.getByRole("button",{name:"Taking a crate?",exact:true}).click();
      await checkout.getByRole("button",{name:"Add one "+fixtureCrate.label,exact:true}).click();
      await checkout.getByRole("group",{name:"Empties returned",exact:true}).getByRole("button",{name:"All returned",exact:true}).click();
-     await checkout.getByRole("group",{name:"How the customer paid"}).getByRole("button",{name:"Cash",exact:true}).click();
-     await checkout.getByRole("button",{name:"Full",exact:true}).click();
+     await checkout.getByRole("button",{name:"Multiple methods",exact:true}).click();
+     const methods=checkout.getByRole("group",{name:"Select methods received"});
+     const drinkTenders=[["Cash",60],["Bank transfer",50]];
+     for(const [option,amount] of [["Cash",60],["Transfer",50]]) {
+       const button=methods.getByRole("button",{name:option,exact:true});
+       if(await button.getAttribute("aria-pressed")!=="true") await button.click();
+       await checkout.getByLabel(option+" received (₦)",{exact:true}).fill(String(amount));
+     }
      await checkout.getByRole("button",{name:"Review · Collect ₦110",exact:true}).click();
      const panel=checkout.getByRole("region",{name:"Carry-crate deposit",exact:true});
      const step=checkout.getByRole("button",{name:"Continue to save",exact:true});
@@ -1809,13 +1815,14 @@ try{
      assert.match(receiptId,/^[0-9a-f-]{36}$/);
      const carry=paidPhone.getByRole("region",{name:"Carry crates",exact:true});
      await carry.getByText(/₦1000.*Bank transfer/).waitFor();
-     assert.equal(await paidPhone.getByRole("region",{name:"Verified payment methods",exact:true}).count(),0);
+     await assertVerifiedTenderRows(paidPhone,"Verified payment methods",drinkTenders);
+     assert.deepEqual(getStock(),[initialStock[0]-1,initialStock[1]],"Reopening the original receipt must not deduct the drink a second time");
      assert.deepEqual(sql(`select total_amount::text||'|'||paid_amount::text from public.sales where business_id='${depot}' and id='${receiptId}'`).split("|").map(Number),[110,110]);
      assert.equal(sql(`select count(*) from private.packing_deposit_receipts where business_id='${depot}' and sale_id='${receiptId}' and amount=1000 and method='transfer'`),"1");
      assert.equal(sql(`select quantity from private.packing_bare_crate_stock where business_id='${depot}' and crate_type_id='${fixtureCrate.id}'`),"0");
      assert.equal(await paidPhone.getByRole("region",{name:"Receipt sharing",exact:true}).count(),0);
      assert.equal(Number(sql(`select count(*) from public.sales where business_id='${depot}'`)),initialSales+1);
-     console.log("PASS: paid carry-crate checkout confirms the quoted separate deposit and recovers the one original paid receipt after a lost response.");
+     console.log("PASS: mobile mixed drink tenders and a separate carry-crate deposit recover the original receipt after a lost response, without duplicate deductions.");
    } finally { await paidPhone.context().close(); }
 
  }
