@@ -972,14 +972,40 @@ try{
  const due=walkin.getByRole("region",{name:"Current balances",exact:true}).locator('[data-balance-tone="due"]');
  await due.waitFor();
  for (const theme of ["light","dark"]) {
-   const ratios=await due.evaluate((tile,theme)=>{
+   const ratios=await due.evaluate(async(tile,theme)=>{
      document.documentElement.dataset.theme=theme;
-     const luminance=(color)=>color.match(/\d+(?:\.\d+)?/g).slice(0,3).map(Number)
-       .map(n=>n/255).map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4)
+     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+     const canvas=document.createElement("canvas");
+     canvas.width=canvas.height=1;
+     const ctx=canvas.getContext("2d",{willReadFrequently:true});
+     function sample(color) {
+       ctx.fillStyle="#ff0000";
+       ctx.fillStyle=color;
+       const resolved=ctx.fillStyle;
+       ctx.fillStyle="#0000ff";
+       ctx.fillStyle=color;
+       if(ctx.fillStyle!==resolved) throw new Error("Unsupported rendered contrast color: "+color);
+       ctx.clearRect(0,0,1,1);
+       ctx.fillRect(0,0,1,1);
+       const [r,g,b,a]=ctx.getImageData(0,0,1,1).data;
+       return [r,g,b,a/255];
+     }
+     const composite=(front,back)=>{
+       const alpha=front[3]+back[3]*(1-front[3]);
+       return [0,1,2].map(i=>alpha===0?0:(front[i]*front[3]+back[i]*back[3]*(1-front[3]))/alpha).concat(alpha);
+     };
+     const lum=(channels)=>channels.slice(0,3).map(n=>n/255)
+       .map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4)
        .reduce((sum,n,i)=>sum+n*[.2126,.7152,.0722][i],0);
-     const background=luminance(getComputedStyle(tile).backgroundColor);
-     return [tile,tile.querySelector("[data-balance-label]")].map(node=>{
-       const text=luminance(getComputedStyle(node).color);
+     let backdrop=[0,0,0,0];
+     for(let layer=tile;layer&&backdrop[3]<1;layer=layer.parentElement)
+       backdrop=composite(backdrop,sample(getComputedStyle(layer).backgroundColor));
+     if(backdrop[3]<1) throw new Error("Balance backdrop did not resolve to an opaque rendered color");
+     const background=lum(backdrop);
+     const label=tile.querySelector("[data-balance-label]");
+     if(!label) throw new Error("Balance label missing from signed page");
+     return [tile,label].map(node=>{
+       const text=lum(composite(sample(getComputedStyle(node).color),backdrop));
        return (Math.max(text,background)+.05)/(Math.min(text,background)+.05);
      });
    },theme);
