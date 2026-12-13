@@ -260,3 +260,14 @@ export function readPackingCountReview(value:unknown,businessId:string,crateType
   return {businessId,crateTypeId,ordinary:row.ordinary,packing:row.packing,
     ordinaryRevision:row.ordinaryRevision,packingRevision:row.packingRevision,businessDate:row.businessDate};
 }
+
+/** Registered preview must include the name from the same authorized snapshot. */
+export function readRegisteredPackingCountPreview(value:unknown,businessId:string,crateTypeId:string) {
+  if (!isUuid(businessId)||!isUuid(crateTypeId)) return null;
+  const preview=readPackingCountReview(value,businessId,crateTypeId);
+  if (!preview) return null;
+  const name=(value as Record<string,unknown>).crateName;
+  return typeof name==="string"&&name.trim()&&name.length<=150
+    ? {...preview,crateName:name.trim()}
+    : null;
+}
