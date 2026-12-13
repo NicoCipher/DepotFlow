@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { planCheckoutExtraEmpties } from "./checkout-extra-empties.ts";
+import { planCheckoutExtraEmpties, partitionCheckoutExtraEmpties } from "./checkout-extra-empties.ts";
 
 const id = (tail: string) => "5b100000-0000-4000-9000-0000000000" + tail;
 const scope = { depotId: id("11"), customerId: id("12") };
@@ -50,4 +50,20 @@ test("partial hold needs one explicit disposition per physical bottle; malformed
 test("multiple balances of one physical type are invalid, not separate old sales to credit", () => {
   assert.throws(() => planCheckoutExtraEmpties(scope, extras, [hold, older], [oldNB, { ...oldNB }]),
     /could not be confirmed/);
+});
+
+test("actual returns are conserved without counting extras again in today's sale", () => {
+  const viewed = { crates: [{ crateTypeId: crate.type, quantity: 2 }],
+    bottles: [{ bottleType: bottles.type, quantity: 3 }] };
+  const result = partitionCheckoutExtraEmpties(scope, viewed, extras, [hold, older], [oldNB]);
+  assert.deepEqual(result.currentReturns, { crates: [{ crateTypeId: crate.type, quantity: 1 }],
+    bottles: [{ bottleType: bottles.type, quantity: 1 }] });
+  assert.equal(result.quarantined[0].quantity, 2);
+  assert.equal(result.olderCredits[0].quantity, 1);
+  assert.deepEqual(viewed, { crates: [{ crateTypeId: crate.type, quantity: 2 }],
+    bottles: [{ bottleType: bottles.type, quantity: 3 }] });
+  assert.throws(() => partitionCheckoutExtraEmpties(scope, { ...viewed, crates: [] }, extras,
+    [hold, older], [oldNB]), /exceed the physical/);
+  assert.throws(() => partitionCheckoutExtraEmpties(scope, { ...viewed, crates: [...viewed.crates, ...viewed.crates] },
+    extras, [hold, older], [oldNB]), /physical return counts/);
 });

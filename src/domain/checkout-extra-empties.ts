@@ -101,3 +101,46 @@ export function planCheckoutExtraEmpties(
   olderCredits.sort((a, b) => compare(key(a), key(b)));
   return { quarantined, olderCredits };
 }
+
+type PhysicalReturns = {
+  crates: readonly { crateTypeId: string; quantity: number }[];
+  bottles: readonly { bottleType: string; quantity: number }[];
+};
+
+/** Conserve each physical type exactly across today's sale, held returns and
+ * earlier credits. The future transaction passes only currentReturns to the
+ * ordinary sale writer, not the owner's original unpartitioned counts. */
+export function partitionCheckoutExtraEmpties(
+  scope: Scope,
+  physical: PhysicalReturns,
+  unmatched: Pick<EmptiesMatchResult, "unmatchedCrates" | "unmatchedBottles">,
+  decisions: readonly Decision[],
+  earlierDebts: readonly Debt[],
+) {
+  const extra = planCheckoutExtraEmpties(scope, unmatched, decisions, earlierDebts);
+  const remaining = new Map<string, Piece>();
+  function put(piece: Piece) {
+    const id = key(piece);
+    if (!validQty(piece.quantity) || remaining.has(id))
+      throw new Error("Check the physical return counts.");
+    remaining.set(id, piece);
+  }
+  for (const { crateTypeId, quantity } of physical.crates)
+    put({ kind: "crate", type: crateTypeId, quantity });
+  for (const { bottleType, quantity } of physical.bottles)
+    put({ kind: "bottle", type: bottleType, quantity });
+  for (const piece of [...extra.quarantined, ...extra.olderCredits]) {
+    const id = key(piece), counted = remaining.get(id);
+    if (!counted || counted.quantity < piece.quantity)
+      throw new Error("Extra empties exceed the physical returns.");
+    remaining.set(id, { ...counted, quantity: counted.quantity - piece.quantity });
+  }
+  const crates: { crateTypeId: string; quantity: number }[] = [];
+  const bottles: { bottleType: string; quantity: number }[] = [];
+  for (const p of [...remaining.values()].sort((a, b) => compare(key(a), key(b)))) {
+    if (p.quantity === 0) continue;
+    if (p.kind === "crate") crates.push({ crateTypeId: p.type, quantity: p.quantity });
+    else bottles.push({ bottleType: p.type, quantity: p.quantity });
+  }
+  return { ...extra, currentReturns: { crates, bottles } };
+}
