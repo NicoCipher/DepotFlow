@@ -123,4 +123,67 @@ begin
 end;
 $unchanged$;
 
+-- Ledger constraints are tested by the disposable harness as database admin.
+-- No browser role is allowed to insert or read these staged lines.
+insert into public.business_profiles(business_id,name) values ('aac00000-0000-4000-8000-000000000011','Synthetic Depot');
+alter table public.sales disable trigger legacy_scope_business_write;
+insert into public.sales(id,business_id,customer_id,total_amount,paid_amount,business_date,receipt_status,request_id)
+values('aac00000-0000-4000-8000-000000000081','aac00000-0000-4000-8000-000000000011',
+ 'aac00000-0000-4000-8000-000000000021',100,100,current_date,'valid','aac00000-0000-4000-8000-000000000082');
+set constraints all immediate;
+alter table public.sales enable trigger legacy_scope_business_write;
+
+do $receipt$
+declare
+  b constant uuid := 'aac00000-0000-4000-8000-000000000011';
+  sale constant uuid := 'aac00000-0000-4000-8000-000000000081';
+  actor constant uuid := 'aac00000-0000-4000-8000-000000000001';
+begin
+  if has_table_privilege('authenticated','private.checkout_extra_empty_receipt_lines','INSERT')
+    or has_table_privilege('authenticated','private.checkout_extra_empty_receipt_lines','SELECT')
+    or has_table_privilege('anon','private.checkout_extra_empty_receipt_lines','SELECT')
+    or has_table_privilege('service_role','private.checkout_extra_empty_receipt_lines','INSERT')
+  then raise exception 'Receipt table leaked client access'; end if;
+  insert into private.checkout_extra_empty_receipt_lines
+    (business_id,sale_id,actor_id,kind,physical_type,disposition,quantity,previous_owed,remaining_before_sale)
+  values
+    (b,sale,actor,'bottle','Synthetic Trophy','hold',2,null,null),
+    (b,sale,actor,'crate','aac00000-0000-4000-8000-000000000031','older_debt',1,1,0);
+  begin
+    insert into private.checkout_extra_empty_receipt_lines
+    values ('aac00000-0000-4000-8000-000000000012',sale,actor,'bottle','Synthetic Trophy','unallocated',1,null,null);
+    raise exception 'Other depot linked receipt to this sale' using errcode='PT130';
+  exception when foreign_key_violation then null;
+  end;
+  begin
+    insert into private.checkout_extra_empty_receipt_lines
+    values (b,sale,actor,'bottle','Synthetic Trophy','unallocated',1,1,0);
+    raise exception 'Unallocated bottles carried a credit' using errcode='PT130';
+  exception when check_violation then null;
+  end;
+  begin
+    insert into private.checkout_extra_empty_receipt_lines
+    values (b,sale,actor,'bottle','Synthetic Trophy','older_debt',2,18,18);
+    raise exception 'Older credit carried an inconsistent past balance' using errcode='PT130';
+  exception when check_violation then null;
+  end;
+  begin
+    update private.checkout_extra_empty_receipt_lines set quantity=3 where business_id=b and sale_id=sale;
+    raise exception 'Receipt line was mutable' using errcode='PT130';
+  exception when check_violation then
+    if sqlerrm<>'Saved empty-return receipt lines are immutable' then raise; end if;
+  end;
+  begin
+    delete from private.checkout_extra_empty_receipt_lines where business_id=b and sale_id=sale;
+    raise exception 'Receipt line was deletable' using errcode='PT130';
+  exception when check_violation then
+    if sqlerrm<>'Saved empty-return receipt lines are immutable' then raise; end if;
+  end;
+  if (select count(*) from private.checkout_extra_empty_receipt_lines where business_id=b and sale_id=sale)<>2
+    or (select sum(quantity) from public.crate_obligations where business_id=b)<>1
+    or (select sum(quantity) from public.bottle_obligations where business_id=b)<>18
+  then raise exception 'Receipt test changed stock or debt'; end if;
+end;
+$receipt$;
+
 rollback;
