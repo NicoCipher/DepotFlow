@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
@@ -1574,6 +1575,72 @@ try{
    const unused=await own.rpc("disposable_packing_check",{p_business:depot,p_request:randomUUID()});
    assert.ifError(unused.error);
    assert.equal(unused.data.status,"unknown");
+   const countRoot=process.env.DEPOTFLOW_PINNED_COUNT_RECOVERY_FIXTURE;
+   if (countRoot) {
+     const install=(path)=>execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f",path],{stdio:"inherit"});
+     for (const [name,digest] of [
+       ["check","36fda14735c306984a8d321d68623b14430523e13e984b7898973a22aa5039f5"],
+       ["close","cc9d34b4a01ceb4ed23039931520c7c00c526e482e05823033fdd64852d55374"],
+     ]) {
+       const path=countRoot+"/docs/release-evidence/candidate-"+name+"-business-empty-crate-count.sql";
+       assert.equal(createHash("sha256").update(readFileSync(path)).digest("hex"),digest);
+       install(path);
+     }
+     for (const name of ["packing-source-revision","count-physical-crates-with-packing","compose-crate-count-recovery"])
+       install("docs/release-evidence/candidate-"+name+".sql");
+     install("supabase/tests/business-browser/install_disposable_packing_count.sql");
+     assert.match(fixtureCrate.id,/^[0-9a-f-]{36}$/);
+     sql(`insert into public.empty_crate_stock(business_id,crate_type_id,crate_type,quantity)
+            select business_id,id,name,0 from public.crate_types where business_id='${depot}' and id='${fixtureCrate.id}'
+            on conflict(crate_type_id) do nothing;
+          notify pgrst,'reload schema';`);
+     const endpoint={p_depot:depot,p_type:fixtureCrate.id};
+     let snapshot;
+     for(let attempt=0;attempt<20;attempt++) {
+       snapshot=await own.rpc("disposable_packing_count_review",endpoint);
+       if(snapshot.error?.code!=="PGRST202") break;
+       await delay(100);
+     }
+     assert.ifError(snapshot.error);
+     const count=snapshot.data;
+     assert.equal(count.packing,1);
+     assert.equal(typeof count.ordinaryRevision,"string");
+     assert.equal(typeof count.packingRevision,"string");
+     assert.equal((await foreign.rpc("disposable_packing_count_review",endpoint)).error?.code,"42501");
+     const priorGate=sql("select enabled from private.business_crate_count_gate where singleton");
+     assert.match(priorGate,/^[tf]$/);
+     const savedRequest=randomUUID(),closedRequest=randomUUID();
+     const input={...endpoint,p_request:savedRequest,p_date:count.businessDate,p_total:count.ordinary+count.packing,
+       p_ordinary:count.ordinary,p_packing:count.packing,p_ordinary_revision:count.ordinaryRevision,p_packing_revision:count.packingRevision};
+     try {
+       sql("update private.business_crate_count_gate set enabled=true where singleton");
+       const saved=await own.rpc("disposable_packing_count_save",input);
+       assert.ifError(saved.error);
+       assert.equal(saved.data.totalPhysical,input.p_total);
+       assert.equal(saved.data.reservedPacking,1);
+       const params={p_depot:depot,p_request:savedRequest};
+       const [recovered,closeExisting,denied]=await Promise.all([
+         own.rpc("disposable_packing_count_check",params),own.rpc("disposable_packing_count_close",params),
+         foreign.rpc("disposable_packing_count_check",params),
+       ]);
+       assert.ifError(recovered.error); assert.ifError(closeExisting.error);
+       assert.deepEqual(recovered.data,{...saved.data,status:"recorded",businessDate:count.businessDate});
+       assert.deepEqual(closeExisting.data,recovered.data);
+       assert.equal(denied.error?.code,"42501");
+       const latest=await own.rpc("disposable_packing_count_review",endpoint);
+       assert.ifError(latest.error);
+       const closed=await own.rpc("disposable_packing_count_close",{p_depot:depot,p_request:closedRequest});
+       assert.ifError(closed.error); assert.equal(closed.data.status,"closed");
+       const prevented=await own.rpc("disposable_packing_count_save",{...input,p_request:closedRequest,
+         p_ordinary_revision:latest.data.ordinaryRevision,p_packing_revision:latest.data.packingRevision,p_total:input.p_total+1});
+       assert.equal(prevented.error?.code,"23514");
+       const unchanged=await own.rpc("disposable_packing_count_review",endpoint);
+       assert.ifError(unchanged.error); assert.deepEqual(unchanged.data,latest.data);
+       console.log("PASS: locally signed packing count API preserves the original dated split and explicitly closed request.");
+     } finally {
+       sql("update private.business_crate_count_gate set enabled="+(priorGate==="t"?"true":"false")+" where singleton");
+     }
+   }
    const packingPhone=await signIn("rehearsal-owner-a@example.test");
    try {
      const beforePackingSales=sql(`select count(*) from public.sales where business_id='${depot}'`);
