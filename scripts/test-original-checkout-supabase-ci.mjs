@@ -857,7 +857,7 @@ try{
  assert.match(info.id,/^[0-9a-f-]{36}$/);
  assert.equal(originalReceipt,route+"/"+info.id+"/receipt");
  assert.equal(sql("select count(*) from private.sale_deposit_liabilities where sale_id='"+info.id+"'"),"1");
- assert.equal(sql("select total_bottles from public.stock where product_id='a7310000-0000-4000-9000-000000000041'"),"0");
+ assert.equal(sql("select total_bottles from public.stock where product_id='a7300000-0000-4000-9000-000000000041'"),"0");
  assert.equal(sql("select amount from public.money_owed where business_id='"+depot+"' and customer_id='a7300000-0000-4000-9000-000000000051'"),String(storedOpening-500));
  await p.goto(app+route+"/"+info.id+"/receipt");
  await p.getByRole("region",{name:"Payment breakdown"}).getByText("₦14500",{exact:true}).waitFor();
@@ -1421,7 +1421,7 @@ try{
    console.log("PASS: rounded line amount saved and shown on Quantity, Pick drinks, owner/public receipt and PNG. Separate deposit and split payment reconcile.");
    // Control for basket rounding: two wholesale bottles on distinct lines
    // must collect ₦220, but two bottles on the same line must collect ₦210.
-   const star="a7310000-0000-4000-9000-000000000041";
+   const star="a7300000-0000-4000-9000-000000000041";
    const fixtureDrinks=[
      {id:product,name:/Goldberg/,pack:12},
      {id:star,name:/Star Radler/,pack:20},
