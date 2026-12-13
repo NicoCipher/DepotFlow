@@ -87,9 +87,14 @@ $packing_v4$;
 -- seed a synthetic typed count, restore the normal guard, then require the
 -- actual candidate to move one crate without changing the physical total.
 alter table public.empty_crate_stock disable trigger legacy_scope_business_write;
-insert into public.empty_crate_stock(business_id,crate_type_id,quantity) values
- ('a7300000-0000-4000-9000-000000000001','a7300000-0000-4000-9000-000000000031',2)
- on conflict (business_id,crate_type_id) do update set quantity=excluded.quantity;
+update public.empty_crate_stock set quantity=2
+ where business_id='a7300000-0000-4000-9000-000000000001'
+   and crate_type_id='a7300000-0000-4000-9000-000000000031';
+insert into public.empty_crate_stock(business_id,crate_type_id,quantity)
+ select 'a7300000-0000-4000-9000-000000000001'::uuid,'a7300000-0000-4000-9000-000000000031'::uuid,2
+ where not exists(select from public.empty_crate_stock
+   where business_id='a7300000-0000-4000-9000-000000000001'
+     and crate_type_id='a7300000-0000-4000-9000-000000000031');
 alter table public.empty_crate_stock enable trigger legacy_scope_business_write;
 do $packing_source$
 declare
