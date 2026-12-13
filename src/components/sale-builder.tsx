@@ -1,6 +1,6 @@
 "use client";
 
-import { packingSaveNeedsReview } from "@/domain/packing-sale-draft";
+import { packingSaveNeedsReview, packingReviewIdentity, packingDepositCheck, type BoundPackingReview } from "@/domain/packing-sale-draft";
 import { SetupNewCustomerForm } from "@/components/setup-new-customer-form";
 import { WALK_IN, walkInPaymentMessage } from "@/domain/walk-in-sale";
 import Link from "next/link";
@@ -159,6 +159,11 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const [recoveredReceipt, setRecoveredReceipt] = useState<{saleId:string;newlySaved?:boolean}|null>(null);
   const [depotDepositMethod,setDepotDepositMethod]=useState<DrinkMethod|"">("");
   const [checkedDepotDeposit,setCheckedDepotDeposit]=useState<string|null>(null);
+  const [packingReview,setPackingReview]=useState<BoundPackingReview|null>(null);
+  const [packingMethod,setPackingMethod]=useState<DrinkMethod|"">("");
+  const [packingChecked,setPackingChecked]=useState<string|null>(null);
+  const [packingRead,setPackingRead]=useState<{identity:string;state:"checking"|"unavailable"}|null>(null);
+  const packingReviewSequence=useRef(0);
   const [saved, setSaved] = useState<{
     id: string;
     total: number;
@@ -238,6 +243,10 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
       return;
     }
     void sales.update(patch);
+    packingReviewSequence.current++;
+    setPackingReview(null);
+    setPackingChecked(null);
+    setPackingRead(null);
     setConfirmedSaveKey(null);
     setRemoveLineId(null);
     setRequestedMode(null);
@@ -745,7 +754,43 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     ? JSON.stringify([reviewKey,activeId,depotDeposit.amount,depotDeposit.revision,depotDepositMethod]):null;
   const confirmedDeposit=depotDeposit.state==="ready"&&depotDepositMethod&&depositConfirmationKey!==null&&checkedDepotDeposit===depositConfirmationKey
     ? {amount:depotDeposit.amount,revision:depotDeposit.revision,method:depotDepositMethod}:undefined;
-  const saveConfirmationKey=scope.kind==="depot"?JSON.stringify([reviewKey,depositConfirmationKey,Boolean(confirmedDeposit)]):reviewKey;
+  const packing=typeof draft.packing==="object" ? draft.packing : null;
+  const packingSupported=Boolean(packing && runtime.packingSaveAvailable && scope.kind==="depot" && !walkIn &&
+    draft.paymentMode==="single" && Number(draft.oldDebtPaid)===0 && depotDeposit.state==="none" &&
+    (customer?.empties_deposit_required===true || (customer?.empties_deposit_required===false && !packing.deposit)));
+  const packingNeedsDeposit=packingSupported && customer?.empties_deposit_required===true;
+  const packingIdentity=scope.kind==="depot" && activeId && packingNeedsDeposit && packing
+    ? packingReviewIdentity({businessId:scope.businessId,ownerId,draftId:activeId,
+      reviewKey:saleSaveConfirmationKey({...draft,packing:{customerId:packing.customerId,selected:packing.selected}},oldDebtAmount,reviewTotal)},
+      packing) : null;
+  const verifiedPackingReview=packingReview && packingReview.identity===packingIdentity && packingReview.quote.state==="deposit_due"
+    ? packingReview.quote : null;
+  const packingCheck=packingDepositCheck(packingIdentity,packingReview,packingMethod);
+  const confirmedPackingDeposit=packingCheck && packingChecked===packingCheck.key ? packingCheck.deposit : undefined;
+  const packingInvalid=draft.packing!==undefined &&
+    (!packingSupported || (packingNeedsDeposit && (!runtime.reviewPacking || !confirmedPackingDeposit)));
+  const reviewCollectTotal=collectTotal===null || (packingNeedsDeposit && !verifiedPackingReview) ? null
+    : sharedCheckoutCollectTotal(collectTotal,0,verifiedPackingReview?.amount??0);
+
+  async function checkPackingDeposit() {
+    if (!packingIdentity || !runtime.reviewPacking || saveUncertain) return;
+    const identity=packingIdentity;
+    const attempt=++packingReviewSequence.current;
+    setPackingReview(null);
+    setPackingChecked(null);
+    setConfirmedSaveKey(null);
+    setPackingRead({identity,state:"checking"});
+    let quote:Awaited<ReturnType<NonNullable<CheckoutRuntime["reviewPacking"]>>> = null;
+    try { quote=await runtime.reviewPacking(draft); }
+    catch { /* A missing quote cannot unlock Save. */ }
+    if (packingReviewSequence.current!==attempt) return;
+    if (quote?.state==="deposit_due") {
+      setPackingReview({identity,quote});
+      setPackingRead(null);
+    } else setPackingRead({identity,state:"unavailable"});
+  }
+  const saveConfirmationKey=scope.kind==="depot"
+    ? JSON.stringify([reviewKey,depositConfirmationKey,Boolean(confirmedDeposit),confirmedPackingDeposit?packingCheck?.key:null]) : reviewKey;
   const finalSaveConfirmed = confirmedSaveKey === saveConfirmationKey;
   // Keep the first-step button mounted at the same location: repeated taps
   // activate Check again, never the distinct final Save action.
@@ -777,7 +822,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     Boolean(emptiesReview?.hasShortage || emptiesReview?.decisions.length));
   const reviewSaveBlocked = runtime.readOnly || reviewSaveBlocker !== null || walkInBlocked ||
     (!saveUncertain && scope.kind==="depot" && (collectTotal===null || depotDeposit.state==="blocked" ||
-      (depotDeposit.state==="ready"&&!confirmedDeposit)));
+      (depotDeposit.state==="ready"&&!confirmedDeposit) || packingInvalid || (packingNeedsDeposit && reviewCollectTotal===null)));
   const reviewSaveGuidance = {
     catalogue: "Check current prices and stock before saving.",
     date: "Choose a sale date before saving.",
@@ -2419,7 +2464,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
               <div className="flex justify-between gap-3 py-3 text-lg font-semibold">
                 <dt>Total to collect now</dt>
                 <dd>{reviewTotal === undefined ? "Check drinks"
-                  : scope.kind==="depot" ? collectTotal===null?"Check payment and deposit":formatNaira(collectTotal)
+                  : scope.kind==="depot" ? reviewCollectTotal===null?"Check payment and deposit":formatNaira(reviewCollectTotal)
                   : oldDebtAmount === null && Number(draft.oldDebtPaid) !== 0 ? "Check balances" : formatNaira(Number(draft.paid) + Number(draft.oldDebtPaid))}</dd>
               </div>
             </dl>
@@ -2451,6 +2496,41 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 </label>
               </div>}
             </section>}
+            {packingNeedsDeposit && runtime.reviewPacking && !runtime.readOnly && !saveUncertain && (
+              <section aria-label="Carry-crate deposit" className="rounded-xl border border-stone-200 p-3 text-sm">
+                {!verifiedPackingReview ? <>
+                  {packingRead?.identity===packingIdentity && packingRead?.state==="unavailable" &&
+                    <p role="status" className="mb-2">Couldn&apos;t verify the crate deposit. Check again before collecting it.</p>}
+                  <button type="button" className="secondary" disabled={packingRead?.identity===packingIdentity && packingRead?.state==="checking"}
+                    onClick={() => { void checkPackingDeposit(); }}>
+                    {packingRead?.identity===packingIdentity && packingRead?.state==="checking" ? "Checking crate deposit…" : "Check crate deposit"}
+                  </button>
+                </> : <div className="space-y-2">
+                  <p>Carry-crate deposit: <strong>{formatNaira(verifiedPackingReview.amount)}</strong></p>
+                  <label>How was the crate deposit paid?
+                    <select value={packingMethod} onChange={event=>{
+                      const method=event.target.value;
+                      setPackingMethod(isDrinkMethod(method)?method:"");
+                      setPackingChecked(null);
+                      setConfirmedSaveKey(null);
+                    }}>
+                      <option value="">Choose a method</option><option value="cash">Cash</option><option value="transfer">Bank transfer</option><option value="pos">POS</option>
+                    </select>
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" disabled={!packingCheck} checked={Boolean(confirmedPackingDeposit)}
+                      onChange={event=>{
+                        setPackingChecked(event.target.checked?packingCheck?.key??null:null);
+                        setConfirmedSaveKey(null);
+                      }}/>
+                    I collected the {formatNaira(verifiedPackingReview.amount)} crate deposit
+                  </label>
+                  <button type="button" className="text-xs underline" onClick={() => { void checkPackingDeposit(); }}>Refresh crate deposit</button>
+                </div>}
+              </section>
+            )}
+            {draft.packing!==undefined && !packingSupported && !saveUncertain &&
+              <p role="status" className="text-sm text-amber-900">{packingSaveNeedsReview}</p>}
             {oldDebtAmount === null && !saveUncertain && (
               <p role="status" className="text-sm text-stone-600">Checking the customer&apos;s previous balance. Any amount still owed will be confirmed when saving.</p>
             )}
@@ -2465,7 +2545,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
               {!saveUncertain && finalSaveConfirmed && (
                 <div role="status" aria-live="polite" aria-label="Confirm saving sale" className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
                   <p ref={savePromptRef} tabIndex={-1} className="font-bold text-emerald-950">Save this sale?</p>
-                  <p className="mt-1 text-sm text-emerald-950">{customer?.name} · {reviewTotal === undefined ? "Check total" : formatNaira(reviewTotal)} sale · Collect {scope.kind==="shop"?formatNaira(Number(draft.paid)+Number(draft.oldDebtPaid)):collectTotal===null?"Check payment and deposit":formatNaira(collectTotal)}</p>
+                  <p className="mt-1 text-sm text-emerald-950">{customer?.name} · {reviewTotal === undefined ? "Check total" : formatNaira(reviewTotal)} sale · Collect {scope.kind==="shop"?formatNaira(Number(draft.paid)+Number(draft.oldDebtPaid)):reviewCollectTotal===null?"Check payment and deposit":formatNaira(reviewCollectTotal)}</p>
                   <p className="mt-1 text-xs text-stone-700">Confirm to update stock, payment and customer balance.</p>
                 </div>
               )}
@@ -2481,12 +2561,14 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 startTransition(async () => {
                   const activeDraftId = sales.state.active?.id;
                   if (runtime.readOnly || !activeDraftId || reviewSaveBlocked) return;
-                  if (!saveUncertain && draft.packing !== undefined && (!runtime.packingSaveAvailable ||
-                      draft.packing==="needs_review" || customer?.empties_deposit_required!==false ||
-                      draft.paymentMode!=="single" || Number(draft.oldDebtPaid)>0)) {
+                  if (!saveUncertain && packingInvalid) {
                     setMessage(packingSaveNeedsReview);
                     return;
                   }
+                  const resumedAt=sales.state.active?.resumedAt??null;
+                  const paidPacking=!saveUncertain && packing && confirmedPackingDeposit
+                    ? {...packing,deposit:confirmedPackingDeposit} : null;
+                  const reviewedSaveDraft=paidPacking ? {...draft,packing:paidPacking} : draft;
 
                   const requestId =
                     await sales.ensureRequestId(activeDraftId);
@@ -2501,7 +2583,10 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                   // Persist uncertainty before the request leaves the device.
                   // If the tab closes or the response is lost, reopening the
                   // draft stays locked to this same request ID.
-                  if (!(await sales.setSaveUncertain(requestId, true))) {
+                  const locked=paidPacking
+                    ? await sales.lockPaidPackingSave(requestId,resumedAt,draft,paidPacking.deposit)
+                    : await sales.setSaveUncertain(requestId, true);
+                  if (!locked) {
                     setMessage(
                       "Could not prepare this sale for safe saving. Your sale is still here.",
                     );
@@ -2517,7 +2602,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                     // Reconcile the saved request under its advisory lock.
                     response = saveUncertain
                       ? await recoverSale(requestId,draft)
-                      : await saveSale(requestId,draft,{
+                      : await saveSale(requestId,reviewedSaveDraft,{
                         ...(exactPricing?{exactPricing:true,exactPriceVersion}:{}),
                         ...(typeof oldDebtAmount==="number"?{previousBalance:oldDebtAmount}:{}),
                         ...(confirmedDeposit?{deposit:confirmedDeposit}:{}),
@@ -2560,6 +2645,12 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
 
                     // These responses are definitive: the sale did not commit.
                     await sales.setSaveUncertain(requestId, false);
+                    if (paidPacking) {
+                      setPackingReview(null);
+                      setPackingChecked(null);
+                      setPackingRead(null);
+                      setConfirmedSaveKey(null);
+                    }
 
                     if (response.code === "session_expired") {
                       setSessionExpired(true);
