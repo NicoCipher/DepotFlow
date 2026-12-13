@@ -2355,11 +2355,46 @@ try{
 
    sql(`update private.packing_service_write_gate set refund_enabled=true where business_id='${depot}'`);
    await openService();
-   await service.getByRole("button",{name:"Record refund paid",exact:true}).click();
-   await service.getByLabel("Refund method",{exact:true}).selectOption("transfer");
    const testReference="SVC-"+randomUUID().toUpperCase();
-   await service.getByLabel("Refund transfer reference",{exact:true}).fill(testReference);
-   await service.getByLabel("I already paid this refund",{exact:true}).check();
+   const armRefund=async()=>{
+     await service.getByRole("button",{name:"Record refund paid",exact:true}).click();
+     await service.getByLabel("Refund method",{exact:true}).selectOption("transfer");
+     await service.getByLabel("Refund transfer reference",{exact:true}).fill(testReference);
+     await service.getByLabel("I already paid this refund",{exact:true}).check();
+   };
+   await armRefund();
+   await dropServiceReply(service.getByRole("button",{name:"Confirm refund record",exact:true}),false);
+   const unseenRefundRows=await pendingKeyValues();
+   assert.equal(unseenRefundRows.length,1);
+   assert.equal(unseenRefundRows[0].includes(testReference),false);
+   const unseenRefund=JSON.parse(unseenRefundRows[0]);
+   assert.equal(unseenRefund.kind,"refund");
+   assert.match(unseenRefund.requestId,/^[0-9a-f-]{36}$/);
+   assert.equal(sql(`select count(*) from private.packing_refund_paid where business_id='${depot}' and return_request_id='${returnRequest.requestId}'`),"0");
+   await openService();
+   await service.getByRole("button",{name:"Check saved record",exact:true}).click();
+   await service.getByText("The refund is still unconfirmed. Do not record it again yet.",{exact:true}).waitFor();
+   await service.getByRole("button",{name:"Close if not saved",exact:true}).click();
+   const confirmClosure=service.getByRole("group",{name:"Close this save attempt",exact:true});
+   await confirmClosure.getByText(/It won’t send or reverse money/).waitFor();
+   await dropServiceReply(confirmClosure.getByRole("button",{name:"Confirm close",exact:true}));
+   assert.deepEqual(await pendingKeyValues(),unseenRefundRows);
+   sql(`update private.packing_service_write_gate set refund_enabled=false where business_id='${depot}'`);
+   await openService();
+   assert.equal(await service.getByRole("button",{name:"Record refund paid",exact:true}).count(),0);
+   await service.getByRole("button",{name:"Check saved record",exact:true}).click();
+   await service.getByText("The old refund record didn’t save. If you’ve already paid, don’t pay again.",{exact:true}).waitFor();
+   assert.deepEqual(await pendingKeyValues(),[]);
+   assert.equal(sql(`select count(*) from private.packing_refund_paid where business_id='${depot}' and return_request_id='${returnRequest.requestId}'`),"0");
+   sql(`update private.packing_service_write_gate set refund_enabled=true where business_id='${depot}'`);
+   const deniedRefund=await clients.get(depot).rpc("owner_record_registered_packing_refund",{
+     p_business:depot,p_customer:serviceCustomer,p_sale:registeredServiceSale,p_return:returnRequest.requestId,
+     p_request:unseenRefund.requestId,p_amount:1000,p_method:"transfer",p_ref:testReference,
+   });
+   assert.equal(deniedRefund.error?.code,"55000");
+   console.log("PASS: signed mobile recovers a closed, unposted refund after the close reply is lost; it blocks late writes and advises against paying again.");
+   await openService();
+   await armRefund();
    await dropServiceReply(service.getByRole("button",{name:"Confirm refund record",exact:true}));
    const refundRows=await pendingKeyValues();
    assert.equal(refundRows.length,1);
