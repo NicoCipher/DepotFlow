@@ -1,8 +1,9 @@
 import { isUuid } from "./ids.ts";
 import type { PackingSelection } from "./packing-crate-selection.ts";
 
+export type PackingDepositConfirmation = { revision:number; amount:number; method:"cash"|"transfer"|"pos" };
 export type PackingSaleDraft =
-  | { customerId: string; selected: PackingSelection[] }
+  | { customerId: string; selected: PackingSelection[]; deposit?: PackingDepositConfirmation }
   | "needs_review";
 
 export const packingSaveNeedsReview =
@@ -30,20 +31,42 @@ export function readPackingSaleDraft(value: unknown, customerId: string): Packin
     ids.add(id);
     selected.push({crateTypeId:id,quantity:row.quantity});
   }
-  return {customerId,selected};
+  const deposit=value.deposit===undefined?undefined:readPackingDepositConfirmation(value.deposit);
+  if (value.deposit!==undefined&&!deposit) return "needs_review";
+  return {customerId,selected,...(deposit?{deposit}:{})};
 }
 
-/** Do not report success from a drink-only, extra, or deposit-bearing receipt. */
-export function matchesNoDepositPackingReceipt(value:unknown,selected:readonly PackingSelection[]):boolean {
- if (!Array.isArray(value) || value.length!==selected.length || !selected.length) return false;
+export function readPackingDepositConfirmation(value:unknown): PackingDepositConfirmation | null {
+ if (!record(value)||typeof value.revision!=="number"||!Number.isSafeInteger(value.revision)||value.revision<1
+   ||typeof value.amount!=="number"||!Number.isSafeInteger(value.amount)||value.amount<1||value.amount>2147483647
+   ||(value.method!=="cash"&&value.method!=="transfer"&&value.method!=="pos")) return null;
+ return {revision:value.revision,amount:value.amount,method:value.method};
+}
+
+/** Payment for the physical crate may never be substituted with a drink
+ * payment or ordinary bottle deposit, even on receipt recovery. */
+export function matchesPackingReceipt(
+ value:unknown,selected:readonly PackingSelection[],payment:unknown,expected?:PackingDepositConfirmation,
+):boolean {
+ if (!Array.isArray(value)||value.length!==selected.length||!selected.length) return false;
  const quantities=new Map(selected.map(row=>[row.crateTypeId,row.quantity]));
  if (quantities.size!==selected.length) return false;
+ let total=0;
  for (const row of value) {
-   if (!record(row) || typeof row.crateTypeId!=="string" || !quantities.has(row.crateTypeId)
-     || row.quantity!==quantities.get(row.crateTypeId) || row.depositTotal!==0) return false;
+   if (!record(row)||typeof row.crateTypeId!=="string"||!quantities.has(row.crateTypeId)
+     ||row.quantity!==quantities.get(row.crateTypeId)||typeof row.depositTotal!=="number"
+     ||!Number.isSafeInteger(row.depositTotal)||row.depositTotal<0
+     ||(expected?row.depositTotal===0:row.depositTotal!==0)) return false;
    quantities.delete(row.crateTypeId);
+   total+=row.depositTotal;
  }
- return quantities.size===0;
+ if (!expected) return payment==null && total===0;
+ return record(payment)&&payment.amount===expected.amount&&payment.termsRevision===expected.revision
+   &&payment.method===expected.method&&total===expected.amount;
+}
+
+export function matchesNoDepositPackingReceipt(value:unknown,selected:readonly PackingSelection[]):boolean {
+ return matchesPackingReceipt(value,selected,undefined);
 }
 
 export function readTestNoDepositPackingItems(value:unknown): {id:string;name:string;quantity:number}[] | null {
@@ -59,4 +82,29 @@ export function readTestNoDepositPackingItems(value:unknown): {id:string;name:st
    result.push({id:row.crateTypeId,name:row.name,quantity:row.quantity});
  }
  return result;
+}
+
+export type PackingDepositQuote =
+ | {state:"no_deposit";amount:0}
+ | {state:"deposit_due";amount:number;revision:number};
+
+export function readPackingDepositQuote(value:unknown,customerId:string,selected:readonly PackingSelection[]):PackingDepositQuote|null {
+ if (!record(value)||value.customerId!==customerId||!selected.length||!Array.isArray(value.crates)
+   ||value.crates.length!==selected.length) return null;
+ const items=new Map(selected.map(s=>[s.crateTypeId,s.quantity]));
+ let total=0;
+ for(const row of value.crates) {
+   if (!record(row)||typeof row.crateTypeId!=="string"||!items.has(row.crateTypeId)||row.quantity!==items.get(row.crateTypeId)) return null;
+   items.delete(row.crateTypeId);
+   if (value.state==="deposit_due") {
+     if(typeof row.unitAmount!=="number"||!Number.isSafeInteger(row.unitAmount)||row.unitAmount<1
+       ||typeof row.quantity!=="number"||row.unitAmount*row.quantity!==row.amount) return null;
+     total+=Number(row.amount);
+   }
+ }
+ if (items.size) return null;
+ if (value.state==="no_deposit"&&value.amount===0&&value.termsRevision===null) return {state:"no_deposit",amount:0};
+ if (value.state!=="deposit_due"||total<1||total!==value.amount||total>2147483647
+   ||typeof value.termsRevision!=="number"||!Number.isSafeInteger(value.termsRevision)||value.termsRevision<1) return null;
+ return {state:"deposit_due",amount:total,revision:value.termsRevision};
 }

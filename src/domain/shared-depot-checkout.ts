@@ -149,5 +149,5 @@ export function prepareDisposablePackingSale(
  const input=prepareSharedDepotSale(scope,requestId,{...draft,packing:undefined},confirmed,true);
  if (input.paymentMethod==="mixed" || input.previous || input.deposit)
    throw new Error("This test allows a single payment without a deposit or previous balance.");
- return {input,selection:packing.selected};
+ return {input,selection:packing.selected,packingDeposit:packing.deposit};
 }

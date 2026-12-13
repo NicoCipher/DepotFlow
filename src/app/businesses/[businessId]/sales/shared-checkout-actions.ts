@@ -1,7 +1,7 @@
 "use server";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { matchesNoDepositPackingReceipt, readPackingSaleDraft } from "@/domain/packing-sale-draft";
+import { matchesPackingReceipt, readPackingDepositQuote, readPackingSaleDraft } from "@/domain/packing-sale-draft";
 import { LEGACY_BASKET_PRICE_VERSION } from "@/domain/exact-checkout-review";
 import { prepareDisposablePackingSale, prepareSharedDepotSale, sharedDepotReceiptPath, type ConfirmedDepotPayment } from "@/domain/shared-depot-checkout";
 import { canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
@@ -108,7 +108,7 @@ export async function saveOriginalPackingRehearsal(scope:SharedScope,requestId:s
   let payload:ReturnType<typeof prepareDisposablePackingSale>;
   try { payload=prepareDisposablePackingSale(scope,requestId,draft,confirmed); }
   catch { return sharedCheckoutRecovery({kind:"unavailable"}); }
-  const result=await saveDisposableBusinessPackingSale(payload.input,payload.selection);
+  const result=await saveDisposableBusinessPackingSale(payload.input,payload.selection,payload.packingDeposit);
   if (result.kind==="saved") return {recovered:{saleId:result.sale.id,newlySaved:true}} as const;
   if (result.kind==="rejected") return {error:result.message,code:"sale_not_saved"} as const;
   return {error:result.message,code:"save_uncertain"} as const;
@@ -126,8 +126,21 @@ export async function recoverOriginalPackingRehearsal(scope:SharedScope,requestI
   const receipt=result.data;
   if (result.error||!receipt||typeof receipt!=="object"||Array.isArray(receipt))
     return sharedCheckoutRecovery({kind:"unavailable"});
-  if (receipt.status==="saved"&&typeof receipt.saleId==="string"&&matchesNoDepositPackingReceipt(receipt.packing,packing.selected))
+  if (receipt.status==="saved"&&typeof receipt.saleId==="string"&&matchesPackingReceipt(receipt.packing,packing.selected,receipt.packingDeposit,packing.deposit))
     return sharedCheckoutRecovery({kind:"saved",saleId:receipt.saleId});
   if (receipt.status==="closed") return sharedCheckoutRecovery({kind:"closed"});
   return sharedCheckoutRecovery({kind:"unavailable"});
+}
+
+export async function reviewOriginalPackingRehearsal(scope:SharedScope,draft:SaleDraft) {
+  if (!canWriteRehearsal(scope?.businessId)||!isUuid(scope?.sessionOwnerId)) return null;
+  const packing=readPackingSaleDraft(draft.packing,draft.customerId);
+  if (!packing||packing==="needs_review") return null;
+  const supabase=await createClient();
+  const {data:{user},error}=await supabase.auth.getUser();
+  if (error||user?.id!==scope.sessionOwnerId) return null;
+  const result=await (supabase as SupabaseClient).rpc("disposable_packing_review",{
+    p_business:scope.businessId,p_customer:packing.customerId,p_selection:packing.selected,
+  });
+  return result.error?null:readPackingDepositQuote(result.data,packing.customerId,packing.selected);
 }

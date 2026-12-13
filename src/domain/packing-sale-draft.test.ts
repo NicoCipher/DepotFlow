@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readSaleDraft, emptySaleDraft, changeSaleCustomer, saleSaveConfirmationKey } from "./sale-builder.ts";
 import { updateActiveSale, parkActiveSale, readSaleDrafts, emptySaleDrafts } from "./sale-drafts.ts";
-import { matchesNoDepositPackingReceipt, readTestNoDepositPackingItems } from "./packing-sale-draft.ts";
+import { matchesNoDepositPackingReceipt, matchesPackingReceipt, readPackingDepositQuote, readTestNoDepositPackingItems } from "./packing-sale-draft.ts";
 import { prepareSharedDepotSale } from "./shared-depot-checkout.ts";
 
 const id = (n:string)=>`a7300000-0000-4000-9000-${n.padStart(12,"0")}`;
@@ -44,4 +44,24 @@ test("test receipt prints only exact named crate lines and rejects paid or dupli
  assert.deepEqual(readTestNoDepositPackingItems([]),[]);
  for(const bad of [[line,line],[{...line,depositTotal:100}],[{...line,name:""}],[{...line,quantity:0}]])
    assert.equal(readTestNoDepositPackingItems(bad),null);
+});
+
+test("paid packing confirmation is part of the stored draft and protects receipt recovery",()=>{
+ const deposit={revision:3,amount:1000,method:"transfer" as const};
+ const paid={...packing,deposit};
+ assert.deepEqual(readSaleDraft(JSON.stringify({...draft,packing:paid})).packing,paid);
+ assert.equal(readSaleDraft(JSON.stringify({...draft,packing:{...paid,deposit:{...deposit,amount:0}}})).packing,"needs_review");
+ const rows=[{...packing.selected[0],depositTotal:1000}];
+ const payment={amount:1000,method:"transfer",termsRevision:3};
+ assert.equal(matchesPackingReceipt(rows,packing.selected,payment,deposit),true);
+ assert.equal(matchesPackingReceipt(rows,packing.selected,{...payment,amount:999},deposit),false);
+ assert.equal(matchesPackingReceipt(rows,packing.selected,payment,{...deposit,method:"cash"}),false);
+ assert.equal(matchesPackingReceipt(rows,packing.selected,payment),false);
+});
+test("packing quote cannot replace the customer, crate, or deposit amount",()=>{
+ const quote={state:"deposit_due",customerId,amount:1000,termsRevision:1,
+   crates:[{...packing.selected[0],unitAmount:1000,amount:1000}]};
+ assert.deepEqual(readPackingDepositQuote(quote,customerId,packing.selected),{state:"deposit_due",amount:1000,revision:1});
+ for(const bad of [{...quote,customerId:id("4")},{...quote,amount:999},{...quote,crates:[{...quote.crates[0],quantity:2}]}])
+   assert.equal(readPackingDepositQuote(bad,customerId,packing.selected),null);
 });
