@@ -1729,6 +1729,75 @@ try{
    assert.deepEqual(getStock(),[paidStart[0]-1,paidStart[1]]);
    assert.equal(sql(`select quantity from private.packing_bare_crate_stock where business_id='${depot}' and crate_type_id='${fixtureCrate.id}'`),"0");
    console.log("PASS: authenticated packing deposit is quoted, saved and recovered separately from the drink payment.");
+   // Signed-in paid carry-crate checkout: keep the drinks charge separate
+   // from the collected crate deposit, then exercise post-commit recovery.
+   sql(`update private.packing_bare_crate_stock set quantity=1 where business_id='${depot}' and crate_type_id='${fixtureCrate.id}'`);
+   const paidPhone=await signIn("rehearsal-owner-a@example.test");
+   try {
+     const initialSales=Number(sql(`select count(*) from public.sales where business_id='${depot}'`));
+     const initialStock=getStock();
+     const customerName=sql(`select name from public.customers where id='${client}' and business_id='${depot}'`);
+     assert.ok(customerName,"The deposit-required fixture must have a customer name");
+     const checkoutPath=app+"/businesses/"+depot+"/sales?rehearseOriginal=1&exactPricing=1&packCrate=1";
+     assert.equal((await paidPhone.goto(checkoutPath)).status(),200);
+     const checkout=paidPhone.getByRole("region",{name:"Original checkout rehearsal"});
+     await checkout.getByText(customerName,{exact:true}).click();
+     await checkout.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:fixtureDrinks[0].name}).click();
+     await checkout.getByRole("button",{name:"Add one wholesale bottle",exact:true}).click();
+     await checkout.getByRole("button",{name:"Add to sale",exact:true}).click();
+     await checkout.getByRole("button",{name:"Next: Empty returns"}).click();
+     await checkout.getByRole("button",{name:"Taking a crate?",exact:true}).click();
+     await checkout.getByRole("button",{name:"Add one "+fixtureCrate.label,exact:true}).click();
+     await checkout.getByRole("group",{name:"Empties returned",exact:true}).getByRole("button",{name:"All returned",exact:true}).click();
+     await checkout.getByRole("group",{name:"How the customer paid"}).getByRole("button",{name:"Cash",exact:true}).click();
+     await checkout.getByRole("button",{name:"Full",exact:true}).click();
+     await checkout.getByRole("button",{name:"Review · Collect ₦110",exact:true}).click();
+     const panel=checkout.getByRole("region",{name:"Carry-crate deposit",exact:true});
+     const step=checkout.getByRole("button",{name:"Continue to save",exact:true});
+     await panel.getByRole("button",{name:"Check crate deposit",exact:true}).click();
+     const method=panel.getByLabel("How was the crate deposit paid?",{exact:true});
+     const collected=panel.getByRole("checkbox",{name:/I collected the .* crate deposit/});
+     await method.selectOption("pos");
+     assert.equal(await step.isEnabled(),false,"Review alone must not confirm collection");
+     await collected.check();
+     await method.selectOption("transfer");
+     assert.equal(await collected.isChecked(),false,"Changing the deposit method invalidates confirmation");
+     assert.equal(await step.isEnabled(),false);
+     await collected.check();
+     await step.click();
+     await checkout.getByRole("status",{name:"Confirm saving sale",exact:true}).getByText(/Collect ₦1,?110/).waitFor();
+     let responseDropped=false;
+     await paidPhone.route(url=>url.pathname===route,async intercepted=>{
+       const req=intercepted.request();
+       if(responseDropped || req.method()!=="POST" || !req.headers()["next-action"]) return intercepted.continue();
+       responseDropped=true;
+       assert.equal((await intercepted.fetch()).status(),200);
+       await intercepted.abort();
+     });
+     const disconnected=paidPhone.waitForEvent("requestfailed",{predicate:req=>
+       new URL(req.url()).pathname===route && req.method()==="POST" && Boolean(req.headers()["next-action"])});
+     await checkout.getByRole("button",{name:"Confirm & save sale",exact:true}).click();
+     await disconnected;
+     await checkout.getByRole("button",{name:"Check Sale",exact:true}).waitFor();
+     assert.equal(Number(sql(`select count(*) from public.sales where business_id='${depot}'`)),initialSales+1);
+     assert.deepEqual(getStock(),[initialStock[0]-1,initialStock[1]]);
+     await paidPhone.reload();
+     await checkout.getByRole("button",{name:"Check Sale",exact:true}).click();
+     await paidPhone.getByRole("heading",{name:"Sale already recorded",exact:true}).waitFor();
+     await paidPhone.getByRole("link",{name:"View original receipt",exact:true}).click();
+     await paidPhone.getByRole("heading",{name:"Sale receipt",exact:true}).waitFor();
+     const receiptId=new URL(paidPhone.url()).pathname.split("/").at(-2);
+     assert.match(receiptId,/^[0-9a-f-]{36}$/);
+     const carry=paidPhone.getByRole("region",{name:"Carry crates",exact:true});
+     await carry.getByText(/₦1000.*Bank transfer/).waitFor();
+     assert.deepEqual(sql(`select total_amount::text||'|'||paid_amount::text from public.sales where business_id='${depot}' and id='${receiptId}'`).split("|").map(Number),[110,110]);
+     assert.equal(sql(`select count(*) from private.packing_deposit_receipts where business_id='${depot}' and sale_id='${receiptId}' and amount=1000 and method='transfer'`),"1");
+     assert.equal(sql(`select quantity from private.packing_bare_crate_stock where business_id='${depot}' and crate_type_id='${fixtureCrate.id}'`),"0");
+     assert.equal(await paidPhone.getByRole("region",{name:"Receipt sharing",exact:true}).count(),0);
+     assert.equal(Number(sql(`select count(*) from public.sales where business_id='${depot}'`)),initialSales+1);
+     console.log("PASS: paid carry-crate checkout confirms the quoted separate deposit and recovers the one original paid receipt after a lost response.");
+   } finally { await paidPhone.context().close(); }
+
  }
 
 
