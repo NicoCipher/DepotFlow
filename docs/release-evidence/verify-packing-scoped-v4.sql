@@ -83,4 +83,29 @@ begin
  then raise exception 'Packing retry or failed sale changed stock unexpectedly'; end if;
 end;
 $packing_v4$;
+-- A verified bare crate must come from somewhere. On the complete schema,
+-- seed a synthetic typed count, restore the normal guard, then require the
+-- actual candidate to move one crate without changing the physical total.
+alter table public.empty_crate_stock disable trigger legacy_scope_business_write;
+insert into public.empty_crate_stock(business_id,crate_type_id,quantity) values
+ ('a7300000-0000-4000-9000-000000000001','a7300000-0000-4000-9000-000000000031',2)
+ on conflict (business_id,crate_type_id) do update set quantity=excluded.quantity;
+alter table public.empty_crate_stock enable trigger legacy_scope_business_write;
+do $packing_source$
+declare
+ d constant uuid:='a7300000-0000-4000-9000-000000000001';
+ t constant uuid:='a7300000-0000-4000-9000-000000000031';
+ r constant uuid:='a7300000-0000-4000-9000-000000000408';
+ old_bare integer;
+begin
+ perform set_config('request.jwt.claim.sub','a7300000-0000-4000-8000-000000000002',true);
+ select quantity into strict old_bare from private.packing_bare_crate_stock where business_id=d and crate_type_id=t;
+ perform private.reclassify_packing_bare_crates(d,r,t,2,1);
+ perform private.reclassify_packing_bare_crates(d,r,t,2,1);
+ if (select quantity from public.empty_crate_stock where business_id=d and crate_type_id=t)<>1
+   or (select quantity from private.packing_bare_crate_stock where business_id=d and crate_type_id=t)<>old_bare+1
+   or (select count(*) from private.packing_crate_reclassifications where business_id=d and review_id=r)<>1
+ then raise exception 'Typed-to-bare review did not conserve stock or was replayed twice'; end if;
+end;
+$packing_source$;
 rollback;
