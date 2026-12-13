@@ -1,7 +1,7 @@
 import { isUuid } from "./ids.ts";
 import { withBoundedSaleDraftLock } from "./sale-draft-lock.ts";
 
-type StockReview = {
+export type StockReview = {
   businessId:string;
   crateTypeId:string;
   ordinary:number;
@@ -80,7 +80,7 @@ export function readPackingCountRecovery(result:unknown,pending:PendingPackingCo
 }
 
 type PackingCountScope = {depotId:string; ownerId:string};
-type StoredPackingCount = PendingPackingCount & {version:2; ownerId:string};
+export type StoredPackingCount = PendingPackingCount & {version:2; ownerId:string};
 type PackingPendingState =
   | {kind:"empty"|"invalid"|"ordinary"}
   | {kind:"packing"; pending:StoredPackingCount};
@@ -177,8 +177,8 @@ export async function acknowledgePackingCount(
   return cleared;
 }
 
-type CountIntent = {p_depot:string; p_request:string};
-type PackingWrite = CountIntent & {
+export type CountIntent = {p_depot:string; p_request:string};
+export type PackingWrite = CountIntent & {
   p_type:string; p_date:string; p_total:number; p_ordinary:number;
   p_ordinary_revision:string; p_packing:number; p_packing_revision:string;
 };
@@ -248,4 +248,15 @@ export async function resolveReviewedPackingCount(
     // A lost or ambiguous reply is not proof that nothing happened.
   }
   return {kind:"awaiting_receipt"};
+}
+
+export function readPackingCountReview(value:unknown,businessId:string,crateTypeId:string) {
+  if(!value||typeof value!=="object"||Array.isArray(value)) return null;
+  const row=value as Record<string,unknown>;
+  if(row.businessId!==businessId||row.crateTypeId!==crateTypeId||
+    typeof row.ordinary!=="number"||!count(row.ordinary)||typeof row.packing!=="number"||!count(row.packing)||
+    !count(row.ordinary+row.packing)||!revision(row.ordinaryRevision)||!revision(row.packingRevision)||
+    typeof row.businessDate!=="string"||!validBusinessDate(row.businessDate)) return null;
+  return {businessId,crateTypeId,ordinary:row.ordinary,packing:row.packing,
+    ordinaryRevision:row.ordinaryRevision,packingRevision:row.packingRevision,businessDate:row.businessDate};
 }

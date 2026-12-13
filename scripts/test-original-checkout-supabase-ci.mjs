@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { verifyPackingCountScreen } from "./test-packing-count-screen.mjs";
 import { spawn, execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -53,6 +54,12 @@ for(const [expected,email] of [[depot,"rehearsal-owner-a@example.test"],[second,
 }
 let before=Number(sql("select count(*) from public.sales where business_id='"+depot+"'"));
 const route="/businesses/"+depot+"/sales";
+if(process.env.DEPOTFLOW_PINNED_COUNT_RECOVERY_FIXTURE) {
+ const current=await clients.get(depot).auth.getUser();
+ assert.ifError(current.error);
+ process.env.DEPOTFLOW_CRATE_COUNT_E2E_OWNER=current.data.user.id;
+ process.env.DEPOTFLOW_CRATE_COUNT_E2E="I_VERIFY_SYNTHETIC_CRATE_COUNT_ONLY";
+}
 const child=spawn(process.execPath,["node_modules/next/dist/bin/next","dev","--hostname","127.0.0.1","--port","3000"],{stdio:"inherit",env:process.env});
 let b;
 try{
@@ -1678,6 +1685,8 @@ try{
        const unchanged=await own.rpc("disposable_packing_count_review",endpoint);
        assert.ifError(unchanged.error); assert.deepEqual(unchanged.data,latest.data);
        console.log("PASS: locally signed packing count API preserves the original dated split and explicitly closed request.");
+       await verifyPackingCountScreen({signIn,sql,app,depot,crateTypeId:fixtureCrate.id,ownerId:packingActor,
+         ordinary:unchanged.data.ordinary,packing:unchanged.data.packing});
      } finally {
        sql("update private.business_crate_count_gate set enabled="+(priorGate==="t"?"true":"false")+" where singleton");
      }
