@@ -9,6 +9,8 @@ alter table public.products enable trigger record_product_selling_price;
 alter table public.customers disable trigger legacy_scope_business_write;
 update public.customers set empties_deposit_required=false where id='a7300000-0000-4000-9000-000000000051';
 alter table public.customers enable trigger legacy_scope_business_write;
+-- Synthetic-only: the tenant count gate stays unchanged outside this rollback.
+update private.business_crate_count_gate set enabled=true where singleton;
 do $packing_v4$
 declare
  d constant uuid:='a7300000-0000-4000-9000-000000000001';
@@ -19,6 +21,9 @@ declare
  request constant uuid:='a7300000-0000-4000-9000-000000000405';
  rejected constant uuid:='a7300000-0000-4000-9000-000000000406';
  business_date date := (pg_catalog.now() at time zone 'Africa/Lagos')::date;
+ prior_count constant uuid:='a7300000-0000-4000-9000-000000000412';
+ zero_probe constant uuid:='a7300000-0000-4000-9000-000000000413';
+ ordinary integer; original_count jsonb;
  stock integer;
  movements integer;
  lines jsonb; packing jsonb; result jsonb; token uuid; pack uuid;
@@ -38,7 +43,16 @@ begin
     'bottle',p.bottle_price,'size',p.bottles_per_crate,'crate',p.crate_type_id,'returnable',p.bottles_returnable,
     'bottleType',p.bottle_type,'stock',stock),'cratesTaken',0,'returnedCrates',0,'returnedBottles',0))
  into strict pack,lines from public.products p where p.id=product and p.business_id=d;
+ -- Before this type is tracked in packing, the ordinary owner flow works.
+ perform set_config('request.jwt.claim.sub',actor,true);
+ select coalesce((select quantity from public.empty_crate_stock where business_id=d and crate_type_id=pack),0) into ordinary;
+ original_count:=public.count_business_empty_crates(d,prior_count,pack,ordinary,ordinary,business_date);
+ if original_count->>'quantity' is distinct from ordinary::text then
+  raise exception 'Ordinary count before packing failed';
+ end if;
  insert into private.packing_bare_crate_stock(business_id,crate_type_id,quantity) values(d,pack,1);
+ if public.count_business_empty_crates(d,prior_count,pack,ordinary,ordinary,business_date)
+   is distinct from original_count then raise exception 'Prior ordinary receipt did not replay'; end if;
  packing:=jsonb_build_array(jsonb_build_object('crateTypeId',pack,'quantity',1));
 
  perform set_config('request.jwt.claim.sub',other,true);
@@ -81,6 +95,20 @@ begin
        and movement_type='sale')<>movements+1
    or (select quantity from private.packing_bare_crate_stock where business_id=d and crate_type_id=pack)<>0
  then raise exception 'Packing retry or failed sale changed stock unexpectedly'; end if;
+
+ -- A zero bucket stays in the combined path. An outstanding loan can refill
+ -- this exact bucket, so switching writers when quantity hits zero is unsafe.
+ begin
+  perform public.count_business_empty_crates(d,zero_probe,pack,ordinary+1,ordinary,business_date);
+  raise exception 'Legacy count reopened when packing hit zero' using errcode='PT023';
+ exception when serialization_failure then
+  if sqlerrm<>'Review the combined physical crate count' then raise; end if;
+ end;
+ if public.count_business_empty_crates(d,prior_count,pack,ordinary,ordinary,business_date)
+      is distinct from original_count
+  or (select count(*) from private.business_empty_crate_counts where business_id=d and request_id=prior_count)<>1
+  or exists(select from private.business_empty_crate_counts where business_id=d and request_id=zero_probe)
+ then raise exception 'Prior receipt or zero-reserve fence changed'; end if;
 end;
 $packing_v4$;
 -- A verified bare crate must come from somewhere. On the complete schema,
@@ -135,8 +163,6 @@ begin
 end;
 $packing_source$;
 
--- Synthetic-only: normal tenant count remains default off outside this rollback.
-update private.business_crate_count_gate set enabled=true where singleton;
 do $combined_count$
 declare
  d constant uuid:='a7300000-0000-4000-9000-000000000001';
