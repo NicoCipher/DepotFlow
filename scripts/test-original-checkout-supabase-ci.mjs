@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
+import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
 const api="http://127.0.0.1:54321",app="http://127.0.0.1:3000",db="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 assert.equal(process.env.GITHUB_ACTIONS,"true");
 assert.equal(process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,"I_VERIFY_SYNTHETIC_WRITES_ONLY");
@@ -204,7 +205,7 @@ try{
    assert.equal(pausedCap.data,false);
    assert.equal((await p.goto(app+profilePath)).status(),200);
    await p.getByRole("heading",{name:profileName,exact:true}).waitFor();
-   const pausedMoney=p.locator("summary").filter({hasText:"Money owed"});
+   const pausedMoney=p.getByRole("region",{name:"Current balances",exact:true}).getByRole("button",{name:/^Money owed/});
    await pausedMoney.getByText("Unavailable",{exact:true}).waitFor();
    await pausedMoney.click();
    await p.getByText("Money balances aren’t available for this depot yet.",{exact:true}).waitFor();
@@ -447,7 +448,7 @@ try{
  await p.reload();
  const homePath=app+`/businesses/${depot}`;
  assert.equal((await p.goto(homePath)).status(),200);
- const homePaused=p.getByRole("link",{name:/Paused sales 3.*Resume/i});
+ const homePaused=p.getByRole("region",{name:"Needs attention",exact:true}).getByRole("link",{name:/Paused sales.*3 sales to finish/i});
  await homePaused.waitFor();
  assert.equal((await bPage.goto(homePath)).status(),404);
  assert.equal(await bPage.getByRole("link",{name:/Paused sales/i}).count(),0);
@@ -604,6 +605,17 @@ try{
  assert.equal((await p.goto(app+ordinaryReceipt)).status(),200);
  await p.getByRole("heading",{name:"Sale receipt",exact:true}).waitFor();
  await p.getByRole("button",{name:"Save PNG",exact:true}).waitFor();
+ const assertVerifiedTenderRows=async (page,section,rows)=>{
+   const breakdown=page.getByRole("region",{name:section,exact:true});
+   await breakdown.waitFor();
+   assert.equal(await breakdown.locator("dt").count(),rows.length);
+   for(const [method,amount] of rows) {
+     const label=breakdown.getByText(method,{exact:true});
+     assert.equal(await label.locator("xpath=following-sibling::dd[1]").innerText(),"₦"+amount);
+   }
+ };
+ const ordinaryTenders=[["Cash",firstLeg],["Bank transfer",secondLeg]];
+ await assertVerifiedTenderRows(p,"Verified payment methods",ordinaryTenders);
  // Cover the owner opening an existing receipt after losing their session.
  const resumed=await signIn("rehearsal-owner-a@example.test",ordinaryReceipt);
  try {
@@ -619,9 +631,7 @@ try{
  assert.equal((await customerReceipt.goto(app+"/verify/"+normalToken)).status(),200);
  await customerReceipt.getByRole("heading",{name:"Sale receipt",exact:true}).waitFor();
  await customerReceipt.getByText("₦"+ordinaryPrice,{exact:true}).first().waitFor();
- const confirmedLegs=customerReceipt.getByRole("region",{name:"Verified payment methods"});
- await confirmedLegs.getByText("Cash",{exact:true}).waitFor();
- await confirmedLegs.getByText(/Transfer/i).waitFor();
+ await assertVerifiedTenderRows(customerReceipt,"Verified payment methods",ordinaryTenders);
  await customerReceipt.close();
  // The new Home must read this depot's ledger, and Records must link to
  // the same saved receipt, without borrowing any old single-shop route.
@@ -859,6 +869,8 @@ try{
  await p.goto(app+route+"/"+info.id+"/receipt");
  await p.getByRole("region",{name:"Payment breakdown"}).getByText("₦14500",{exact:true}).waitFor();
 
+ await assertVerifiedTenderRows(p,"Verified payment methods",[["Cash",3500],["POS",1500],["Bank transfer",2500]]);
+
  // The owner can reconcile the combined checkout from their own workspace.
  // Derive the exact payment from the immutable scoped receipt, not time or amount alone.
  const combined=JSON.parse(sql("select row_to_json(r) from (select business_date,receipt_number,account_receipt->>'debtPaymentReference' as debt_ref from public.sales where id='"+info.id+"' and business_id='"+depot+"') r"));
@@ -932,7 +944,7 @@ try{
  const balancesWhenPaused=p.getByRole("region",{name:"Current balances",exact:true});
  const pausedMoneyTile=balancesWhenPaused.locator("[data-balance-tone]").filter({hasText:"Money owed"});
  await pausedMoneyTile.getByText("Unavailable",{exact:true}).waitFor();
- const pausedMoneySummary=p.locator("summary").filter({hasText:"Money owed"});
+ const pausedMoneySummary=balancesWhenPaused.getByRole("button",{name:/^Money owed/});
  await pausedMoneySummary.getByText("Unavailable",{exact:true}).waitFor();
  assert.equal(await pausedMoneySummary.getByText(naira(storedOpening-500),{exact:true}).count(),0);
  assert.equal(await balancesWhenPaused.getByText(naira(storedOpening-500),{exact:true}).count(),0);
@@ -954,6 +966,7 @@ try{
  assert.equal((await walkin.goto(app+namedAccount)).status(),200);
  await walkin.getByRole("region",{name:"Current balances",exact:true})
    .getByText(naira(storedOpening-500),{exact:true}).waitFor();
+ assert.equal(await walkin.getByText("Money owed",{exact:true}).filter({visible:true}).count(),1,"Only the at-a-glance balance should appear");
  const due=walkin.getByRole("region",{name:"Current balances",exact:true}).locator('[data-balance-tone="due"]');
  await due.waitFor();
  for (const theme of ["light","dark"]) {
@@ -1107,11 +1120,14 @@ try{
  const beforeOpening=counters();
  assert.equal((await half.goto(app+broughtPath)).status(),200);
  assert.equal((await bPage.goto(app+broughtPath)).status(),404);
- const moneySummary=half.locator("summary").filter({hasText:"Money owed"});
+ const moneySummary=half.getByRole("region",{name:"Current balances",exact:true}).getByRole("button",{name:/^Money owed/});
  await half.getByRole("region",{name:"Current balances",exact:true})
    .locator("[data-balance-tone]").filter({hasText:"Money owed"}).getByText("Not recorded",{exact:true}).waitFor();
  // A customer with no balance/history has no expandable money detail yet.
- await half.getByText("No empties owed",{exact:true}).waitFor();
+ const emptyTiles = half.getByRole("region",{name:"Current balances",exact:true});
+ for (const label of ["Empty crates owed","Empty bottles owed"]) {
+   await emptyTiles.locator("[data-balance-tone]").filter({hasText:label}).getByText("0",{exact:true}).waitFor();
+ }
  await half.getByText("Record old balance",{exact:true}).click();
  await half.getByLabel("Old balance (₦)",{exact:true}).fill("189400");
  await half.getByLabel("Balance date",{exact:true}).fill(combined.business_date);
@@ -1124,10 +1140,10 @@ try{
  await half.getByRole("region",{name:"Recent activity"}).getByRole("listitem")
    .filter({hasText:"Opening balance"}).getByText("₦189,400",{exact:true}).waitFor();
  await moneySummary.filter({hasText:"₦189,400"}).click();
- await half.locator("details[open]").filter({has:moneySummary})
-   .getByText("Recent changes, not a full statement.",{exact:true}).waitFor();
- await half.locator("details[open]").filter({has:moneySummary})
-   .getByText("₦189,400",{exact:true}).last().waitFor();
+ const expandedMoney=half.getByRole("region",{name:"Money owed breakdown",exact:true});
+ await expandedMoney.getByText("Recent changes, not a full statement.",{exact:true}).waitFor();
+ assert.equal(await moneySummary.getAttribute("aria-expanded"),"true");
+ await expandedMoney.getByText("₦189,400",{exact:true}).last().waitFor();
  assert.equal(await half.getByText("Record old balance",{exact:true}).count(),0);
  assert.equal(sql("select amount from public.money_owed where business_id='"+depot+"' and customer_id='"+savedCustomerId+"'"),"189400");
  assert.equal(counters(),beforeOpening);
@@ -1145,11 +1161,14 @@ try{
  await half.getByLabel("Cost per crate (₦)",{exact:true}).fill("8200");
  await half.getByRole("button",{name:"Add to purchase",exact:true}).click();
  await half.getByRole("button",{name:"Next: Empties",exact:true}).click();
- await half.getByRole("heading",{name:"What went out?",exact:true}).waitFor();
- await half.getByRole("button",{name:"Review purchase",exact:true}).click();
+ await half.getByRole("heading",{name:"Did you send empties?",exact:true}).waitFor();
+ await half.getByRole("button",{name:"Sent 1 matching crate",exact:true}).click();
  await half.getByLabel("Purchase date",{exact:true}).fill(receiveDate);
  await half.getByRole("button",{name:"Save purchase",exact:true}).click();
- await half.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor();
+ await half.getByRole("heading",{name:"Purchase saved",exact:true}).waitFor().catch(async error => {
+   const visibleResult = await half.getByText(/The delivery can’t be saved|Couldn’t confirm the save|Another purchase needs your attention/).allTextContents();
+   throw new Error("Ordinary purchase did not save: " + visibleResult.join(" | "), { cause: error });
+ });
  assert.equal(sql("select receipt#>>'{lines,0,costPerCrate}' from private.stock_deliveries where business_id='"+depot+"' and received_on='"+receiveDate+"'"),"8200");
  assert.equal(ordinaryStock(),stockBeforeReceive+pack);
  assert.equal(emptyCount(),emptyBefore-1);
@@ -1391,6 +1410,9 @@ try{
    const publicPage=await (await b.newContext({viewport:{width:393,height:852},isMobile:true,hasTouch:true})).newPage();
    assert.equal((await publicPage.goto(app+"/verify/"+number)).status(),200);
    for(const value of ["₦13740"]) await publicPage.getByText(value,{exact:true}).first().waitFor();
+   const exactTenders=[["Cash",8000],["Bank transfer",5740]];
+   await assertVerifiedTenderRows(exact,"Verified payment methods",exactTenders);
+   await assertVerifiedTenderRows(publicPage,"Split payment for drinks",exactTenders);
    await exact.evaluate(()=>{
      window.receiptDrawnText=[];
      const original=CanvasRenderingContext2D.prototype.fillText;
@@ -1403,7 +1425,7 @@ try{
    await exact.getByRole("button",{name:/Save PNG|Save image/}).click();
    assert.match((await download).suggestedFilename(),/\.png$/);
    const drawn=await exact.evaluate(()=>window.receiptDrawnText);
-   for(const value of ["₦13740"]) assert.ok(drawn.includes(value),value+" missing from receipt PNG");
+   for(const value of ["₦13740","Cash","₦8000","Bank transfer","₦5740"]) assert.ok(drawn.includes(value),value+" missing from receipt PNG");
    for (const page of [exact, publicPage]) {
      assert.doesNotMatch(await page.locator("body").innerText(), /₦-?\d+[.,]\d/);
    }
@@ -1517,6 +1539,12 @@ try{
 
 
 
+ // Run after the original checkout assertions so the purchase fixtures don't
+ // change those historical baselines. Use the same real GoTrue session and phone viewport.
+ const medium = await signIn("rehearsal-owner-a@example.test");
+ try {
+   await verifyRepeatMediumBrowser({page:medium,sql,ownerClient:clients.get(depot)});
+ } finally { await medium.context().close(); }
 }finally{
  if(b) await b.close();
  child.kill();

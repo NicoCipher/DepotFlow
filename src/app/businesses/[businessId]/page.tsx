@@ -30,7 +30,10 @@ export default async function DepotHome({ params }: {
   const settingUp = depot.business_status === "setup";
   if (!settingUp) {
     const day = businessDateInLagos();
-    const [canSell, result, receiving, payment, returns, allocations, originalAccess] = await Promise.all([
+    const readFirstPriceCount = supabase.rpc.bind(supabase) as unknown as (
+      name: "owner_depot_first_crate_price_count", args: { p_business_id: string }
+    ) => PromiseLike<{ data: unknown; error: unknown }>;
+    const [canSell, result, receiving, payment, returns, allocations, originalAccess, firstPrices] = await Promise.all([
       depotPageSalesAvailable(supabase, businessId),
       supabase.from("sales").select("business_id,total_amount,paid_amount", { count: "exact" })
         .eq("business_id", businessId).eq("business_date", day)
@@ -40,6 +43,7 @@ export default async function DepotHome({ params }: {
       readDepotPageReturnAccess(supabase, businessId),
       readSalePayments(supabase, businessId, [], day),
       readPageOriginalPilotAccess(supabase, businessId),
+      readFirstPriceCount("owner_depot_first_crate_price_count", { p_business_id: businessId }),
     ]);
     const rows = result.data;
     // Never pass off a capped, partial or unverified result as a daily total.
@@ -50,6 +54,7 @@ export default async function DepotHome({ params }: {
     }).format(new Date());
     return <DepotDashboard businessId={businessId} businessName={depot.business_name} canSell={canSell} ownerId={user.id} canResume={originalAccess === "ready"}
       canSwitch={owned.length > 1} dayLabel={dayLabel} today={today}
+      firstPriceCount={!firstPrices.error && typeof firstPrices.data === "number" && Number.isSafeInteger(firstPrices.data) && firstPrices.data > 0 ? firstPrices.data : 0}
       canReceive={!receiving.error && receiving.data === true}
       canPay={!payment.error && payment.data === true}
       canReturn={!returns.error && returns.data === true} />;

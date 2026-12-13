@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { completeBreweryChoices, positiveWhole, readDeliveryReceipt, reviewDelivery, type DeliveryProduct } from "./stock-deliveries.ts";
+import { applyPooledPurchaseCounts, pooledPurchaseGroups, completeBreweryChoices, mediumNbQuickSelection, positiveWhole, readDeliveryReceipt, reviewDelivery, type DeliveryProduct } from "./stock-deliveries.ts";
 
 const trophy = { id: "a", name: "Trophy", image: null, crateTypeId: "12", crateName: "International Breweries 12",
   bottlesPerCrate: 12, stock: 7, empties: 23, returnable: true } satisfies DeliveryProduct;
@@ -132,4 +132,89 @@ test("54 International Breweries sets can be selected once across the five invoi
   assert.equal(review.lines.reduce((n,l) => n+(l.brewery_returns_out ?? 0),0),54);
   assert.equal(review.lines.find(l => l.product_id==="n")?.brewery_returns_out,undefined);
   assert.equal(draft.returnsOut,0);
+});
+
+test("sealed packs carry no crate and never consume an empties balance", () => {
+  const cans: DeliveryProduct = { ...trophy, id: "cans", name: "Amstel Can", stock: 0, empties: 0,
+    crateTypeId: null, bottlesPerCrate: 24, purchaseOnly: true, returnable: false };
+  const entry = { productId: cans.id, crates: "2", cost: "14000" };
+  const reviewed = reviewDelivery([entry], [cans]);
+  assert.deepEqual(reviewed.lines[0], {
+    product_id: "cans", crates: 2, cost_per_crate: 14000, bottles_per_crate: 24, crate_type_id: null,
+    expected_stock: 0, expected_empties: 0, expects_empties: false,
+  });
+  assert.equal(reviewed.total, 28000);
+  assert.deepEqual(reviewed.empties, []);
+  assert.throws(() => reviewDelivery([{ ...entry, fullCratesOut: "1" }], [cans]), /what went out/);
+  assert.throws(() => reviewDelivery([entry], [{ ...cans, returnable: true }]), /No verified crate/);
+  const line = { productId: "cans", name: "Amstel Can", crates: 2, subtotal: 28000, costPerCrate: 14000,
+    packKind: "carton_cans", returnable: false, bottlesPerCrate: 24 };
+  const receipt = {id:"pack",receivedOn:"2026-12-12",total:28000,lines:[line]};
+  assert.deepEqual(readDeliveryReceipt(receipt), receipt);
+  for (const malformed of [{ ...line, returnable: true }, { ...line, fullCratesOut: 0 }, { ...line, emptyBottlesOut: 1 }]) {
+    assert.equal(readDeliveryReceipt({ ...receipt, lines:[malformed] }), null);
+  }
+});
+
+test("offer the Medium Heineken NB shortcut at zero but never select it automatically", () => {
+  const medium = {...trophy, catalogueId:"8c0fed6f-0241-4f32-b8fa-a35b16da2e69",
+    crateTypeId:"medium-20",bottlesPerCrate:20,purchaseOnly:true,brewery:"NB" as const,returnedSets:4,empties:0};
+  const line = {productId: medium.id, crates:"2", cost:"18000"};
+  const before = reviewDelivery([line],[medium]);
+  assert.equal(before.lines[0].full_crates_out,0);
+  assert.equal(before.lines[0].brewery_returns_out,undefined);
+  const quick = mediumNbQuickSelection(medium,2,0,2);
+  assert.deepEqual(quick,{fullCratesOut:"2",returnedOut:"2",swapOut:""});
+  const after = reviewDelivery([{...line,...quick}],[medium]);
+  assert.equal(after.lines[0].brewery_returns_out,2);
+  assert.equal(after.lines[0].expected_brewery_returns,4);
+  assert.equal(after.lines[0].expected_empties,0);
+  assert.equal(mediumNbQuickSelection(medium,2,0,3),null);
+  assert.equal(mediumNbQuickSelection(medium,2,1,0),null);
+  assert.equal(mediumNbQuickSelection({...medium,catalogueId:"other-nb"},2,0,0),null);
+});
+
+test("a first drink and stocked drink share the exact empty crate count on one review", () => {
+  const ice = { ...trophy, id: "0-new", firstCatalogueId: "published-ice", name: "Big Ice", stock: 0, empties: 3, purchaseOnly: true };
+  const stocked = { ...trophy, empties: 3 };
+  const cart = [{ productId: ice.id, crates: "1", cost: "16850" },
+    { productId: stocked.id, crates: "2", cost: "9300" }];
+  assert.throws(() => reviewDelivery(cart, [ice, stocked]), /how many full empties went out for Big Ice/);
+  assert.equal(reviewDelivery(cart, [ice, stocked], true).total, 35450);
+  const missingStockedOut = [{ ...cart[0], fullCratesOut: "1" }, cart[1]];
+  assert.throws(() => reviewDelivery(missingStockedOut, [ice, stocked]), /how many full empties went out for Trophy/);
+  const sent = [missingStockedOut[0], { ...cart[1], fullCratesOut: "2" }];
+  const reviewed = reviewDelivery(sent, [ice, stocked]);
+  assert.equal(reviewed.total, 35450);
+  assert.equal(reviewed.cratesOut, 3);
+  assert.deepEqual(reviewed.lines.map(l => [l.catalogue_id, l.expected_empties]), [["published-ice", 3], [undefined, 2]]);
+  assert.throws(() => reviewDelivery(sent, [{ ...ice, crateTypeId: null }, stocked]), /Check what went out/);
+});
+
+test("actual pooled brewery counts can be partial across multiple breweries without spending exact crates or loose bottles", () => {
+  const nb1 = { ...trophy, id: "nb-a", crateTypeId: "nb-12", brewery: "NB" as const, returnedSets: 8 };
+  const nb2 = { ...fish, id: "nb-b", crateTypeId: "nb-20", brewery: "NB" as const, returnedSets: 8 };
+  const ib = { ...trophy, brewery: "IB" as const, returnedSets: 7 };
+  const gn = { ...trophy, id: "gn-a", crateTypeId: "gn-12", brewery: "GN" as const, returnedSets: 4 };
+  const products = [nb1, nb2, ib, gn];
+  const cart = [{ productId: nb2.id, crates: "2", cost: "8000" },
+    { productId: nb1.id, crates: "1", cost: "8000" },
+    { productId: ib.id, crates: "2", cost: "8000" },
+    { productId: gn.id, crates: "0", loose: 3, cost: "8000", outBottles: "3" }];
+  const draft = reviewDelivery(cart.map(({ outBottles: _ignored, ...line }) => line), products, true);
+  assert.deepEqual(pooledPurchaseGroups(draft.items).map(group => [group.brewery, group.max]), [["NB", 3], ["IB", 2]]);
+  const lines = applyPooledPurchaseCounts(cart, draft.items, { NB: "2", IB: "1" });
+  const review = reviewDelivery(lines, products);
+  assert.equal(review.crates, 5);
+  assert.equal(review.loose, 3);
+  assert.equal(review.cratesOut, 0);
+  assert.equal(review.bottlesOut, 0);
+  assert.deepEqual(review.returnedEmpties.map(row => [row.brewery, row.before, row.used]), [["IB", 7, 1], ["NB", 8, 2]]);
+  assert.deepEqual(review.lines.filter(row => row.brewery_returns_out).map(row => [row.product_id, row.brewery_returns_out, row.expected_brewery_returns]), [["a", 1, 7], ["nb-a", 1, 8], ["nb-b", 1, 7]]);
+  assert.throws(() => applyPooledPurchaseCounts(cart, draft.items, { NB: "4" }), /up to 3/);
+  assert.throws(() => applyPooledPurchaseCounts(cart, draft.items, { NB: "1.5" }), /up to 3/);
+  assert.throws(() => applyPooledPurchaseCounts(cart, draft.items, { GN: "1" }), /cannot be used/);
+  const exactOnly = reviewDelivery(draft.items.slice(0, 1).map(({ product }) => ({ productId: product.id, crates: "1", cost: "8000" })), [{ ...nb2, returnedSets: 0 }], true);
+  assert.deepEqual(pooledPurchaseGroups(exactOnly.items), []);
+  assert.throws(() => applyPooledPurchaseCounts(cart, exactOnly.items, { NB: "1" }), /cannot be used/);
 });

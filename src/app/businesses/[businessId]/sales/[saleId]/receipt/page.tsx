@@ -181,6 +181,14 @@ export default async function BusinessSaleReceiptPage({
           </div>)}
         </dl>
       </section>}
+      {shareAllowed && shareTenders && <section aria-label="Verified payment methods" className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] px-4 py-3 sm:px-5">
+        <h2 className="text-sm font-extrabold">How drinks were paid</h2>
+        <dl className="mt-1.5 divide-y divide-[var(--rule)] text-sm">
+          {shareTenders.map(tender => <div key={tender.method} className="flex justify-between gap-3 py-1.5">
+            <dt>{methodLabel(tender.method)}</dt><dd className="font-bold tabular-nums">{formatSaleTicketNaira(tender.amount)}</dd>
+          </div>)}
+        </dl>
+      </section>}
       {deposit && <DepositReceiptSummary formatAmount={formatSaleTicketNaira} payment={deposit} voided={sale.receipt_status==="voided"} empties={empties} />}
       {account&&<AccountReceiptSummary formatAmount={formatSaleTicketNaira} account={account} voided={sale.receipt_status==="voided"} />}
       {allocations?.failed && <p role="status" className="text-sm">Later payments couldn’t load. The original checkout is shown.</p>}

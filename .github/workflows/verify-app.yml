@@ -7,6 +7,7 @@ on:
       - "public/icons/depotflow*"
       - "scripts/probe-hosted-auth-signup*.mjs"
       - "scripts/compare-pg17-schema*.mjs"
+      - "scripts/test-medium-repeat-action.test.mjs"
       - "docs/release-evidence/production-schema-fingerprint-20261019.json"
       - "package.json"
       - "package-lock.json"
@@ -46,6 +47,9 @@ jobs:
 
       - name: PG17 clone fingerprint comparison safety regressions (offline)
         run: node --test scripts/compare-pg17-schema.test.mjs
+
+      - name: Repeat purchase server action contract (no network)
+        run: node --experimental-strip-types --test scripts/test-medium-repeat-action.test.mjs
 
       - name: Typecheck
         run: npm run typecheck

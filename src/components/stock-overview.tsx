@@ -7,7 +7,7 @@ import { splitBottles } from "@/domain/quantity";
 import { ProductImage } from "@/components/product-image";
 import { CustomerIcon } from "@/components/customer-icon";
 
-type Drink = { purchaseOnly?: boolean; id: string; name: string; size?: string | null; image: string | null; stock: number | null; units: number; returnable: boolean; receive?: string; count?: string };
+type Drink = { purchaseOnly?: boolean; id: string; name: string; size?: string | null; image: string | null; stock: number | null; units: number; returnable: boolean; receive?: string; count?: string; price?: string };
 export type StockCount = { id: string; name: string; detail?: string | null; quantity: number };
 type Filter = "all" | "available" | "empty" | "uncounted";
 type View = "drinks" | "empties";
@@ -120,7 +120,8 @@ export function StockOverview({ name, drinks, drinkCount, complete, crates, bott
         {shownDrinks.length ? <ul aria-label="Drinks on hand" className="divide-y divide-[var(--rule)] px-3 sm:px-4">
           {shownDrinks.map(d => <li key={d.id} className="grid min-h-14 grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-2 py-2 sm:gap-3">
             <div className="size-9 shrink-0 overflow-hidden rounded-lg bg-[var(--surface-soft)]"><ProductImage src={d.image} name={d.name} fallback={<span className="grid size-full place-items-center text-[var(--review-muted)]" aria-hidden="true"><CustomerIcon name="bottle" className="size-5" /></span>} /></div>
-            <div className="min-w-0"><h3 className="break-words text-sm font-semibold leading-5 sm:text-base">{d.name}</h3>{d.size && <p className="text-xs text-[var(--review-muted)]">{d.size}</p>}{d.purchaseOnly && <p className="text-xs text-[var(--review-muted)]">Selling price not set</p>}</div>
+            <div className="min-w-0"><h3 className="break-words text-sm font-semibold leading-5 sm:text-base">{d.name}</h3>{d.size && <p className="text-xs text-[var(--review-muted)]">{d.size}</p>}{d.price ? <Link href={d.price} aria-label={`Set selling price for ${d.name}`} className="mt-1 inline-flex min-h-6 items-center text-xs font-semibold text-emerald-900 underline underline-offset-2">Set selling price</Link>
+              : d.purchaseOnly && <p className="text-xs text-[var(--review-muted)]">Selling price not set</p>}</div>
             <div className="max-w-24 text-right sm:max-w-none">
               <DrinkQuantity drink={d} />
               {d.count && <Link href={d.count} className="inline-flex min-h-11 items-center text-xs font-semibold text-emerald-900">Set count</Link>}

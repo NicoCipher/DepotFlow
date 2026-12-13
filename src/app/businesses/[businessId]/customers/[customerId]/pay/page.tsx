@@ -2,7 +2,7 @@ import { CustomerAccountPage } from "@/components/customer-account-page";
 import { customerEmptiesRpc } from "@/lib/depot/customer-empties-access";
 import { Suspense } from "react";
 import { DepotCustomerEmptiesOwed } from "@/components/depot-customer-empties-owed";
-import { CustomerAccountActivity, CustomerAccountBalances, CustomerBalanceDetail, CustomerActivityRow, CustomerReturnActions } from "@/components/customer-account-ui";
+import { CustomerAccountActivity, CustomerAccountBalances, CustomerActivityRow, CustomerReturnActions } from "@/components/customer-account-ui";
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -59,7 +59,7 @@ export default async function BusinessCustomerPaymentPage({
     supabase.from("sales").select(saleColumns).eq("business_id", businessId).eq("customer_id", customerId)
       .order("business_date", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).order("id").limit(limit),
     supabase.from("walk_in_sale_customers").select("sale_id").eq("business_id", businessId).eq("customer_id", customerId)
-      .order("linked_at", { ascending: false }).order("sale_id").limit(limit),
+      .limit(1),
     supabase.from("customer_payments").select("id,receipt_number,business_date,created_at,amount,receipt_status")
       .eq("business_id", businessId).eq("customer_id", customerId)
       .order("business_date", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).order("id").limit(limit),
@@ -71,11 +71,17 @@ export default async function BusinessCustomerPaymentPage({
     paymentAvailable ? supabase.from("money_owed")
       .select("amount,business_id,customer_id").eq("business_id", businessId).eq("customer_id", customerId).maybeSingle() : null,
   ]);
-  const saleIds = linked.data?.map(row => row.sale_id) ?? [];
-  const attached = saleIds.length > 0 ? await supabase.from("sales").select(saleColumns)
-    .eq("business_id", businessId).is("customer_id", null).in("id", saleIds) : null;
+  const hasLinkedSale = Boolean(linked.data?.length);
+  // The link date is not the business date. Join at the sales query so the
+  // same order as direct sales is applied before the database limits results.
+  const attached = hasLinkedSale ? await supabase.from("sales")
+    .select(`${saleColumns},walk_in_sale_customers!walk_in_sale_customers_business_id_sale_id_fkey!inner(customer_id)`)
+    .eq("business_id", businessId).is("customer_id", null)
+    .eq("walk_in_sale_customers.customer_id", customerId)
+    .order("business_date", { ascending: false, nullsFirst: false })
+    .order("created_at", { ascending: false }).order("id").limit(limit) : null;
   const historyIncomplete = Boolean(direct.error || linked.error || attached?.error || payments.error ||
-    (saleIds.length && attached?.data?.length !== saleIds.length));
+    (hasLinkedSale && !attached?.data?.length));
   const sales = new Map([...(direct.data ?? []), ...(attached?.data ?? [])].map(sale => [sale.id, sale]));
   const orderActivity = (a: { date: string | null; createdAt: string | null; id: string },
     b: { date: string | null; createdAt: string | null; id: string }) => (b.date ?? "").localeCompare(a.date ?? "") ||
@@ -122,9 +128,7 @@ export default async function BusinessCustomerPaymentPage({
   const returnLinks = <CustomerReturnActions returnPath={returnPath} canReturnEmpties={canReturnEmpties}
     canReturnDeposits={canReturnDeposits} alignEnd={showPayment}/>;
   const moneyDetails = (
-paymentAvailable && !balanceFailed ? <CustomerBalanceDetail icon="money" label="Money owed" tone={(owed ?? 0) > 0 ? "due" : "neutral"}
-          value={owed === null ? "Not recorded" : formatNaira(owed)}>
-          {(priorEntry?.data || moneyChanges.length > 0 || moneyHistoryMissing || (owed ?? 0) > 0) && <>
+    paymentAvailable && !balanceFailed ? ((priorEntry?.data || moneyChanges.length > 0 || moneyHistoryMissing || (owed ?? 0) > 0) ? <>
             <p className="text-[var(--review-muted)]">Recent changes, not a full statement.</p>
             {priorEntry?.data && <p className="flex flex-wrap justify-between gap-2">
               <span>Opening balance · {formatBusinessDate(priorEntry.data.business_date)}</span>
@@ -142,10 +146,9 @@ paymentAvailable && !balanceFailed ? <CustomerBalanceDetail icon="money" label="
             </ul>}
             {moneyHistoryMissing ? <p role="status">Some balance history couldn’t load.</p> :
               !priorEntry?.data && !moneyChanges.length && <p>No balance changes found in recent activity.</p>}
-          </>}
-        </CustomerBalanceDetail> : <CustomerBalanceDetail icon="money" label="Money owed" value="Unavailable">
-          {paymentAccess.error || balanceFailed ? "The balance couldn’t load. Refresh to try again." : "Money balances aren’t available for this depot yet."}
-        </CustomerBalanceDetail>
+          </> : null) : (
+      <p>{paymentAccess.error || balanceFailed ? "The balance couldn’t load. Refresh to try again." : "Money balances aren’t available for this depot yet."}</p>
+    )
   );
   const moneyUnavailable = !paymentAvailable || balanceFailed;
   return <CustomerAccountPage
@@ -164,7 +167,7 @@ paymentAvailable && !balanceFailed ? <CustomerBalanceDetail icon="money" label="
         businessDate={lagosBusinessDate()} outstanding={owed} returnLinks={returnLinks}
       />}
       {priorEntry && !priorEntry.error && !priorEntry.data && !balanceFailed && !balanceResult?.data &&
-        !historyIncomplete && !activity.length && !saleIds.length &&
+        !historyIncomplete && !activity.length && !hasLinkedSale &&
         <BroughtForwardForm businessId={businessId} customerId={customerId} requestId={randomUUID()} today={lagosBusinessDate()}/>}
     </>}
     history={<CustomerAccountActivity emptyTitle="No activity recorded yet."

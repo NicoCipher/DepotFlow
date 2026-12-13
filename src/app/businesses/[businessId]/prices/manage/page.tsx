@@ -16,7 +16,7 @@ const messages: Record<string, string> = {
 
 export default async function ManageCrateSellingPrices({ params, searchParams }: {
   params: Promise<{ businessId: string }>;
-  searchParams: Promise<{ q?: string; status?: string }>;
+  searchParams: Promise<{ q?: string; status?: string; pending?: string }>;
 }) {
   const [{ businessId }, search] = await Promise.all([params, searchParams]);
   if (!isUuid(businessId)) notFound();
@@ -33,7 +33,9 @@ export default async function ManageCrateSellingPrices({ params, searchParams }:
   const status = typeof search.status === "string" ? search.status : "";
   const query = typeof search.q === "string" ? search.q.trim().slice(0, 80) : "";
   const needles = query.toLocaleLowerCase("en-NG").split(/\s+/).filter(Boolean);
+  const pending = search.pending === "1";
   const matches = prices?.filter(p => {
+    if (pending && !p.needsFirstPrice) return false;
     const label = [p.name, p.size].filter(Boolean).join(" ").toLocaleLowerCase("en-NG");
     return needles.every(needle => label.includes(needle));
   });
@@ -44,8 +46,8 @@ export default async function ManageCrateSellingPrices({ params, searchParams }:
         <CustomerIcon name="chevron" className="size-4 rotate-180" /> Stock
       </Link>
       <p className="mb-1 text-sm font-semibold text-emerald-800">{membership.business_name}</p>
-      <h1 className="font-extrabold">Edit selling prices</h1>
-      <p className="mt-2 text-sm text-[var(--review-muted)]">Full crate prices for drinks with a confirmed crate. Bottle and cost prices stay as they are.</p>
+      <h1 className="font-extrabold">{pending ? "Set selling prices" : "Edit selling prices"}</h1>
+      <p className="mt-2 text-sm text-[var(--review-muted)]">{pending ? "Save a crate price to make each drink available in Sales. Purchase costs stay unchanged." : "Full crate prices for drinks with a confirmed crate. Bottle and cost prices stay as they are."}</p>
     </header>
     {status && Object.hasOwn(messages, status) && (
       <p role={status === "saved" ? "status" : "alert"}
@@ -58,20 +60,21 @@ export default async function ManageCrateSellingPrices({ params, searchParams }:
     ) : <>
       <form method="get" role="search" className="flex items-center gap-2">
         <label htmlFor="manage-crate-price-search" className="sr-only">Find a drink</label>
+        {pending && <input type="hidden" name="pending" value="1" />}
         <input type="search" id="manage-crate-price-search" name="q" defaultValue={query} maxLength={80} placeholder="Search drinks" />
         <button type="submit" className="secondary min-h-12 shrink-0">Search</button>
       </form>
       {!matches?.length && <p role="status" className="rounded-xl border border-[var(--rule)] p-4 text-sm">
-        {query ? "No drinks match that search." : "No returnable crate drinks are ready to price."}
+        {query ? "No drinks match that search." : pending ? "All caught up. No drinks need a first selling price." : "No returnable crate drinks are ready to price."}
       </p>}
       <ul className="space-y-2">
         {matches?.map((p) => (
           <li key={p.id}>
-            <details className="group rounded-xl border border-[var(--rule)] bg-[var(--surface)]">
+            <details open={pending && matches.length === 1} className="group rounded-xl border border-[var(--rule)] bg-[var(--surface)]">
               <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-3 px-3 py-2 [&::-webkit-details-marker]:hidden">
                 <span className="min-w-0 font-semibold">{p.name}{p.size ? " " + p.size : ""}</span>
                 <span className="flex shrink-0 items-center gap-2 text-right text-sm">
-                  <span><strong className="tabular-nums">{p.price === null ? "Not set" : formatNaira(p.price)}</strong>
+                  <span><strong className="tabular-nums">{p.price === null || p.needsFirstPrice ? "Not set" : formatNaira(p.price)}</strong>
                     <span className="block text-xs text-[var(--review-muted)]">per crate</span></span>
                   <CustomerIcon name="chevron" className="size-4 group-open:rotate-90" />
                 </span>
@@ -81,6 +84,7 @@ export default async function ManageCrateSellingPrices({ params, searchParams }:
                 <input type="hidden" name="expectedPrice" value={p.price ?? ""} />
                 <input type="hidden" name="revision" value={p.revision ?? ""} />
                 <input type="hidden" name="q" value={query} />
+                {pending && <input type="hidden" name="pending" value="1" />}
                 <label className="m-0 min-w-32 flex-1 text-sm font-semibold">
                   New crate price (₦)
                   <input className="mt-1 block tabular-nums" name="price" inputMode="numeric" pattern="[1-9][0-9]{0,9}" maxLength={10} required />
