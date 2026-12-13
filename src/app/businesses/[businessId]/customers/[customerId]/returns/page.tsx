@@ -103,7 +103,7 @@ export default async function CustomerReturnsPage({params,searchParams}:{
         <p className="break-words text-sm text-[var(--review-muted)]">{receipts.customerName}</p>
       </div>
     </header>
-    <Suspense><DepotCustomerEmptiesOwed businessId={businessId} customerId={customerId} initiallyOpen /></Suspense>
+    <Suspense><DepotCustomerEmptiesOwed businessId={businessId} customerId={customerId} initiallyOpen packingRehearsal={packingSale!==null} /></Suspense>
     {packingSale && <section aria-labelledby="carry-return-heading" className="border-b border-[var(--rule)] pb-3">
       <h2 id="carry-return-heading" className="font-bold">Carry crates from this sale</h2>
       {!packingRows ? <p role="status">Could not check the carry crates. Reload to try again.</p>

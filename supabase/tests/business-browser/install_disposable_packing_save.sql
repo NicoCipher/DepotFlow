@@ -73,4 +73,19 @@ $fixture$;
 revoke all on function public.disposable_preview_packing_refunds(uuid,uuid,uuid)
  from public,anon,authenticated,service_role;
 grant execute on function public.disposable_preview_packing_refunds(uuid,uuid,uuid) to authenticated;
+create function public.disposable_owner_packing_account(p_business uuid,p_customer uuid)
+returns jsonb language plpgsql stable security definer set search_path='' as $fixture$
+begin
+ perform private.assert_disposable_packing_actor(p_business);
+ if not exists(select from private.business_memberships m join private.businesses d on d.id=m.business_id
+   join public.customers c on c.business_id=d.id and c.id=p_customer
+   where d.id=p_business and d.status='active' and d.legacy_singleton is null
+     and m.user_id=auth.uid() and m.member_kind='owner' and m.status='active')
+ then raise exception 'Packing account unavailable' using errcode='42501'; end if;
+ return private.packing_crates_for_account(p_business,p_customer);
+end
+$fixture$;
+revoke all on function public.disposable_owner_packing_account(uuid,uuid)
+ from public,anon,authenticated,service_role;
+grant execute on function public.disposable_owner_packing_account(uuid,uuid) to authenticated;
 commit;

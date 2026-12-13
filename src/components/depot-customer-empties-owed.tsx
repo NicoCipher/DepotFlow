@@ -1,3 +1,6 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { isUuid } from "@/domain/ids";
+import { canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
 import { createClient } from "@/lib/supabase/server";
 import Link from "next/link";
 import { type ReactNode } from "react";
@@ -10,16 +13,37 @@ import { customerEmptiesRpc } from "@/lib/depot/customer-empties-access";
 const maxRows = 200;
 const number = new Intl.NumberFormat("en-NG");
 
-export async function DepotCustomerEmptiesOwed({ businessId, customerId, initiallyOpen = false, account = false, includeHistory = false, overview }: {
+function readPackingAccount(value:unknown) {
+  if(!value||typeof value!=="object"||!("loans" in value)||!("outstandingCrates" in value)||
+    !Array.isArray(value.loans)||value.loans.length>maxRows||!Number.isSafeInteger(value.outstandingCrates)) return null;
+  const loans: {saleId:string;crateTypeId:string;name:string;quantityOwed:number}[]=[];
+  const seen=new Set<string>();
+  for(const row of value.loans) {
+    if(!row||typeof row.saleId!=="string"||!isUuid(row.saleId)||
+      typeof row.crateTypeId!=="string"||!isUuid(row.crateTypeId)||
+      typeof row.name!=="string"||!row.name.trim()||!Number.isSafeInteger(row.quantityOwed)||row.quantityOwed<1) return null;
+    const key=row.saleId+":"+row.crateTypeId;
+    if(seen.has(key)) return null;
+    seen.add(key);
+    loans.push({saleId:row.saleId,crateTypeId:row.crateTypeId,name:row.name,quantityOwed:row.quantityOwed});
+  }
+  const total=loans.reduce((sum,row)=>sum+row.quantityOwed,0);
+  return Number.isSafeInteger(total)&&total===value.outstandingCrates ? {loans,total} : null;
+}
+
+export async function DepotCustomerEmptiesOwed({ businessId, customerId, initiallyOpen = false, account = false, includeHistory = false, packingRehearsal = false, overview }: {
   businessId: string;
   customerId: string;
   initiallyOpen?: boolean;
   account?: boolean;
   includeHistory?: boolean;
+  packingRehearsal?: boolean;
   overview?: { money: number | null; moneyUnavailable?: boolean; moneyDetails?: ReactNode };
 }) {
   const supabase = await createClient();
-  const [bottles, crates, intakeHistory] = await Promise.all([
+  const canPreviewPacking=packingRehearsal&&canWriteOriginalCheckoutRehearsal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
+    process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,businessId);
+  const [bottles, crates, intakeHistory, packingRead] = await Promise.all([
     supabase.from("bottle_obligations").select("bottle_type,quantity")
       .filter("business_id", "eq", businessId).eq("customer_id", customerId)
       .gt("quantity", 0).order("bottle_type").limit(maxRows + 1),
@@ -30,9 +54,14 @@ export async function DepotCustomerEmptiesOwed({ businessId, customerId, initial
     includeHistory ? customerEmptiesRpc(supabase)("owner_customer_empty_intakes", {
       p_business_id: businessId, p_customer_id: customerId,
     }) : null,
+    canPreviewPacking ? (supabase as SupabaseClient).rpc("disposable_owner_packing_account",{
+      p_business:businessId,p_customer:customerId,
+    }) : null,
   ]);
+  const packing=canPreviewPacking && packingRead && !packingRead.error ? readPackingAccount(packingRead.data)
+    : canPreviewPacking ? null : {loans:[],total:0};
 
-  if (bottles.error || crates.error || !bottles.data || !crates.data ||
+  if (!packing || bottles.error || crates.error || !bottles.data || !crates.data ||
       bottles.data.length > maxRows || crates.data.length > maxRows) {
     if (overview) return <div className="space-y-2">
       <CustomerAccountBalances money={overview.money} moneyUnavailable={overview.moneyUnavailable} crates={null} bottles={null}
@@ -48,7 +77,7 @@ export async function DepotCustomerEmptiesOwed({ businessId, customerId, initial
   }
 
   const totalBottles = bottles.data.reduce((sum, row) => sum + row.quantity, 0);
-  const totalCrates = crates.data.reduce((sum, row) => sum + row.quantity, 0);
+  const totalCrates = crates.data.reduce((sum, row) => sum + row.quantity, packing.total);
   const history = intakeHistory && !intakeHistory.error ? readCustomerPickupHistory(intakeHistory.data) : null;
   const lastLinked = history?.find(pickup => pickup.linkedSettlement);
   const historyUnavailable = includeHistory && history === null;
@@ -68,9 +97,13 @@ export async function DepotCustomerEmptiesOwed({ businessId, customerId, initial
           </li>)}
         </ul>
       </section>;
-  const cratesDetails = crates.data.length > 0 && <section aria-label="Crates owed">
+  const cratesDetails = totalCrates > 0 && <section aria-label="Crates owed">
         <h3 className="text-xs font-semibold text-[var(--review-muted)]">Crates owed</h3>
         <ul className="divide-y divide-[var(--rule)]">
+          {packing.loans.map(row => <li key={row.saleId+":"+row.crateTypeId} className="flex items-center justify-between gap-3 py-2 text-sm">
+            <span className="break-words">{row.name} · Carry crate</span>
+            <strong className="tabular-nums">{number.format(row.quantityOwed)}</strong>
+          </li>)}
           {crates.data.map(row => <li key={row.crate_type_id} className="flex items-center justify-between gap-3 py-2 text-sm">
             <span className="break-words">{row.crate_types?.pocket_count ? `${row.crate_types.name} · ${row.crate_types.pocket_count} pockets` : row.crate_types?.name ?? row.crate_type ?? "Crate type not recorded"}</span>
             <strong className="tabular-nums">{number.format(row.quantity)}</strong>
