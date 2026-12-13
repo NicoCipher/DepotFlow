@@ -1,5 +1,7 @@
 -- Disposable-only candidate. Record money already paid; never send it.
 begin;
+set local lock_timeout='5s';
+set local statement_timeout='60s';
 create table private.packing_refund_paid (
  business_id uuid not null, return_request_id uuid not null, payout_request_id uuid not null,
  actor_id uuid not null references auth.users(id), amount integer not null check(amount>0),
