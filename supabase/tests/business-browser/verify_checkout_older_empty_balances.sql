@@ -78,6 +78,41 @@ end;
 $quote$;
 reset role;
 
+do $validate_credit$
+declare
+  depot constant uuid := 'aac00000-0000-4000-8000-000000000011';
+  customer constant uuid := 'aac00000-0000-4000-8000-000000000021';
+  req constant uuid := 'aac00000-0000-4000-8000-000000000071';
+  inputs constant jsonb := '[{"kind":"crate","type":"aac00000-0000-4000-8000-000000000031","quantity":1,"expectedOutstanding":1},{"kind":"bottle","type":"Synthetic Trophy","quantity":2,"expectedOutstanding":18}]';
+  result jsonb;
+begin
+  if has_function_privilege('authenticated','private.lock_checkout_older_empty_credits(uuid,uuid,uuid,jsonb)','EXECUTE')
+     or has_function_privilege('anon','private.lock_checkout_older_empty_credits(uuid,uuid,uuid,jsonb)','EXECUTE')
+     or has_function_privilege('service_role','private.lock_checkout_older_empty_credits(uuid,uuid,uuid,jsonb)','EXECUTE')
+  then raise exception 'Private credit validation leaked a client grant'; end if;
+  perform set_config('request.jwt.claim.sub','aac00000-0000-4000-8000-000000000001',true);
+  result:=private.lock_checkout_older_empty_credits(depot,customer,req,inputs);
+  if result is distinct from '[{"kind":"bottle","type":"Synthetic Trophy","before":18,"credited":2,"remainingBeforeTodaySale":16},{"kind":"crate","type":"aac00000-0000-4000-8000-000000000031","before":1,"credited":1,"remainingBeforeTodaySale":0}]'::jsonb
+  then raise exception 'The locked credit plan was incorrect: %',result; end if;
+  begin
+    perform private.lock_checkout_older_empty_credits(depot,customer,req,jsonb_set(inputs,'{1,expectedOutstanding}','17'));
+    raise exception 'Stale balance passed' using errcode='PT130';
+  exception when serialization_failure then null;
+  end;
+  begin
+    perform private.lock_checkout_older_empty_credits(depot,customer,req,inputs||inputs);
+    raise exception 'Duplicate credits passed' using errcode='PT130';
+  exception when invalid_parameter_value then null;
+  end;
+  perform set_config('request.jwt.claim.sub','aac00000-0000-4000-8000-000000000002',true);
+  begin
+    perform private.lock_checkout_older_empty_credits(depot,customer,req,inputs);
+    raise exception 'Other depot validated an owner credit' using errcode='PT130';
+  exception when insufficient_privilege then null;
+  end;
+end;
+$validate_credit$;
+
 do $unchanged$
 begin
   if (select quantity from public.crate_obligations where customer_id='aac00000-0000-4000-8000-000000000021')<>1
