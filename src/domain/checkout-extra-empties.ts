@@ -4,10 +4,10 @@ import type { EmptiesMatchResult } from "./sale-empties.ts";
 type Scope = { depotId: string; customerId: string };
 type Identity = { kind: "crate" | "bottle"; type: string };
 type Piece = Identity & { quantity: number };
-type Debt = Scope & Identity & { debtId: string; outstanding: number };
+type Debt = Scope & Identity & { outstanding: number };
 type Decision = Piece & (
   | { disposition: "hold" | "unallocated" }
-  | { disposition: "older_debt"; debtId: string; expectedOutstanding: number }
+  | { disposition: "older_debt"; expectedOutstanding: number }
 );
 type Assigned = Decision & Scope;
 
@@ -54,13 +54,15 @@ export function planCheckoutExtraEmpties(
       remaining.set(key({ kind, type }), quantity);
     }
   }
-  const byDebt = new Map<string, Debt>();
+  // These are pre-sale balance buckets, not individual past sale debts.
+  const byType = new Map<string, Debt>();
   for (const debt of earlierDebts) {
     if (debt.depotId !== scope.depotId || debt.customerId !== scope.customerId ||
-        !exactUuid(debt.debtId) || !validQty(debt.outstanding) || byDebt.has(debt.debtId))
+        !validQty(debt.outstanding))
       throw new Error("Earlier empties owed could not be confirmed.");
-    key(debt);
-    byDebt.set(debt.debtId, debt);
+    const piece = key(debt);
+    if (byType.has(piece)) throw new Error("Earlier empties owed could not be confirmed.");
+    byType.set(piece, debt);
   }
 
   const quarantined: Assigned[] = [];
@@ -75,13 +77,13 @@ export function planCheckoutExtraEmpties(
       kind: decision.kind, type: decision.type, quantity: decision.quantity };
     let operation: string;
     if (decision.disposition === "older_debt") {
-      const debt = byDebt.get(decision.debtId);
-      if (!debt || key(debt) !== piece || debt.outstanding !== decision.expectedOutstanding ||
+      const debt = byType.get(piece);
+      if (!debt || debt.outstanding !== decision.expectedOutstanding ||
           decision.quantity > debt.outstanding)
         throw new Error("Earlier empties owed changed or use a different physical type.");
-      olderCredits.push({ ...fields, disposition: "older_debt", debtId: debt.debtId,
+      olderCredits.push({ ...fields, disposition: "older_debt",
         expectedOutstanding: debt.outstanding });
-      operation = JSON.stringify(["older_debt", debt.debtId]);
+      operation = JSON.stringify(["older_debt", piece]);
     } else if (decision.disposition === "hold" || decision.disposition === "unallocated") {
       quarantined.push({ ...fields, disposition: decision.disposition });
       operation = JSON.stringify([decision.disposition, piece]);
@@ -96,7 +98,6 @@ export function planCheckoutExtraEmpties(
     throw new Error("Choose how to record each returned empty.");
 
   quarantined.sort((a, b) => compare(key(a), key(b)) || compare(a.disposition, b.disposition));
-  olderCredits.sort((a, b) => compare(a.disposition === "older_debt" ? a.debtId : "",
-    b.disposition === "older_debt" ? b.debtId : ""));
+  olderCredits.sort((a, b) => compare(key(a), key(b)));
   return { quarantined, olderCredits };
 }

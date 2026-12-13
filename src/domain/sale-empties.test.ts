@@ -914,7 +914,6 @@ test("Castle Lite only owes today's bottles; extra Goldberg and NB stay separate
   const customerId = "5b100000-0000-4000-9000-000000000012";
   const nb = "5b100000-0000-4000-9000-000000000021";
   const ib = "5b100000-0000-4000-9000-000000000022";
-  const old = "5b100000-0000-4000-9000-000000000031";
   const scope = { depotId, customerId };
   const localCatalog: SaleCatalog = {
     ...catalog,
@@ -936,8 +935,8 @@ test("Castle Lite only owes today's bottles; extra Goldberg and NB stay separate
   assert.throws(() => assertSaleEmptiesResolved(current));
   const held = { kind: "bottle", type: "Goldberg bottle", quantity: 2, disposition: "hold" } as const;
   const loose = { kind: "crate", type: nb, quantity: 1, disposition: "unallocated" } as const;
-  const olderNB = { ...scope, kind: "crate", type: nb, outstanding: 3, debtId: old } as const;
-  const credited = { ...loose, disposition: "older_debt", debtId: old, expectedOutstanding: 3 } as const;
+  const olderNB = { ...scope, kind: "crate", type: nb, outstanding: 3 } as const;
+  const credited = { ...loose, disposition: "older_debt", expectedOutstanding: 3 } as const;
   assert.deepEqual(planCheckoutExtraEmpties(scope, current, [held, loose], [olderNB]), {
     quarantined: [{ ...scope, ...held }, { ...scope, ...loose }], olderCredits: [],
   });
