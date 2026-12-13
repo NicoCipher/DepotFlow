@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readSaleDraft, emptySaleDraft, changeSaleCustomer, saleSaveConfirmationKey } from "./sale-builder.ts";
 import { updateActiveSale, parkActiveSale, readSaleDrafts, emptySaleDrafts } from "./sale-drafts.ts";
-import { matchesNoDepositPackingReceipt, matchesPackingReceipt, readPackingDepositQuote, readTestNoDepositPackingItems, readTestPackingReceipt } from "./packing-sale-draft.ts";
+import { matchesNoDepositPackingReceipt, matchesPackingReceipt, readPackingDepositQuote, readTestNoDepositPackingItems, readTestPackingReceipt, packingReviewIdentity, packingDepositCheck } from "./packing-sale-draft.ts";
 import { prepareSharedDepotSale } from "./shared-depot-checkout.ts";
 
 const id = (n:string)=>`a7300000-0000-4000-9000-${n.padStart(12,"0")}`;
@@ -80,4 +80,24 @@ test("owner rehearsal receipt shows a separate exact packing deposit or fails cl
  assert.equal(readTestPackingReceipt([],payment),null);
  assert.equal(readTestPackingReceipt(null,null),null);
  assert.deepEqual(readTestPackingReceipt([{...crate,depositTotal:0}],null)?.deposit,null);
+});
+
+test("carry crate quote and collected confirmation are scoped to the exact review and tender",()=>{
+ const scope={businessId:id("8"),ownerId:id("9"),draftId:"active-draft",reviewKey:"reviewed-drinks"};
+ const identity=packingReviewIdentity(scope,packing);
+ assert.ok(identity);
+ const review={identity,quote:{state:"deposit_due" as const,amount:1200,revision:4}};
+ const cash=packingDepositCheck(identity,review,"cash");
+ assert.deepEqual(cash?.deposit,{amount:1200,revision:4,method:"cash"});
+ assert.notEqual(packingDepositCheck(identity,review,"pos")?.key,cash?.key);
+ assert.notEqual(packingDepositCheck(identity,{...review,quote:{...review.quote,revision:5}},"cash")?.key,cash?.key);
+ assert.notEqual(packingDepositCheck(identity,{...review,quote:{...review.quote,amount:1300}},"cash")?.key,cash?.key);
+ for(const change of [{businessId:id("7")},{ownerId:id("7")},{draftId:"another-sale"},{reviewKey:"changed-drinks"}])
+   assert.equal(packingDepositCheck(packingReviewIdentity({...scope,...change},packing),review,"cash"),null);
+ const replacement={...packing,customerId:id("3")};
+ const resized={...packing,selected:[{...packing.selected[0],quantity:2}]};
+ for(const change of [replacement,resized,"needs_review"] as const)
+   assert.equal(packingDepositCheck(packingReviewIdentity(scope,change),review,"cash"),null);
+ assert.equal(packingDepositCheck(identity,review,"mixed"),null);
+ assert.equal(packingDepositCheck(identity,{...review,quote:{state:"no_deposit",amount:0}},"cash"),null);
 });

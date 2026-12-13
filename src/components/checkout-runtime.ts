@@ -22,6 +22,7 @@ export type CheckoutRuntime = {
   exactPriceVersion?: ExactCheckoutPriceVersion;
   packingPreviewOptions?: ReadonlyArray<import("@/domain/packing-crate-selection").PackingOption>;
   packingSaveAvailable?:boolean;
+  reviewPacking?(draft:Parameters<typeof saveSale>[1]):Promise<import("@/domain/packing-sale-draft").PackingDepositQuote|null>;
   refreshSaleCatalog: typeof refreshSaleCatalog;
   readBalance(customerId: string, signal: AbortSignal): Promise<Response>;
   requestSaleReview(customerId:string,signal?:AbortSignal):Promise<SaleReviewResult & {depositRates?:CheckoutDepositRates|null}>;

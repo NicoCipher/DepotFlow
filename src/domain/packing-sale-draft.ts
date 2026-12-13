@@ -122,3 +122,27 @@ export function readPackingDepositQuote(value:unknown,customerId:string,selected
    ||typeof value.termsRevision!=="number"||!Number.isSafeInteger(value.termsRevision)||value.termsRevision<1) return null;
  return {state:"deposit_due",amount:total,revision:value.termsRevision};
 }
+
+/** Identifies the exact local review occurrence; never persist this identity
+ * as proof of payment. A cached quote is not a write authorization. */
+export function packingReviewIdentity(
+ scope: {businessId:string;ownerId:string;draftId:string;reviewKey:string},
+ draft: PackingSaleDraft | undefined,
+): string | null {
+ if (!draft || draft==="needs_review" || !scope.businessId || !scope.ownerId || !scope.draftId || !scope.reviewKey) return null;
+ const reviewed=readPackingSaleDraft(draft,draft.customerId);
+ if (!reviewed || reviewed==="needs_review") return null;
+ const crates=[...reviewed.selected].sort((a,b)=>a.crateTypeId.localeCompare(b.crateTypeId));
+ return JSON.stringify([scope.businessId,scope.ownerId,scope.draftId,scope.reviewKey,reviewed.customerId,crates]);
+}
+
+export type BoundPackingReview = {identity:string; quote:PackingDepositQuote};
+
+export function packingDepositCheck(
+ identity:string|null, review:BoundPackingReview|null, method:unknown,
+): {key:string;deposit:PackingDepositConfirmation}|null {
+ if (!identity || !review || review.identity!==identity || review.quote.state!=="deposit_due") return null;
+ const deposit=readPackingDepositConfirmation({revision:review.quote.revision,amount:review.quote.amount,method});
+ if (!deposit) return null;
+ return {key:JSON.stringify([identity,deposit.revision,deposit.amount,deposit.method]),deposit};
+}
