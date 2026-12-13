@@ -299,4 +299,57 @@ $attach_receipt$;
 set constraints all immediate;
 alter table public.sales enable trigger legacy_scope_business_write;
 
+-- Exercise the installed checkout writer (not a fabricated parent sale)
+-- in the same rollback-only transaction as the candidate older credit.
+alter table public.stock disable trigger legacy_scope_business_write;
+insert into public.stock(product_id,total_bottles,business_id)
+ values('aac00000-0000-4000-8000-000000000041',40,'aac00000-0000-4000-8000-000000000011');
+alter table public.stock enable trigger legacy_scope_business_write;
+do $real_checkout$
+declare
+  depot constant uuid := 'aac00000-0000-4000-8000-000000000011';
+  customer constant uuid := 'aac00000-0000-4000-8000-000000000021';
+  actor constant uuid := 'aac00000-0000-4000-8000-000000000001';
+  req constant uuid := 'aac00000-0000-4000-8000-000000000095';
+  product constant uuid := 'aac00000-0000-4000-8000-000000000041';
+  credit constant jsonb := '[{"kind":"bottle","type":"Synthetic Trophy","quantity":2,"expectedOutstanding":16}]';
+  v_date date := (now() at time zone 'Africa/Lagos')::date;
+  v_sale uuid;
+  v_receipt jsonb;
+  v_lines jsonb;
+begin
+  perform set_config('request.jwt.claim.sub',actor::text,true);
+  -- Local prefix tests do not yet have the scoped pilot; hosted disposable
+  -- release rehearsal does. Never widen the historical gate on that baseline.
+  if to_regclass('private.full_checkout_pilot') is not null then
+    execute 'update private.full_checkout_pilot set business_id=$1,enabled=true where singleton' using depot;
+  else
+    update private.business_sales_gate set enabled=true where singleton;
+  end if;
+  update private.business_selection_gate set enabled=true where singleton;
+  set constraints private.require_checkout_older_empty_credit_receipt deferred;
+  perform private.apply_checkout_older_empty_credits(depot,customer,req,credit);
+  if (select quantity from public.bottle_obligations where business_id=depot and customer_id=customer)<>14
+  then raise exception 'The older credit did not reduce the previous 16 bottles first'; end if;
+  select jsonb_build_array(jsonb_build_object(
+    'productId',p.id,'quantity',jsonb_build_object('crates',0,'fraction',0,'bottles',2),
+    'expected',jsonb_build_object('full',p.full_crate_price,'half',p.half_crate_price,
+      'quarter',p.quarter_crate_price,'bottle',p.bottle_price,'size',p.bottles_per_crate,
+      'crate',p.crate_type_id,'returnable',p.bottles_returnable,'bottleType',p.bottle_type,'stock',40),
+    'returnedCrates',0,'returnedBottles',0)) into v_lines from public.products p where p.id=product;
+  v_receipt:=private.save_business_sale_v2(depot,req,customer,v_date,2000,'cash',v_lines,'[]','[]');
+  v_sale:=(v_receipt->>'id')::uuid;
+  perform private.attach_checkout_older_empty_credit_receipt(depot,customer,req,v_sale);
+  set constraints private.require_checkout_older_empty_credit_receipt immediate;
+  if v_sale is null or v_receipt->>'total'<>'2000'
+    or (select quantity from public.bottle_obligations where business_id=depot and customer_id=customer)<>16
+    or (select total_bottles from public.stock where product_id=product and business_id=depot)<>38
+    or (select count(*) from public.stock_movements where sale_id=v_sale and business_id=depot)<>1
+    or (select count(*) from private.checkout_extra_empty_receipt_lines
+         where sale_id=v_sale and business_id=depot and disposition='older_debt'
+           and previous_owed=16 and quantity=2 and remaining_before_sale=14)<>1
+  then raise exception 'Previous bottles and today''s sale did not compose atomically: %',v_receipt; end if;
+end;
+$real_checkout$;
+
 rollback;
