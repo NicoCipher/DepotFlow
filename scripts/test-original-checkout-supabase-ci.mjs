@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
+import { verifyMixedLoosePacking } from "./test-packing-mixed-loose-browser.mjs";
 import { verifyRegisteredPackingSales } from "./test-registered-packing-sales-browser.mjs";
 import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
 const api="http://127.0.0.1:54321",app="http://127.0.0.1:3000",db="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
@@ -2523,6 +2524,7 @@ try{
    DEPOTFLOW_PACKING_SALES_DEPOT:depot,DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE:""});
  await waitForApp();
  await verifyRegisteredPackingSales({app,sql,signIn,depot,route,interrupted:interruptedPackingDraft});
+ await verifyMixedLoosePacking({app,sql,signIn,depot,route});
 }finally{
  if(b) await b.close();
  child.kill();
