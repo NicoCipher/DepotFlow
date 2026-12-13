@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { planPackingPhysicalCrateCount as plan, readPackingCountRecovery as recover, readPendingPackingCount } from "./packing-physical-crate-count.ts";
+import { planPackingPhysicalCrateCount as plan, readPackingCountRecovery as recover, readPendingPackingCount, reservePackingCount, acknowledgePackingCount } from "./packing-physical-crate-count.ts";
 
 const initial={
  businessId:"a7300000-0000-4000-9000-000000000001",crateTypeId:"a7300000-0000-4000-9000-000000000031",
@@ -59,4 +59,37 @@ test("combined pending state shares the old slot and rejects another owner",()=>
   {businessDate:"2026-02-31"},{version:3},{ownerId:requestId},{businessId:requestId},{requestId:null},
  ]) assert.deepEqual(read({...row,...delta}),{kind:"invalid"});
  assert.deepEqual(readPendingPackingCount("{",scope),{kind:"invalid"});
+});
+
+test("one held marker survives reload, missing receipts, and old format overlap",async()=>{
+ const ownerId="a7300000-0000-4000-8000-000000000003";
+ const requestId="a7300000-0000-4000-9000-000000000041";
+ const scope={depotId:initial.businessId,ownerId};
+ const key=`depotflow:depot-crate-count:v1:${scope.depotId}:${ownerId}`;
+ const row={...initial,version:2 as const,ownerId,requestId,totalPhysical:4,businessDate:"2026-12-13"};
+ const state=new Map<string,string>();
+ const storage={
+  getItem:(k:string)=>state.get(k)??null,
+  setItem:(k:string,v:string)=>{state.set(k,v);},
+  removeItem:(k:string)=>{state.delete(k);},
+ };
+ const locks={request:async(k:string,_options:unknown,callback:()=>void)=>{
+  assert.equal(k,key);callback();
+ }} as Pick<LockManager,"request">;
+ const ordinary=JSON.stringify({version:1,depotId:scope.depotId,ownerId});
+ storage.setItem(key,ordinary);
+ assert.deepEqual(await reservePackingCount(storage,locks,scope,row),{kind:"held"});
+ assert.equal(storage.getItem(key),ordinary);
+ storage.removeItem(key);
+ assert.equal((await reservePackingCount(storage,undefined,scope,row)).kind,"blocked");
+ assert.deepEqual(await reservePackingCount(storage,locks,scope,row),{kind:"reserved",pending:row});
+ assert.deepEqual(await reservePackingCount(storage,locks,scope,row),{kind:"held"});
+ assert.equal(await acknowledgePackingCount(storage,locks,scope,row,{status:"unresolved"}),false);
+ assert.equal(await acknowledgePackingCount(storage,locks,scope,row,{status:"closed",requestId:ownerId,businessId:scope.depotId}),false);
+ assert.equal(readPendingPackingCount(storage.getItem(key),scope).kind,"packing");
+ assert.equal(await acknowledgePackingCount(storage,locks,scope,row,{
+  status:"recorded",businessId:scope.depotId,requestId,crateTypeId:row.crateTypeId,
+  previous:2,quantity:3,totalPhysical:4,reservedPacking:1,businessDate:row.businessDate,
+ }),true);
+ assert.equal(storage.getItem(key),null);
 });
