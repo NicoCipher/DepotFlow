@@ -200,6 +200,54 @@ export async function verifyRegisteredCountApi({app,sql,signIn,owner,other,depot
     } finally {
       await Promise.all([phone.context().close(),foreignPhone.context().close()]);
     }
+    const beforeMobile=countRows();
+    setScope(true,true);
+    const mobileStart=await read();
+    assert.ifError(mobileStart.error);
+    const activePhone=await signIn("rehearsal-owner-a@example.test");
+    try {
+      const url=`${app}/businesses/${depot}/stock/count-crates/${type}`;
+      assert.equal((await activePhone.goto(url)).status(),200);
+      const panel=activePhone.getByRole("region",{name:"Physical crate count",exact:true});
+      const nextPhysical=mobileStart.data.ordinary+mobileStart.data.packing+1;
+      await panel.getByLabel("Crates counted",{exact:true}).fill(String(nextPhysical));
+      await panel.getByRole("button",{name:"Review count",exact:true}).click();
+      await panel.getByRole("group",{name:"Review physical count",exact:true}).waitFor();
+      assert.equal(countRows(),beforeMobile,"Review must not move stock");
+      let dropped=0;
+      await activePhone.route(url,async route=>{
+        if(!dropped && route.request().method()==="POST" && route.request().headers()["next-action"]){
+          const reply=await route.fetch();
+          assert.equal(reply.ok(),true);
+          dropped++;
+          return route.abort();
+        }
+        return route.continue();
+      });
+      await panel.getByRole("button",{name:"Save count",exact:true}).click();
+      await activePhone.waitForFunction(key=>Boolean(localStorage.getItem(key)),slot);
+      await panel.getByRole("button",{name:"Check previous count",exact:true}).waitFor();
+      assert.equal(dropped,1);
+      assert.equal(countRows(),beforeMobile+1);
+      await activePhone.unroute(url);
+      assert.equal((await activePhone.reload()).status(),200);
+      assert.equal(await panel.getByLabel("Crates counted",{exact:true}).count(),0);
+      await panel.getByRole("button",{name:"Check previous count",exact:true}).click();
+      await panel.getByRole("status").waitFor();
+      assert.match(await panel.getByRole("status").innerText(),new RegExp(`Count recorded: ${nextPhysical} physical crates`));
+      assert.equal(await panel.locator("time").last().getAttribute("datetime"),mobileStart.data.businessDate);
+      await panel.getByRole("button",{name:"Done",exact:true}).click();
+      await panel.getByRole("button",{name:"Done",exact:true}).waitFor({state:"detached"});
+      assert.equal(await activePhone.evaluate(key=>localStorage.getItem(key),slot),null);
+      assert.equal(countRows(),beforeMobile+1);
+      const saved=await read();
+      assert.ifError(saved.error);
+      assert.equal(saved.data.ordinary,mobileStart.data.ordinary+1);
+      assert.equal(saved.data.packing,mobileStart.data.packing);
+      console.log("PASS: signed mobile reviews and saves a single physical Count; a lost reply recovers exact stock without resubmission.");
+    } finally {
+      await activePhone.context().close();
+    }
     console.log("PASS: scoped Count binds the exact request, denies foreign and unbound close, and fences a late save.");
     console.log("PASS: registered Count access exposes only read, write or paused to the exact owner and crate type.");
     console.log("PASS: signed registered Count commits one racing request, fences the stale attempt, and recovers its original dated split during pause without a second count.");

@@ -37,6 +37,11 @@ export default async function RegisteredStockCountPreview({params}: {
       <PackingCountRecovery businessId={businessId} crateTypeId={crateTypeId} ownerId={user.id} paused/>
     </section>;
   }
+  const writeSelected=isConfiguredPackingAccountDepot(businessId,process.env.DEPOTFLOW_PACKING_COUNT_WRITE_DEPOT);
+  const writeAccess=writeSelected ? await (supabase as SupabaseClient).rpc("owner_registered_packing_count_access",{
+    p_business:businessId,p_type:crateTypeId,
+  }) : null;
+  const writeReview=writeAccess?.data==="write" && !writeAccess.error ? preview : undefined;
   const number=(value:number)=>value.toLocaleString("en-NG");
   return <section aria-label="Physical crate count" className="mx-auto w-full max-w-xl space-y-4 pb-8">
     <Link href={`/businesses/${businessId}/stock`} className="depot-flow-control min-h-11">← Stock</Link>
@@ -54,7 +59,8 @@ export default async function RegisteredStockCountPreview({params}: {
       <div className="flex justify-between gap-3 py-2"><dt>Bare crates set aside for packing</dt>
         <dd className="font-semibold tabular-nums">{number(preview.packing)}</dd></div>
     </dl>
-    <PackingCountRecovery businessId={businessId} crateTypeId={crateTypeId} ownerId={user.id}/>
-    <p className="text-sm text-[var(--review-muted)]">Complete sets (a crate with all its empty bottles) are tracked separately. This is a preview; no stock is changed here.</p>
+    <PackingCountRecovery key={`${crateTypeId}:${preview.businessDate}:${preview.ordinaryRevision}:${preview.packingRevision}`}
+      businessId={businessId} crateTypeId={crateTypeId} ownerId={user.id} writeReview={writeReview}/>
+    <p className="text-sm text-[var(--review-muted)]">Complete sets (a crate with all its empty bottles) are tracked separately.{writeReview ? "" : " This is a preview; no stock is changed here."}</p>
   </section>;
 }

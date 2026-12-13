@@ -2525,7 +2525,8 @@ try{
  sql("notify pgrst, 'reload schema'");
  await stopApp();
  child=startApp({...process.env,DEPOTFLOW_PACKING_ACCOUNT_DEPOT:depot,
-   DEPOTFLOW_PACKING_SALES_DEPOT:depot,DEPOTFLOW_PACKING_COUNT_DEPOT:depot,DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE:""});
+   DEPOTFLOW_PACKING_SALES_DEPOT:depot,DEPOTFLOW_PACKING_COUNT_DEPOT:depot,
+   DEPOTFLOW_PACKING_COUNT_WRITE_DEPOT:depot,DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE:""});
  await waitForApp();
  await verifyRegisteredPackingCount({app,sql,signIn,depot,interrupted:interruptedPackingDraft,reportDay});
  if(process.env.DEPOTFLOW_PINNED_COUNT_RECOVERY_FIXTURE) {
