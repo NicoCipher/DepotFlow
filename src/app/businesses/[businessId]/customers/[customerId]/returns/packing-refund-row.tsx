@@ -1,12 +1,14 @@
 "use client";
 
-import { useRef,useState } from "react";
+import { useId,useRef,useState } from "react";
 import { formatSaleTicketNaira } from "@/domain/sale-ticket-money";
 import { recordDisposablePackingRefund } from "./packing-refund-action";
 
 type Props=Parameters<typeof recordDisposablePackingRefund>[0]&{amount:number;paid:boolean};
 
 export function DisposablePackingRefundRow({amount,paid,...scope}:Props) {
+  const methodId=useId();
+  const referenceId=useId();
   const [open,setOpen]=useState(false);
   const [method,setMethod]=useState<"cash"|"transfer">("cash");
   const [ref,setRef]=useState("");
@@ -30,12 +32,14 @@ export function DisposablePackingRefundRow({amount,paid,...scope}:Props) {
       <p>Carry-crate refund due: {formatSaleTicketNaira(amount)}.</p>
       {!open ? <button type="button" className="depot-flow-control" onClick={()=>setOpen(true)}>Record refund paid</button>
       : <div className="space-y-2">
-        <label>Refund method <select value={method} disabled={locked} onChange={event=>{
+        <label htmlFor={methodId}>Refund method</label>
+        <select id={methodId} value={method} disabled={locked} onChange={event=>{
           setMethod(event.target.value==="transfer"?"transfer":"cash");setConfirmed(false);
-        }}><option value="cash">Cash</option><option value="transfer">Bank transfer</option></select></label>
-        {method==="transfer"&&<label className="block">Refund transfer reference
-          <input value={ref} maxLength={80} disabled={locked} onChange={event=>{setRef(event.target.value);setConfirmed(false);}} />
-        </label>}
+        }}><option value="cash">Cash</option><option value="transfer">Bank transfer</option></select>
+        {method==="transfer"&&<div>
+          <label className="block" htmlFor={referenceId}>Refund transfer reference</label>
+          <input id={referenceId} value={ref} maxLength={80} disabled={locked} onChange={event=>{setRef(event.target.value);setConfirmed(false);}} />
+        </div>}
         <label className="flex items-center gap-2"><input type="checkbox" checked={confirmed} disabled={locked}
           onChange={event=>setConfirmed(event.target.checked)} /> I already paid this refund</label>
         {phase==="unconfirmed"&&<p role="status">Could not confirm the refund. Check the same record before trying again.</p>}
