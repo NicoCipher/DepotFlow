@@ -28,6 +28,23 @@ end
 $scope$;
 revoke all on function private.lock_registered_packing_service(uuid,boolean) from public,anon,authenticated,service_role;
 
+-- Presentation only; writers still acquire locks and recheck at the moment of saving.
+create function public.owner_read_registered_packing_service(p_business uuid,p_customer uuid,p_sale uuid)
+returns jsonb language plpgsql stable security definer set search_path='' as $capability$
+declare
+ can_return boolean;
+ can_refund boolean;
+begin
+ perform private.assert_owner_packing_sale(p_business,p_customer,p_sale);
+ select g.return_enabled,g.refund_enabled into can_return,can_refund
+ from private.packing_service_write_gate g where g.business_id=p_business;
+ return jsonb_build_object('returns',coalesce(can_return,false),'refunds',coalesce(can_refund,false));
+end
+$capability$;
+revoke all on function public.owner_read_registered_packing_service(uuid,uuid,uuid)
+ from public,anon,authenticated,service_role;
+grant execute on function public.owner_read_registered_packing_service(uuid,uuid,uuid) to authenticated;
+
 create function public.owner_record_registered_packing_return(
  p_business uuid,p_request uuid,p_sale uuid,p_customer uuid,p_type uuid,p_qty integer,p_reviewed integer
 ) returns jsonb language plpgsql volatile security definer set search_path='' as $return$
