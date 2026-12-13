@@ -8,6 +8,7 @@ on:
       - "scripts/test-packing-count-screen.mjs"
       - "docs/release-evidence/candidate-owner-service-packing-obligations.sql"
       - "docs/release-evidence/candidate-owner-review-packing-checkout.sql"
+      - "docs/release-evidence/candidate-owner-save-packing-checkout.sql"
       - "src/app/businesses/**/sales/**"
       - "src/app/businesses/**/customers/**/returns/**"
       - "src/app/businesses/**/stock/empties/**"

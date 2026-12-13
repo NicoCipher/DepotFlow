@@ -1581,7 +1581,7 @@ try{
    for(const name of ["packing-crate-ledger","packing-deposit-quote","paid-packing-checkout",
      "packing-checkout-recovery","packing-checkout-options","scoped-packing-save","review-scoped-packing","owner-packing-return","packing-refund-record"])
      execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","docs/release-evidence/candidate-"+name+".sql"],{stdio:"inherit"});
-   for(const candidate of ["candidate-owner-service-packing-obligations","candidate-owner-review-packing-checkout"])
+   for(const candidate of ["candidate-owner-service-packing-obligations","candidate-owner-review-packing-checkout","candidate-owner-save-packing-checkout"])
      execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f",`docs/release-evidence/${candidate}.sql`],{stdio:"inherit"});
    execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","supabase/tests/business-browser/install_disposable_packing_review.sql"],{stdio:"inherit"});
    execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","supabase/tests/business-browser/install_disposable_packing_save.sql"],{stdio:"inherit"});
@@ -1851,6 +1851,7 @@ try{
      p_lines:[{...reviewedLine,expected:{...reviewedLine.expected,stock:paidStart[0]}}],
      p_revision:paidReview.data.termsRevision,p_received:1000,p_deposit_method:"transfer"};
    const paidSave=(caller,payload=paidInput)=>caller.rpc("disposable_save_paid_packing",payload);
+   assert.equal((await foreign.rpc("owner_save_paid_packing_checkout",paidInput)).error?.code,"42501");
    assert.equal((await paidSave(foreign)).error?.code,"42501");
    assert.equal((await paidSave(own,{...paidInput,p_received:999})).error?.code,"22023");
    assert.equal(sql(`select count(*) from public.sales where business_id='${depot}' and request_id='${paidInput.p_request}'`),"0");
@@ -1943,6 +1944,8 @@ try{
      sql(`update private.full_checkout_pilot set enabled=false where singleton;
        update private.packing_checkout_gate set enabled=false where business_id='${depot}'`);
      assert.equal((await own.rpc("can_record_business_sale",{p_business_id:depot})).data,false);
+     assert.equal((await own.rpc("owner_save_paid_packing_checkout",paidInput)).error?.code,"42501");
+     assert.equal((await own.rpc("owner_save_no_deposit_packing_checkout",packingRequest)).error?.code,"42501");
      const ordinaryPath=new URL(checkoutPath);
      ordinaryPath.searchParams.delete("packCrate");
      assert.equal((await paidPhone.goto(ordinaryPath.href)).status(),200);
@@ -1969,7 +1972,7 @@ try{
      assert.equal(sql(`select quantity from private.packing_bare_crate_stock where business_id='${depot}' and crate_type_id='${fixtureCrate.id}'`),"0");
      assert.equal(await paidPhone.getByRole("region",{name:"Receipt sharing",exact:true}).count(),0);
      assert.equal(Number(sql(`select count(*) from public.sales where business_id='${depot}'`)),initialSales+1);
-     console.log("PASS: signed paused Sales recovers the exact packing receipt with mixed drink tenders after a lost response, without duplicate deductions.");
+     console.log("PASS: signed owner packing issuance preserves separate deposit and mixed drinks tender; paused Sales recovers its exact receipt after a lost reply with no duplicate.");
      assert.equal(sql(`select enabled from private.packing_checkout_gate where business_id='${depot}'`),"f");
      await paidPhone.getByRole("link",{name:"View carry-crate returns",exact:true}).click();
      const carryReturn=paidPhone.getByRole("region",{name:"Carry crates from this sale",exact:true});

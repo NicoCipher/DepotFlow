@@ -299,7 +299,7 @@ async function saveBusinessSaleInternal(input:Input,packing?:{selection:PackingS
   if (packing && (required!==Boolean(packing.deposit) || quote.state!=="none"))
     return rejectBeforeWrite("The carry-crate deposit changed. Review what to collect.");
   const {data,error}=packing
-    ? await (supabase as SupabaseClient).rpc(packing.deposit?"disposable_save_paid_packing":"disposable_save_no_deposit_packing",{
+    ? await (supabase as SupabaseClient).rpc(packing.deposit?"owner_save_paid_packing_checkout":"owner_save_no_deposit_packing_checkout",{
       p_business:input.businessId,p_request:input.requestId,p_customer:input.customerId,
       p_date:input.businessDate,p_paid:input.paid,p_method:paymentMethodForRpc,p_lines:rpcLines,
       p_returned_crates:actual.crates,p_returned_bottles:actual.bottles,p_selection:packing.selection,
