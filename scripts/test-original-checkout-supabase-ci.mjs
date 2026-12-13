@@ -1823,6 +1823,10 @@ try{
      assert.equal(await paidPhone.getByRole("region",{name:"Receipt sharing",exact:true}).count(),0);
      assert.equal(Number(sql(`select count(*) from public.sales where business_id='${depot}'`)),initialSales+1);
      console.log("PASS: mobile mixed drink tenders and a separate carry-crate deposit recover the original receipt after a lost response, without duplicate deductions.");
+     await paidPhone.getByRole("link",{name:"View carry-crate returns",exact:true}).click();
+     const carryReturn=paidPhone.getByRole("region",{name:"Carry crates from this sale",exact:true});
+     await carryReturn.getByText(fixtureCrate.label,{exact:true}).waitFor();
+     await carryReturn.getByText("1 owed",{exact:true}).waitFor();
      const target={p_business:depot,p_customer:client,p_sale:receiptId};
      const outstanding=await own.rpc("disposable_preview_packing_return",target);
      assert.ifError(outstanding.error);
@@ -1839,6 +1843,8 @@ try{
      const afterReturn=await own.rpc("disposable_preview_packing_return",target);
      assert.ifError(afterReturn.error);
      assert.deepEqual(afterReturn.data,[]);
+     await paidPhone.reload();
+     await carryReturn.getByText("No carry crates still owed on this sale.",{exact:true}).waitFor();
      assert.equal(sql(`select quantity from private.packing_bare_crate_stock where business_id='${depot}' and crate_type_id='${fixtureCrate.id}'`),"1");
      assert.equal(sql(`select count(*) from private.packing_refund_paid where business_id='${depot}' and return_request_id='${returned.p_request}'`),"0");
      const refund={p_business:depot,p_customer:client,p_return:returned.p_request,p_request:randomUUID(),p_amount:1000,p_method:"transfer",p_ref:"BROWSER-PACKING-RETURN-1"};

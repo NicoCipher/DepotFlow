@@ -1,3 +1,5 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
 import { Suspense } from "react";
 import { DepotCustomerEmptiesOwed } from "@/components/depot-customer-empties-owed";
 import Link from "next/link";
@@ -16,9 +18,23 @@ const date = (iso: string) => new Intl.DateTimeFormat("en-NG",{
   day:"numeric",month:"short",year:"numeric",timeZone:"UTC",
 }).format(new Date(`${iso}T12:00:00Z`));
 
+function readPackingReturnPreview(value:unknown) {
+  if (!Array.isArray(value)) return null;
+  const rows: {crateTypeId:string;crateLabel:string;outstanding:number}[]=[];
+  const types=new Set<string>();
+  for(const row of value) {
+    if(!row||typeof row.crateTypeId!=="string"||!isUuid(row.crateTypeId)||types.has(row.crateTypeId)||
+      typeof row.crateLabel!=="string"||!row.crateLabel.trim()||
+      !Number.isSafeInteger(row.outstanding)||row.outstanding<1) return null;
+    types.add(row.crateTypeId);
+    rows.push({crateTypeId:row.crateTypeId,crateLabel:row.crateLabel,outstanding:row.outstanding});
+  }
+  return rows;
+}
+
 export default async function CustomerReturnsPage({params,searchParams}:{
   params: Promise<{businessId:string;customerId:string}>;
-  searchParams: Promise<{page?:string;openPage?:string}>;
+  searchParams: Promise<{page?:string;openPage?:string;packingSale?:string}>;
 }) {
   const {businessId,customerId}=await params;
   if (!isUuid(businessId)||!isUuid(customerId)) notFound();
@@ -39,9 +55,18 @@ export default async function CustomerReturnsPage({params,searchParams}:{
     supabase.rpc("can_record_customer_deposit_return",{p_business_id:businessId}),
     supabase.rpc("owner_customer_refunds_due",{p_business_id:businessId,p_customer_id:customerId}),
   ]);
+  const packingSale=typeof query.packingSale==="string"&&isUuid(query.packingSale)&&
+    canWriteOriginalCheckoutRehearsal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
+      process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,businessId)
+    ? query.packingSale : null;
   const receipts=history.error?null:parseDepositReturnReceipts(history.data,businessId,customerId);
   const openReceipts=open.error?null:parseDepositReturnReceipts(open.data,businessId,customerId);
   if (!receipts||!openReceipts) notFound();
+  const packingPreview=packingSale ? await (supabase as SupabaseClient).rpc("disposable_preview_packing_return",{
+    p_business:businessId,p_customer:customerId,p_sale:packingSale,
+  }) : null;
+  if (packingPreview?.error?.code==="42501") notFound();
+  const packingRows=packingPreview&&!packingPreview.error ? readPackingReturnPreview(packingPreview.data) : null;
   const refundsDue=refunds.error?null:parseCustomerRefundsDue(refunds.data);
   const base=`/businesses/${businessId}/customers`;
   const receiptsPath=`${base}/${customerId}/returns`;
@@ -59,6 +84,14 @@ export default async function CustomerReturnsPage({params,searchParams}:{
       </div>
     </header>
     <Suspense><DepotCustomerEmptiesOwed businessId={businessId} customerId={customerId} initiallyOpen /></Suspense>
+    {packingSale && <section aria-labelledby="carry-return-heading" className="border-b border-[var(--rule)] pb-3">
+      <h2 id="carry-return-heading" className="font-bold">Carry crates from this sale</h2>
+      {!packingRows ? <p role="status">Could not check the carry crates. Reload to try again.</p>
+        : packingRows.length===0 ? <p>No carry crates still owed on this sale.</p>
+        : <ul className="mt-1 space-y-1 text-sm">{packingRows.map(row=>
+          <li key={row.crateTypeId} className="flex justify-between gap-3"><span>{row.crateLabel}</span>
+            <strong className="shrink-0 tabular-nums">{row.outstanding} owed</strong></li>)}</ul>}
+    </section>}
     <GuidedDepositReturn rows={openReceipts.items} moreReceipts={openReceipts.hasMore||openPage>1}
       recording={capability.data===true?{businessId,customerId,actorId:user.id}:null} refundsAvailable={refundsDue!==null} />
     {(openPage>1||openReceipts.hasMore) && <nav aria-label="Open receipt pages" className="flex gap-3">
