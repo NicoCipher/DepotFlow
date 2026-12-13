@@ -244,7 +244,7 @@ export default async function BusinessSaleReceiptPage({
         <SalePaymentForm depot={businessId} sale={saleId} request={randomUUID()} saleDay={sale.business_date}
           today={businessDateInLagos()} remaining={settled.remaining} offers={allocations.data.offers} />}
       {!shareAllowed && <p role="status" className="rounded-xl border border-[var(--rule)] p-4 text-sm">Sharing is unavailable until the payment can be verified on the customer’s copy.</p>}
-      {packingFixture && carryCrates?.length && sale.customer_id ? <Link className="depot-flow-control"
+      {checkingPacking && carryCrates?.length && sale.customer_id ? <Link className="depot-flow-control"
         href={`/businesses/${businessId}/customers/${sale.customer_id}/returns?packingSale=${sale.id}`}>View carry-crate returns</Link> : null}
       {checkingPacking && carryCrates===null && <p role="status" className="text-sm">Could not verify the carry-crate details. Try again.</p>}
       {carryCrateSharingBlocked && <p role="status" className="text-sm">Sharing is unavailable until carry-crate details can be included in the customer’s copy.</p>}

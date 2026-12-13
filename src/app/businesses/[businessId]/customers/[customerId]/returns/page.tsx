@@ -72,25 +72,25 @@ export default async function CustomerReturnsPage({params,searchParams}:{
     supabase.rpc("can_record_customer_deposit_return",{p_business_id:businessId}),
     supabase.rpc("owner_customer_refunds_due",{p_business_id:businessId,p_customer_id:customerId}),
   ]);
-  const packingEnabled=canWriteOriginalCheckoutRehearsal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
+  const packingWriteRehearsal=canWriteOriginalCheckoutRehearsal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
     process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,businessId);
-  const packingSale=packingEnabled&&typeof query.packingSale==="string"&&isUuid(query.packingSale) ? query.packingSale : null;
-  const packingAccount=packingEnabled&&(packingSale!==null||query.packingAccount==="1");
-  const canPaginatePacking=packingAccount||isConfiguredPackingAccountDepot(businessId,process.env.DEPOTFLOW_PACKING_ACCOUNT_DEPOT);
+  const configuredPacking=isConfiguredPackingAccountDepot(businessId,process.env.DEPOTFLOW_PACKING_ACCOUNT_DEPOT);
+  const packingSale=(packingWriteRehearsal||configuredPacking)&&typeof query.packingSale==="string"&&isUuid(query.packingSale) ? query.packingSale : null;
+  const packingAccount=packingWriteRehearsal&&(packingSale!==null||query.packingAccount==="1");
+  const canPaginatePacking=packingAccount||configuredPacking;
+  const allowPackingServiceWrite=packingWriteRehearsal&&!configuredPacking;
   const packingAfter=canPaginatePacking ? readPackingCursor({at:query.packingAt,saleId:query.packingAfterSale,crateTypeId:query.packingAfterType}) : null;
   if (canPaginatePacking && !packingAfter && [query.packingAt,query.packingAfterSale,query.packingAfterType].some(value=>value!==undefined)) notFound();
   const receipts=history.error?null:parseDepositReturnReceipts(history.data,businessId,customerId);
   const openReceipts=open.error?null:parseDepositReturnReceipts(open.data,businessId,customerId);
   if (!receipts||!openReceipts) notFound();
-  const packingPreview=packingSale ? await (supabase as SupabaseClient).rpc("owner_preview_packing_return",{
-    p_business:businessId,p_customer:customerId,p_sale:packingSale,
-  }) : null;
-  if (packingPreview?.error?.code==="42501") notFound();
+  const packingArgs=packingSale ? {p_business:businessId,p_customer:customerId,p_sale:packingSale} : null;
+  const [packingPreview,packingRefundPreview]=packingArgs ? await Promise.all([
+    (supabase as SupabaseClient).rpc("owner_preview_packing_return",packingArgs),
+    (supabase as SupabaseClient).rpc("owner_preview_packing_refunds",packingArgs),
+  ]) : [null,null];
+  if (packingPreview?.error?.code==="42501"||packingRefundPreview?.error?.code==="42501") notFound();
   const packingRows=packingPreview&&!packingPreview.error ? readPackingReturnPreview(packingPreview.data) : null;
-  const packingRefundPreview=packingSale ? await (supabase as SupabaseClient).rpc("owner_preview_packing_refunds",{
-    p_business:businessId,p_customer:customerId,p_sale:packingSale,
-  }) : null;
-  if(packingRefundPreview?.error?.code==="42501") notFound();
   const packingRefundRows=packingRefundPreview&&!packingRefundPreview.error ? readPackingRefundPreview(packingRefundPreview.data) : null;
   const refundsDue=refunds.error?null:parseCustomerRefundsDue(refunds.data);
   const base=`/businesses/${businessId}/customers`;
@@ -113,13 +113,19 @@ export default async function CustomerReturnsPage({params,searchParams}:{
       <h2 id="carry-return-heading" className="font-bold">Carry crates from this sale</h2>
       {!packingRows ? <p role="status">Could not check the carry crates. Reload to try again.</p>
         : packingRows.length===0 ? <p>No carry crates still owed on this sale.</p>
-        : <ul className="mt-1 space-y-1 text-sm">{packingRows.map(row=>
-          <DisposablePackingReturnRow key={row.crateTypeId} {...row} businessId={businessId} customerId={customerId}
-            saleId={packingSale} actorId={user.id} />)}</ul>}
+        : <ul className="mt-1 space-y-1 text-sm">{packingRows.map(row=>allowPackingServiceWrite
+          ? <DisposablePackingReturnRow key={row.crateTypeId} {...row} businessId={businessId} customerId={customerId}
+              saleId={packingSale} actorId={user.id} />
+          : <li key={row.crateTypeId} className="flex justify-between gap-3 py-1">
+              <span>{row.crateLabel}</span><strong>{row.outstanding} owed</strong>
+            </li>)}</ul>}
       {!packingRefundRows ? <p role="status">Could not check carry-crate refunds. Reload to try again.</p>
-        : packingRefundRows.length>0 && <ul aria-label="Carry-crate refunds" className="mt-2 space-y-2 text-sm">{packingRefundRows.map(row=>
-          <DisposablePackingRefundRow key={row.returnId} {...row} businessId={businessId} customerId={customerId}
-            saleId={packingSale} actorId={user.id} />)}</ul>}
+        : packingRefundRows.length>0 && <ul aria-label="Carry-crate refunds" className="mt-2 space-y-2 text-sm">{packingRefundRows.map(row=>allowPackingServiceWrite
+          ? <DisposablePackingRefundRow key={row.returnId} {...row} businessId={businessId} customerId={customerId}
+              saleId={packingSale} actorId={user.id} />
+          : <li key={row.returnId}>{row.paid ? "Carry-crate refund paid" : "Carry-crate refund due"}: <strong>{naira(row.amount)}</strong>.</li>)}</ul>}
+      {!allowPackingServiceWrite && (Boolean(packingRows?.length)||packingRefundRows?.some(row=>!row.paid)) &&
+        <p className="mt-2 text-sm text-[var(--review-muted)]">Carry-crate returns and refunds can only be viewed here for now.</p>}
     </section>}
     <GuidedDepositReturn rows={openReceipts.items} moreReceipts={openReceipts.hasMore||openPage>1}
       recording={capability.data===true?{businessId,customerId,actorId:user.id}:null} refundsAvailable={refundsDue!==null} />

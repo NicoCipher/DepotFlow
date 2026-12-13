@@ -2211,7 +2211,18 @@ try{
    await issued.getByText(/₦1000.*Bank transfer/).waitFor();
    await assertVerifiedTenderRows(configuredPhone,"Verified payment methods",[["Cash",60],["Bank transfer",50]]);
    assert.equal(await configuredPhone.getByRole("region",{name:"Receipt sharing",exact:true}).count(),0);
-   assert.equal(await configuredPhone.getByRole("link",{name:"View carry-crate returns",exact:true}).count(),0);
+   const returnsLink=configuredPhone.getByRole("link",{name:"View carry-crate returns",exact:true});
+   await returnsLink.click();
+   const readOnlyReturns=configuredPhone.getByRole("region",{name:"Carry crates from this sale",exact:true});
+   await readOnlyReturns.getByText("No carry crates still owed on this sale.",{exact:true}).waitFor();
+   await readOnlyReturns.getByText("Carry-crate refund paid:",{exact:false}).waitFor();
+   assert.equal(await readOnlyReturns.getByRole("button").count(),0);
+   const otherCustomer=sql(`select id from public.customers where business_id='${depot}' and id <>
+     (select customer_id from public.sales where id='${signedPaidPackingSale}' and business_id='${depot}') order by id limit 1`);
+   assert.match(otherCustomer,/^[0-9a-f-]{36}$/);
+   assert.equal((await configuredPhone.goto(app+`/businesses/${depot}/customers/${otherCustomer}/returns?packingSale=${signedPaidPackingSale}`)).status(),404);
+   assert.equal((await configuredPhone.goto(app+packingPath)).status(),200);
+   console.log("PASS: configured receipt opens only its owner read-only carry-crate return and refund history.");
    const receiptSignature="public.owner_read_registered_packing_receipt(uuid,uuid)";
    sql(`revoke execute on function ${receiptSignature} from authenticated`);
    try {
