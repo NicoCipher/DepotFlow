@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 
 // Actual disposable PostgreSQL and signed owner tokens. No live connections.
 export async function verifyRegisteredCountApi({sql,owner,other,depot,interrupted}) {
@@ -20,9 +21,14 @@ export async function verifyRegisteredCountApi({sql,owner,other,depot,interrupte
     p_total:draft.ordinary+draft.packing+delta,p_ordinary:draft.ordinary,
     p_ordinary_revision:draft.ordinaryRevision,p_packing:draft.packing,p_packing_revision:draft.packingRevision,
   });
-  assert.equal(wide(),"f");
+  // The shared checkout fixture enables ordinary Count. Test the independent
+  // pilot in isolation, then restore the fixture for subsequent sales checks.
+  const priorWide=wide();
+  assert.match(priorWide,/^[tf]$/);
   const initialRows=countRows();
   try {
+    sql("update private.business_crate_count_gate set enabled=false where singleton");
+    assert.equal(wide(),"f");
     setScope(true,false);
     const initial=await read();
     assert.ifError(initial.error);
@@ -30,7 +36,14 @@ export async function verifyRegisteredCountApi({sql,owner,other,depot,interrupte
     assert.ok(initial.data.packing>=1);
     const one=countPayload(initial.data,randomUUID(),1);
     const two=countPayload(initial.data,randomUUID(),2);
-    assert.equal((await save(owner,one)).error?.code,"42501");
+    // NOTIFY refreshes PostgREST asynchronously. Only retry missing schema
+    // metadata; the write switch remains off, so this probe cannot save.
+    let disabled=await save(owner,one);
+    for(let n=0;disabled.error?.code==="PGRST202" && n<20;n++) {
+      await delay(100);
+      disabled=await save(owner,one);
+    }
+    assert.equal(disabled.error?.code,"42501",disabled.error?.message);
     assert.equal(countRows(),initialRows);
     setScope(true,true);
     const direct=await owner.rpc("count_business_empty_crates",{
@@ -87,5 +100,10 @@ export async function verifyRegisteredCountApi({sql,owner,other,depot,interrupte
     assert.equal(wide(),"f");
     assert.equal(countRows(),initialRows+1);
     console.log("PASS: signed registered Count commits one racing request, fences the stale attempt, and recovers its original dated split during pause without a second count.");
-  } finally { setScope(false,false); }
+  } finally {
+    try { setScope(false,false); }
+    finally {
+      sql("update private.business_crate_count_gate set enabled="+(priorWide==="t"?"true":"false")+" where singleton");
+    }
+  }
 }
