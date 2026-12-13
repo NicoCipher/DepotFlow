@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { planPackingPhysicalCrateCount as plan } from "./packing-physical-crate-count.ts";
+import { planPackingPhysicalCrateCount as plan, readPackingCountRecovery as recover } from "./packing-physical-crate-count.ts";
 
 const initial={
  businessId:"a7300000-0000-4000-9000-000000000001",crateTypeId:"a7300000-0000-4000-9000-000000000031",
@@ -26,4 +26,21 @@ test("same quantities with changed revisions, or another physical type/depot, do
 test("a physical count is still the ordinary count with no packing stock",()=>{
  const empty={...initial,packing:0,packingRevision:"0"};
  assert.deepEqual(plan(empty,empty,3),{status:"ready",expectedOrdinary:2,nextOrdinary:3,totalPhysical:3});
+});
+
+test("recovery proves exactly the original dated reviewed physical count",()=>{
+ const requestId="a7300000-0000-4000-9000-000000000041";
+ const businessDate="2026-12-13";
+ const pending={...initial,requestId,businessDate,totalPhysical:4};
+ const response={status:"recorded",businessId:pending.businessId,crateTypeId:pending.crateTypeId,
+  requestId,businessDate,previous:2,quantity:3,totalPhysical:4,reservedPacking:1};
+ assert.deepEqual(recover(response,pending),{kind:"recorded",ordinary:3,totalPhysical:4,reservedPacking:1,businessDate});
+ assert.deepEqual(recover({status:"unresolved"},pending),{kind:"unresolved"});
+ for(const patch of [
+  {status:"closed"},{reservedPacking:undefined},{totalPhysical:undefined},{businessDate:"2026-12-14"},
+  {reservedPacking:0},{totalPhysical:5},{previous:4},{quantity:4},
+  {requestId:"a7300000-0000-4000-9000-000000000042"},
+  {businessId:"a7300000-0000-4000-9000-000000000002"},
+ ]) assert.deepEqual(recover({...response,...patch},pending),{kind:"invalid"});
+ assert.deepEqual(recover(response,{...pending,businessDate:"2026-02-31"}),{kind:"invalid"});
 });
