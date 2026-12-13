@@ -757,7 +757,9 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     ? {amount:depotDeposit.amount,revision:depotDeposit.revision,method:depotDepositMethod}:undefined;
   const packing=typeof draft.packing==="object" ? draft.packing : null;
   const packingSupported=Boolean(packing && runtime.packingSaveAvailable && scope.kind==="depot" && !walkIn &&
-    draft.paymentMode==="single" && Number(draft.oldDebtPaid)===0 && depotDeposit.state==="none" &&
+    (draft.paymentMode==="single" || (customer?.empties_deposit_required===true &&
+      (draft.paymentMode==="split" || draft.paymentMode==="multi"))) &&
+    Number(draft.oldDebtPaid)===0 && depotDeposit.state==="none" &&
     (customer?.empties_deposit_required===true || (customer?.empties_deposit_required===false && !packing.deposit)));
   const packingNeedsDeposit=packingSupported && customer?.empties_deposit_required===true;
   const packingIdentity=scope.kind==="depot" && activeId && packingNeedsDeposit && packing

@@ -141,5 +141,20 @@ test("disposable carry-crate save keeps exact price and named selection in a dis
  assert.equal(out.input.lines[0].quotedTotalKobo,"40000");
  assert.throws(()=>prepareSharedDepotSale(scope,request,d,confirmed,true),/carry crate/);
  assert.throws(()=>prepareDisposablePackingSale(scope,request,d,{}),/carry crate/);
- assert.throws(()=>prepareDisposablePackingSale(scope,request,d,{...confirmed,deposit:{method:"cash",revision:1,amount:100}}),/single payment/);
+ assert.throws(()=>prepareDisposablePackingSale(scope,request,d,{...confirmed,deposit:{method:"cash",revision:1,amount:100}}),/ordinary deposit/);
+});
+
+test("paid packing rehearsal keeps two drink tenders separate from the crate deposit",()=>{
+ const packing={customerId:id(6),selected:[{crateTypeId:id(5),quantity:1}],deposit:{revision:2,amount:1000,method:"transfer" as const}};
+ const d=draft({packing, paid:"400",paymentMode:"multi",multiMethods:["cash","transfer"],
+  multiReceived:{cash:"250",transfer:"150",pos:"0"},multiOldDebt:{cash:"0",transfer:"0",pos:"0"},
+  lines:[{...recipe,priceMode:"wholesale",quantity:{crates:0,fraction:0,bottles:1}}],
+ });
+ const confirmed={exactPricing:true,exactPriceVersion:"exact-naira10-per-line-v4" as const};
+ const out=prepareDisposablePackingSale(scope,request,d,confirmed);
+ assert.equal(out.input.paymentMethod,"mixed");
+ assert.deepEqual(out.input.tenders,[{method:"cash",amount:250},{method:"transfer",amount:150}]);
+ assert.equal(out.input.deposit,undefined);
+ assert.deepEqual(out.packingDeposit,packing.deposit);
+ assert.throws(()=>prepareDisposablePackingSale(scope,request,{...d,packing:{...packing,deposit:undefined}},confirmed),/confirmed carry-crate deposit/);
 });

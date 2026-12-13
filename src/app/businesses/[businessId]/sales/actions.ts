@@ -52,7 +52,7 @@ export async function saveDisposableBusinessPackingSale(input:Input,selection:Pa
     process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,input?.businessId))
     return unresolved("Carry-crate rehearsal is unavailable.");
   const packing=readPackingSaleDraft({customerId:input.customerId,selected:selection,deposit},input.customerId);
-  if (!packing||packing==="needs_review"||input.deposit||input.previous||input.paymentMethod==="mixed"||
+  if (!packing||packing==="needs_review"||input.deposit||input.previous||(input.paymentMethod==="mixed"&&!packing.deposit)||
     !Array.isArray(input.lines)||input.lines.some(line=>line?.priceVersion!==EXACT_CHECKOUT_PRICE_VERSION))
     return unresolved("Review the exact carry-crate sale again.");
   return saveBusinessSaleInternal(input,{selection:packing.selected,deposit:packing.deposit});
@@ -303,7 +303,7 @@ async function saveBusinessSaleInternal(input:Input,packing?:{selection:PackingS
       p_business:input.businessId,p_request:input.requestId,p_customer:input.customerId,
       p_date:input.businessDate,p_paid:input.paid,p_method:paymentMethodForRpc,p_lines:rpcLines,
       p_returned_crates:actual.crates,p_returned_bottles:actual.bottles,p_selection:packing.selection,
-      ...(packing.deposit?{p_revision:packing.deposit.revision,p_received:packing.deposit.amount,p_deposit_method:packing.deposit.method}:{}),
+      ...(packing.deposit?{p_revision:packing.deposit.revision,p_received:packing.deposit.amount,p_deposit_method:packing.deposit.method,...(split?{p_tenders:split}:{})}:{}),
     })
     : walkIn
     ? await supabase.rpc("save_walk_in_sale",{
