@@ -1283,7 +1283,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
         )}
         {saveUncertain && saleHasWork && (
           <section aria-label="Check interrupted sale" className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-950">
-            <p className="text-sm">DepotFlow couldn’t confirm if this sale saved. Check this attempt before recording it again.</p>
+            <p role="alert" className="text-sm">DepotFlow couldn’t confirm if this sale saved. Check this attempt before pausing, cancelling, or recording it again.</p>
             {step === "review" && <>
               {saveOrCheckControl}
               {closeMissingSaleControl}
