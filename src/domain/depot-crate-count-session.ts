@@ -1,5 +1,5 @@
 import { withBoundedSaleDraftLock } from "./sale-draft-lock.ts";
-import { depotCrateCountStorageKey, readPendingDepotCrateCount, readDepotCrateCountRecovery,
+import { depotCrateCountStorageKey, readPendingDepotCrateCount, readDepotCrateCountRecovery, isClosedDepotCrateCount,
   type PendingDepotCrateCount } from "./depot-crate-count-recovery.ts";
 
 type Scope = Pick<PendingDepotCrateCount, "ownerId" | "depotId">;
@@ -45,7 +45,8 @@ export async function reserveDepotCrateCount(
 }
 
 /** Call only after displaying the authenticated immutable receipt and the
- * owner acknowledges it. A lookup alone never consumes the recovery marker. */
+ * owner acknowledges it, or after showing confirmed permanent cancellation.
+ * A lookup alone never consumes the recovery marker. */
 export async function acknowledgeDepotCrateCount(
   storage: CountStorage, locks: Locks | undefined, scope: Scope,
   reviewed: PendingDepotCrateCount, receipt: unknown,
@@ -57,7 +58,8 @@ export async function acknowledgeDepotCrateCount(
     await withBoundedSaleDraftLock(locks, key, () => {
       const current = readPendingDepotCrateCount(storage.getItem(key), scope);
       if (current.kind !== "pending" || !sameCount(current.count, reviewed) ||
-          readDepotCrateCountRecovery(receipt, current.count).kind !== "recorded") return;
+          (readDepotCrateCountRecovery(receipt, current.count).kind !== "recorded" &&
+            !isClosedDepotCrateCount(receipt, current.count))) return;
       storage.removeItem(key);
       cleared = storage.getItem(key) === null;
     });
@@ -65,4 +67,34 @@ export async function acknowledgeDepotCrateCount(
     return false;
   }
   return cleared;
+}
+
+/** Invoke only after the owner chooses to cancel this unresolved count.
+ * No automatic close on timeout, lookup failure, page leave or reload. */
+export async function closeReviewedDepotCrateCount(
+  storage: CountStorage, locks: Locks | undefined, scope: Scope, reviewed: PendingDepotCrateCount,
+  close: (args: { p_business_id: string; p_request_id: string }) => Promise<unknown>,
+): Promise<{ kind: "recorded" | "closed"; receipt: unknown } | { kind: "unresolved" | "blocked" }> {
+  const key = depotCrateCountStorageKey(scope);
+  if (!key || !locks) return { kind: "blocked" };
+  let matches = false;
+  try {
+    await withBoundedSaleDraftLock(locks, key, () => {
+      const current = readPendingDepotCrateCount(storage.getItem(key), scope);
+      matches = current.kind === "pending" && sameCount(current.count, reviewed);
+    });
+  } catch {
+    return { kind: "blocked" };
+  }
+  if (!matches) return { kind: "blocked" };
+  try {
+    const receipt = await close({ p_business_id: reviewed.depotId, p_request_id: reviewed.requestId });
+    if (readDepotCrateCountRecovery(receipt, reviewed).kind === "recorded")
+      return { kind: "recorded", receipt };
+    if (isClosedDepotCrateCount(receipt, reviewed)) return { kind: "closed", receipt };
+  } catch {
+    // A lost close reply could represent either a committed cancellation or
+    // no cancellation. Retain the marker; a later explicit close is idempotent.
+  }
+  return { kind: "unresolved" };
 }

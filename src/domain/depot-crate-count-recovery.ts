@@ -68,3 +68,9 @@ export function readDepotCrateCountRecovery(
     return {kind:"invalid"};
   return {kind:"recorded",count:pending};
 }
+
+/** A close acknowledgement identifies the exact permanently closed request. */
+export function isClosedDepotCrateCount(result: unknown, pending: PendingDepotCrateCount): boolean {
+  return object(result) && result.status === "closed" &&
+    uuid(result.businessId) === pending.depotId && uuid(result.requestId) === pending.requestId;
+}

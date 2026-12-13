@@ -1,7 +1,7 @@
 import { checkDepotCrateCountReceipt, submitReviewedDepotCrateCount } from "./depot-crate-count-submit.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { reserveDepotCrateCount, acknowledgeDepotCrateCount } from "./depot-crate-count-session.ts";
+import { reserveDepotCrateCount, acknowledgeDepotCrateCount, closeReviewedDepotCrateCount } from "./depot-crate-count-session.ts";
 import { depotCrateCountStorageKey } from "./depot-crate-count-recovery.ts";
 
 const depotId = "45300000-0000-4000-8000-111111111111";
@@ -98,4 +98,36 @@ test("a successful write reply alone cannot prove the exact dated count", async 
   });
   assert.deepEqual(result, { kind: "awaiting_receipt" });
   assert.deepEqual(await reserveDepotCrateCount(storage, locks, scope, later), { kind: "held", count: first });
+});
+
+test("only a matching terminal close can clear the pending marker", async () => {
+  const { storage, locks } = fixture();
+  await reserveDepotCrateCount(storage, locks, scope, first);
+  const closed = { status: "closed", businessId: depotId, requestId: first.requestId };
+  const other = { ...closed, requestId: later.requestId };
+  assert.deepEqual(await closeReviewedDepotCrateCount(storage, locks, scope, first, async () => other),
+    { kind: "unresolved" });
+  assert.equal(await acknowledgeDepotCrateCount(storage, locks, scope, first, other), false);
+  const calls: unknown[] = [];
+  const close = async (args: unknown) => { calls.push(args); return closed; };
+  assert.deepEqual(await closeReviewedDepotCrateCount(storage, locks, scope, later, close),
+    { kind: "blocked" });
+  assert.deepEqual(await closeReviewedDepotCrateCount(storage, locks, scope, first, close),
+    { kind: "closed", receipt: closed });
+  assert.deepEqual(calls, [{ p_business_id: depotId, p_request_id: first.requestId }]);
+  assert.equal((await reserveDepotCrateCount(storage, locks, scope, later)).kind, "held");
+  assert.equal(await acknowledgeDepotCrateCount(storage, locks, scope, first, closed), true);
+  assert.equal((await reserveDepotCrateCount(storage, locks, scope, later)).kind, "reserved");
+  assert.equal(await acknowledgeDepotCrateCount(storage, locks, scope, first, closed), false);
+});
+
+test("cancel never discards a count that actually posted; lost cancellation reply keeps recovery", async () => {
+  const { storage, locks } = fixture();
+  await reserveDepotCrateCount(storage, locks, scope, first);
+  assert.deepEqual(await closeReviewedDepotCrateCount(storage, locks, scope, first, async () => { throw Error("Lost"); }),
+    { kind: "unresolved" });
+  assert.equal((await reserveDepotCrateCount(storage, locks, scope, later)).kind, "held");
+  assert.deepEqual(await closeReviewedDepotCrateCount(storage, locks, scope, first, async () => receipt),
+    { kind: "recorded", receipt });
+  assert.equal((await reserveDepotCrateCount(storage, locks, scope, later)).kind, "held");
 });
