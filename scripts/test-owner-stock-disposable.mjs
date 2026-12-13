@@ -1,5 +1,7 @@
 // In-process disposable PostgreSQL; never accepts a connection string.
 import fs from "node:fs";
+import { createHash } from "node:crypto";
+import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
 import { uuid_ossp } from "@electric-sql/pglite/contrib/uuid_ossp";
@@ -214,7 +216,28 @@ for (const name of [
 await go("docs/release-evidence/candidate-packing-crate-ledger.sql");
 await go("docs/release-evidence/candidate-packing-source-revision.sql");
 await go("docs/release-evidence/candidate-count-physical-crates-with-packing.sql");
-await go("docs/release-evidence/verify-packing-scoped-v4.sql");
+const countRecoveryRoot = process.env.DEPOTFLOW_PINNED_COUNT_RECOVERY_FIXTURE;
+if (countRecoveryRoot) {
+  const pin = [
+    ["check", "36fda14735c306984a8d321d68623b14430523e13e984b7898973a22aa5039f5"],
+    ["close", "cc9d34b4a01ceb4ed23039931520c7c00c526e482e05823033fdd64852d55374"],
+  ];
+  for (const [name, digest] of pin) {
+    const bytes = fs.readFileSync(join(countRecoveryRoot, "docs/release-evidence",
+      "candidate-" + name + "-business-empty-crate-count.sql"));
+    if (createHash("sha256").update(bytes).digest("hex") !== digest)
+      throw new Error("Pinned count recovery fixture changed: " + name);
+    await db.exec(bytes.toString("utf8"));
+  }
+  await go("docs/release-evidence/candidate-compose-crate-count-recovery.sql");
+  const scoped = fs.readFileSync("docs/release-evidence/verify-packing-scoped-v4.sql","utf8");
+  if (!/\nrollback;\s*$/.test(scoped)) throw new Error("Packing fixture must roll back");
+  const recoveryAssertions = fs.readFileSync("docs/release-evidence/verify-composed-crate-count-recovery.sql","utf8");
+  await db.exec(scoped.replace(/\nrollback;\s*$/, () => "\n" + recoveryAssertions + "\nrollback;"));
+  console.log("PASS: full-schema composed count recovers original date and packing split, denies another owner, and rolls back after cancellation.");
+} else {
+  await go("docs/release-evidence/verify-packing-scoped-v4.sql");
+}
 console.log("PASS: physical count of three preserves two ordinary and one reserved packing crate.");
 console.log("PASS: packing stock reclassification rejects stale 2→1→2 reviews and preserves exact replay.");
 console.log("PASS: scoped v4 named packing saves exactly once with original receipt and rolls back on shortage.");
