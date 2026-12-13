@@ -15,6 +15,19 @@ export async function verifyRegisteredCountApi({sql,owner,other,depot,interrupte
   const countRows=()=>Number(sql(`select count(*) from private.combined_physical_crate_counts where business_id='${depot}'`));
   const read=()=>owner.rpc("owner_review_registered_packing_count",{p_business:depot,p_type:type});
   const save=(client,body)=>client.rpc("owner_save_registered_packing_count",body);
+  const access=(client,crate=type,business=depot)=>client.rpc("owner_registered_packing_count_access",{
+    p_business:business,p_type:crate,
+  });
+  const expectAccess=async(mode)=>{
+    const result=await access(owner);
+    assert.ifError(result.error);
+    assert.equal(result.data,mode);
+  };
+  const expectNoAccess=async(attempt)=>{
+    const result=await attempt;
+    assert.equal(result.error?.code,"42501",result.error?.message);
+    assert.equal(result.data,null);
+  };
   const checkArgs=id=>({p_business_id:depot,p_request_id:id});
   const countPayload=(draft,request,delta)=>({
     p_business:depot,p_request:request,p_type:type,p_date:draft.businessDate,
@@ -45,7 +58,12 @@ export async function verifyRegisteredCountApi({sql,owner,other,depot,interrupte
     }
     assert.equal(disabled.error?.code,"42501",disabled.error?.message);
     assert.equal(countRows(),initialRows);
+    await expectAccess("read");
+    await expectNoAccess(access(other));
+    await expectNoAccess(access(owner,randomUUID()));
+    await expectNoAccess(access(owner,type,randomUUID()));
     setScope(true,true);
+    await expectAccess("write");
     const direct=await owner.rpc("count_business_empty_crates",{
       p_business_id:depot,p_request_id:randomUUID(),p_crate_type_id:type,p_business_date:one.p_date,
       p_quantity:initial.data.ordinary+1,p_expected_quantity:initial.data.ordinary,
@@ -88,6 +106,8 @@ export async function verifyRegisteredCountApi({sql,owner,other,depot,interrupte
     assert.equal(countRows(),initialRows+1);
 
     setScope(false,false);
+    await expectAccess("paused");
+    await expectNoAccess(access(other));
     assert.equal((await read()).error?.code,"42501");
     assert.equal((await save(owner,countPayload(after.data,randomUUID(),1))).error?.code,"42501");
     const recovered=await owner.rpc("check_business_empty_crate_count",checkArgs(winner.p_request));
@@ -99,6 +119,7 @@ export async function verifyRegisteredCountApi({sql,owner,other,depot,interrupte
     assert.equal((await other.rpc("check_business_empty_crate_count",checkArgs(winner.p_request))).error?.code,"42501");
     assert.equal(wide(),"f");
     assert.equal(countRows(),initialRows+1);
+    console.log("PASS: registered Count access exposes only read, write or paused to the exact owner and crate type.");
     console.log("PASS: signed registered Count commits one racing request, fences the stale attempt, and recovers its original dated split during pause without a second count.");
   } finally {
     try { setScope(false,false); }

@@ -89,4 +89,27 @@ $save$;
 revoke all on function public.owner_save_registered_packing_count(uuid,uuid,uuid,date,integer,integer,text,integer,text)
  from public,anon,authenticated,service_role;
 grant execute on function public.owner_save_registered_packing_count(uuid,uuid,uuid,date,integer,integer,text,integer,text) to authenticated;
+-- Availability contains no stock, name or date and is distinct from preview.
+-- A paused registered owner can reach recovery without exposing any count.
+create function public.owner_registered_packing_count_access(p_business uuid,p_type uuid)
+returns text language plpgsql stable security definer set search_path='' as $access$
+declare v_mode text;
+begin
+ select case when not s.enabled then 'paused' when s.write_enabled then 'write' else 'read' end
+ into strict v_mode
+ from private.packing_count_review_scope s
+ join private.businesses d on d.id=s.business_id and d.legacy_singleton is null and d.status='active'
+ join private.business_memberships m on m.business_id=d.id and m.user_id=auth.uid()
+   and m.member_kind='owner' and m.status='active'
+ join public.crate_types t on (t.business_id,t.id)=(s.business_id,s.crate_type_id)
+   and not t.is_legacy and t.pocket_count>0
+ where (s.business_id,s.crate_type_id)=(p_business,p_type);
+ return v_mode;
+exception when no_data_found or too_many_rows then
+ raise exception 'Physical Count access unavailable' using errcode='42501';
+end;
+$access$;
+revoke all on function public.owner_registered_packing_count_access(uuid,uuid)
+ from public,anon,authenticated,service_role;
+grant execute on function public.owner_registered_packing_count_access(uuid,uuid) to authenticated;
 commit;
