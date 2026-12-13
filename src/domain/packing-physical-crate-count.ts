@@ -40,3 +40,37 @@ export function planPackingPhysicalCrateCount(
   if(totalPhysical<locked.packing) return {status:"review_packing"};
   return {status:"ready",expectedOrdinary:locked.ordinary,nextOrdinary:totalPhysical-locked.packing,totalPhysical};
 }
+
+type PendingPackingCount = StockReview & {
+  requestId:string;
+  businessDate:string;
+  totalPhysical:number;
+};
+
+type PackingCountRecovery =
+  | {kind:"recorded"; ordinary:number; reservedPacking:number; totalPhysical:number; businessDate:string}
+  | {kind:"unresolved"|"invalid"};
+
+function validBusinessDate(value:string) {
+  if(!/^[2-9]\d{3}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value+"T00:00:00.000Z");
+  return Number.isFinite(date.valueOf()) && date.toISOString().slice(0,10)===value;
+}
+
+/** The UI must compare a recovery result to the locally reviewed combined
+ * request, not to today's stock or to an ordinary-only receipt. A missing
+ * split is not clearance to retry a save. Server authorization is required
+ * before calling this domain decoder. */
+export function readPackingCountRecovery(result:unknown,pending:PendingPackingCount):PackingCountRecovery {
+  if(!isUuid(pending.requestId)||!validBusinessDate(pending.businessDate)) return {kind:"invalid"};
+  const plan=planPackingPhysicalCrateCount(pending,pending,pending.totalPhysical);
+  if(plan.status!=="ready"||!result||typeof result!=="object"||Array.isArray(result)) return {kind:"invalid"};
+  const row=result as Record<string,unknown>;
+  if(row.status==="unresolved") return {kind:"unresolved"};
+  if(row.status!=="recorded"||row.businessId!==pending.businessId||row.requestId!==pending.requestId||
+    row.crateTypeId!==pending.crateTypeId||row.businessDate!==pending.businessDate||
+    row.previous!==plan.expectedOrdinary||row.quantity!==plan.nextOrdinary||
+    row.totalPhysical!==plan.totalPhysical||row.reservedPacking!==pending.packing) return {kind:"invalid"};
+  return {kind:"recorded",ordinary:plan.nextOrdinary,reservedPacking:pending.packing,
+    totalPhysical:plan.totalPhysical,businessDate:pending.businessDate};
+}
