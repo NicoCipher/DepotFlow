@@ -9,6 +9,41 @@ begin
   then raise exception 'Count lookup escaped its read-only owner grant'; end if;
 end;
 $acl$;
+-- The client must not interpret "unresolved" as permission to clear its
+-- marker. A request already on the wire can still acquire the writer lock.
+-- A stale rejection shares 22023 with payload mismatch, so don't classify
+-- from SQLSTATE or from missing history in isolation.
+set local role authenticated;
+select set_config('request.jwt.claim.sub','89b00000-0000-4000-8000-000000000002',true);
+do $pending_not_cancelled$
+declare
+  v_business constant uuid := '89b00000-0000-4000-9000-000000000021';
+  v_crate constant uuid := '89b00000-0000-4000-9000-000000000031';
+  v_delayed constant uuid := '89b00000-0000-4000-9000-000000000106';
+  v_stale constant uuid := '89b00000-0000-4000-9000-000000000105';
+begin
+  if public.check_business_empty_crate_count(v_business,v_delayed)
+       is distinct from '{"status":"unresolved"}'::jsonb
+     or public.check_business_empty_crate_count(v_business,v_stale)
+       is distinct from '{"status":"unresolved"}'::jsonb
+  then raise exception 'Missing requests did not present the same unknown state'; end if;
+
+  -- Simulate the late arrival after the first lookup. Roll back this nested
+  -- block so the original fixture's final audit/stock checks still apply.
+  begin
+    perform public.count_business_empty_crates(v_business,v_delayed,v_crate,5,4,'2026-10-18');
+    if public.check_business_empty_crate_count(v_business,v_delayed)
+       is distinct from jsonb_build_object('status','recorded','requestId',v_delayed,
+         'businessId',v_business,'crateTypeId',v_crate,'previous',4,'quantity',5,
+         'businessDate','2026-10-18'::date)
+    then raise exception 'Originally unresolved request did not produce its exact receipt'; end if;
+    raise sqlstate 'PT113' using message='Rollback synthetic late count';
+  exception when sqlstate 'PT113' then null;
+  end;
+end;
+$pending_not_cancelled$;
+reset role;
+
 update private.business_crate_count_gate set enabled=false where singleton;
 set local role authenticated;
 select set_config('request.jwt.claim.sub','89b00000-0000-4000-8000-000000000002',true);
