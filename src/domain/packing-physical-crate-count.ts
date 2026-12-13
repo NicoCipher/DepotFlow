@@ -167,12 +167,7 @@ export async function acknowledgePackingCount(
     await withBoundedSaleDraftLock(locks,key,()=>{
       const current=readPendingPackingCount(storage.getItem(key),scope);
       if(current.kind!=="packing"||!samePending(current.pending,prior.pending)) return;
-      let closed=false;
-      if(receipt&&typeof receipt==="object"&&!Array.isArray(receipt)) {
-        const row=receipt as Record<string,unknown>;
-        closed=row.status==="closed"&&row.businessId===current.pending.businessId&&row.requestId===current.pending.requestId;
-      }
-      if(!closed&&readPackingCountRecovery(receipt,current.pending).kind!=="recorded") return;
+      if(!isClosedPackingCount(receipt,current.pending)&&readPackingCountRecovery(receipt,current.pending).kind!=="recorded") return;
       storage.removeItem(key);
       cleared=storage.getItem(key)===null;
     });
@@ -180,4 +175,77 @@ export async function acknowledgePackingCount(
     return false;
   }
   return cleared;
+}
+
+type CountIntent = {p_depot:string; p_request:string};
+type PackingWrite = CountIntent & {
+  p_type:string; p_date:string; p_total:number; p_ordinary:number;
+  p_ordinary_revision:string; p_packing:number; p_packing_revision:string;
+};
+type PackingCountActions = {
+  write:(args:PackingWrite)=>Promise<unknown>;
+  lookup:(args:CountIntent)=>Promise<unknown>;
+  close:(args:CountIntent)=>Promise<unknown>;
+};
+type PackingConfirmation = {kind:"recorded"|"closed"; receipt:unknown};
+type PackingResolution = PackingConfirmation | {kind:"awaiting_receipt"|"blocked"};
+type PackingSubmission = PackingResolution | {kind:"held"};
+
+function packingCountIntent(count:StoredPackingCount):CountIntent {
+  return {p_depot:count.businessId,p_request:count.requestId};
+}
+
+function isClosedPackingCount(receipt:unknown,pending:StoredPackingCount) {
+  if(!receipt||typeof receipt!=="object"||Array.isArray(receipt)) return false;
+  const row=receipt as Record<string,unknown>;
+  return row.status==="closed"&&row.businessId===pending.businessId&&row.requestId===pending.requestId;
+}
+
+/** One explicit save, only after a fresh shared reservation. Never retry a
+ * write or close automatically. Only the dated receipt resolves a save. */
+export async function submitReviewedPackingCount(
+  storage:CountStorage,locks:CountLocks|undefined,scope:PackingCountScope,
+  proposal:StoredPackingCount,actions:Pick<PackingCountActions,"write"|"lookup">,
+):Promise<PackingSubmission> {
+  const reserved=await reservePackingCount(storage,locks,scope,proposal);
+  if(reserved.kind!=="reserved") return reserved;
+  const pending=reserved.pending;
+  try {
+    await actions.write({...packingCountIntent(pending),p_type:pending.crateTypeId,
+      p_date:pending.businessDate,p_total:pending.totalPhysical,p_ordinary:pending.ordinary,
+      p_ordinary_revision:pending.ordinaryRevision,p_packing:pending.packing,
+      p_packing_revision:pending.packingRevision});
+  } catch {
+    return {kind:"awaiting_receipt"};
+  }
+  return resolveReviewedPackingCount(storage,locks,scope,pending,"check",actions.lookup);
+}
+
+/** Match the exact local pending record first. The caller chooses "close"
+ * only after an explicit cancel. The server arbitrates close vs save;
+ * changing tabs or losing either reply never clears the reservation. */
+export async function resolveReviewedPackingCount(
+  storage:CountStorage,locks:CountLocks|undefined,scope:PackingCountScope,
+  reviewed:StoredPackingCount,mode:"check"|"close",request:PackingCountActions["lookup"|"close"],
+):Promise<PackingResolution> {
+  const key=recoverySlot(scope), prior=readPendingPackingCount(JSON.stringify(reviewed),scope);
+  if(!key||!locks||prior.kind!=="packing") return {kind:"blocked"};
+  let matches=false;
+  try {
+    await withBoundedSaleDraftLock(locks,key,()=>{
+      const current=readPendingPackingCount(storage.getItem(key),scope);
+      matches=current.kind==="packing"&&samePending(current.pending,prior.pending);
+    });
+  } catch {
+    return {kind:"blocked"};
+  }
+  if(!matches) return {kind:"blocked"};
+  try {
+    const receipt=await request(packingCountIntent(prior.pending));
+    if(readPackingCountRecovery(receipt,prior.pending).kind==="recorded") return {kind:"recorded",receipt};
+    if(mode==="close"&&isClosedPackingCount(receipt,prior.pending)) return {kind:"closed",receipt};
+  } catch {
+    // A lost or ambiguous reply is not proof that nothing happened.
+  }
+  return {kind:"awaiting_receipt"};
 }

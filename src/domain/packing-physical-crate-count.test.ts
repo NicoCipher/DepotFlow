@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { planPackingPhysicalCrateCount as plan, readPackingCountRecovery as recover, readPendingPackingCount, reservePackingCount, acknowledgePackingCount } from "./packing-physical-crate-count.ts";
+import { planPackingPhysicalCrateCount as plan, readPackingCountRecovery as recover, readPendingPackingCount, reservePackingCount, acknowledgePackingCount, resolveReviewedPackingCount, submitReviewedPackingCount } from "./packing-physical-crate-count.ts";
 
 const initial={
  businessId:"a7300000-0000-4000-9000-000000000001",crateTypeId:"a7300000-0000-4000-9000-000000000031",
@@ -92,4 +92,74 @@ test("one held marker survives reload, missing receipts, and old format overlap"
   previous:2,quantity:3,totalPhysical:4,reservedPacking:1,businessDate:row.businessDate,
  }),true);
  assert.equal(storage.getItem(key),null);
+});
+
+function transportFixture() {
+ const ownerId="a7300000-0000-4000-8000-000000000003";
+ const requestId="a7300000-0000-4000-9000-000000000041";
+ const scope={depotId:initial.businessId,ownerId};
+ const key=`depotflow:depot-crate-count:v1:${scope.depotId}:${ownerId}`;
+ const row={...initial,version:2 as const,ownerId,requestId,totalPhysical:4,businessDate:"2026-12-13"};
+ const state=new Map<string,string>();
+ const storage={
+  getItem:(k:string)=>state.get(k)??null,
+  setItem:(k:string,v:string)=>{state.set(k,v);},
+  removeItem:(k:string)=>{state.delete(k);},
+ };
+ const locks={request:async(k:string,_options:unknown,callback:()=>void)=>{
+  assert.equal(k,key); callback();
+ }} as Pick<LockManager,"request">;
+ const recorded={status:"recorded",businessId:scope.depotId,requestId,crateTypeId:row.crateTypeId,
+  previous:2,quantity:3,totalPhysical:4,reservedPacking:1,businessDate:row.businessDate};
+ const closed={status:"closed",businessId:scope.depotId,requestId};
+ return {scope,key,row,storage,locks,recorded,closed};
+}
+
+test("only a fresh reviewed packing reservation dispatches one write with exact revisions as strings",async()=>{
+ const {scope,key,row,storage,locks,recorded}=transportFixture();
+ const events:string[]=[];
+ const actions={write:async(args:unknown)=>{
+  events.push("write"); assert.ok(storage.getItem(key));
+  assert.deepEqual(args,{p_depot:scope.depotId,p_request:row.requestId,p_type:row.crateTypeId,
+   p_date:row.businessDate,p_total:4,p_ordinary:2,p_ordinary_revision:"7",p_packing:1,p_packing_revision:"3"});
+  return {status:"recorded"};
+ },lookup:async(args:unknown)=>{
+  events.push("lookup"); assert.deepEqual(args,{p_depot:scope.depotId,p_request:row.requestId});
+  return recorded;
+ }};
+ assert.deepEqual(await submitReviewedPackingCount(storage,locks,scope,row,actions),{kind:"recorded",receipt:recorded});
+ assert.deepEqual(await submitReviewedPackingCount(storage,locks,scope,row,actions),{kind:"held"});
+ assert.deepEqual(events,["write","lookup"]);
+ assert.ok(storage.getItem(key));
+});
+
+test("lost write and malformed receipt never trigger a retry or release the count",async()=>{
+ const {scope,key,row,storage,locks,recorded}=transportFixture();
+ let writes=0,lookups=0;
+ const actions={write:async()=>{ writes++; throw new Error("lost"); },
+  lookup:async()=>{lookups++;return recorded;}};
+ assert.deepEqual(await submitReviewedPackingCount(storage,locks,scope,row,actions),{kind:"awaiting_receipt"});
+ assert.deepEqual(await submitReviewedPackingCount(storage,locks,scope,row,actions),{kind:"held"});
+ assert.equal(writes,1); assert.equal(lookups,0);
+ assert.deepEqual(await resolveReviewedPackingCount(storage,locks,scope,row,"check",async()=>({...recorded,reservedPacking:undefined})),
+  {kind:"awaiting_receipt"});
+ assert.deepEqual(await resolveReviewedPackingCount(storage,locks,scope,row,"check",actions.lookup),
+  {kind:"recorded",receipt:recorded});
+ assert.ok(storage.getItem(key)); assert.equal(lookups,1);
+});
+
+test("explicit close can confirm save won or close won; checks never claim cancellation",async()=>{
+ const {scope,key,row,storage,locks,recorded,closed}=transportFixture();
+ await reservePackingCount(storage,locks,scope,row);
+ const unexpected=async()=>{assert.fail("must not send a request");};
+ assert.deepEqual(await resolveReviewedPackingCount(storage,locks,scope,{...row,totalPhysical:5},"close",unexpected),{kind:"blocked"});
+ assert.deepEqual(await resolveReviewedPackingCount(storage,locks,{...scope,ownerId:row.requestId},row,"close",unexpected),{kind:"blocked"});
+ assert.deepEqual(await resolveReviewedPackingCount(storage,locks,scope,row,"close",async()=>{throw new Error("lost");}),{kind:"awaiting_receipt"});
+ assert.deepEqual(await resolveReviewedPackingCount(storage,locks,scope,row,"check",async()=>closed),{kind:"awaiting_receipt"});
+ assert.deepEqual(await resolveReviewedPackingCount(storage,locks,scope,row,"close",async()=>({...closed,requestId:row.ownerId})),{kind:"awaiting_receipt"});
+ assert.deepEqual(await resolveReviewedPackingCount(storage,locks,scope,row,"close",async()=>recorded),{kind:"recorded",receipt:recorded});
+ assert.deepEqual(await resolveReviewedPackingCount(storage,locks,scope,row,"close",async()=>closed),{kind:"closed",receipt:closed});
+ assert.ok(storage.getItem(key));
+ assert.equal(await acknowledgePackingCount(storage,locks,scope,row,closed),true);
+ assert.deepEqual(await resolveReviewedPackingCount(storage,locks,scope,row,"close",unexpected),{kind:"blocked"});
 });
