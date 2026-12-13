@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { verifyPackingCountScreen } from "./test-packing-count-screen.mjs";
 import { spawn, execFileSync } from "node:child_process";
+import { once } from "node:events";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
@@ -60,12 +61,29 @@ if(process.env.DEPOTFLOW_PINNED_COUNT_RECOVERY_FIXTURE) {
  process.env.DEPOTFLOW_CRATE_COUNT_E2E_OWNER=current.data.user.id;
  process.env.DEPOTFLOW_CRATE_COUNT_E2E="I_VERIFY_SYNTHETIC_CRATE_COUNT_ONLY";
 }
-const child=spawn(process.execPath,["node_modules/next/dist/bin/next","dev","--hostname","127.0.0.1","--port","3000"],{stdio:"inherit",env:process.env});
+const startApp=(env)=>spawn(process.execPath,["node_modules/next/dist/bin/next","dev","--hostname","127.0.0.1","--port","3000"],{stdio:"inherit",env});
+let child=startApp(process.env);
 let b;
+async function waitForApp(){
+ for(let i=0;i<90;i++){
+  if (child.exitCode!==null || child.signalCode!==null) throw new Error("App exited before readiness");
+  try { if((await fetch(app+"/sign-in",{signal:AbortSignal.timeout(2500)})).ok) return; } catch {}
+  await delay(1000);
+ }
+ assert.fail("App did not start");
+}
+async function stopApp(){
+ if (child.exitCode!==null || child.signalCode!==null) return;
+ const timer=new AbortController();
+ const timeout=setTimeout(()=>timer.abort(),10000);
+ try {
+   const stopped=once(child,"exit",{signal:timer.signal});
+   child.kill();
+   await stopped;
+ } finally { clearTimeout(timeout); }
+}
 try{
- let ready=false;
- for(let i=0;i<90;i++){try{if((await fetch(app+"/sign-in",{signal:AbortSignal.timeout(2500)})).ok){ready=true;break;}}catch{} await delay(1000);}
- assert.ok(ready,"App did not start");
+ await waitForApp();
  b=await chromium.launch();
  async function signIn(email, initialPath="/sign-in"){
   const ctx=await b.newContext({viewport:{width:393,height:852},isMobile:true,hasTouch:true,timezoneId:depotTimezone});
@@ -2147,6 +2165,43 @@ try{
  try {
    await verifyRepeatMediumBrowser({page:medium,sql,ownerClient:clients.get(depot)});
  } finally { await medium.context().close(); }
+
+ // Reboot the disposable app with the exact-server configured READ path.
+ // Do not repurpose the synthetic checkout flag or URL to select it.
+ const [cust,expected]=sql(`select customer_id::text||'|'||
+   (sum(issued-returned)+coalesce((select sum(o.quantity) from public.crate_obligations o
+     where o.business_id=l.business_id and o.customer_id=l.customer_id and o.quantity>0),0))::text
+   from private.packing_crate_loans l where business_id='${depot}' and returned<issued
+   group by business_id,customer_id order by customer_id limit 1`).split("|");
+ assert.match(cust,/^[0-9a-f-]{36}$/);
+ assert.ok(Number(expected)>0);
+ execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","docs/release-evidence/candidate-owner-packing-account-access.sql"],{stdio:"inherit"});
+ sql("notify pgrst, 'reload schema'");
+ await stopApp();
+ child=startApp({...process.env,DEPOTFLOW_PACKING_ACCOUNT_DEPOT:depot,DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE:""});
+ await waitForApp();
+ const configuredPhone=await signIn("rehearsal-owner-a@example.test");
+ const accountPath=`/businesses/${depot}/customers/${cust}/pay`;
+ try {
+   assert.equal((await configuredPhone.goto(app+accountPath)).status(),200);
+   await configuredPhone.getByRole("button",{name:/^Empty crates owed/}).click();
+   const region=configuredPhone.getByRole("region",{name:"Crates owed",exact:true});
+   await region.getByText(/· Carry crate$/, {exact:false}).first().waitFor();
+   assert.equal(Number(await region.getAttribute("data-crates-owed")),Number(expected));
+   await configuredPhone.getByText("Empty bottles owed",{exact:true}).waitFor();
+   const bottleTile=configuredPhone.getByText("Empty bottles owed",{exact:true}).locator("..").locator("..");
+   const bottlesBefore=await bottleTile.innerText();
+   assert.doesNotMatch(bottlesBefore,/Unavailable/);
+   const signature="public.owner_read_registered_packing_account(uuid,uuid,timestamptz,uuid,uuid)";
+   sql(`revoke execute on function ${signature} from authenticated`);
+   try {
+     await configuredPhone.reload();
+     await configuredPhone.getByRole("status").filter({hasText:/Carry-crate balances couldn’t load/}).waitFor();
+     assert.equal(await bottleTile.innerText(),bottlesBefore);
+     assert.match(await configuredPhone.getByText("Empty crates owed",{exact:true}).locator("..").locator("..").innerText(),/Unavailable/);
+   } finally { sql(`grant execute on function ${signature} to authenticated`); }
+   console.log("PASS: configured signed mobile customer account needs no test query and retains bottle totals when the packing permission is unavailable.");
+ } finally { await configuredPhone.context().close(); }
 }finally{
  if(b) await b.close();
  child.kill();
