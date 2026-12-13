@@ -845,7 +845,32 @@ try{
  });
  await screen.getByRole("button",{name:"Confirm & save sale",exact:true}).click();
  await droppedResponse;
- await screen.getByRole("button",{name:"Check Sale",exact:true}).waitFor();
+ const interrupted=screen.getByRole("region",{name:"Check interrupted sale",exact:true});
+ const checkSale=interrupted.getByRole("button",{name:"Check Sale",exact:true});
+ await checkSale.waitFor();
+ await interrupted.getByRole("alert").getByText(/couldn’t confirm if this sale saved/).waitFor();
+ assert.equal(await screen.getByRole("button",{name:"Check Sale",exact:true}).count(),1);
+ await p.evaluate(()=>window.scrollTo({top:0,behavior:"instant"}));
+ await p.waitForFunction(()=>document.documentElement.scrollTop===0);
+ const checkBox=await checkSale.boundingBox();
+ assert.ok(checkBox&&checkBox.y>=0&&checkBox.y+checkBox.height<=p.viewportSize().height,
+   "Check Sale must be visible by the warning without scrolling");
+ // An unavailable lookup must not unlock the original draft or start a new save.
+ const sameRoute=url=>url.pathname===route;
+ const interruptCheck=intercepted=>intercepted.request().method()==="POST"&&intercepted.request().headers()["next-action"]
+   ? intercepted.abort() : intercepted.fallback();
+ await p.route(sameRoute,interruptCheck);
+ try {
+   const unavailable=p.waitForEvent("requestfailed",{predicate:req=>new URL(req.url()).pathname===route&&
+     req.method()==="POST"&&Boolean(req.headers()["next-action"])});
+   await checkSale.click();
+   await unavailable;
+   await interrupted.getByRole("alert").waitFor();
+   await checkSale.waitFor();
+   assert.equal(await screen.getByRole("button",{name:"Confirm & save sale",exact:true}).count(),0);
+   assert.equal(await screen.getByRole("button",{name:/close.*attempt/i}).count(),0);
+ } finally { await p.unroute(sameRoute,interruptCheck); }
+ console.log("PASS: signed mobile shows one Check Sale beside the alert without scrolling and leaves the draft locked when lookup is unavailable.");
  assert.equal(dropped,true);
  assert.equal(Number(sql("select count(*) from public.sales where business_id='"+depot+"'")),before+1,"first response was dropped after exactly one commit");
  // Pause before the operator learns whether the sale committed, then
