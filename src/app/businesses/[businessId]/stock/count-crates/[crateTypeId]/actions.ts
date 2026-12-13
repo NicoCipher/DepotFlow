@@ -23,6 +23,12 @@ async function runRegisteredCountAction(
   // The database rechecks membership and exact write scope in the
   // transaction. Checked receipts remain recoverable during write pause.
   const rpc = supabase as SupabaseClient;
+  if (operation === "save") {
+    // Registration binds one request to its reviewed crate without moving
+    // stock. A missing confirmation is not permission to attempt a save.
+    const intent = await rpc.rpc("owner_register_packing_count_intent", command.save);
+    if (intent.error || intent.data !== true) return null;
+  }
   const { data, error } = operation === "save"
     ? await rpc.rpc("owner_save_registered_packing_count", command.save)
     : await rpc.rpc("check_business_empty_crate_count", command.check);

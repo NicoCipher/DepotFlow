@@ -15,6 +15,10 @@ export async function verifyRegisteredCountApi({app,sql,signIn,owner,other,depot
   const countRows=()=>Number(sql(`select count(*) from private.combined_physical_crate_counts where business_id='${depot}'`));
   const read=()=>owner.rpc("owner_review_registered_packing_count",{p_business:depot,p_type:type});
   const save=(client,body)=>client.rpc("owner_save_registered_packing_count",body);
+  const register=(client,body)=>client.rpc("owner_register_packing_count_intent",body);
+  const closeScoped=(client,id,crate=type)=>client.rpc("owner_close_registered_packing_count",{
+    p_business:depot,p_type:crate,p_request:id,
+  });
   const access=(client,crate=type,business=depot)=>client.rpc("owner_registered_packing_count_access",{
     p_business:business,p_type:crate,
   });
@@ -70,6 +74,19 @@ export async function verifyRegisteredCountApi({app,sql,signIn,owner,other,depot
     });
     assert.equal(direct.error?.code,"42501");
     assert.equal((await save(other,one)).error?.code,"42501");
+    assert.equal((await register(other,one)).error?.code,"42501");
+    assert.equal((await save(owner,one)).error?.code,"23514");
+    assert.equal((await closeScoped(owner,one.p_request)).error?.code,"42501");
+    for(const candidate of [one,two]) {
+      const first=await register(owner,candidate), repeated=await register(owner,candidate);
+      assert.ifError(first.error);
+      assert.ifError(repeated.error);
+      assert.equal(first.data,true);
+      assert.equal(repeated.data,true);
+    }
+    assert.equal((await register(owner,{...one,p_total:one.p_total+1})).error?.code,"23514");
+    assert.equal((await closeScoped(owner,one.p_request,randomUUID())).error?.code,"42501");
+    assert.equal((await closeScoped(other,one.p_request)).error?.code,"42501");
 
     // Simulate two signed checkout tabs using precisely the same read snapshot.
     const attempts=[one,two];
@@ -94,12 +111,13 @@ export async function verifyRegisteredCountApi({app,sql,signIn,owner,other,depot
     const absent=await owner.rpc("check_business_empty_crate_count",checkArgs(loser.p_request));
     assert.ifError(absent.error);
     assert.equal(absent.data.status,"unresolved");
-    const closed=await owner.rpc("close_business_empty_crate_count",checkArgs(loser.p_request));
+    const closed=await closeScoped(owner,loser.p_request);
     assert.ifError(closed.error);
     assert.equal(closed.data.status,"closed");
-    // Use the fresh stock revisions so only the explicit close denies this save.
-    const late=await save(owner,countPayload(after.data,loser.p_request,1));
+    // The exact frozen payload must hit its closed fence before old revisions.
+    const late=await save(owner,loser);
     assert.equal(late.error?.code,"23514");
+    assert.match(late.error?.message,/closed and cannot be saved/);
     const still=await read();
     assert.ifError(still.error);
     assert.deepEqual(still.data,after.data);
@@ -113,7 +131,7 @@ export async function verifyRegisteredCountApi({app,sql,signIn,owner,other,depot
     const recovered=await owner.rpc("check_business_empty_crate_count",checkArgs(winner.p_request));
     assert.ifError(recovered.error);
     assert.deepEqual(recovered.data,receipt);
-    const closeAfterSave=await owner.rpc("close_business_empty_crate_count",checkArgs(winner.p_request));
+    const closeAfterSave=await closeScoped(owner,winner.p_request);
     assert.ifError(closeAfterSave.error);
     assert.deepEqual(closeAfterSave.data,receipt);
     assert.equal((await other.rpc("check_business_empty_crate_count",checkArgs(winner.p_request))).error?.code,"42501");
@@ -154,6 +172,7 @@ export async function verifyRegisteredCountApi({app,sql,signIn,owner,other,depot
     } finally {
       await Promise.all([phone.context().close(),foreignPhone.context().close()]);
     }
+    console.log("PASS: scoped Count binds the exact request, denies foreign and unbound close, and fences a late save.");
     console.log("PASS: registered Count access exposes only read, write or paused to the exact owner and crate type.");
     console.log("PASS: signed registered Count commits one racing request, fences the stale attempt, and recovers its original dated split during pause without a second count.");
   } finally {

@@ -52,6 +52,40 @@ begin
   perform public.count_business_empty_crates(d,gen_random_uuid(),t,ordinary+1,ordinary,day);
   raise exception 'Direct ordinary writer escaped broad pause' using errcode='PT029';
  exception when insufficient_privilege then null; end;
+ begin
+  perform public.owner_save_registered_packing_count(d,request,t,day,ordinary+packing+1,ordinary,orv,packing,prv);
+  raise exception 'Unbound Count accepted' using errcode='PT029';
+ exception when check_violation then null; end;
+ begin
+  perform public.owner_close_registered_packing_count(d,t,request);
+  raise exception 'Unbound Count closed' using errcode='PT029';
+ exception when insufficient_privilege then null; end;
+ perform public.owner_register_packing_count_intent(d,request,t,day,ordinary+packing+1,ordinary,orv,packing,prv);
+ perform public.owner_register_packing_count_intent(d,request,t,day,ordinary+packing+1,ordinary,orv,packing,prv);
+ if (select count(*) from private.registered_packing_count_intents where (business_id,request_id)=(d,request))<>1
+ then raise exception 'Count review did not bind exactly once'; end if;
+ begin
+  perform public.owner_register_packing_count_intent(d,request,t,day,ordinary+packing+2,ordinary,orv,packing,prv);
+  raise exception 'Mutated review rebound' using errcode='PT029';
+ exception when check_violation then null; end;
+ update private.business_crate_count_gate set enabled=true where singleton;
+ begin
+  perform public.count_business_empty_crates(d,request,t,ordinary+1,ordinary,day);
+  raise exception 'Ordinary writer consumed bound Count' using errcode='PT029';
+ exception when serialization_failure then
+  if sqlerrm<>'Review the combined physical crate count' then raise; end if;
+ end;
+ -- Also exercise the new ledger trigger independently of the older
+ -- public writer's guard on positive reserved packing stock.
+ begin
+  insert into private.business_empty_crate_counts(business_id,request_id,actor_id,crate_type_id,
+    expected_quantity,previous_quantity,new_quantity,business_date)
+  values(d,request,a::uuid,t,ordinary,ordinary,ordinary+1,day);
+  raise exception 'Ordinary ledger consumed bound Count' using errcode='PT029';
+ exception when check_violation then
+  if sqlerrm<>'Registered physical Count requires its combined writer' then raise; end if;
+ end;
+ update private.business_crate_count_gate set enabled=false where singleton;
  receipt:=public.owner_save_registered_packing_count(d,request,t,day,ordinary+packing+1,ordinary,orv,packing,prv);
  if receipt is distinct from public.owner_save_registered_packing_count(d,request,t,day,ordinary+packing+1,ordinary,orv,packing,prv)
   or (receipt->>'status',receipt->>'businessDate') is distinct from ('recorded',day::text)
@@ -63,7 +97,8 @@ begin
  then raise exception 'Scoped Count lost date, split, replay, or scope'; end if;
  update private.packing_count_review_scope set enabled=false,write_enabled=false where (business_id,crate_type_id)=(d,t);
  if public.owner_registered_packing_count_access(d,t) is distinct from 'paused'
-  or public.check_business_empty_crate_count(d,request) is distinct from receipt then
+  or public.check_business_empty_crate_count(d,request) is distinct from receipt
+  or public.owner_close_registered_packing_count(d,t,request) is distinct from receipt then
   raise exception 'Pause hid Count receipt'; end if;
 end;
 $scope_probe$;
