@@ -10,10 +10,10 @@ import type { CheckoutRuntime } from "@/components/checkout-runtime";
 import { requestSharedDepotBalance,requestSharedDepotReview } from "@/domain/shared-depot-review";
 import type { SaleCatalog } from "@/domain/sale-builder";
 import type { CheckoutDepositRates } from "@/domain/checkout-deposit";
-import { saveOriginalCheckoutRehearsal,recoverOriginalCheckoutRehearsal,saveOriginalDepotPilotSale,recoverOriginalDepotPilotSale,closeMissingOriginalDepotPilotSale,saveOriginalPackingRehearsal,recoverOriginalPackingRehearsal,reviewOriginalPackingRehearsal } from "./shared-checkout-actions";
+import { saveOriginalCheckoutRehearsal,recoverOriginalCheckoutRehearsal,saveOriginalDepotPilotSale,recoverOriginalDepotPilotSale,closeMissingOriginalDepotPilotSale,saveOriginalPackingRehearsal,recoverOriginalPackingRehearsal,reviewOriginalPackingRehearsal,recoverRegisteredPackingCheckout,closeRegisteredPackingCheckout } from "./shared-checkout-actions";
 
-export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite,pilot=false,exactPriceVersion,initiallyShowPaused=false,packingPreviewOptions,packingRehearsal=false}:{
-  businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;depositRates:CheckoutDepositRates|null;allowSyntheticWrite:boolean;pilot?:boolean;exactPriceVersion?:ExactCheckoutPriceVersion|null;initiallyShowPaused?:boolean;packingPreviewOptions?:CheckoutRuntime["packingPreviewOptions"];packingRehearsal?:boolean;
+export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite,pilot=false,exactPriceVersion,initiallyShowPaused=false,packingPreviewOptions,packingRehearsal=false,registeredPackingRecovery=false}:{
+  businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;depositRates:CheckoutDepositRates|null;allowSyntheticWrite:boolean;pilot?:boolean;exactPriceVersion?:ExactCheckoutPriceVersion|null;initiallyShowPaused?:boolean;packingPreviewOptions?:CheckoutRuntime["packingPreviewOptions"];packingRehearsal?:boolean;registeredPackingRecovery?:boolean;
 }) {
   const runtime=useMemo<CheckoutRuntime>(()=>{
     const scope={businessId,sessionOwnerId};
@@ -56,9 +56,13 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
         : noWrite,
       recoverSale:canWrite ? (requestId,draft)=>draft.packing===undefined
         ? recover(scope,requestId)
-        : packingFixture ? recoverOriginalPackingRehearsal(scope,requestId,draft) : noWrite()
+        : packingFixture ? recoverOriginalPackingRehearsal(scope,requestId,draft)
+          : pilot && registeredPackingRecovery ? recoverRegisteredPackingCheckout(scope,requestId,draft) : noWrite()
         : noWrite,
-      closeMissingSale:pilot ? requestId=>closeMissingOriginalDepotPilotSale(scope,requestId) : undefined,
+      closeMissingSale:pilot ? (requestId,draft)=>draft.packing===undefined
+        ? closeMissingOriginalDepotPilotSale(scope,requestId)
+        : registeredPackingRecovery ? closeRegisteredPackingCheckout(scope,requestId,draft) : noWrite()
+        : undefined,
       splitEnabled:canWrite,
       multiEnabled:canWrite,
       links:{
@@ -69,7 +73,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
         customers:`${root}/customers`,
       },
     };
-  },[businessId,sessionOwnerId,depositRates,allowSyntheticWrite,pilot,exactPriceVersion,packingPreviewOptions,packingRehearsal]);
+  },[businessId,sessionOwnerId,depositRates,allowSyntheticWrite,pilot,exactPriceVersion,packingPreviewOptions,packingRehearsal,registeredPackingRecovery]);
   return <section aria-label={pilot?"Original depot checkout":"Original checkout rehearsal"}>
     {pilot ? <>
       <nav aria-label="Depot shortcuts" className="mb-2 hidden flex-wrap gap-x-2 gap-y-1 sm:flex">
@@ -85,8 +89,8 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
 
 /** Same test route after a pause. Check only the pending original-screen
  * reference; the paused surface has neither a catalogue nor a sale action. */
-export function PausedOriginalCheckoutRehearsal({businessId,sessionOwnerId,pilot=false,packingRehearsal=false}:{
-  businessId:string;sessionOwnerId:string;pilot?:boolean;packingRehearsal?:boolean;
+export function PausedOriginalCheckoutRehearsal({businessId,sessionOwnerId,pilot=false,packingRehearsal=false,registeredPackingRecovery=false}:{
+  businessId:string;sessionOwnerId:string;pilot?:boolean;packingRehearsal?:boolean;registeredPackingRecovery?:boolean;
 }) {
   const sales=useSaleDrafts({kind:"depot",businessId,ownerId:sessionOwnerId});
   const [busy,start]=useTransition();
@@ -107,15 +111,15 @@ export function PausedOriginalCheckoutRehearsal({businessId,sessionOwnerId,pilot
         try {
           const scope={businessId,sessionOwnerId};
           const isPacking=pending.draft.packing!==undefined;
-          if(isPacking&&!packingRehearsal) {
+          if(isPacking&&!packingRehearsal&&!(pilot&&registeredPackingRecovery)) {
             setMessage("Could not check this carry-crate sale yet. Keep its reference and don’t record it again.");
             return;
           }
           const result=isPacking
-            ? await recoverOriginalPackingRehearsal(scope,resumeId,pending.draft)
+            ? await (packingRehearsal?recoverOriginalPackingRehearsal:recoverRegisteredPackingCheckout)(scope,resumeId,pending.draft)
             : await (pilot?recoverOriginalDepotPilotSale:recoverOriginalCheckoutRehearsal)(scope,resumeId);
           if("recovered" in result && result.recovered) {
-            setReceipt({saleId:result.recovered.saleId,packing:isPacking});
+            setReceipt({saleId:result.recovered.saleId,packing:isPacking&&packingRehearsal});
             // Keep the original reference after failed cleanup rather than replacing it.
             if(!await sales.complete(resumeId)) setMessage("The receipt was found, but this device could not clear the draft.");
           } else setMessage(result.error);

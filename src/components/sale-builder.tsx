@@ -1208,12 +1208,13 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                       const id = missingReceiptFor;
                       if (!close || closingReceipt.current || pending ||
                           !sales.state.active?.saveUncertain || sales.state.active.id !== id) return;
+                      const pendingDraft = sales.state.active.draft;
                       closingReceipt.current = true;
                       setConfirmCloseFor(null);
                       setMissingReceiptFor(null);
                       startTransition(async () => {
                         try {
-                          const result = await close(id);
+                          const result = await close(id,pendingDraft);
                           if ("recovered" in result && result.recovered) {
                             setRecoveredReceipt(result.recovered);
                             if (!await sales.complete(id)) setMessage(saleSaveUncertainMessage);

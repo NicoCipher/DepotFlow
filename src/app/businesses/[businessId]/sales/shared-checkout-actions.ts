@@ -11,6 +11,8 @@ import { checkBusinessSale, saveBusinessSale, saveDisposableBusinessPackingSale 
 import { createClient } from "@/lib/supabase/server";
 import { readDepotOriginalPilotAccess } from "@/lib/businesses/sales-availability";
 import { isUuid } from "@/domain/ids";
+import { isConfiguredPackingAccountDepot } from "@/domain/packing-account-access";
+import { registeredPackingRecovery } from "@/domain/registered-packing-recovery";
 
 type SharedScope = {businessId:string;sessionOwnerId:string};
 
@@ -143,4 +145,32 @@ export async function reviewOriginalPackingRehearsal(scope:SharedScope,draft:Sal
     p_business:scope.businessId,p_customer:packing.customerId,p_selection:packing.selected,
   });
   return result.error?null:readPackingDepositQuote(result.data,packing.customerId,packing.selected);
+}
+
+async function resolveRegisteredPackingCheckout(scope:SharedScope,requestId:string,draft:SaleDraft,close:boolean) {
+  const unavailable=()=>sharedCheckoutRecovery({kind:"unavailable"});
+  if (!isUuid(requestId)||!isUuid(scope?.sessionOwnerId)||
+    !isConfiguredPackingAccountDepot(scope?.businessId,process.env.DEPOTFLOW_PACKING_ACCOUNT_DEPOT))
+    return unavailable();
+  const packing=readPackingSaleDraft(draft?.packing,draft?.customerId);
+  if (!packing||packing==="needs_review") return unavailable();
+  try {
+    const supabase=await createClient();
+    const {data:{user},error}=await supabase.auth.getUser();
+    if (error||user?.id!==scope.sessionOwnerId) return unavailable();
+    // No issuance flag here: signed recovery must survive a pause.
+    const result=await (supabase as SupabaseClient).rpc("owner_resolve_registered_packing_checkout",{
+      p_business:scope.businessId,p_request:requestId,p_customer:packing.customerId,
+      p_selection:packing.selected,p_close:close,
+    });
+    return result.error?unavailable():registeredPackingRecovery(result.data,packing,close);
+  } catch { return unavailable(); }
+}
+
+export async function recoverRegisteredPackingCheckout(scope:SharedScope,requestId:string,draft:SaleDraft) {
+  return resolveRegisteredPackingCheckout(scope,requestId,draft,false);
+}
+
+export async function closeRegisteredPackingCheckout(scope:SharedScope,requestId:string,draft:SaleDraft) {
+  return resolveRegisteredPackingCheckout(scope,requestId,draft,true);
 }

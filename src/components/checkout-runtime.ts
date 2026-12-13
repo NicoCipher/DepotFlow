@@ -30,7 +30,7 @@ export type CheckoutRuntime = {
   saveSale(requestId:string,draft:Parameters<typeof saveSale>[1],confirmed:ConfirmedDepotPayment):Promise<CheckoutSaveResponse>;
   recoverSale(requestId:string,draft:Parameters<typeof saveSale>[1]):Promise<CheckoutSaveResponse>;
   /** Optional explicit close; the existing request is checked and fenced atomically. */
-  closeMissingSale?(requestId:string):Promise<CheckoutSaveResponse>;
+  closeMissingSale?(requestId:string,draft:Parameters<typeof saveSale>[1]):Promise<CheckoutSaveResponse>;
   splitEnabled: boolean;
   multiEnabled: boolean;
   links: {
