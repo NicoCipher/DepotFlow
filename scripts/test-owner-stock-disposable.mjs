@@ -297,6 +297,9 @@ await go("docs/release-evidence/candidate-packing-refund-record.sql");
 await go("docs/release-evidence/verify-packing-refund-record.sql");
 await go("docs/release-evidence/candidate-owner-service-packing-obligations.sql");
 await go("docs/release-evidence/verify-owner-service-packing-obligations.sql");
+await go("docs/release-evidence/candidate-owner-packing-account-summary.sql");
+await go("docs/release-evidence/verify-owner-packing-account-summary.sql");
+console.log("PASS: authenticated owner retains an exact packing debt summary after issuance pauses, with bounded details.");
 console.log("PASS: scoped authenticated owner can service exact carry-crate obligations while both checkout gates are off.");
 console.log("PASS: owner records packing refund once without moving stock or money; transfer evidence cannot be reused.");
 await go("docs/release-evidence/verify-packing-checkout-options.sql");
@@ -321,3 +324,5 @@ await go("supabase/tests/business-browser/install_disposable_packing_save.sql");
 await go("supabase/tests/business-browser/verify_disposable_packing_save_acl.sql");
 console.log("PASS: disposable carry-crate save blocks unrelated role access.");
 } finally {await db.close();}
+
+await import("./test-owner-packing-account-window.mjs");
