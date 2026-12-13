@@ -79,26 +79,25 @@ try {
    "(select count(*)::int from private.packing_refund_paid where business_id=$1 and transfer_reference=$2) packing,"+
    "(select count(*)::int from private.depot_refund_transfer_claims where business_id=$1 and transfer_reference=$2) claims",
    [first,ref])).rows[0];
- // An ordinary refund already in flight must not be displaced by DDL. Failed
- // installation leaves no claim table or trigger; retry only here on fresh local evidence.
+ // Staging is off and does not touch the ordinary table, even during a write.
  await begin(a);
  const historical=await ordinary(a,11," before-claim ");
  assert.equal((await preflight()).state,"observed_write_activity");
- const blockedInstall=rejected(b.query(packingSQL));
- await waitFor(b,a);
- assert.equal((await blockedInstall)?.code,"55P03");
- await b.query("rollback");
- assert.equal((await sql("select to_regclass('private.depot_refund_transfer_claims') null_claims")).rows[0].null_claims,null);
+ await b.query(packingSQL);
  assert.equal((await sql("select count(*)::int n from pg_trigger where tgname='claim_ordinary_refund_transfer'")).rows[0].n,0);
  await a.query("commit");
- assert.deepEqual(await preflight(),{state:"preflight_clear_not_authorized",existingReferenceCount:1,
-   suspectReferenceRows:0,duplicateNormalizedReferenceGroups:0,
-   ordinaryIndexMatches:true,candidateObjectsPresent:false,observedRelationLocks:0});
+ await begin(b,secondOwner);
+ assert.equal((await ordinary(b,18,"OTHER-HISTORY",second)).state,"owner_recorded");
+ await b.query("commit");
+ const preflightAfterStaging=await preflight();
+ assert.equal(preflightAfterStaging.state,"already_present_or_partial");
+ // Drift in the ordinary writer's runtime index must prevent activation.
  await sql("drop index private.deposit_refund_transfer_once");
- assert.equal((await preflight()).state,"index_drift");
+ assert.equal((await rejected(b.query("select private.seed_scoped_packing_refund_claims($1)",[first])))?.code,"55000");
+ assert.equal((await sql("select count(*)::int n from private.packing_refund_claim_enrollment")).rows[0].n,0);
  await sql("create unique index deposit_refund_transfer_once on private.deposit_refund_payout_receipts"+
    "(business_id,transfer_reference) where transfer_reference is not null");
- // Model a historic row from a drifted schema, not a production repair.
+ // Drifted historical references must fail closed and leave the ledger unchanged.
  const constraint=(await sql("select conname,pg_get_constraintdef(oid) as definition from pg_constraint "+
    "where conrelid='private.deposit_refund_payout_receipts'::regclass and contype='c' "+
    "and pg_get_constraintdef(oid) like '%transfer_reference%'")).rows[0];
@@ -106,21 +105,48 @@ try {
  await sql("alter table private.deposit_refund_payout_receipts drop constraint "+constraint.conname);
  await o.query("insert into private.deposit_refund_payout_receipts values($1,$2,$3,$4,100,'transfer','before-claim')",
    [first,id(18),id(218),firstOwner]);
- const dirty=await preflight();
- assert.equal(dirty.state,"historical_data_conflict");
- assert.equal(dirty.suspectReferenceRows,1);
- assert.equal(dirty.duplicateNormalizedReferenceGroups,1);
- assert.ok(!JSON.stringify(dirty).toLowerCase().includes("before-claim"));
- await o.query("delete from private.deposit_refund_payout_receipts where business_id=$1 and credit_request_id=$2",
-   [first,id(18)]);
+ assert.equal((await rejected(b.query("select private.seed_scoped_packing_refund_claims($1)",[first])))?.code,"22023");
+ assert.equal((await sql("select count(*)::int n from private.packing_refund_claim_enrollment")).rows[0].n,0);
+ await o.query("delete from private.deposit_refund_payout_receipts where business_id=$1 and credit_request_id=$2",[first,id(18)]);
  await sql("alter table private.deposit_refund_payout_receipts add constraint "+constraint.conname+" "+constraint.definition);
- await sql(packingSQL);
- assert.equal((await preflight()).state,"already_present_or_partial");
+ // Test failure of activation while the ordinary relation already has an active writer.
+ await begin(a);
+ await ordinary(a,16,"LIVE-BEFORE-ENROLL");
+ assert.equal((await rejected(b.query("select private.seed_scoped_packing_refund_claims($1)",[first])))?.code,"55P03");
+ assert.equal((await sql("select count(*)::int n from private.packing_refund_claim_enrollment")).rows[0].n,0);
+ await a.query("commit");
+ assert.deepEqual(await counts("BEFORE-CLAIM"),{ordinary:1,packing:0,claims:0});
+ await begin(a);
+ assert.equal((await rejected(packing(a,17,"BEFORE-CLAIM")))?.code,"42501");
+ await a.query("rollback");
+ // A separate old snapshot can do no ordinary write before activation and still miss the marker.
+ const stale=server.getPgClient();
+ clients.push(stale);
+ await stale.connect();
+ await stale.query("PREPARE prior_ordinary(uuid,uuid,uuid,text) AS select private.record_owner_deposit_refund_payout($1,$2,$3,100,'transfer',$4) r");
+ await stale.query("begin isolation level repeatable read");
+ await stale.query("select set_config('request.jwt.claim.sub',$1,true)",[firstOwner]);
+ assert.equal((await stale.query("select count(*)::int n from private.packing_refund_claim_enrollment")).rows[0].n,0);
+ // Populate relcache and hold an ordinary AccessShareLock before enrollment.
+ assert.equal((await stale.query("select count(*)::int n from private.deposit_refund_payout_receipts")).rows[0].n,3);
+ const seeded=(await b.query("select private.seed_scoped_packing_refund_claims($1) n",[first])).rows[0].n;
+ assert.equal(seeded,2);
  assert.deepEqual(await counts("BEFORE-CLAIM"),{ordinary:1,packing:0,claims:1});
+ assert.deepEqual(await counts("LIVE-BEFORE-ENROLL"),{ordinary:1,packing:0,claims:1});
+ assert.equal((await rejected(b.query("select private.seed_scoped_packing_refund_claims($1)",[first])))?.code,"55000");
+ await begin(b);
+ const packed=await packing(b,17,"STALE-SCOPE-SNAPSHOT");
+ assert.equal(packed.state,"owner_recorded");
+ await b.query("commit");
+ assert.equal((await rejected(stale.query(`execute prior_ordinary('${first}','${id(17)}','${id(217)}','STALE-SCOPE-SNAPSHOT')`)))?.code,"40001");
+ await stale.query("rollback");
+ assert.deepEqual(await counts("STALE-SCOPE-SNAPSHOT"),{ordinary:0,packing:1,claims:1});
+ console.log("PASS: a repeatable-read ordinary transaction with a pre-enrollment snapshot still cannot duplicate a packing transfer claim.");
+
  await begin(a);
  assert.deepEqual(await ordinary(a,11,"BEFORE-CLAIM"),historical);
  await a.query("commit");
- console.log("PASS: busy ordinary refund blocks installation, lock timeout rolls it back, and the original refund replays after installation.");
+ console.log("PASS: off-state staging leaves ordinary refunds untouched; activation rejects a busy writer or drift and original receipt replay stays exact.");
 
  for(const [i,winner] of ["ordinary","packing","rollback"].entries()){
    const ref="RACE-"+winner.toUpperCase(), n=12+i;
@@ -157,12 +183,15 @@ try {
  assert.equal((await ordinary(b,15,"RACE-ORDINARY",second)).state,"owner_recorded");
  await b.query("commit");
  assert.equal((await sql("select count(*)::int n from private.packing_checkout_gate where enabled")).rows[0].n,0);
+ assert.deepEqual((await o.query("select transfer_reference from private.depot_refund_transfer_claims where business_id=$1",[second])).rows,[]);
+ assert.equal((await rejected(b.query("select private.seed_scoped_packing_refund_claims($1)",[second])))?.code,"55000");
  for(const role of ["anon","authenticated","service_role"]) {
    const checks=await o.query("select "+
      "has_table_privilege($1,'private.depot_refund_transfer_claims','SELECT, INSERT') as direct_claim,"+
-     "has_function_privilege($1,'private.record_packing_refund_paid(uuid,uuid,uuid,uuid,integer,text,text)','EXECUTE') as direct_refund",
+     "has_function_privilege($1,'private.record_packing_refund_paid(uuid,uuid,uuid,uuid,integer,text,text)','EXECUTE') as direct_refund,"+
+     "has_function_privilege($1,'private.seed_scoped_packing_refund_claims(uuid)','EXECUTE') as direct_enroll",
      [role]);
-   assert.deepEqual(checks.rows[0],{direct_claim:false,direct_refund:false});
+   assert.deepEqual(checks.rows[0],{direct_claim:false,direct_refund:false,direct_enroll:false});
  }
  console.log("PASS: both refund arrival orders claim once; rollback releases the reference; grants and paused issuance remain unchanged.");
 } finally {

@@ -294,6 +294,7 @@ await go("docs/release-evidence/candidate-owner-packing-return.sql");
 await go("docs/release-evidence/verify-owner-packing-return.sql");
 console.log("PASS: owner packing return restores one crate and records refund due without paying it.");
 await go("docs/release-evidence/candidate-packing-refund-record.sql");
+await db.exec("begin; set local statement_timeout='5s'; select private.seed_scoped_packing_refund_claims('a7300000-0000-4000-9000-000000000001'); commit;");
 await go("docs/release-evidence/verify-packing-refund-record.sql");
 await go("docs/release-evidence/candidate-owner-service-packing-obligations.sql");
 await go("docs/release-evidence/verify-owner-service-packing-obligations.sql");

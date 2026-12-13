@@ -1626,6 +1626,11 @@ try{
    for(const name of ["packing-crate-ledger","packing-deposit-quote","paid-packing-checkout",
      "packing-checkout-recovery","packing-checkout-options","scoped-packing-save","review-scoped-packing","owner-packing-return","packing-refund-record"])
      execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","docs/release-evidence/candidate-"+name+".sql"],{stdio:"inherit"});
+   assert.equal(sql("select count(*) from private.packing_refund_claim_enrollment"),"0");
+   assert.equal(sql("select count(*) from pg_trigger where tgname='claim_ordinary_refund_transfer'"),"0");
+   assert.match(depot,/^[0-9a-f-]{36}$/);
+   sql(`begin; set local statement_timeout='5s'; select private.seed_scoped_packing_refund_claims('${depot}'); commit;`);
+   assert.equal(sql("select count(*) from private.packing_refund_claim_enrollment"),"1");
    for(const candidate of ["candidate-owner-service-packing-obligations","candidate-owner-review-packing-checkout","candidate-owner-save-packing-checkout","candidate-owner-packing-account-summary"])
      execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f",`docs/release-evidence/${candidate}.sql`],{stdio:"inherit"});
    execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","supabase/tests/business-browser/install_disposable_packing_review.sql"],{stdio:"inherit"});

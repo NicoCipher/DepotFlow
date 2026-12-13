@@ -1,4 +1,4 @@
--- Disposable-only candidate. Record money already paid; never send it.
+-- Unapplied candidate. Record money already paid; never send it.
 begin;
 set local lock_timeout='5s';
 set local statement_timeout='60s';
@@ -22,24 +22,75 @@ create table private.depot_refund_transfer_claims (
 );
 alter table private.depot_refund_transfer_claims enable row level security;
 revoke all on private.depot_refund_transfer_claims from public,anon,authenticated,service_role;
-lock table private.deposit_refund_payout_receipts in share row exclusive mode;
-insert into private.depot_refund_transfer_claims (business_id,transfer_reference)
- select business_id,transfer_reference from private.deposit_refund_payout_receipts where transfer_reference is not null;
+-- Enrollment never enables payout writes and must outlive a feature pause.
+-- Install without copying old references or attaching an ordinary trigger.
+-- At enrollment, the ordinary trigger qualifier is a fixed UUID in metadata,
+-- not an enrollment lookup through a potentially stale transaction snapshot.
+create table private.packing_refund_claim_enrollment (
+ singleton boolean not null default true unique check(singleton),
+ business_id uuid primary key references private.businesses(id),
+ enrolled_at timestamptz not null default clock_timestamp()
+);
+alter table private.packing_refund_claim_enrollment enable row level security;
+revoke all on private.packing_refund_claim_enrollment from public,anon,authenticated,service_role;
+
+create function private.seed_scoped_packing_refund_claims(p_business uuid)
+returns integer language plpgsql volatile set search_path='' as $seed$
+declare rows_added integer;
+begin
+ -- The table lock ensures all ordinary refunds written before enrollment
+ -- are visible to this seed; later writes see the committed marker.
+ if current_setting('transaction_isolation')<>'read committed' then
+   raise exception 'Enrollment requires a fresh snapshot' using errcode='40001';
+ end if;
+ lock table private.deposit_refund_payout_receipts in share row exclusive mode nowait;
+ -- Check the actual ordinary ledger index under the lock before any seed.
+ if not exists (
+   select 1 from pg_index i
+    join pg_attribute a on a.attrelid=i.indrelid and a.attnum=i.indkey[0]
+    join pg_attribute b on b.attrelid=i.indrelid and b.attnum=i.indkey[1]
+   where i.indrelid='private.deposit_refund_payout_receipts'::regclass
+      and i.indexrelid=to_regclass('private.deposit_refund_transfer_once')
+      and i.indisunique and i.indisready and i.indisvalid and i.indnkeyatts=2
+      and a.attname='business_id' and b.attname='transfer_reference'
+      and pg_get_expr(i.indpred,i.indrelid)='(transfer_reference IS NOT NULL)'
+ ) then raise exception 'Ordinary refund reference index mismatch' using errcode='55000'; end if;
+ perform 1 from private.businesses b where b.id=p_business and b.status='active' and b.legacy_singleton is null for share;
+ if not found then raise exception 'Exact active depot required' using errcode='42501'; end if;
+ if exists (select 1 from private.packing_refund_claim_enrollment)
+ then raise exception 'A pilot depot was already enrolled' using errcode='55000'; end if;
+ if exists (select 1 from private.deposit_refund_payout_receipts d
+   where d.business_id=p_business and d.transfer_reference is not null and
+     (d.transfer_reference collate "C" !~ '^[A-Z0-9][A-Z0-9._/-]{2,79}$'
+      or d.transfer_reference is distinct from upper(btrim(d.transfer_reference) collate "C")))
+ then raise exception 'Incompatible historical refund references' using errcode='22023'; end if;
+ insert into private.packing_refund_claim_enrollment(business_id) values(p_business);
+ insert into private.depot_refund_transfer_claims (business_id,transfer_reference)
+ select d.business_id,d.transfer_reference from private.deposit_refund_payout_receipts d
+ where d.business_id=p_business and d.transfer_reference is not null;
+ get diagnostics rows_added=row_count;
+ execute format(
+   'create trigger claim_ordinary_refund_transfer before insert on private.deposit_refund_payout_receipts for each row when (new.transfer_reference is not null and new.business_id = %L::uuid) execute function private.claim_depot_refund_transfer()',
+   p_business);
+ return rows_added;
+end
+$seed$;
+revoke all on function private.seed_scoped_packing_refund_claims(uuid) from public,anon,authenticated,service_role;
 
 create function private.claim_depot_refund_transfer() returns trigger
 language plpgsql set search_path='' as $claim$
 begin
- if new.transfer_reference is not null then
-  insert into private.depot_refund_transfer_claims values(new.business_id,new.transfer_reference);
- end if;
+ if new.transfer_reference is null then return new; end if;
+ if TG_TABLE_NAME='packing_refund_paid' and not exists (
+   select 1 from private.packing_refund_claim_enrollment e where e.business_id=new.business_id
+ ) then raise exception 'Packing transfer recording unavailable' using errcode='42501'; end if;
+ insert into private.depot_refund_transfer_claims values(new.business_id,new.transfer_reference);
  return new;
 end
 $claim$;
 revoke all on function private.claim_depot_refund_transfer() from public,anon,authenticated,service_role;
-create trigger claim_ordinary_refund_transfer before insert on private.deposit_refund_payout_receipts
- for each row execute function private.claim_depot_refund_transfer();
 create trigger claim_packing_refund_transfer before insert on private.packing_refund_paid
- for each row execute function private.claim_depot_refund_transfer();
+ for each row when (new.transfer_reference is not null) execute function private.claim_depot_refund_transfer();
 
 create function private.record_packing_refund_paid(
  p_business uuid,p_customer uuid,p_return uuid,p_request uuid,p_amount integer,p_method text,p_ref text default null
