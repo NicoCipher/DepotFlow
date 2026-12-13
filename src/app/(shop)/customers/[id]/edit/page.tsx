@@ -1,13 +1,8 @@
-import { CustomerEmptiesTerms, ManageCustomerPage } from "@/components/customer-account-page";
+import { ManageCustomerPage } from "@/components/customer-account-page";
 import Link from "next/link";
-import { SuccessToast } from "@/components/success-toast";
 import { getCustomer } from "@/lib/customers/data";
 import { CustomerForm } from "@/components/customer-form";
 import { ArchiveCustomerControl } from "@/components/archive-customer-control";
-import {
-  allowCustomerToOweEmpties,
-  requireCustomerEmptiesDeposit,
-} from "@/app/(shop)/customers/actions";
 
 export default async function EditCustomerPage({
   params,
@@ -36,20 +31,13 @@ export default async function EditCustomerPage({
         </span>
         <span aria-hidden="true">→</span>
       </Link>
-      {(saved === "archive-failed" ||
-        saved === "restore-failed" ||
-        saved === "empties-terms-failed") && (
+      {(saved === "archive-failed" || saved === "restore-failed") && (
         <p
           role="alert"
           className="mb-5 border-l-4 border-red-800 pl-3 text-red-900"
         >
-          {saved === "empties-terms-failed"
-            ? "Could not save the empties terms. Please try again."
-            : `Could not ${saved === "archive-failed" ? "archive" : "restore"} this customer. Please try again.`}
+          { `Could not ${saved === "archive-failed" ? "archive" : "restore"} this customer. Please try again.` }
         </p>
-      )}
-      {saved === "empties-terms" && (
-        <SuccessToast message="Empties terms saved." />
       )}
       <h2 className="mb-4 text-lg font-semibold">Customer details</h2>
       <CustomerForm
@@ -62,9 +50,6 @@ export default async function EditCustomerPage({
           address: customer.address ?? "",
         }}
       />
-      <CustomerEmptiesTerms depositRequired={customer.empties_deposit_required}
-        canOwe={allowCustomerToOweEmpties.bind(null, id)}
-        requireDeposit={requireCustomerEmptiesDeposit.bind(null, id)}/>
       <ArchiveCustomerControl
         id={id}
         archived={Boolean(customer.archived_at)}
