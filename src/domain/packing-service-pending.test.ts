@@ -80,3 +80,10 @@ test("presentation gates require explicit booleans and can be enabled independen
     assert.equal(readPackingServiceCapability(v), null);
   }
 });
+
+test("only terminal evidence for this exact pending request can close it", () => {
+  const request = parsePendingPackingService(refund)!;
+  assert.equal(readPackingServiceStatus(scope, request, { status: "closed", requestId: request.requestId }), "closed");
+  assert.equal(readPackingServiceStatus(scope, request, { status: "closed", requestId: id(36) }), "unknown");
+  assert.equal(readPackingServiceStatus(scope, request, { status: "closed" }), "unknown");
+});

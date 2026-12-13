@@ -1,7 +1,8 @@
 "use client";
 
-import { useRef,useState } from "react";
+import { useEffect,useRef,useState } from "react";
 import { useRouter } from "next/navigation";
+import { PACKING_SERVICE_CLOSED_EVENT } from "@/domain/packing-service-pending";
 import { recordPackingServiceFromBrowser } from "./packing-service-browser";
 import { formatSaleTicketNaira } from "@/domain/sale-ticket-money";
 import { recordDisposablePackingReturn } from "./packing-return-action";
@@ -16,6 +17,17 @@ export function DisposablePackingReturnRow({crateLabel,outstanding,mode,...scope
   const [result,setResult]=useState<{refundDue:number;stillOwed:number}|null>(null);
   const request=useRef<string|null>(null);
   const inFlight=useRef(false);
+  useEffect(()=>{
+    if(mode!=="registered") return;
+    const resetClosed=(event:Event)=>{
+      if(!request.current||(event as CustomEvent<unknown>).detail!==request.current) return;
+      request.current=null;
+      setPhase("idle");setBlocked(null);
+    setArmed(false);setResult(null);
+    };
+    window.addEventListener(PACKING_SERVICE_CLOSED_EVENT,resetClosed);
+    return ()=>window.removeEventListener(PACKING_SERVICE_CLOSED_EVENT,resetClosed);
+  },[mode]);
   async function save() {
     if(inFlight.current||phase==="recorded"||(mode==="registered"&&phase==="unconfirmed")) return;
     inFlight.current=true;
@@ -25,6 +37,7 @@ export function DisposablePackingReturnRow({crateLabel,outstanding,mode,...scope
     try {
       if (mode==="registered") {
         const value=await recordPackingServiceFromBrowser(scope,{kind:"return",requestId,crateTypeId:scope.crateTypeId,outstanding},null);
+        if(request.current!==requestId) return;
         if(value==="recorded") {setPhase("recorded");router.refresh();}
         else if(value==="unknown") setPhase("unconfirmed");
         else {setPhase("idle");setBlocked(value==="already-pending" ? "Check the previous save first." : "This browser could not prepare a recoverable save. Nothing was submitted.");}
@@ -33,7 +46,7 @@ export function DisposablePackingReturnRow({crateLabel,outstanding,mode,...scope
       const value=await recordDisposablePackingReturn(scope,requestId,outstanding);
       if(value.status==="recorded") {setResult(value);setPhase("recorded");}
       else setPhase("unconfirmed");
-    } catch {setPhase("unconfirmed");}
+    } catch {if(request.current===requestId) setPhase("unconfirmed");}
     finally {inFlight.current=false;}
   }
   return <li className="space-y-1 text-sm">

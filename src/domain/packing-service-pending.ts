@@ -38,9 +38,10 @@ export function parsePendingPackingService(value: unknown): PendingPackingServic
 
 export function readPackingServiceStatus(
   scope: PackingServiceScope, request: PendingPackingService, payload: unknown,
-): "recorded" | "unknown" {
+): "recorded" | "closed" | "unknown" {
   if (!payload || typeof payload !== "object") return "unknown";
-  const status = payload as { status?: unknown; receipt?: unknown };
+  const status = payload as { status?: unknown; receipt?: unknown; requestId?: unknown };
+  if (status.status === "closed") return status.requestId === request.requestId ? "closed" : "unknown";
   if (status.status !== "recorded" || !status.receipt || typeof status.receipt !== "object") return "unknown";
   const entry = status.receipt as Record<string, unknown>;
   if (request.kind === "return") {
@@ -54,6 +55,7 @@ export function readPackingServiceStatus(
 }
 
 export const PACKING_SERVICE_CHANGE_EVENT = "depotflow:packing-service-change";
+export const PACKING_SERVICE_CLOSED_EVENT = "depotflow:packing-service-closed";
 type PendingStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 /** Caller must hold the per-sale browser lock while reserving. */

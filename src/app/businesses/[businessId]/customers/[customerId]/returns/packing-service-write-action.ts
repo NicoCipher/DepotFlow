@@ -27,5 +27,7 @@ export async function recordRegisteredPackingService(input: PackingServiceScope,
     : await client.rpc("owner_record_registered_packing_refund", {
         ...scope, p_return: request.returnId, p_amount: request.amount, p_method: request.method, p_ref: ref || null,
       });
-  return response.error ? "unknown" : readPackingServiceStatus(input, request, { status: "recorded", receipt: response.data });
+    if (response.error) return "unknown";
+  return readPackingServiceStatus(input, request, { status: "recorded", receipt: response.data }) === "recorded"
+    ? "recorded" : "unknown";
 }

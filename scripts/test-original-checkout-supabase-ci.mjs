@@ -2285,14 +2285,14 @@ try{
    const pendingKeyValues=()=>configuredPhone.evaluate(()=>Object.keys(localStorage)
      .filter(key=>key.startsWith("depotflow:packing-service:v1:"))
      .map(key=>localStorage.getItem(key)));
-   const dropCommittedReply=async (submit)=>{
+   const dropServiceReply=async (submit,forward=true)=>{
      let dropped=false;
      const matches=url=>url.pathname===serviceRoute;
      const intercept=async intercepted=>{
        const req=intercepted.request();
        if(dropped||req.method()!=="POST"||!req.headers()["next-action"]) return intercepted.continue();
        dropped=true;
-       assert.equal((await intercepted.fetch()).status(),200);
+       if(forward) assert.equal((await intercepted.fetch()).status(),200);
        await intercepted.abort();
      };
      await configuredPhone.route(matches,intercept);
@@ -2312,7 +2312,33 @@ try{
 
    await openService();
    await service.getByRole("button",{name:"Return one crate",exact:true}).click();
-   await dropCommittedReply(service.getByRole("button",{name:"Confirm crate return",exact:true}));
+   await dropServiceReply(service.getByRole("button",{name:"Confirm crate return",exact:true}),false);
+   const uncommittedRows=await pendingKeyValues();
+   assert.equal(uncommittedRows.length,1);
+   const uncommitted=JSON.parse(uncommittedRows[0]);
+   assert.match(uncommitted.requestId,/^[0-9a-f-]{36}$/);
+   assert.equal(sql(`select count(*) from private.packing_crate_returns where business_id='${depot}' and sale_id='${registeredServiceSale}'`),"0");
+   await openService();
+   assert.equal(await service.getByRole("button",{name:"Close if not saved",exact:true}).count(),0);
+   await service.getByRole("button",{name:"Check saved record",exact:true}).click();
+   await service.getByText("The return is still unconfirmed. Do not record it again yet.",{exact:true}).waitFor();
+   await service.getByRole("button",{name:"Close if not saved",exact:true}).click();
+   await service.getByRole("group",{name:"Close this save attempt",exact:true}).getByRole("button",{name:"Keep checking",exact:true}).click();
+   assert.deepEqual(await pendingKeyValues(),uncommittedRows);
+   await service.getByRole("button",{name:"Close if not saved",exact:true}).click();
+   await service.getByRole("group",{name:"Close this save attempt",exact:true}).getByRole("button",{name:"Confirm close",exact:true}).click();
+   await service.getByText("The old crate return didn’t save. You can record the return now.",{exact:true}).waitFor();
+   assert.deepEqual(await pendingKeyValues(),[]);
+   const late=await clients.get(depot).rpc("owner_record_registered_packing_return",{
+     p_business:depot,p_customer:serviceCustomer,p_sale:registeredServiceSale,p_type:serviceType,
+     p_request:uncommitted.requestId,p_qty:1,p_reviewed:1,
+   });
+   assert.equal(late.error?.code,"55000");
+   assert.equal(sql(`select quantity from private.packing_bare_crate_stock where business_id='${depot}' and crate_type_id='${serviceType}'`),stockBefore);
+   assert.equal(sql(`select count(*) from private.packing_crate_returns where business_id='${depot}' and sale_id='${registeredServiceSale}'`),"0");
+   console.log("PASS: signed mobile explicitly closes a return whose POST never reached the database; the late request cannot move stock.");
+   await service.getByRole("button",{name:"Return one crate",exact:true}).click();
+   await dropServiceReply(service.getByRole("button",{name:"Confirm crate return",exact:true}));
    const requestRows=await pendingKeyValues();
    assert.equal(requestRows.length,1);
    const returnRequest=JSON.parse(requestRows[0]);
@@ -2334,7 +2360,7 @@ try{
    const testReference="SVC-"+randomUUID().toUpperCase();
    await service.getByLabel("Refund transfer reference",{exact:true}).fill(testReference);
    await service.getByLabel("I already paid this refund",{exact:true}).check();
-   await dropCommittedReply(service.getByRole("button",{name:"Confirm refund record",exact:true}));
+   await dropServiceReply(service.getByRole("button",{name:"Confirm refund record",exact:true}));
    const refundRows=await pendingKeyValues();
    assert.equal(refundRows.length,1);
    assert.equal(refundRows[0].includes(testReference),false);

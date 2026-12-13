@@ -1,7 +1,8 @@
 "use client";
 
-import { useId,useRef,useState } from "react";
+import { useId,useEffect,useRef,useState } from "react";
 import { useRouter } from "next/navigation";
+import { PACKING_SERVICE_CLOSED_EVENT } from "@/domain/packing-service-pending";
 import { recordPackingServiceFromBrowser } from "./packing-service-browser";
 import { formatSaleTicketNaira } from "@/domain/sale-ticket-money";
 import { recordDisposablePackingRefund } from "./packing-refund-action";
@@ -20,6 +21,17 @@ export function DisposablePackingRefundRow({amount,paid,mode,...scope}:Props) {
   const [phase,setPhase]=useState<"idle"|"saving"|"recorded"|"unconfirmed">("idle");
   const request=useRef<string|null>(null);
   const inFlight=useRef(false);
+  useEffect(()=>{
+    if(mode!=="registered") return;
+    const resetClosed=(event:Event)=>{
+      if(!request.current||(event as CustomEvent<unknown>).detail!==request.current) return;
+      request.current=null;
+      setPhase("idle");setBlocked(null);
+    setOpen(false);setConfirmed(false);setRef("");
+    };
+    window.addEventListener(PACKING_SERVICE_CLOSED_EVENT,resetClosed);
+    return ()=>window.removeEventListener(PACKING_SERVICE_CLOSED_EVENT,resetClosed);
+  },[mode]);
   const valid=confirmed&&(method==="cash"||/^[A-Z0-9][A-Z0-9._/-]{2,79}$/.test(ref.trim().toUpperCase()));
   async function record() {
     if(!valid||inFlight.current||phase==="recorded"||(mode==="registered"&&phase==="unconfirmed")) return;
@@ -30,12 +42,13 @@ export function DisposablePackingRefundRow({amount,paid,mode,...scope}:Props) {
     try {
       if(mode==="registered") {
         const value=await recordPackingServiceFromBrowser(scope,{kind:"refund",requestId:id,returnId:scope.returnId,amount,method},method==="transfer"?ref:null);
+        if(request.current!==id) return;
         if(value==="recorded") {setRef("");setPhase("recorded");router.refresh();}
         else if(value==="unknown") {setRef("");setPhase("unconfirmed");}
         else {setPhase("idle");setBlocked(value==="already-pending" ? "Check the previous save first." : "This browser could not prepare a recoverable save. Nothing was submitted.");}
       } else setPhase(await recordDisposablePackingRefund(scope,id,amount,method,method==="transfer"?ref:""));
     }
-    catch {setPhase("unconfirmed");}
+    catch {if(request.current===id) setPhase("unconfirmed");}
     finally {inFlight.current=false;}
   }
   const locked=phase!=="idle";
