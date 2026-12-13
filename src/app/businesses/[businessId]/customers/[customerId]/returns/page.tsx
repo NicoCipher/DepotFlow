@@ -1,3 +1,4 @@
+import { DisposablePackingReturnRow } from "./packing-return-row";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
 import { Suspense } from "react";
@@ -89,8 +90,8 @@ export default async function CustomerReturnsPage({params,searchParams}:{
       {!packingRows ? <p role="status">Could not check the carry crates. Reload to try again.</p>
         : packingRows.length===0 ? <p>No carry crates still owed on this sale.</p>
         : <ul className="mt-1 space-y-1 text-sm">{packingRows.map(row=>
-          <li key={row.crateTypeId} className="flex justify-between gap-3"><span>{row.crateLabel}</span>
-            <strong className="shrink-0 tabular-nums">{row.outstanding} owed</strong></li>)}</ul>}
+          <DisposablePackingReturnRow key={row.crateTypeId} {...row} businessId={businessId} customerId={customerId}
+            saleId={packingSale} actorId={user.id} />)}</ul>}
     </section>}
     <GuidedDepositReturn rows={openReceipts.items} moreReceipts={openReceipts.hasMore||openPage>1}
       recording={capability.data===true?{businessId,customerId,actorId:user.id}:null} refundsAvailable={refundsDue!==null} />
