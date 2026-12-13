@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
+import { verifyRegisteredCountApi } from "./test-registered-packing-count-api.mjs";
 import { verifyRegisteredPackingCount } from "./test-registered-packing-count-browser.mjs";
 import { verifyMixedLoosePacking } from "./test-packing-mixed-loose-browser.mjs";
 import { verifyRegisteredPackingSales } from "./test-registered-packing-sales-browser.mjs";
@@ -2527,6 +2528,12 @@ try{
    DEPOTFLOW_PACKING_SALES_DEPOT:depot,DEPOTFLOW_PACKING_COUNT_DEPOT:depot,DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE:""});
  await waitForApp();
  await verifyRegisteredPackingCount({app,sql,signIn,depot,interrupted:interruptedPackingDraft,reportDay});
+ if(process.env.DEPOTFLOW_PINNED_COUNT_RECOVERY_FIXTURE) {
+   execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","docs/release-evidence/candidate-owner-registered-packing-count-write.sql"],{stdio:"inherit"});
+   sql("notify pgrst, 'reload schema'");
+   await verifyRegisteredCountApi({sql,owner:clients.get(depot),other:clients.get(second),depot,interrupted:interruptedPackingDraft});
+ }
+
  await verifyRegisteredPackingSales({app,sql,signIn,depot,route,interrupted:interruptedPackingDraft});
  await verifyMixedLoosePacking({app,sql,signIn,depot,route});
 }finally{
