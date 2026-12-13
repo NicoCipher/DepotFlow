@@ -12,6 +12,7 @@ const root=resolve(process.env.PACKING_ROOT ?? process.cwd());
 const ordinarySQL=await readFile(join(root,"docs/release-evidence/candidate-deposit-refund-payout.sql"),"utf8");
 const packingSQL=await readFile(join(root,"docs/release-evidence/candidate-packing-refund-record.sql"),"utf8");
 const preflightSQL=await readFile(join(root,"docs/release-evidence/verify-packing-refund-claims-preflight.sql"),"utf8");
+const scopePreflightSQL=await readFile(join(root,"docs/release-evidence/verify-scoped-packing-refund-activation.sql"),"utf8");
 const socket=createServer().listen(0,"127.0.0.1");
 await once(socket,"listening");
 const {port}=socket.address();
@@ -66,6 +67,10 @@ try {
    "select private.record_packing_refund_paid($1,$2,$3,$4,100,'transfer',$5) r",
    [first,customer,id(n+100),id(n+300),ref])).rows[0].r;
  const preflight=async()=> (await sql(preflightSQL)).find(entry=>entry.command==="SELECT").rows[0].preflight;
+ const scopedPreflight=async(scope)=>{
+   await o.query("select set_config('depotflow.packing_preflight_business',$1,false)",[scope]);
+   return (await sql(scopePreflightSQL)).find(entry=>entry.command==="SELECT").rows[0].preflight;
+ };
  const waitFor=async(waiter,holder)=>{
    for(let i=0;i<100;i++){
      if((await o.query("select $2::int=any(pg_blocking_pids($1::int)) as blocked",
@@ -85,12 +90,18 @@ try {
  assert.equal((await preflight()).state,"observed_write_activity");
  await b.query(packingSQL);
  assert.equal((await sql("select count(*)::int n from pg_trigger where tgname='claim_ordinary_refund_transfer'")).rows[0].n,0);
+ assert.equal((await scopedPreflight(first)).state,"ordinary_write_activity");
  await a.query("commit");
  await begin(b,secondOwner);
  assert.equal((await ordinary(b,18,"OTHER-HISTORY",second)).state,"owner_recorded");
  await b.query("commit");
  const preflightAfterStaging=await preflight();
  assert.equal(preflightAfterStaging.state,"already_present_or_partial");
+ const beforeEnrollment=await scopedPreflight(first);
+ assert.deepEqual(beforeEnrollment,{state:"staged_clear_not_authorized",selectedHistoricalReferences:1,
+   selectedSuspectRows:0,selectedDuplicateGroups:0,selectedClaimCount:0,observedOrdinaryWriteLocks:0});
+ assert.ok(!JSON.stringify(beforeEnrollment).includes(first)&&!JSON.stringify(beforeEnrollment).includes("BEFORE-CLAIM"));
+ assert.equal((await scopedPreflight("*")).state,"exact_active_depot_required");
  // Drift in the ordinary writer's runtime index must prevent activation.
  await sql("drop index private.deposit_refund_transfer_once");
  assert.equal((await rejected(b.query("select private.seed_scoped_packing_refund_claims($1)",[first])))?.code,"55000");
@@ -105,6 +116,8 @@ try {
  await sql("alter table private.deposit_refund_payout_receipts drop constraint "+constraint.conname);
  await o.query("insert into private.deposit_refund_payout_receipts values($1,$2,$3,$4,100,'transfer','before-claim')",
    [first,id(18),id(218),firstOwner]);
+ assert.equal((await scopedPreflight(first)).state,"selected_history_conflict");
+ assert.equal((await scopedPreflight(second)).state,"staged_clear_not_authorized");
  assert.equal((await rejected(b.query("select private.seed_scoped_packing_refund_claims($1)",[first])))?.code,"22023");
  assert.equal((await sql("select count(*)::int n from private.packing_refund_claim_enrollment")).rows[0].n,0);
  await o.query("delete from private.deposit_refund_payout_receipts where business_id=$1 and credit_request_id=$2",[first,id(18)]);
@@ -131,6 +144,8 @@ try {
  assert.equal((await stale.query("select count(*)::int n from private.deposit_refund_payout_receipts")).rows[0].n,3);
  const seeded=(await b.query("select private.seed_scoped_packing_refund_claims($1) n",[first])).rows[0].n;
  assert.equal(seeded,2);
+ assert.equal((await scopedPreflight(first)).state,"already_enrolled_do_not_seed");
+ assert.equal((await scopedPreflight(second)).state,"prior_or_inconsistent_scope");
  assert.deepEqual(await counts("BEFORE-CLAIM"),{ordinary:1,packing:0,claims:1});
  assert.deepEqual(await counts("LIVE-BEFORE-ENROLL"),{ordinary:1,packing:0,claims:1});
  assert.equal((await rejected(b.query("select private.seed_scoped_packing_refund_claims($1)",[first])))?.code,"55000");
