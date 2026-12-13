@@ -105,8 +105,8 @@ export async function DepotCustomerEmptiesOwed({ businessId, customerId, initial
           </li>)}
         </ul>
         {(packing.next || packingAfter) && <nav aria-label="Carry-crate balance pages" className="flex flex-wrap gap-x-4">
-          {packingAfter && <Link className="depot-flow-control min-h-11 text-sm underline" href={packingPageHref(null)}>First carry crates</Link>}
-          {packing.next && <Link className="depot-flow-control min-h-11 text-sm underline" href={packingPageHref(packing.next)}>More carry crates</Link>}
+          {packingAfter && <Link className="depot-flow-control min-h-11 text-sm underline" prefetch={false} href={packingPageHref(null)}>First carry crates</Link>}
+          {packing.next && <Link className="depot-flow-control min-h-11 text-sm underline" prefetch={false} href={packingPageHref(packing.next)}>More carry crates</Link>}
         </nav>}
       </section>;
   const returnHistory = <>

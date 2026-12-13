@@ -2072,6 +2072,55 @@ try{
      assert.equal(sql(`select quantity from private.packing_bare_crate_stock where business_id='${depot}' and crate_type_id='${fixtureCrate.id}'`),"1");
      assert.deepEqual(getStock(),[initialStock[0]-1,initialStock[1]]);
      console.log("PASS: signed owner services the exact mobile carry-crate return and separate refund after both issuance gates close; each replays once.");
+     // The returned sale is only an FK anchor here. Synthetic crate rows are
+     // isolated from the earlier return/refund checks and are never serviced.
+     const idExpr="('a7390000-0000-4000-9000-'||lpad(i::text,12,'0'))::uuid";
+     const startId="a7390000-0000-4000-9000-000000000001";
+     const endId="a7390000-0000-4000-9000-000000000013";
+     const range=`between '${startId}' and '${endId}'`;
+     sql(`begin;
+       insert into public.crate_types(id,business_id,name,empty_family,pocket_count)
+       select ${idExpr},'${depot}','Paging fixture '||i,'NBL',12 from generate_series(1,13) i;
+       insert into private.packing_bare_crate_stock(business_id,crate_type_id,quantity)
+       select '${depot}',${idExpr},0 from generate_series(1,13) i;
+       insert into private.packing_crate_loans(business_id,sale_id,customer_id,crate_type_id,crate_label,issued,deposit_per_crate,created_at)
+       select '${depot}','${receiptId}','${client}',${idExpr},'Paging fixture '||i,1,0,
+         timestamptz '2020-01-01 00:00:00+00' + i * interval '1 microsecond'
+       from generate_series(1,13) i;
+       commit;`);
+     let pagingPhone;
+     try {
+       pagingPhone=await paidPhone.context().newPage();
+       const accountUrl=new URL(`/businesses/${depot}/customers/${client}/pay?packingAccount=1`,paidPhone.url());
+       const expectedTotal=balanceBefore-1+13;
+       assert.equal((await pagingPhone.goto(accountUrl.href)).status(),200);
+       await pagingPhone.getByRole("button",{name:/^Empty crates owed/}).click();
+       const region=pagingPhone.getByRole("region",{name:"Crates owed",exact:true});
+       const labels=region.getByText(/^Paging fixture \d+ · Carry crate$/);
+       await region.getByText("Paging fixture 12 · Carry crate",{exact:true}).waitFor();
+       assert.equal(await labels.count(),12);
+       assert.equal(Number(await region.getAttribute("data-crates-owed")),expectedTotal);
+       const nextPage=region.getByRole("link",{name:"More carry crates",exact:true});
+       const href=await nextPage.getAttribute("href");
+       assert.match(new URL(href,app).searchParams.get("packingAt"),/\.000012\+00:00$/);
+       await nextPage.click();
+       await region.getByText("Paging fixture 13 · Carry crate",{exact:true}).waitFor();
+       assert.equal(await labels.count(),1);
+       assert.equal(Number(await region.getAttribute("data-crates-owed")),expectedTotal);
+       await region.getByRole("link",{name:"First carry crates",exact:true}).click();
+       await region.getByText("Paging fixture 12 · Carry crate",{exact:true}).waitFor();
+       assert.equal(await labels.count(),12);
+       assert.equal(Number(await region.getAttribute("data-crates-owed")),expectedTotal);
+       console.log("PASS: signed mobile moves between customer carry-crate pages without losing the exact total or repeating rows within the same millisecond.");
+     } finally {
+       try { if(pagingPhone) await pagingPhone.close(); } finally {
+         sql(`begin;
+           delete from private.packing_crate_loans where business_id='${depot}' and sale_id='${receiptId}' and crate_type_id ${range};
+           delete from private.packing_bare_crate_stock where business_id='${depot}' and crate_type_id ${range};
+           delete from public.crate_types where business_id='${depot}' and id ${range};
+           commit;`);
+       }
+     }
    } finally {
      sql(`update private.full_checkout_pilot set enabled=${serviceGate==="t"} where singleton;
        update private.packing_checkout_gate set enabled=${issueGate==="t"} where business_id='${depot}'`);
