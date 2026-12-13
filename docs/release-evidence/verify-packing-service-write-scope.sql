@@ -6,6 +6,7 @@ declare
  other constant text:='a7300000-0000-4000-8000-000000000003';
  ret constant uuid:='a7300000-0000-4000-9000-000000000691';
  payout constant uuid:='a7300000-0000-4000-9000-000000000692';
+ lost constant uuid:='a7300000-0000-4000-9000-000000000693';
  c uuid; s uuid; t uuid; r jsonb; p jsonb; q integer;
 begin
  select sale_id,customer_id into strict s,c from private.packing_deposit_receipts
@@ -25,6 +26,8 @@ begin
    perform public.owner_record_registered_packing_return(d,ret,s,c,t,1,1);
    raise exception 'Unconfigured service was writable' using errcode='PT001';
  exception when insufficient_privilege then null; end;
+ if public.owner_check_registered_packing_return(d,ret,s,c,t,1,1) is distinct from '{"status":"unknown"}'::jsonb
+ then raise exception 'Missing return was falsely confirmed'; end if;
  reset role;
  insert into private.packing_service_write_gate values(d,true,false);
  set local role authenticated;
@@ -54,6 +57,23 @@ begin
  set local role authenticated;
  if not public.owner_preview_packing_refunds(d,c,s) @> '[{"amount":1000,"paid":true}]' then
    raise exception 'Pausing refund writes hid saved historical evidence'; end if;
+ if public.owner_check_registered_packing_return(d,ret,s,c,t,1,1)->'receipt' is distinct from r
+    or public.owner_check_registered_packing_refund(d,s,c,ret,payout,1000,'cash')->'receipt' is distinct from p
+    or public.owner_check_registered_packing_refund(d,s,c,ret,lost,1000,'cash') is distinct from '{"status":"unknown"}'::jsonb
+ then raise exception 'Read-only replay changed or guessed a manually saved receipt'; end if;
+ begin
+   perform public.owner_check_registered_packing_return(d,ret,s,c,t,1,2);
+   raise exception 'Changed reviewed count was confirmed' using errcode='PT001';
+ exception when serialization_failure then null; end;
+ begin
+   perform public.owner_check_registered_packing_refund(d,s,c,ret,payout,990,'cash');
+   raise exception 'Changed refund amount was confirmed' using errcode='PT001';
+ exception when serialization_failure then null; end;
+ perform set_config('request.jwt.claim.sub',other,true);
+ begin
+   perform public.owner_check_registered_packing_refund(d,s,c,ret,payout,1000,'cash');
+   raise exception 'Other depot owner read refund status' using errcode='PT001';
+ exception when insufficient_privilege then null; end;
  reset role;
  if (select quantity from private.packing_bare_crate_stock where business_id=d and crate_type_id=t)<>q+1
    or (select count(*) from private.packing_refund_paid where business_id=d and return_request_id=ret)<>1
