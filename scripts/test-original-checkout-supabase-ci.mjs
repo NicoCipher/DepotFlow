@@ -1574,6 +1574,24 @@ try{
    sql(`begin;
      insert into private.disposable_packing_actor values ('${packingActor}');
      insert into private.packing_checkout_gate(business_id,enabled) values ('${depot}',true);
+     -- The ordinary writer must establish a reviewed zero before assigning
+     -- this type to packing. Keep its normal stock trigger and owner checks.
+     do $prepare_count_fixture$
+     declare
+       d constant uuid:='${depot}';
+       t uuid;
+       was_enabled boolean;
+     begin
+       select crate_type_id into strict t from public.products where business_id=d and id='${fixtureDrinks[0].id}';
+       if not exists(select from public.empty_crate_stock where business_id=d and crate_type_id=t) then
+         select enabled into strict was_enabled from private.business_crate_count_gate where singleton for update;
+         perform set_config('request.jwt.claim.sub','${packingActor}',true);
+         update private.business_crate_count_gate set enabled=true where singleton;
+         perform public.count_business_empty_crates(d,gen_random_uuid(),t,0,0,(now() at time zone 'Africa/Lagos')::date);
+         update private.business_crate_count_gate set enabled=was_enabled where singleton;
+       end if;
+     end;
+     $prepare_count_fixture$;
      insert into private.packing_bare_crate_stock(business_id,crate_type_id,quantity)
        select business_id,crate_type_id,1 from public.products
        where business_id='${depot}' and id='${fixtureDrinks[0].id}';
@@ -1616,10 +1634,7 @@ try{
        install("docs/release-evidence/candidate-"+name+".sql");
      install("supabase/tests/business-browser/install_disposable_packing_count.sql");
      assert.match(fixtureCrate.id,/^[0-9a-f-]{36}$/);
-     sql(`insert into public.empty_crate_stock(business_id,crate_type_id,crate_type,quantity)
-            select business_id,id,name,0 from public.crate_types where business_id='${depot}' and id='${fixtureCrate.id}'
-            on conflict(crate_type_id) do nothing;
-          notify pgrst,'reload schema';`);
+     sql("notify pgrst,'reload schema'");
      const endpoint={p_depot:depot,p_type:fixtureCrate.id};
      let snapshot;
      for(let attempt=0;attempt<20;attempt++) {
