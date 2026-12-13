@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { bulkReturnGroups, bulkReturnParts, updateBulkReturnParts } from "./bulk-empties.ts";
 import { test } from "node:test";
-import { planCheckoutExtraEmpties } from "./checkout-extra-empties.ts";
+import { planCheckoutExtraEmpties, prepareCheckoutExtraEmptyInput } from "./checkout-extra-empties.ts";
 import {
   crateReturnIssues,
   assertSaleEmptiesResolved,
@@ -943,9 +943,17 @@ test("Castle Lite only owes today's bottles; extra Goldberg and NB stay separate
   assert.deepEqual(planCheckoutExtraEmpties(scope, current, [held, credited], [olderNB]), {
     quarantined: [{ ...scope, ...held }], olderCredits: [{ ...scope, ...credited }],
   });
+  assert.deepEqual(prepareCheckoutExtraEmptyInput(scope,draft,localCatalog,[credited,held],[olderNB]), {
+    currentReturns: { crates: [], bottles: [] },
+    held: [held],
+    credits: [{ kind: "crate", type: nb, quantity: 1, expectedOutstanding: 3 }],
+  });
+  assert.throws(() => prepareCheckoutExtraEmptyInput(scope,{ ...draft, customerId: "changed" },
+    localCatalog,[credited,held],[olderNB]), /customer changed/);
   // If a matching Goldberg sale line now consumes the returned bottles,
   // stale decisions cannot record those same physical bottles a second time.
   draft.lines.push({ productId: "goldberg", quantity: { crates: 0, fraction: 0, bottles: 2 } });
   const rematched = matchSaleEmpties(draft, localCatalog);
   assert.throws(() => planCheckoutExtraEmpties(scope, rematched, [held, credited], [olderNB]), /twice or is missing/);
+  assert.throws(() => prepareCheckoutExtraEmptyInput(scope,draft,localCatalog,[credited,held],[olderNB]), /twice or is missing/);
 });

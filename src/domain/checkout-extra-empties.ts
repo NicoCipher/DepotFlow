@@ -1,5 +1,6 @@
 import { isUuid } from "./ids.ts";
-import type { EmptiesMatchResult } from "./sale-empties.ts";
+import { actualSaleEmpties, matchSaleEmpties, type EmptiesMatchResult } from "./sale-empties.ts";
+import type { SaleCatalog, SaleDraft } from "./sale-builder.ts";
 
 type Scope = { depotId: string; customerId: string };
 type Identity = { kind: "crate" | "bottle"; type: string };
@@ -143,4 +144,31 @@ export function partitionCheckoutExtraEmpties(
     else bottles.push({ bottleType: p.type, quantity: p.quantity });
   }
   return { ...extra, currentReturns: { crates, bottles } };
+}
+
+/** Build the request from the same freshly matched data as ordinary checkout.
+ * Consumers must bind this canonical payload to the immutable sale request;
+ * changing any physical type, quantity or reviewed balance is not a retry. */
+export function prepareCheckoutExtraEmptyInput(
+  scope: Scope,
+  draft: SaleDraft,
+  catalogue: SaleCatalog,
+  decisions: readonly Decision[],
+  earlierDebts: readonly Debt[],
+) {
+  if (draft.customerId !== scope.customerId)
+    throw new Error("The customer changed; review the empty returns again.");
+  const match = matchSaleEmpties(draft, catalogue);
+  const actual = actualSaleEmpties(draft, catalogue);
+  const plan = partitionCheckoutExtraEmpties(scope, actual, match, decisions, earlierDebts);
+  return {
+    currentReturns: plan.currentReturns,
+    held: plan.quarantined.map(({ kind, type, quantity, disposition }) => ({
+      kind, type, quantity, disposition,
+    })),
+    credits: plan.olderCredits.flatMap(row => row.disposition === "older_debt" ? [{
+      kind: row.kind, type: row.type, quantity: row.quantity,
+      expectedOutstanding: row.expectedOutstanding,
+    }] : []),
+  };
 }
