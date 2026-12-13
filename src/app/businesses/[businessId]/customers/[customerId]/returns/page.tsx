@@ -1,3 +1,4 @@
+import { DisposablePackingRefundRow } from "./packing-refund-row";
 import { DisposablePackingReturnRow } from "./packing-return-row";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
@@ -29,6 +30,19 @@ function readPackingReturnPreview(value:unknown) {
       !Number.isSafeInteger(row.outstanding)||row.outstanding<1) return null;
     types.add(row.crateTypeId);
     rows.push({crateTypeId:row.crateTypeId,crateLabel:row.crateLabel,outstanding:row.outstanding});
+  }
+  return rows;
+}
+
+function readPackingRefundPreview(value:unknown) {
+  if(!Array.isArray(value)) return null;
+  const rows: {returnId:string;amount:number;paid:boolean}[]=[];
+  const seen=new Set<string>();
+  for(const row of value) {
+    if(!row||typeof row.returnId!=="string"||!isUuid(row.returnId)||seen.has(row.returnId)||
+      !Number.isSafeInteger(row.amount)||row.amount<1||typeof row.paid!=="boolean") return null;
+    seen.add(row.returnId);
+    rows.push({returnId:row.returnId,amount:row.amount,paid:row.paid});
   }
   return rows;
 }
@@ -68,6 +82,11 @@ export default async function CustomerReturnsPage({params,searchParams}:{
   }) : null;
   if (packingPreview?.error?.code==="42501") notFound();
   const packingRows=packingPreview&&!packingPreview.error ? readPackingReturnPreview(packingPreview.data) : null;
+  const packingRefundPreview=packingSale ? await (supabase as SupabaseClient).rpc("disposable_preview_packing_refunds",{
+    p_business:businessId,p_customer:customerId,p_sale:packingSale,
+  }) : null;
+  if(packingRefundPreview?.error?.code==="42501") notFound();
+  const packingRefundRows=packingRefundPreview&&!packingRefundPreview.error ? readPackingRefundPreview(packingRefundPreview.data) : null;
   const refundsDue=refunds.error?null:parseCustomerRefundsDue(refunds.data);
   const base=`/businesses/${businessId}/customers`;
   const receiptsPath=`${base}/${customerId}/returns`;
@@ -91,6 +110,10 @@ export default async function CustomerReturnsPage({params,searchParams}:{
         : packingRows.length===0 ? <p>No carry crates still owed on this sale.</p>
         : <ul className="mt-1 space-y-1 text-sm">{packingRows.map(row=>
           <DisposablePackingReturnRow key={row.crateTypeId} {...row} businessId={businessId} customerId={customerId}
+            saleId={packingSale} actorId={user.id} />)}</ul>}
+      {!packingRefundRows ? <p role="status">Could not check carry-crate refunds. Reload to try again.</p>
+        : packingRefundRows.length>0 && <ul aria-label="Carry-crate refunds" className="mt-2 space-y-2 text-sm">{packingRefundRows.map(row=>
+          <DisposablePackingRefundRow key={row.returnId} {...row} businessId={businessId} customerId={customerId}
             saleId={packingSale} actorId={user.id} />)}</ul>}
     </section>}
     <GuidedDepositReturn rows={openReceipts.items} moreReceipts={openReceipts.hasMore||openPage>1}
