@@ -111,4 +111,23 @@ begin
  execute pg_catalog.replace(src,anchor,guard||anchor);
 end;
 $extend_count_writer$;
+
+-- Use only after a caller has authorized the original owner/request.
+-- Preserve #403's dated ordinary receipt; add saved packing fields, not a
+-- fresh stock read. No public RPC or role grant is introduced here.
+create function private.project_recorded_crate_count(p_event private.business_empty_crate_counts)
+returns jsonb language sql stable set search_path='' as $project$
+ select pg_catalog.jsonb_build_object('status','recorded',
+  'requestId',p_event.request_id,'businessId',p_event.business_id,
+  'crateTypeId',p_event.crate_type_id,'previous',p_event.previous_quantity,
+  'quantity',p_event.new_quantity,'businessDate',p_event.business_date)
+  || coalesce((
+   select pg_catalog.jsonb_build_object(
+    'totalPhysical',x.receipt->'totalPhysical','reservedPacking',x.receipt->'reservedPacking')
+   from private.combined_physical_crate_counts x
+   where (x.business_id,x.request_id,x.actor_id)=(p_event.business_id,p_event.request_id,p_event.actor_id)
+  ),'{}'::jsonb);
+$project$;
+revoke all on function private.project_recorded_crate_count(private.business_empty_crate_counts)
+ from public,anon,authenticated,service_role;
 commit;
