@@ -2,16 +2,15 @@
 
 import { useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
-import { packingServicePendingKey, parsePendingPackingService, type PackingServiceScope } from "@/domain/packing-service-pending";
+import { clearConfirmedPackingService, PACKING_SERVICE_CHANGE_EVENT, packingServicePendingKey, parsePendingPackingService, type PackingServiceScope } from "@/domain/packing-service-pending";
 import { checkRegisteredPackingService } from "./packing-service-status-action";
 
-const changeEvent = "depotflow:packing-service-change";
 function subscribe(listener: () => void) {
   window.addEventListener("storage", listener);
-  window.addEventListener(changeEvent, listener);
+  window.addEventListener(PACKING_SERVICE_CHANGE_EVENT, listener);
   return () => {
     window.removeEventListener("storage", listener);
-    window.removeEventListener(changeEvent, listener);
+    window.removeEventListener(PACKING_SERVICE_CHANGE_EVENT, listener);
   };
 }
 const serverSnapshot = () => null;
@@ -32,7 +31,7 @@ export function PackingServiceRecovery({ scope }: { scope: PackingServiceScope }
   }, serverSnapshot);
   const request = decode(raw);
   async function check() {
-    if (inFlight.current || !key || !request) return;
+    if (inFlight.current || !key || !request || !raw) return;
     inFlight.current = true;
     setNotice("checking");
     try {
@@ -42,10 +41,8 @@ export function PackingServiceRecovery({ scope }: { scope: PackingServiceScope }
         return;
       }
       try {
-        if (window.localStorage.getItem(key) === raw) {
-          window.localStorage.removeItem(key);
-          window.dispatchEvent(new Event(changeEvent));
-        }
+        if (clearConfirmedPackingService(window.localStorage, key, raw))
+          window.dispatchEvent(new Event(PACKING_SERVICE_CHANGE_EVENT));
       } catch { /* Keep pending rather than attempting to write another record. */ }
       setNotice("recorded");
       router.refresh();

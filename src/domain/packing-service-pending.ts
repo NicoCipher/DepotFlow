@@ -52,3 +52,28 @@ export function readPackingServiceStatus(
     entry.payoutId === request.requestId && entry.amount === request.amount && entry.method === request.method
     ? "recorded" : "unknown";
 }
+
+export const PACKING_SERVICE_CHANGE_EVENT = "depotflow:packing-service-change";
+type PendingStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+/** Caller must hold the per-sale browser lock while reserving. */
+export function reservePackingService(
+  storage: PendingStorage, key: string, value: unknown,
+): "reserved" | "already-pending" | "unavailable" {
+  const request = parsePendingPackingService(value);
+  if (!request) return "unavailable";
+  try {
+    if (storage.getItem(key) !== null) return "already-pending";
+    const raw = JSON.stringify(request);
+    storage.setItem(key, raw);
+    return storage.getItem(key) === raw ? "reserved" : "unavailable";
+  } catch { return "unavailable"; }
+}
+
+export function clearConfirmedPackingService(storage: PendingStorage, key: string, raw: string) {
+  try {
+    if (storage.getItem(key) !== raw) return false;
+    storage.removeItem(key);
+    return storage.getItem(key) === null;
+  } catch { return false; }
+}
