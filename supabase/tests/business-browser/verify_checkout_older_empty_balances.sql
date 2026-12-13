@@ -224,4 +224,36 @@ begin
 end;
 $require_receipt$;
 
+do $apply_credit$
+declare
+  depot constant uuid := 'aac00000-0000-4000-8000-000000000011';
+  customer constant uuid := 'aac00000-0000-4000-8000-000000000021';
+  unsaved constant uuid := 'aac00000-0000-4000-8000-000000000091';
+  inputs constant jsonb := '[{"kind":"crate","type":"aac00000-0000-4000-8000-000000000031","quantity":1,"expectedOutstanding":1},{"kind":"bottle","type":"Synthetic Trophy","quantity":2,"expectedOutstanding":18}]';
+begin
+  if has_function_privilege('authenticated','private.apply_checkout_older_empty_credits(uuid,uuid,uuid,jsonb)','EXECUTE')
+    or has_table_privilege('authenticated','private.checkout_older_empty_credit_context','INSERT')
+    or has_function_privilege('service_role','private.apply_checkout_older_empty_credits(uuid,uuid,uuid,jsonb)','EXECUTE')
+  then raise exception 'Checkout credit leaked client access'; end if;
+  perform set_config('request.jwt.claim.sub','aac00000-0000-4000-8000-000000000001',true);
+  set constraints private.require_checkout_older_empty_credit_receipt deferred;
+  begin
+    perform private.apply_checkout_older_empty_credits(depot,customer,unsaved,inputs);
+    if (select quantity from public.crate_obligations where business_id=depot and customer_id=customer)<>0
+       or (select quantity from public.bottle_obligations where business_id=depot and customer_id=customer)<>16
+       or exists(select from private.checkout_older_empty_credit_context)
+    then raise exception 'Exact credit did not reduce the two locked balances'; end if;
+    set constraints private.require_checkout_older_empty_credit_receipt immediate;
+    raise exception 'Real obligations changed without the matching sale' using errcode='PT130';
+  exception when check_violation then
+    if sqlerrm<>'Empty credits require the same saved checkout' then raise; end if;
+  end;
+  if (select quantity from public.crate_obligations where business_id=depot and customer_id=customer)<>1
+    or (select quantity from public.bottle_obligations where business_id=depot and customer_id=customer)<>18
+    or exists(select from private.checkout_older_empty_credit_intents where request_id=unsaved)
+    or exists(select from private.checkout_older_empty_credit_context)
+  then raise exception 'No-sale rollback failed to preserve stock, debt or context'; end if;
+end;
+$apply_credit$;
+
 rollback;
