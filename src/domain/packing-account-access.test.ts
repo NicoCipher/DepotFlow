@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { packingAccountRpc } from "./packing-account-access.ts";
+import { packingAccountRpc, isConfiguredPackingSalesDepot } from "./packing-account-access.ts";
 
 const depot = "a7300000-0000-4000-9000-000000000001";
 const another = "a7300000-0000-4000-9000-000000000002";
@@ -17,4 +17,14 @@ test("the exact server-configured depot always uses the independently scoped rea
 });
 test("synthetic rehearsal remains a separate opt-in path", () => {
   assert.equal(packingAccountRpc(depot, undefined, true), "owner_packing_account_summary");
+});
+
+test("normal issuance requires both exact server scopes while recovery stays independent",()=>{
+  assert.equal(isConfiguredPackingSalesDepot(depot,depot,depot.toUpperCase()),true);
+  for (const value of [undefined, null, "", "1", "*", true, another, `${depot},${another}`]) {
+    assert.equal(isConfiguredPackingSalesDepot(depot,value,depot),false);
+    assert.equal(isConfiguredPackingSalesDepot(depot,depot,value),false);
+    assert.equal(packingAccountRpc(depot,depot,false),"owner_read_registered_packing_account");
+  }
+  assert.equal(isConfiguredPackingSalesDepot(another,depot,depot),false);
 });

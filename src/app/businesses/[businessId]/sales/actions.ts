@@ -2,13 +2,14 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { matchesPackingReceipt, readPackingSaleDraft, type PackingDepositConfirmation } from "@/domain/packing-sale-draft";
 import type { PackingSelection } from "@/domain/packing-crate-selection";
-import { readDepotCheckoutPriceVersion } from "@/lib/businesses/sales-availability";
+import { readDepotOriginalPilotAccess, readDepotCheckoutPriceVersion } from "@/lib/businesses/sales-availability";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { checkoutDeposit, depositCheckoutIssueText, readCheckoutDepositRates, readSavedDeposit, type ReviewedDeposit, type SavedDeposit } from "@/domain/checkout-deposit";
 import { isDrinkMethod, readSplitDrinkPayment, type DrinkMethod, type DrinkTender } from "@/domain/tenant-split-payment";
 import { readAccountReceipt, type AccountReceipt } from "@/domain/account-receipt";
 import { isUuid } from "@/domain/ids";
+import { isConfiguredPackingSalesDepot } from "@/domain/packing-account-access";
 import { WALK_IN, walkInChoice, walkInPaymentMessage } from "@/domain/walk-in-sale";
 import { emptySaleDraft, priceQuantity, reviewedLine, reviewedTotal, saleProductSetupIssue, type SaleCatalog, type SaleDraft, type DraftLine, type SaleQuantity } from "@/domain/sale-builder";
 import { actualSaleEmpties, assertSaleEmptiesResolved, cratesTakenFor, hasConfirmedAllReturned, matchSaleEmpties } from "@/domain/sale-empties";
@@ -51,14 +52,24 @@ export async function saveDisposableBusinessPackingSale(input:Input,selection:Pa
   if (!canWriteOriginalCheckoutRehearsal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
     process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,input?.businessId))
     return unresolved("Carry-crate rehearsal is unavailable.");
+  return submitPackingSale(input,selection,deposit,"rehearsal");
+}
+
+export async function saveRegisteredBusinessPackingSale(input:Input,selection:PackingSelection[],deposit?:PackingDepositConfirmation):Promise<SaleSaveResponse> {
+  if (!isConfiguredPackingSalesDepot(input?.businessId,process.env.DEPOTFLOW_PACKING_ACCOUNT_DEPOT,process.env.DEPOTFLOW_PACKING_SALES_DEPOT))
+    return unresolved("New carry-crate sales are paused.");
+  return submitPackingSale(input,selection,deposit,"registered");
+}
+
+function submitPackingSale(input:Input,selection:PackingSelection[],deposit:PackingDepositConfirmation|undefined,mode:"rehearsal"|"registered") {
   const packing=readPackingSaleDraft({customerId:input.customerId,selected:selection,deposit},input.customerId);
   if (!packing||packing==="needs_review"||input.deposit||input.previous||(input.paymentMethod==="mixed"&&!packing.deposit)||
     !Array.isArray(input.lines)||input.lines.some(line=>line?.priceVersion!==EXACT_CHECKOUT_PRICE_VERSION))
     return unresolved("Review the exact carry-crate sale again.");
-  return saveBusinessSaleInternal(input,{selection:packing.selected,deposit:packing.deposit});
+  return saveBusinessSaleInternal(input,{selection:packing.selected,deposit:packing.deposit,mode});
 }
 
-async function saveBusinessSaleInternal(input:Input,packing?:{selection:PackingSelection[];deposit?:PackingDepositConfirmation}):Promise<SaleSaveResponse> {
+async function saveBusinessSaleInternal(input:Input,packing?:{selection:PackingSelection[];deposit?:PackingDepositConfirmation;mode:"rehearsal"|"registered"}):Promise<SaleSaveResponse> {
   const walkIn = input?.customerId === WALK_IN;
   if (!input || !isUuid(input.businessId) || !uuid.test(input.requestId) ||
       !isUuid(input.sessionOwnerId) || (!walkIn && !uuid.test(input.customerId)) || !/^\d{4}-\d{2}-\d{2}$/.test(input.businessDate) ||
@@ -96,15 +107,23 @@ async function saveBusinessSaleInternal(input:Input,packing?:{selection:PackingS
   // The recovery RPC and its write fence are installed by one migration.
   // Never reach the old writer if the app deploys ahead of that migration.
   const statusArgs = { p_business_id: input.businessId, p_request_id: input.requestId };
-  const capability = await supabase.rpc("check_business_sale_request", { ...statusArgs, p_close: false });
+  if (packing?.mode==="registered" && await readDepotOriginalPilotAccess(supabase,input.businessId)!=="ready")
+    return unresolved("New carry-crate sales are paused. Check this attempt before trying again.");
+  const capability = packing?.mode==="registered"
+    ? await (supabase as SupabaseClient).rpc("owner_resolve_registered_packing_checkout",{
+      p_business:input.businessId,p_request:input.requestId,p_customer:input.customerId,
+      p_selection:packing.selection,p_close:false,
+    })
+    : await supabase.rpc("check_business_sale_request", { ...statusArgs, p_close: false });
   if (capability.error || !capability.data || typeof capability.data !== "object" || Array.isArray(capability.data))
     return unresolved("Sale recovery is unavailable. This attempt did not send a sale to the writer.");
-  if (capability.data.status !== "unknown")
+  if (capability.data.status !== "unknown" || (packing?.mode==="registered" && capability.data.canClose!==true))
     return unresolved("Check the original sale status before starting another.");
 
   async function rejectBeforeWrite(message: string): Promise<SaleSaveResponse> {
     // A different delivery of the same request may still be in flight. Only
     // a committed close lets the client discard the request reference.
+    if (packing?.mode==="registered") return unresolved(message + " Check this carry-crate sale before starting another.");
     const verification = await supabase.rpc("check_business_sale_request", { ...statusArgs, p_close: true });
     if (!verification.error && verification.data && typeof verification.data === "object" &&
         !Array.isArray(verification.data) && verification.data.status === "closed") {
@@ -164,7 +183,7 @@ async function saveBusinessSaleInternal(input:Input,packing?:{selection:PackingS
     bottleDepositPrice:null,crateDepositPrices:[],
   };
   const exact=input.lines.some(line=>line.mode!==undefined||line.priceVersion!==undefined||line.quotedTotalKobo!==undefined);
-  const syntheticExact=process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true"
+  const syntheticExact=packing?.mode!=="registered" && process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true"
     &&canWriteOriginalCheckoutRehearsal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
       process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,input.businessId);
   const exactVersion=exact ? ((await readDepotCheckoutPriceVersion(supabase,input.businessId)) ?? (syntheticExact ? EXACT_CHECKOUT_PRICE_VERSION : null)) : null;

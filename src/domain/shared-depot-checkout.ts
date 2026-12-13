@@ -137,8 +137,8 @@ export function sharedDepotReceiptPath(businessId:string,saleId:string) {
   return `/businesses/${businessId}/sales/${saleId}/receipt`;
 }
 
-/** The fixture has one deliberately narrow write path. It cannot downgrade a
- * selected crate to an ordinary drink sale or ignore a payment field. */
+/** The packing writer cannot downgrade a selected crate to an ordinary
+ * drink sale or ignore a payment field. Access is verified by the caller. */
 export function prepareDisposablePackingSale(
  scope: {businessId:string;sessionOwnerId:string}, requestId:string, draft:SaleDraft,
  confirmed:ConfirmedDepotPayment,
@@ -148,8 +148,8 @@ export function prepareDisposablePackingSale(
    throw new Error(packingSaveNeedsReview);
  const input=prepareSharedDepotSale(scope,requestId,{...draft,packing:undefined},confirmed,true);
  if (input.previous || input.deposit)
-   throw new Error("This rehearsal does not take an ordinary deposit or previous-balance payment.");
+   throw new Error("Record ordinary deposits or previous balances separately from this carry-crate sale.");
  if (input.paymentMethod==="mixed" && !packing.deposit)
-   throw new Error("Mixed drink payment in this rehearsal requires a confirmed carry-crate deposit.");
+   throw new Error("Mixed drink payment here requires a confirmed carry-crate deposit.");
  return {input,selection:packing.selected,packingDeposit:packing.deposit};
 }

@@ -2,16 +2,16 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { matchesPackingReceipt, readPackingDepositQuote, readPackingSaleDraft } from "@/domain/packing-sale-draft";
-import { LEGACY_BASKET_PRICE_VERSION } from "@/domain/exact-checkout-review";
+import { EXACT_CHECKOUT_PRICE_VERSION, LEGACY_BASKET_PRICE_VERSION } from "@/domain/exact-checkout-review";
 import { prepareDisposablePackingSale, prepareSharedDepotSale, sharedDepotReceiptPath, type ConfirmedDepotPayment } from "@/domain/shared-depot-checkout";
 import { canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
 import { sharedCheckoutRecovery } from "@/domain/shared-depot-recovery";
 import type { SaleDraft } from "@/domain/sale-builder";
-import { checkBusinessSale, saveBusinessSale, saveDisposableBusinessPackingSale } from "./actions";
+import { checkBusinessSale, saveBusinessSale, saveDisposableBusinessPackingSale, saveRegisteredBusinessPackingSale } from "./actions";
 import { createClient } from "@/lib/supabase/server";
-import { readDepotOriginalPilotAccess } from "@/lib/businesses/sales-availability";
+import { readDepotCheckoutPriceVersion, readDepotOriginalPilotAccess } from "@/lib/businesses/sales-availability";
 import { isUuid } from "@/domain/ids";
-import { isConfiguredPackingAccountDepot } from "@/domain/packing-account-access";
+import { isConfiguredPackingAccountDepot, isConfiguredPackingSalesDepot } from "@/domain/packing-account-access";
 import { registeredPackingRecovery } from "@/domain/registered-packing-recovery";
 
 type SharedScope = {businessId:string;sessionOwnerId:string};
@@ -173,4 +173,35 @@ export async function recoverRegisteredPackingCheckout(scope:SharedScope,request
 
 export async function closeRegisteredPackingCheckout(scope:SharedScope,requestId:string,draft:SaleDraft) {
   return resolveRegisteredPackingCheckout(scope,requestId,draft,true);
+}
+
+
+export async function saveRegisteredPackingCheckout(scope:SharedScope,requestId:string,draft:SaleDraft,confirmed:ConfirmedDepotPayment) {
+  if (!isConfiguredPackingSalesDepot(scope?.businessId,process.env.DEPOTFLOW_PACKING_ACCOUNT_DEPOT,process.env.DEPOTFLOW_PACKING_SALES_DEPOT))
+    return sharedCheckoutRecovery({kind:"unavailable"});
+  try {
+    const payload=prepareDisposablePackingSale(scope,requestId,draft,confirmed);
+    const result=await saveRegisteredBusinessPackingSale(payload.input,payload.selection,payload.packingDeposit);
+    if (result.kind==="saved") return {recovered:{saleId:result.sale.id,newlySaved:true}} as const;
+    return {error:result.message,code:"save_uncertain"} as const;
+  } catch { return sharedCheckoutRecovery({kind:"unavailable"}); }
+}
+
+export async function reviewRegisteredPackingCheckout(scope:SharedScope,draft:SaleDraft) {
+  if (!isUuid(scope?.sessionOwnerId) ||
+    !isConfiguredPackingSalesDepot(scope?.businessId,process.env.DEPOTFLOW_PACKING_ACCOUNT_DEPOT,process.env.DEPOTFLOW_PACKING_SALES_DEPOT))
+    return null;
+  const packing=readPackingSaleDraft(draft?.packing,draft?.customerId);
+  if (!packing||packing==="needs_review") return null;
+  try {
+    const supabase=await createClient();
+    const {data:{user},error}=await supabase.auth.getUser();
+    if (error||user?.id!==scope.sessionOwnerId||
+      await readDepotOriginalPilotAccess(supabase,scope.businessId)!=="ready"||
+      await readDepotCheckoutPriceVersion(supabase,scope.businessId)!==EXACT_CHECKOUT_PRICE_VERSION) return null;
+    const result=await (supabase as SupabaseClient).rpc("owner_review_packing_checkout",{
+      p_business:scope.businessId,p_customer:packing.customerId,p_selection:packing.selected,
+    });
+    return result.error?null:readPackingDepositQuote(result.data,packing.customerId,packing.selected);
+  } catch { return null; }
 }

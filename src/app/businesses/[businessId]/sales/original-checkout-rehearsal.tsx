@@ -10,25 +10,25 @@ import type { CheckoutRuntime } from "@/components/checkout-runtime";
 import { requestSharedDepotBalance,requestSharedDepotReview } from "@/domain/shared-depot-review";
 import type { SaleCatalog } from "@/domain/sale-builder";
 import type { CheckoutDepositRates } from "@/domain/checkout-deposit";
-import { saveOriginalCheckoutRehearsal,recoverOriginalCheckoutRehearsal,saveOriginalDepotPilotSale,recoverOriginalDepotPilotSale,closeMissingOriginalDepotPilotSale,saveOriginalPackingRehearsal,recoverOriginalPackingRehearsal,reviewOriginalPackingRehearsal,recoverRegisteredPackingCheckout,closeRegisteredPackingCheckout } from "./shared-checkout-actions";
+import { saveOriginalCheckoutRehearsal,recoverOriginalCheckoutRehearsal,saveOriginalDepotPilotSale,recoverOriginalDepotPilotSale,closeMissingOriginalDepotPilotSale,saveOriginalPackingRehearsal,recoverOriginalPackingRehearsal,reviewOriginalPackingRehearsal,recoverRegisteredPackingCheckout,closeRegisteredPackingCheckout,saveRegisteredPackingCheckout,reviewRegisteredPackingCheckout } from "./shared-checkout-actions";
 
-export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite,pilot=false,exactPriceVersion,initiallyShowPaused=false,packingPreviewOptions,packingRehearsal=false,registeredPackingRecovery=false}:{
-  businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;depositRates:CheckoutDepositRates|null;allowSyntheticWrite:boolean;pilot?:boolean;exactPriceVersion?:ExactCheckoutPriceVersion|null;initiallyShowPaused?:boolean;packingPreviewOptions?:CheckoutRuntime["packingPreviewOptions"];packingRehearsal?:boolean;registeredPackingRecovery?:boolean;
+export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite,pilot=false,exactPriceVersion,initiallyShowPaused=false,packingPreviewOptions,packingRehearsal=false,registeredPackingRecovery=false,registeredPackingIssuance=false}:{
+  businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;depositRates:CheckoutDepositRates|null;allowSyntheticWrite:boolean;pilot?:boolean;exactPriceVersion?:ExactCheckoutPriceVersion|null;initiallyShowPaused?:boolean;packingPreviewOptions?:CheckoutRuntime["packingPreviewOptions"];packingRehearsal?:boolean;registeredPackingRecovery?:boolean;registeredPackingIssuance?:boolean;
 }) {
   const runtime=useMemo<CheckoutRuntime>(()=>{
     const scope={businessId,sessionOwnerId};
     const root=`/businesses/${businessId}`;
     const canWrite=pilot||allowSyntheticWrite;
     const packingFixture=packingRehearsal && allowSyntheticWrite && !pilot;
+    const packingWritable=Boolean(packingPreviewOptions?.length) && (packingFixture || (pilot && registeredPackingIssuance));
     const save=pilot?saveOriginalDepotPilotSale:saveOriginalCheckoutRehearsal;
     const recover=pilot?recoverOriginalDepotPilotSale:recoverOriginalCheckoutRehearsal;
     const noWrite=async()=>{throw new Error("This rehearsal cannot record or recover a sale.");};
     return {
       kind:"depot",
-      // Only the synthetic signed-in Data API may provide these choices.
-      packingPreviewOptions:packingFixture ? packingPreviewOptions : undefined,
-      packingSaveAvailable:packingFixture && Boolean(packingPreviewOptions?.length),
-      reviewPacking:packingFixture && packingPreviewOptions?.length ? draft=>reviewOriginalPackingRehearsal(scope,draft) : undefined,
+      packingPreviewOptions:packingWritable ? packingPreviewOptions : undefined,
+      packingSaveAvailable:packingWritable,
+      reviewPacking:packingWritable ? draft=>(packingFixture?reviewOriginalPackingRehearsal:reviewRegisteredPackingCheckout)(scope,draft) : undefined,
       readOnly:!canWrite,
       exactPricing:canWrite&&Boolean(exactPriceVersion),
       exactPriceVersion: exactPriceVersion ?? undefined,
@@ -52,7 +52,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
       },
       saveSale:canWrite ? (requestId,draft,confirmed)=>draft.packing===undefined
         ? save(scope,requestId,draft,confirmed)
-        : packingFixture && packingPreviewOptions?.length ? saveOriginalPackingRehearsal(scope,requestId,draft,confirmed) : noWrite()
+        : packingWritable ? (packingFixture?saveOriginalPackingRehearsal:saveRegisteredPackingCheckout)(scope,requestId,draft,confirmed) : noWrite()
         : noWrite,
       recoverSale:canWrite ? (requestId,draft)=>draft.packing===undefined
         ? recover(scope,requestId)
@@ -73,7 +73,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
         customers:`${root}/customers`,
       },
     };
-  },[businessId,sessionOwnerId,depositRates,allowSyntheticWrite,pilot,exactPriceVersion,packingPreviewOptions,packingRehearsal,registeredPackingRecovery]);
+  },[businessId,sessionOwnerId,depositRates,allowSyntheticWrite,pilot,exactPriceVersion,packingPreviewOptions,packingRehearsal,registeredPackingRecovery,registeredPackingIssuance]);
   return <section aria-label={pilot?"Original depot checkout":"Original checkout rehearsal"}>
     {pilot ? <>
       <nav aria-label="Depot shortcuts" className="mb-2 hidden flex-wrap gap-x-2 gap-y-1 sm:flex">
