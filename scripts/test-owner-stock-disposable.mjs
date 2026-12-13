@@ -213,7 +213,9 @@ for (const name of [
 ]) await go("docs/release-evidence/candidate-"+name+".sql");
 await go("docs/release-evidence/candidate-packing-crate-ledger.sql");
 await go("docs/release-evidence/candidate-packing-source-revision.sql");
+await go("docs/release-evidence/candidate-count-physical-crates-with-packing.sql");
 await go("docs/release-evidence/verify-packing-scoped-v4.sql");
+console.log("PASS: physical count of three preserves two ordinary and one reserved packing crate.");
 console.log("PASS: packing stock reclassification rejects stale 2→1→2 reviews and preserves exact replay.");
 console.log("PASS: scoped v4 named packing saves exactly once with original receipt and rolls back on shortage.");
 await go("docs/release-evidence/candidate-packing-deposit-quote.sql");

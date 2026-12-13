@@ -134,4 +134,33 @@ begin
  then raise exception 'Typed-to-bare review did not conserve stock or was replayed twice'; end if;
 end;
 $packing_source$;
+
+-- Synthetic-only: normal tenant count remains default off outside this rollback.
+update private.business_crate_count_gate set enabled=true where singleton;
+do $combined_count$
+declare
+ d constant uuid:='a7300000-0000-4000-9000-000000000001';
+ t constant uuid:='a7300000-0000-4000-9000-000000000031';
+ r constant uuid:='a7300000-0000-4000-9000-000000000409';
+ fresh constant uuid:='a7300000-0000-4000-9000-000000000410';
+ day date:=(now() at time zone 'Africa/Lagos')::date;
+ o integer; pr integer; orv bigint; prv bigint; result jsonb;
+begin
+ select quantity,packing_count_revision into strict o,orv from public.empty_crate_stock where business_id=d and crate_type_id=t;
+ select quantity,packing_count_revision into strict pr,prv from private.packing_bare_crate_stock where business_id=d and crate_type_id=t;
+ if o<>1 or pr<>1 then raise exception 'Expected one ordinary and one reserved crate'; end if;
+ result:=private.count_physical_crates_with_packing(d,r,t,day,3,o,orv,pr,prv);
+ if not result @> '{"quantity":2,"totalPhysical":3,"reservedPacking":1}'
+   or private.count_physical_crates_with_packing(d,r,t,day,3,o,orv,pr,prv) is distinct from result
+ then raise exception 'Combined count did not preserve exact ordinary and packing buckets'; end if;
+ begin
+  perform private.count_physical_crates_with_packing(d,fresh,t,day,3,o,orv,pr,prv);
+  raise exception 'Stale dual count was accepted' using errcode='PT001';
+ exception when serialization_failure then null; end;
+ if (select quantity from public.empty_crate_stock where business_id=d and crate_type_id=t)<>2
+   or (select quantity from private.packing_bare_crate_stock where business_id=d and crate_type_id=t)<>1
+   or (select count(*) from private.business_empty_crate_counts where business_id=d and request_id=r)<>1
+ then raise exception 'Physical count double-counted or changed reserved stock'; end if;
+end;
+$combined_count$;
 rollback;
