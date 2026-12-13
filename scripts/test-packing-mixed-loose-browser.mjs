@@ -24,9 +24,9 @@ export async function verifyMixedLoosePacking({app,sql,signIn,depot,route}) {
            ('${packingType}','${depot}','Fixture bare 20-pocket crate','NB',20);
     insert into public.products(id,business_id,name,size,bottles_per_crate,full_crate_price,bottle_price,
      bottles_returnable,bottle_type,crate_type_id,is_active)
-     values('${sku33}','${depot}','33 Export','60 cl',12,1200,110,true,'Fixture 33 bottle',
+     values('${sku33}','${depot}','33 Export','60 cl',12,1200,null,true,'Fixture 33 bottle',
        'a7300000-0000-4000-9000-000000000032',true),
-      ('${trophy}','${depot}','Fixture Trophy','60 cl',12,1200,110,true,'Fixture Trophy bottle','${ibType}',true);
+      ('${trophy}','${depot}','Fixture Trophy','60 cl',12,1200,null,true,'Fixture Trophy bottle','${ibType}',true);
     insert into public.stock(product_id,business_id,total_bottles) values('${sku33}','${depot}',24),('${trophy}','${depot}',24);
     alter table public.crate_types enable trigger legacy_scope_business_write;
     alter table public.products enable trigger legacy_scope_business_write;
