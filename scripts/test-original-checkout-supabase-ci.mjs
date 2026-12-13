@@ -65,6 +65,7 @@ const startApp=(env)=>spawn(process.execPath,["node_modules/next/dist/bin/next",
 let child=startApp(process.env);
 let b;
 let signedPaidPackingSale;
+let registeredServiceSale;
 async function waitForApp(){
  for(let i=0;i<90;i++){
   if (child.exitCode!==null || child.signalCode!==null) throw new Error("App exited before readiness");
@@ -1881,6 +1882,7 @@ try{
    assert.equal(paidResult.data.paid,110);
    assert.equal(paidResult.data.packingDeposit.amount,1000);
    assert.equal(paidResult.data.packingDeposit.method,"transfer");
+   registeredServiceSale=paidResult.data.id;
    assert.ok(paidResult.data.deposit==null,"Packing deposit must be separate from any standard empties deposit.");
    const paidRepeat=await paidSave(own);
    assert.ifError(paidRepeat.error);
@@ -2234,6 +2236,98 @@ try{
    await configuredPhone.getByRole("button",{name:"Save PNG",exact:true}).waitFor();
    assert.equal(await configuredPhone.getByRole("region",{name:"Carry crates",exact:true}).count(),0);
    console.log("PASS: configured signed mobile reopens the original carry-crate deposit after return, keeps sharing off for incomplete proof, and leaves ordinary receipt sharing intact.");
+
+   // Switch only this disposable, already-issued sale into the registered service path.
+   assert.match(registeredServiceSale,/^[0-9a-f-]{36}$/);
+   const [serviceCustomer,serviceType,stockBefore]=sql(`select l.customer_id::text||'|'||l.crate_type_id::text||'|'||s.quantity::text
+     from private.packing_crate_loans l join private.packing_bare_crate_stock s using(business_id,crate_type_id)
+     where l.business_id='${depot}' and l.sale_id='${registeredServiceSale}' and l.issued-l.returned=1 and l.deposit_per_crate=1000`).split("|");
+   assert.match(serviceCustomer,/^[0-9a-f-]{36}$/);
+   assert.match(serviceType,/^[0-9a-f-]{36}$/);
+   assert.match(stockBefore,/^\d+$/);
+   for(const suffix of ["write-scope","request-status"])
+     execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f",`docs/release-evidence/candidate-packing-service-${suffix}.sql`],{stdio:"inherit"});
+   sql(`insert into private.packing_service_write_gate values('${depot}',true,false);
+     update private.packing_checkout_gate set enabled=false where business_id='${depot}';
+     notify pgrst, 'reload schema';`);
+   const serviceRoute=`/businesses/${depot}/customers/${serviceCustomer}/returns`;
+   const serviceUrl=app+serviceRoute+`?packingSale=${registeredServiceSale}`;
+   const service=configuredPhone.getByRole("region",{name:"Carry crates from this sale",exact:true});
+   const openService=async()=>{
+     assert.equal((await configuredPhone.goto(serviceUrl)).status(),200);
+     await service.waitFor();
+   };
+   const pendingKeyValues=()=>configuredPhone.evaluate(()=>Object.keys(localStorage)
+     .filter(key=>key.startsWith("depotflow:packing-service:v1:"))
+     .map(key=>localStorage.getItem(key)));
+   const dropCommittedReply=async (submit)=>{
+     let dropped=false;
+     const matches=url=>url.pathname===serviceRoute;
+     const intercept=async intercepted=>{
+       const req=intercepted.request();
+       if(dropped||req.method()!=="POST"||!req.headers()["next-action"]) return intercepted.continue();
+       dropped=true;
+       assert.equal((await intercepted.fetch()).status(),200);
+       await intercepted.abort();
+     };
+     await configuredPhone.route(matches,intercept);
+     try {
+       const lost=configuredPhone.waitForEvent("requestfailed",{predicate:req=>
+         new URL(req.url()).pathname===serviceRoute&&req.method()==="POST"&&Boolean(req.headers()["next-action"])});
+       await submit.click();
+       await lost;
+       assert.equal(dropped,true);
+     } finally { await configuredPhone.unroute(matches,intercept); }
+   };
+   const checkPrevious=async()=>{
+     await service.getByRole("button",{name:"Check saved record",exact:true}).click();
+     await service.getByText("Saved record confirmed.",{exact:true}).waitFor();
+     assert.deepEqual(await pendingKeyValues(),[]);
+   };
+
+   await openService();
+   await service.getByRole("button",{name:"Return one crate",exact:true}).click();
+   await dropCommittedReply(service.getByRole("button",{name:"Confirm crate return",exact:true}));
+   const requestRows=await pendingKeyValues();
+   assert.equal(requestRows.length,1);
+   const returnRequest=JSON.parse(requestRows[0]);
+   assert.equal(returnRequest.kind,"return");
+   assert.match(returnRequest.requestId,/^[0-9a-f-]{36}$/);
+   assert.equal(sql(`select count(*) from private.packing_crate_returns where business_id='${depot}' and sale_id='${registeredServiceSale}' and request_id='${returnRequest.requestId}'`),"1");
+   assert.equal(sql(`select quantity from private.packing_bare_crate_stock where business_id='${depot}' and crate_type_id='${serviceType}'`),String(Number(stockBefore)+1));
+   sql(`update private.packing_service_write_gate set return_enabled=false where business_id='${depot}'`);
+   await openService();
+   await service.getByText("No carry crates still owed on this sale.",{exact:true}).waitFor();
+   assert.equal(await service.getByRole("button",{name:"Return one crate",exact:true}).count(),0);
+   assert.equal(await service.getByRole("button",{name:"Record refund paid",exact:true}).count(),0);
+   await checkPrevious();
+
+   sql(`update private.packing_service_write_gate set refund_enabled=true where business_id='${depot}'`);
+   await openService();
+   await service.getByRole("button",{name:"Record refund paid",exact:true}).click();
+   await service.getByLabel("Refund method",{exact:true}).selectOption("transfer");
+   const testReference="SVC-"+randomUUID().toUpperCase();
+   await service.getByLabel("Refund transfer reference",{exact:true}).fill(testReference);
+   await service.getByLabel("I already paid this refund",{exact:true}).check();
+   await dropCommittedReply(service.getByRole("button",{name:"Confirm refund record",exact:true}));
+   const refundRows=await pendingKeyValues();
+   assert.equal(refundRows.length,1);
+   assert.equal(refundRows[0].includes(testReference),false);
+   const refundRequest=JSON.parse(refundRows[0]);
+   assert.equal(refundRequest.kind,"refund");
+   assert.match(refundRequest.requestId,/^[0-9a-f-]{36}$/);
+   assert.equal(refundRequest.returnId,returnRequest.requestId);
+   assert.equal(sql(`select count(*) from private.packing_refund_paid where business_id='${depot}' and return_request_id='${returnRequest.requestId}' and payout_request_id='${refundRequest.requestId}' and amount=1000 and method='transfer' and transfer_reference='${testReference}'`),"1");
+   sql(`update private.packing_service_write_gate set refund_enabled=false where business_id='${depot}'`);
+   await openService();
+   await service.getByText("Carry-crate refund paid:",{exact:false}).waitFor();
+   assert.equal(await service.getByRole("button",{name:"Record refund paid",exact:true}).count(),0);
+   await checkPrevious();
+   assert.equal(sql(`select count(*) from private.packing_crate_returns where business_id='${depot}' and sale_id='${registeredServiceSale}'`),"1");
+   assert.equal(sql(`select count(*) from private.packing_refund_paid where business_id='${depot}' and return_request_id='${returnRequest.requestId}'`),"1");
+   assert.equal(sql(`select quantity from private.packing_bare_crate_stock where business_id='${depot}' and crate_type_id='${serviceType}'`),String(Number(stockBefore)+1));
+   console.log("PASS: configured signed mobile recovers a committed return and transfer refund after reply loss, reload and pause; one stock increase, one payout record and no bank reference in browser recovery.");
+
  } finally { await configuredPhone.context().close(); }
 }finally{
  if(b) await b.close();
