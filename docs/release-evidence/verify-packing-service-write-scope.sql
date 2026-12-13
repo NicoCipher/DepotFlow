@@ -55,7 +55,7 @@ begin
  if r->>'refundDue'<>'1000' or public.owner_record_registered_packing_return(d,ret,s,c,t,1,1) is distinct from r
  then raise exception 'Allowed return or exact replay failed'; end if;
  begin
-   perform public.owner_record_registered_packing_refund(d,s,c,ret,payout,1000,'cash');
+   perform public.owner_record_registered_packing_refund(d,s,c,ret,payout,1000,'transfer','STAGE-REFERENCE-A730');
    raise exception 'Return rollout also enabled refunds' using errcode='PT001';
  exception when insufficient_privilege then null; end;
  reset role;
@@ -65,8 +65,8 @@ begin
    raise exception 'Pending refund not readable during return pause'; end if;
  if public.owner_read_registered_packing_service(d,c,s) is distinct from '{"returns":false,"refunds":true}'::jsonb
  then raise exception 'Refund-only capability was not exact'; end if;
- p:=public.owner_record_registered_packing_refund(d,s,c,ret,payout,1000,'cash');
- if p->>'state'<>'owner_recorded' or public.owner_record_registered_packing_refund(d,s,c,ret,payout,1000,'cash') is distinct from p
+ p:=public.owner_record_registered_packing_refund(d,s,c,ret,payout,1000,'transfer','STAGE-REFERENCE-A730');
+ if p->>'state'<>'owner_recorded' or public.owner_record_registered_packing_refund(d,s,c,ret,payout,1000,'transfer','STAGE-REFERENCE-A730') is distinct from p
  then raise exception 'Allowed refund or replay failed'; end if;
  reset role;
  update private.packing_service_write_gate set refund_enabled=false where business_id=d;
@@ -76,7 +76,7 @@ begin
  if not public.owner_preview_packing_refunds(d,c,s) @> '[{"amount":1000,"paid":true}]' then
    raise exception 'Pausing refund writes hid saved historical evidence'; end if;
  if public.owner_check_registered_packing_return(d,ret,s,c,t,1,1)->'receipt' is distinct from r
-    or public.owner_check_registered_packing_refund(d,s,c,ret,payout,1000,'cash')->'receipt' is distinct from p
+    or public.owner_check_registered_packing_refund(d,s,c,ret,payout,1000,'transfer')->'receipt' is distinct from p
     or public.owner_check_registered_packing_refund(d,s,c,ret,lost,1000,'cash') is distinct from '{"status":"unknown"}'::jsonb
  then raise exception 'Read-only replay changed or guessed a manually saved receipt'; end if;
  begin
@@ -84,12 +84,19 @@ begin
    raise exception 'Changed reviewed count was confirmed' using errcode='PT001';
  exception when serialization_failure then null; end;
  begin
-   perform public.owner_check_registered_packing_refund(d,s,c,ret,payout,990,'cash');
+   perform public.owner_check_registered_packing_refund(d,s,c,ret,payout,990,'transfer');
    raise exception 'Changed refund amount was confirmed' using errcode='PT001';
+ exception when serialization_failure then null; end;
+ if p ? 'transferReference' or p ? 'transfer_reference'
+    or public.owner_check_registered_packing_refund(d,s,c,ret,payout,1000,'transfer')::text like '%STAGE-REFERENCE-A730%'
+ then raise exception 'Status disclosed bank transfer reference'; end if;
+ begin
+   perform public.owner_check_registered_packing_refund(d,s,c,ret,payout,1000,'cash');
+   raise exception 'Changed refund method was confirmed' using errcode='PT001';
  exception when serialization_failure then null; end;
  perform set_config('request.jwt.claim.sub',other,true);
  begin
-   perform public.owner_check_registered_packing_refund(d,s,c,ret,payout,1000,'cash');
+   perform public.owner_check_registered_packing_refund(d,s,c,ret,payout,1000,'transfer');
    raise exception 'Other depot owner read refund status' using errcode='PT001';
  exception when insufficient_privilege then null; end;
  reset role;

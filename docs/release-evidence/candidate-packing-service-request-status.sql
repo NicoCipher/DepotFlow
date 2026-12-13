@@ -27,16 +27,14 @@ end
 $status$;
 
 create function public.owner_check_registered_packing_refund(
- p_business uuid,p_sale uuid,p_customer uuid,p_return uuid,p_request uuid,p_amount integer,p_method text,p_ref text default null
+ p_business uuid,p_sale uuid,p_customer uuid,p_return uuid,p_request uuid,p_amount integer,p_method text
 ) returns jsonb language plpgsql stable security definer set search_path='' as $status$
 declare
  saved private.packing_refund_paid%rowtype;
- ref text:=nullif(upper(btrim(p_ref) collate "C"),'');
 begin
  perform private.assert_owner_packing_sale(p_business,p_customer,p_sale);
  if p_return is null or p_request is null or p_amount is null or p_amount<1
-    or p_method is null or p_method not in ('cash','transfer') or (p_method='cash' and ref is not null)
-    or (p_method='transfer' and (ref is null or ref !~ '^[A-Z0-9][A-Z0-9._/-]{2,79}$'))
+    or p_method is null or p_method not in ('cash','transfer')
  then raise exception 'Check packing refund reference' using errcode='22023'; end if;
  if not exists (
    select 1 from private.owner_packing_returns o
@@ -47,8 +45,10 @@ begin
  select * into saved from private.packing_refund_paid p
  where p.business_id=p_business and p.payout_request_id=p_request and p.actor_id=auth.uid();
  if not found then return jsonb_build_object('status','unknown'); end if;
- if (saved.return_request_id,saved.amount,saved.method,saved.transfer_reference)
-  is distinct from (p_return,p_amount,p_method,ref)
+ -- A read compares the request and safe fields, never the bank reference.
+ -- The write still validates and binds the reference; this action cannot retry it.
+ if (saved.return_request_id,saved.amount,saved.method)
+  is distinct from (p_return,p_amount,p_method)
  then raise exception 'Packing refund does not match saved request' using errcode='40001'; end if;
  return jsonb_build_object('status','recorded','receipt',jsonb_build_object(
   'state','owner_recorded','returnId',saved.return_request_id,'payoutId',saved.payout_request_id,
@@ -57,8 +57,8 @@ end
 $status$;
 
 revoke all on function public.owner_check_registered_packing_return(uuid,uuid,uuid,uuid,uuid,integer,integer),
- public.owner_check_registered_packing_refund(uuid,uuid,uuid,uuid,uuid,integer,text,text)
+ public.owner_check_registered_packing_refund(uuid,uuid,uuid,uuid,uuid,integer,text)
  from public,anon,authenticated,service_role;
 grant execute on function public.owner_check_registered_packing_return(uuid,uuid,uuid,uuid,uuid,integer,integer),
- public.owner_check_registered_packing_refund(uuid,uuid,uuid,uuid,uuid,integer,text,text) to authenticated;
+ public.owner_check_registered_packing_refund(uuid,uuid,uuid,uuid,uuid,integer,text) to authenticated;
 commit;
