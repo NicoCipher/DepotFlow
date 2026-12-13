@@ -1,3 +1,4 @@
+import { isConfiguredPackingCombinedDepositsDepot } from "./packing-account-access.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { packingAccountRpc, isConfiguredPackingSalesDepot } from "./packing-account-access.ts";
@@ -27,4 +28,17 @@ test("normal issuance requires both exact server scopes while recovery stays ind
     assert.equal(packingAccountRpc(depot,depot,false),"owner_read_registered_packing_account");
   }
   assert.equal(isConfiguredPackingSalesDepot(another,depot,depot),false);
+});
+
+
+test("two deposits require the independently named exact registered depot",()=>{
+ const own="a7300000-0000-4000-9000-000000000001";
+ const other="a7300000-0000-4000-9000-000000000002";
+ const allowed=(account:unknown,issuance:unknown,combined:unknown)=>
+  isConfiguredPackingCombinedDepositsDepot(own,account,issuance,combined);
+ assert.equal(allowed(own,own,own),true);
+ assert.equal(allowed(own,own,undefined),false);
+ assert.equal(allowed(own,own,other),false);
+ assert.equal(allowed(own,other,own),false);
+ assert.equal(allowed(other,own,own),false);
 });

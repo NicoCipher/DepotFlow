@@ -3,7 +3,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { matchesPackingReceipt, readPackingDepositQuote, readPackingSaleDraft } from "@/domain/packing-sale-draft";
 import { EXACT_CHECKOUT_PRICE_VERSION, LEGACY_BASKET_PRICE_VERSION } from "@/domain/exact-checkout-review";
-import { prepareDisposablePackingSale, prepareSharedDepotSale, sharedDepotReceiptPath, type ConfirmedDepotPayment } from "@/domain/shared-depot-checkout";
+import { prepareDisposablePackingSale, prepareRegisteredPackingSale, prepareSharedDepotSale, sharedDepotReceiptPath, type ConfirmedDepotPayment } from "@/domain/shared-depot-checkout";
 import { canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
 import { sharedCheckoutRecovery } from "@/domain/shared-depot-recovery";
 import type { SaleDraft } from "@/domain/sale-builder";
@@ -180,8 +180,8 @@ export async function saveRegisteredPackingCheckout(scope:SharedScope,requestId:
   if (!isConfiguredPackingSalesDepot(scope?.businessId,process.env.DEPOTFLOW_PACKING_ACCOUNT_DEPOT,process.env.DEPOTFLOW_PACKING_SALES_DEPOT))
     return sharedCheckoutRecovery({kind:"unavailable"});
   try {
-    const payload=prepareDisposablePackingSale(scope,requestId,draft,confirmed);
-    const result=await saveRegisteredBusinessPackingSale(payload.input,payload.selection,payload.packingDeposit);
+    const payload=prepareRegisteredPackingSale(scope,requestId,draft,confirmed);
+    const result=await saveRegisteredBusinessPackingSale(payload.input,payload.selection,payload.packingDeposit,payload.ordinaryDeposit);
     if (result.kind==="saved") return {recovered:{saleId:result.sale.id,newlySaved:true}} as const;
     return {error:result.message,code:"save_uncertain"} as const;
   } catch { return sharedCheckoutRecovery({kind:"unavailable"}); }

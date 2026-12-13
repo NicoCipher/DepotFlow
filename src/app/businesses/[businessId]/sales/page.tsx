@@ -5,7 +5,7 @@ import { readDepotCheckoutPriceVersion } from "@/lib/businesses/sales-availabili
 import { getDepotPageSession, readDepotPageMemberships, readPageOriginalPilotAccess, readPageSalesReadiness } from "@/lib/businesses/depot-page-session";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { isConfiguredPackingAccountDepot, isConfiguredPackingSalesDepot } from "@/domain/packing-account-access";
+import { isConfiguredPackingAccountDepot, isConfiguredPackingCombinedDepositsDepot, isConfiguredPackingSalesDepot } from "@/domain/packing-account-access";
 import { isUuid } from "@/domain/ids";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import { loadDepotCheckoutCatalogue } from "@/lib/businesses/checkout-catalogue";
@@ -85,6 +85,9 @@ export default async function BusinessSalesPage({params,searchParams}:{
     return checkoutUnavailable("Add available drinks and a customer before recording a sale.");
   const registeredPackingIssuance=pilot==="ready" && liveExact===EXACT_CHECKOUT_PRICE_VERSION &&
     isConfiguredPackingSalesDepot(businessId,process.env.DEPOTFLOW_PACKING_ACCOUNT_DEPOT,process.env.DEPOTFLOW_PACKING_SALES_DEPOT);
+  const registeredPackingCombinedDeposits=registeredPackingIssuance&&isConfiguredPackingCombinedDepositsDepot(
+    businessId,process.env.DEPOTFLOW_PACKING_ACCOUNT_DEPOT,process.env.DEPOTFLOW_PACKING_SALES_DEPOT,
+    process.env.DEPOTFLOW_PACKING_COMBINED_DEPOSITS_DEPOT);
   const packingPreview = packingRequested||registeredPackingIssuance
     ? await (supabase as SupabaseClient).rpc("owner_packing_checkout_options",{p_business:businessId})
     : null;
@@ -94,7 +97,7 @@ export default async function BusinessSalesPage({params,searchParams}:{
   if(rehearse||pilot==="ready") return <OriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId}
     businessName={business.business_name} catalog={catalog} depositRates={depositRates}
     allowSyntheticWrite={allowSyntheticWrite}
-    registeredPackingIssuance={registeredPackingIssuance} registeredPackingRecovery={registeredPackingRecovery} packingRehearsal={packingRequested} packingPreviewOptions={packingPreviewOptions} exactPriceVersion={liveExact ?? (allowSyntheticWrite&&search.exactPricing==="1"&&process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true" ? EXACT_CHECKOUT_PRICE_VERSION : undefined)} pilot={pilot==="ready"} initiallyShowPaused={pilot==="ready" && search.paused==="1"}/>;
+    registeredPackingIssuance={registeredPackingIssuance} registeredPackingCombinedDeposits={registeredPackingCombinedDeposits} registeredPackingRecovery={registeredPackingRecovery} packingRehearsal={packingRequested} packingPreviewOptions={packingPreviewOptions} exactPriceVersion={liveExact ?? (allowSyntheticWrite&&search.exactPricing==="1"&&process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true" ? EXACT_CHECKOUT_PRICE_VERSION : undefined)} pilot={pilot==="ready"} initiallyShowPaused={pilot==="ready" && search.paused==="1"}/>;
 
   return <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
     <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>

@@ -759,7 +759,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const packingSupported=Boolean(packing && runtime.packingSaveAvailable && scope.kind==="depot" && !walkIn &&
     (draft.paymentMode==="single" || (customer?.empties_deposit_required===true &&
       (draft.paymentMode==="split" || draft.paymentMode==="multi"))) &&
-    Number(draft.oldDebtPaid)===0 && depotDeposit.state==="none" &&
+    Number(draft.oldDebtPaid)===0 && (depotDeposit.state==="none" ||
+      (depotDeposit.state==="ready" && runtime.packingCombinedDepositsAvailable && customer?.empties_deposit_required===true)) &&
     (customer?.empties_deposit_required===true || (customer?.empties_deposit_required===false && !packing.deposit)));
   const packingNeedsDeposit=packingSupported && customer?.empties_deposit_required===true;
   const packingIdentity=scope.kind==="depot" && activeId && packingNeedsDeposit && packing
@@ -1046,7 +1047,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                   }
                   const resumedAt=sales.state.active?.resumedAt??null;
                   const paidPacking=!saveUncertain && packing && confirmedPackingDeposit
-                    ? {...packing,deposit:confirmedPackingDeposit} : null;
+                    ? {customerId:packing.customerId,selected:packing.selected,deposit:confirmedPackingDeposit,
+                      ...(confirmedDeposit && runtime.packingCombinedDepositsAvailable?{ordinaryDeposit:confirmedDeposit}:{})} : null;
                   const reviewedSaveDraft=paidPacking ? {...draft,packing:paidPacking} : draft;
 
                   const requestId =
@@ -1063,7 +1065,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                   // If the tab closes or the response is lost, reopening the
                   // draft stays locked to this same request ID.
                   const locked=paidPacking
-                    ? await sales.lockPaidPackingSave(requestId,resumedAt,draft,paidPacking.deposit)
+                    ? await sales.lockPaidPackingSave(requestId,resumedAt,draft,paidPacking.deposit,paidPacking.ordinaryDeposit)
                     : await sales.setSaveUncertain(requestId, true);
                   if (!locked) {
                     setMessage(

@@ -11,6 +11,15 @@ export function isConfiguredPackingSalesDepot(businessId:string,account:unknown,
   return isConfiguredPackingAccountDepot(businessId,account) && isConfiguredPackingAccountDepot(businessId,issuance);
 }
 
+/** Combining deposits is a separate named-depot pilot, never enabled by
+ * the ordinary carry-crate issuance setting alone. */
+export function isConfiguredPackingCombinedDepositsDepot(
+  businessId:string,account:unknown,issuance:unknown,combined:unknown,
+):boolean {
+  return isConfiguredPackingSalesDepot(businessId,account,issuance) &&
+    isConfiguredPackingAccountDepot(businessId,combined);
+}
+
 export type PackingAccountRpc = "owner_packing_account_summary" | "owner_read_registered_packing_account";
 
 export function packingAccountRpc(

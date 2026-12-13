@@ -12,8 +12,8 @@ import type { SaleCatalog } from "@/domain/sale-builder";
 import type { CheckoutDepositRates } from "@/domain/checkout-deposit";
 import { saveOriginalCheckoutRehearsal,recoverOriginalCheckoutRehearsal,saveOriginalDepotPilotSale,recoverOriginalDepotPilotSale,closeMissingOriginalDepotPilotSale,saveOriginalPackingRehearsal,recoverOriginalPackingRehearsal,reviewOriginalPackingRehearsal,recoverRegisteredPackingCheckout,closeRegisteredPackingCheckout,saveRegisteredPackingCheckout,reviewRegisteredPackingCheckout } from "./shared-checkout-actions";
 
-export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite,pilot=false,exactPriceVersion,initiallyShowPaused=false,packingPreviewOptions,packingRehearsal=false,registeredPackingRecovery=false,registeredPackingIssuance=false}:{
-  businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;depositRates:CheckoutDepositRates|null;allowSyntheticWrite:boolean;pilot?:boolean;exactPriceVersion?:ExactCheckoutPriceVersion|null;initiallyShowPaused?:boolean;packingPreviewOptions?:CheckoutRuntime["packingPreviewOptions"];packingRehearsal?:boolean;registeredPackingRecovery?:boolean;registeredPackingIssuance?:boolean;
+export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite,pilot=false,exactPriceVersion,initiallyShowPaused=false,packingPreviewOptions,packingRehearsal=false,registeredPackingRecovery=false,registeredPackingIssuance=false,registeredPackingCombinedDeposits=false}:{
+  businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;depositRates:CheckoutDepositRates|null;allowSyntheticWrite:boolean;pilot?:boolean;exactPriceVersion?:ExactCheckoutPriceVersion|null;initiallyShowPaused?:boolean;packingPreviewOptions?:CheckoutRuntime["packingPreviewOptions"];packingRehearsal?:boolean;registeredPackingRecovery?:boolean;registeredPackingIssuance?:boolean;registeredPackingCombinedDeposits?:boolean;
 }) {
   const runtime=useMemo<CheckoutRuntime>(()=>{
     const scope={businessId,sessionOwnerId};
@@ -28,6 +28,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
       kind:"depot",
       packingPreviewOptions:packingWritable ? packingPreviewOptions : undefined,
       packingSaveAvailable:packingWritable,
+      packingCombinedDepositsAvailable:packingWritable && pilot && !packingFixture && registeredPackingCombinedDeposits,
       reviewPacking:packingWritable ? draft=>(packingFixture?reviewOriginalPackingRehearsal:reviewRegisteredPackingCheckout)(scope,draft) : undefined,
       readOnly:!canWrite,
       exactPricing:canWrite&&Boolean(exactPriceVersion),
@@ -73,7 +74,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
         customers:`${root}/customers`,
       },
     };
-  },[businessId,sessionOwnerId,depositRates,allowSyntheticWrite,pilot,exactPriceVersion,packingPreviewOptions,packingRehearsal,registeredPackingRecovery,registeredPackingIssuance]);
+  },[businessId,sessionOwnerId,depositRates,allowSyntheticWrite,pilot,exactPriceVersion,packingPreviewOptions,packingRehearsal,registeredPackingRecovery,registeredPackingIssuance,registeredPackingCombinedDeposits]);
   return <section aria-label={pilot?"Original depot checkout":"Original checkout rehearsal"}>
     {pilot ? <>
       <nav aria-label="Depot shortcuts" className="mb-2 hidden flex-wrap gap-x-2 gap-y-1 sm:flex">
