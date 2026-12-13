@@ -56,4 +56,28 @@ end;
 $return$;
 revoke all on function private.record_owner_packing_return(uuid,uuid,uuid,uuid,uuid,integer,integer)
  from public,anon,authenticated,service_role;
+-- Exact receipt preview for a selected sale on the owner customer page.
+-- Outstanding is observed, not locked; the writer checks it again under lock.
+create function private.preview_owner_packing_return(p_business uuid,p_customer uuid,p_sale uuid)
+ returns jsonb language plpgsql stable set search_path='' as $preview$
+declare
+ v_actor uuid:=auth.uid();
+begin
+ if v_actor is null or not exists(
+   select from private.business_memberships m join private.businesses d on d.id=m.business_id
+   join public.sales s on s.business_id=d.id and s.id=p_sale and s.customer_id=p_customer
+   where d.id=p_business and d.legacy_singleton is null and d.status='active'
+    and m.user_id=v_actor and m.status='active' and m.member_kind='owner'
+ ) then raise exception 'Packing return unavailable' using errcode='42501'; end if;
+ return coalesce((
+   select jsonb_agg(jsonb_build_object('crateTypeId',l.crate_type_id,
+     'crateLabel',l.crate_label,'outstanding',l.issued-l.returned) order by l.crate_type_id)
+   from private.packing_crate_loans l
+   where l.business_id=p_business and l.customer_id=p_customer and l.sale_id=p_sale
+     and l.issued>l.returned
+ ),'[]'::jsonb);
+end;
+$preview$;
+revoke all on function private.preview_owner_packing_return(uuid,uuid,uuid)
+ from public,anon,authenticated,service_role;
 commit;
