@@ -1605,6 +1605,32 @@ try {
   await depotHomePage.getByRole("heading", { name: branchName, exact: true }).waitFor();
   assert.equal(await depotHomePage.getByRole("link", { name: /Stock/ }).getAttribute("href"), branchHome + "/stock");
   assert.equal(await depotHomePage.getByRole("link", { name: /Customers/ }).getAttribute("href"), branchHome + "/customers");
+  const setupHomeState = await depotHomeContext.storageState();
+  const responsiveHomeWidths = [320, 768, 1280];
+  async function assertHomeFitsViewport(home) {
+    const fit = await home.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
+    assert.equal(fit, true, "Home must not require horizontal scrolling");
+  }
+  for (const width of responsiveHomeWidths) {
+    const context = await browser.newContext({ storageState: setupHomeState, viewport: { width, height: 900 },
+      isMobile: width < 600, hasTouch: width < 600, reducedMotion: "reduce" });
+    try {
+      const home = await context.newPage();
+      assert.equal((await home.goto(APP + branchHome))?.status(), 200);
+      await home.getByRole("heading", { name: branchName, exact: true }).waitFor();
+      assert.equal(await home.getByRole("link", { name: "Record a sale", exact: true }).count(), 0);
+      await assertHomeFitsViewport(home);
+      await home.getByRole("link", { name: "Continue setup", exact: true }).click();
+      await home.waitForURL(APP + branchHome + "/drinks");
+      await home.goBack();
+      await home.waitForURL(APP + branchHome);
+      await home.getByRole("heading", { name: branchName, exact: true }).waitFor();
+      await assertHomeFitsViewport(home);
+    } finally {
+      await context.close();
+    }
+  }
+  console.log("PASS: responsive Depot Home setup navigation and return at 320, 768, and 1280px.");
   await depotHomeContext.close();
   console.log("PASS: single-depot Home, cross-owner denial, and same-owner depot switching.");
 
