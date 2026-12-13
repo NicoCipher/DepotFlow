@@ -64,6 +64,7 @@ if(process.env.DEPOTFLOW_PINNED_COUNT_RECOVERY_FIXTURE) {
 const startApp=(env)=>spawn(process.execPath,["node_modules/next/dist/bin/next","dev","--hostname","127.0.0.1","--port","3000"],{stdio:"inherit",env});
 let child=startApp(process.env);
 let b;
+let signedPaidPackingSale;
 async function waitForApp(){
  for(let i=0;i<90;i++){
   if (child.exitCode!==null || child.signalCode!==null) throw new Error("App exited before readiness");
@@ -1981,6 +1982,7 @@ try{
      await paidPhone.getByRole("heading",{name:"Sale receipt",exact:true}).waitFor();
      const receiptId=new URL(paidPhone.url()).pathname.split("/").at(-2);
      assert.match(receiptId,/^[0-9a-f-]{36}$/);
+     signedPaidPackingSale=receiptId;
      const carry=paidPhone.getByRole("region",{name:"Carry crates",exact:true});
      await carry.getByText(/₦1000.*Bank transfer/).waitFor();
      await assertVerifiedTenderRows(paidPhone,"Verified payment methods",drinkTenders);
@@ -2175,7 +2177,8 @@ try{
    group by business_id,customer_id order by customer_id limit 1`).split("|");
  assert.match(cust,/^[0-9a-f-]{36}$/);
  assert.ok(Number(expected)>0);
- execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","docs/release-evidence/candidate-owner-packing-account-access.sql"],{stdio:"inherit"});
+ for (const suffix of ["account-access","receipt"])
+   execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f",`docs/release-evidence/candidate-owner-packing-${suffix}.sql`],{stdio:"inherit"});
  sql("notify pgrst, 'reload schema'");
  await stopApp();
  child=startApp({...process.env,DEPOTFLOW_PACKING_ACCOUNT_DEPOT:depot,DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE:""});
@@ -2201,6 +2204,25 @@ try{
      assert.match(await configuredPhone.getByText("Empty crates owed",{exact:true}).locator("..").locator("..").innerText(),/Unavailable/);
    } finally { sql(`grant execute on function ${signature} to authenticated`); }
    console.log("PASS: configured signed mobile customer account needs no test query and retains bottle totals when the packing permission is unavailable.");
+   assert.match(signedPaidPackingSale,/^[0-9a-f-]{36}$/);
+   const packingPath=`/businesses/${depot}/sales/${signedPaidPackingSale}/receipt`;
+   assert.equal((await configuredPhone.goto(app+packingPath)).status(),200);
+   const issued=configuredPhone.getByRole("region",{name:"Carry crates",exact:true});
+   await issued.getByText(/₦1000.*Bank transfer/).waitFor();
+   await assertVerifiedTenderRows(configuredPhone,"Verified payment methods",[["Cash",60],["Bank transfer",50]]);
+   assert.equal(await configuredPhone.getByRole("region",{name:"Receipt sharing",exact:true}).count(),0);
+   assert.equal(await configuredPhone.getByRole("link",{name:"View carry-crate returns",exact:true}).count(),0);
+   const receiptSignature="public.owner_read_registered_packing_receipt(uuid,uuid)";
+   sql(`revoke execute on function ${receiptSignature} from authenticated`);
+   try {
+     await configuredPhone.reload();
+     await configuredPhone.getByText("Could not verify the carry-crate details. Try again.",{exact:true}).waitFor();
+     assert.equal(await configuredPhone.getByRole("region",{name:"Receipt sharing",exact:true}).count(),0);
+   } finally { sql(`grant execute on function ${receiptSignature} to authenticated`); }
+   assert.equal((await configuredPhone.goto(app+ordinaryReceipt)).status(),200);
+   await configuredPhone.getByRole("button",{name:"Save PNG",exact:true}).waitFor();
+   assert.equal(await configuredPhone.getByRole("region",{name:"Carry crates",exact:true}).count(),0);
+   console.log("PASS: configured signed mobile reopens the original carry-crate deposit after return, keeps sharing off for incomplete proof, and leaves ordinary receipt sharing intact.");
  } finally { await configuredPhone.context().close(); }
 }finally{
  if(b) await b.close();

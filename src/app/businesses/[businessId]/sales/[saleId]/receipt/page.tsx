@@ -1,5 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
+import { isConfiguredPackingAccountDepot } from "@/domain/packing-account-access";
+import { readRegisteredPackingReceipt } from "@/domain/packing-owner-receipt";
 import { readTestPackingReceipt } from "@/domain/packing-sale-draft";
 import { randomUUID } from "node:crypto";
 import { businessDateInLagos } from "@/domain/opening-business-date";
@@ -62,22 +64,30 @@ export default async function BusinessSaleReceiptPage({
     .order("id");
   if (itemsError || !items) throw new Error("Could not load the saved sale details.");
 
-  const snapshot=sale.request_id
-    ? await supabase.rpc("check_business_deposit_sale_request",{
-      p_business_id:businessId,p_request_id:sale.request_id,p_close:false,
-    }) : null;
-  const packingFixture=sale.request_id && (await searchParams)?.packing==="1"
+  const configuredPacking=isConfiguredPackingAccountDepot(businessId,process.env.DEPOTFLOW_PACKING_ACCOUNT_DEPOT);
+  const packingFixture=!configuredPacking && sale.request_id && (await searchParams)?.packing==="1"
     && canWriteOriginalCheckoutRehearsal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
       process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,businessId);
-  const fixtureReceipt=packingFixture ? await (supabase as SupabaseClient).rpc("disposable_packing_check",{
-    p_business:businessId,p_request:sale.request_id,
-  }) : null;
-  const fixtureData=fixtureReceipt?.data;
-  const packingReceipt=fixtureReceipt && !fixtureReceipt.error && fixtureData?.status==="saved" && fixtureData.saleId===sale.id
-    ? readTestPackingReceipt(fixtureData.packing ?? [],fixtureData.packingDeposit) : null;
+  const [snapshot,packingRead]=await Promise.all([
+    sale.request_id ? supabase.rpc("check_business_deposit_sale_request",{
+      p_business_id:businessId,p_request_id:sale.request_id,p_close:false,
+    }) : null,
+    configuredPacking ? (supabase as SupabaseClient).rpc("owner_read_registered_packing_receipt",{
+      p_business:businessId,p_sale:sale.id,
+    }) : packingFixture ? (supabase as SupabaseClient).rpc("disposable_packing_check",{
+      p_business:businessId,p_request:sale.request_id,
+    }) : null,
+  ]);
+  const fixtureData=packingRead?.data;
+  const packingReceipt=packingRead && !packingRead.error ? (
+    configuredPacking ? readRegisteredPackingReceipt(packingRead.data,sale.id)
+      : fixtureData?.status==="saved" && fixtureData.saleId===sale.id
+        ? readTestPackingReceipt(fixtureData.packing ?? [],fixtureData.packingDeposit) : null
+  ) : null;
   const carryCrates=packingReceipt?.items??null;
   const packingDeposit=packingReceipt?.deposit;
-  const carryCrateSharingBlocked=Boolean(packingFixture && (carryCrates===null || carryCrates.length));
+  const checkingPacking=Boolean(configuredPacking||packingFixture);
+  const carryCrateSharingBlocked=checkingPacking && (carryCrates===null || carryCrates.length>0);
   const detail=snapshot?.data;
   const knownOldSchema=Boolean(snapshot?.error && ["PGRST202","42883"].includes(snapshot.error.code));
   const hasSnapshot=Boolean(detail && typeof detail==="object" && !Array.isArray(detail) && detail.status==="saved" && detail.saleId===sale.id);
@@ -236,8 +246,8 @@ export default async function BusinessSaleReceiptPage({
       {!shareAllowed && <p role="status" className="rounded-xl border border-[var(--rule)] p-4 text-sm">Sharing is unavailable until the payment can be verified on the customer’s copy.</p>}
       {packingFixture && carryCrates?.length && sale.customer_id ? <Link className="depot-flow-control"
         href={`/businesses/${businessId}/customers/${sale.customer_id}/returns?packingSale=${sale.id}`}>View carry-crate returns</Link> : null}
-      {packingFixture && carryCrates===null && <p role="status" className="text-sm">Could not verify the carry-crate details. Try again.</p>}
-      {carryCrateSharingBlocked && <p role="status" className="text-sm">Sharing is off in this carry-crate test.</p>}
+      {checkingPacking && carryCrates===null && <p role="status" className="text-sm">Could not verify the carry-crate details. Try again.</p>}
+      {carryCrateSharingBlocked && <p role="status" className="text-sm">Sharing is unavailable until carry-crate details can be included in the customer’s copy.</p>}
       {shareAllowed && !carryCrateSharingBlocked && <section aria-label="Receipt sharing" className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] p-3 sm:p-4"><ShareReceipt
         url={url}
         number={sale.receipt_number}
