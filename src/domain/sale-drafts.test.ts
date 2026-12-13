@@ -454,6 +454,10 @@ test("paid packing confirmation is atomic with the saved uncertainty lock",()=>{
  const deposit={amount:1100,revision:3,method:"pos" as const};
  const next=lockActivePaidPackingSale(state,request,null,expected,deposit);
  const stored=readSaleDrafts(JSON.stringify(next));
+ const ordinaryDeposit={amount:300,revision:4,method:"cash" as const};
+ const both=lockActivePaidPackingSale(state,request,null,expected,deposit,ordinaryDeposit);
+ assert.deepEqual(readSaleDrafts(JSON.stringify(both)).active?.draft.packing,{...draft.packing,deposit,ordinaryDeposit});
+ assert.throws(()=>lockActivePaidPackingSale(state,request,null,expected,deposit,{...ordinaryDeposit,revision:0}),/separate empties deposit/);
  assert.equal(stored.active?.id,request);
  assert.equal(stored.active?.saveUncertain,true);
  assert.deepEqual(stored.active?.draft.packing,{...draft.packing,deposit});

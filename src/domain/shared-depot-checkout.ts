@@ -153,3 +153,28 @@ export function prepareDisposablePackingSale(
    throw new Error("Mixed drink payment here requires a confirmed carry-crate deposit.");
  return {input,selection:packing.selected,packingDeposit:packing.deposit};
 }
+
+
+/** The registered pilot may collect both deposits, but only the exact
+ * locally frozen ordinary confirmation is forwarded beside the carry crate. */
+export function prepareRegisteredPackingSale(
+ scope: {businessId:string;sessionOwnerId:string}, requestId:string, draft:SaleDraft,
+ confirmed:ConfirmedDepotPayment,
+) {
+ const packing=readPackingSaleDraft(draft.packing,draft.customerId);
+ if (!packing || packing==="needs_review" || confirmed?.exactPricing!==true)
+   throw new Error(packingSaveNeedsReview);
+ const input=prepareSharedDepotSale(scope,requestId,{...draft,packing:undefined},confirmed,true);
+ if (input.previous)
+   throw new Error("Record previous balances separately from this carry-crate sale.");
+ const ordinary=packing.ordinaryDeposit;
+ if (Boolean(ordinary)!==Boolean(input.deposit) || (ordinary &&
+     (input.deposit?.amount!==ordinary.amount || input.deposit.revision!==ordinary.revision ||
+      input.deposit.method!==ordinary.method)))
+   throw new Error("Confirm the separate empties deposit again.");
+ if (input.paymentMethod==="mixed" && !packing.deposit)
+   throw new Error("Mixed drink payment here requires a confirmed carry-crate deposit.");
+ if (!validMoney(input.paid+(input.deposit?.amount??0)+(packing.deposit?.amount??0)))
+   throw new Error("Total payment is too large.");
+ return {input,selection:packing.selected,packingDeposit:packing.deposit,ordinaryDeposit:ordinary};
+}

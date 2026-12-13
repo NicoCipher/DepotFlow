@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { prepareDisposablePackingSale, prepareSharedDepotSale, readDepotSaleQuantity, sharedDepotReceiptPath } from "./shared-depot-checkout.ts";
+import { prepareDisposablePackingSale, prepareRegisteredPackingSale, prepareSharedDepotSale, readDepotSaleQuantity, sharedDepotReceiptPath } from "./shared-depot-checkout.ts";
 import { emptySaleDraft, type SaleDraft } from "./sale-builder.ts";
 
 const id=(suffix:number)=>"a7300000-0000-4000-9000-"+String(suffix).padStart(12,"0");
@@ -166,4 +166,21 @@ test("the rehearsal writer cannot silently drop a frozen ordinary deposit",()=>{
  const d=draft({packing:paid,lines:[{...recipe,priceMode:"wholesale",quantity:{crates:0,fraction:0,bottles:1}}],paid:"400"});
  assert.throws(()=>prepareDisposablePackingSale(scope,request,d,
   {exactPricing:true,exactPriceVersion:"exact-naira10-per-line-v4"}),/ordinary deposit/);
+});
+
+
+test("registered packing forwards both frozen deposits separately and never repairs a mismatch",()=>{
+ const deposit={revision:2,amount:1000,method:"transfer" as const};
+ const ordinaryDeposit={revision:3,amount:100,method:"pos" as const};
+ const packing={customerId:id(6),selected:[{crateTypeId:id(5),quantity:1}],deposit,ordinaryDeposit};
+ const d=draft({packing,lines:[{...recipe,priceMode:"wholesale",quantity:{crates:0,fraction:0,bottles:1}}],paid:"400"});
+ const confirmed={exactPricing:true,exactPriceVersion:"exact-naira10-per-line-v4" as const,deposit:ordinaryDeposit};
+ const out=prepareRegisteredPackingSale(scope,request,d,confirmed);
+ assert.deepEqual(out.input.deposit,ordinaryDeposit);
+ assert.deepEqual(out.ordinaryDeposit,ordinaryDeposit);
+ assert.deepEqual(out.packingDeposit,deposit);
+ for(const change of [undefined,{...ordinaryDeposit,revision:4},{...ordinaryDeposit,amount:300},{...ordinaryDeposit,method:"cash" as const}])
+  assert.throws(()=>prepareRegisteredPackingSale(scope,request,d,{...confirmed,deposit:change}),/Confirm the separate empties deposit/);
+ assert.throws(()=>prepareRegisteredPackingSale(scope,request,{...d,packing:{...packing,ordinaryDeposit:undefined}},confirmed),/Confirm the separate empties deposit/);
+ assert.throws(()=>prepareRegisteredPackingSale(scope,request,{...d,packing:{...packing,deposit:undefined}},confirmed),/carry crate/i);
 });

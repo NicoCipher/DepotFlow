@@ -148,8 +148,8 @@ export function useSaleDrafts(owner: string | CheckoutDraftScope) {
       const newId = crypto.randomUUID();
       return mutate((current) => recoverConfirmedUnsavedSplit(current, expectedId, newId));
     },
-    lockPaidPackingSave: (expectedId:string, expectedResumedAt:string|null, expectedDraft:SaleDraft, confirmed:PackingDepositConfirmation) =>
-      mutate((current) => lockActivePaidPackingSale(current, expectedId, expectedResumedAt, expectedDraft, confirmed)),
+    lockPaidPackingSave: (expectedId:string, expectedResumedAt:string|null, expectedDraft:SaleDraft, confirmed:PackingDepositConfirmation, ordinary?:PackingDepositConfirmation) =>
+      mutate((current) => lockActivePaidPackingSale(current, expectedId, expectedResumedAt, expectedDraft, confirmed, ordinary)),
     setSaveUncertain: (expectedId: string, value: boolean) =>
       mutate((current) =>
         setActiveSaleSaveUncertain(current, expectedId, value),
