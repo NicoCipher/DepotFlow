@@ -122,7 +122,7 @@ export async function recoverOriginalPackingRehearsal(scope:SharedScope,requestI
   const supabase=await createClient();
   const {data:{user},error}=await supabase.auth.getUser();
   if (error||user?.id!==scope.sessionOwnerId) return sharedCheckoutRecovery({kind:"unavailable"});
-  const result=await (supabase as SupabaseClient).rpc("disposable_packing_check",{p_business:scope.businessId,p_request:requestId});
+  const result=await (supabase as SupabaseClient).rpc("owner_check_packing_checkout",{p_business:scope.businessId,p_request:requestId});
   const receipt=result.data;
   if (result.error||!receipt||typeof receipt!=="object"||Array.isArray(receipt))
     return sharedCheckoutRecovery({kind:"unavailable"});
@@ -139,7 +139,7 @@ export async function reviewOriginalPackingRehearsal(scope:SharedScope,draft:Sal
   const supabase=await createClient();
   const {data:{user},error}=await supabase.auth.getUser();
   if (error||user?.id!==scope.sessionOwnerId) return null;
-  const result=await (supabase as SupabaseClient).rpc("disposable_packing_review",{
+  const result=await (supabase as SupabaseClient).rpc("owner_review_packing_checkout",{
     p_business:scope.businessId,p_customer:packing.customerId,p_selection:packing.selected,
   });
   return result.error?null:readPackingDepositQuote(result.data,packing.customerId,packing.selected);

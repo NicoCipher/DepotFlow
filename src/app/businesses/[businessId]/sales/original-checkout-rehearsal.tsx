@@ -85,27 +85,37 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
 
 /** Same test route after a pause. Check only the pending original-screen
  * reference; the paused surface has neither a catalogue nor a sale action. */
-export function PausedOriginalCheckoutRehearsal({businessId,sessionOwnerId,pilot=false}:{businessId:string;sessionOwnerId:string;pilot?:boolean}) {
+export function PausedOriginalCheckoutRehearsal({businessId,sessionOwnerId,pilot=false,packingRehearsal=false}:{
+  businessId:string;sessionOwnerId:string;pilot?:boolean;packingRehearsal?:boolean;
+}) {
   const sales=useSaleDrafts({kind:"depot",businessId,ownerId:sessionOwnerId});
   const [busy,start]=useTransition();
   const [message,setMessage]=useState("");
-  const [receiptId,setReceiptId]=useState<string|null>(null);
-  const resumeId=sales.state.active?.saveUncertain===true?sales.state.active.id:null;
+  const [receipt,setReceipt]=useState<{saleId:string;packing:boolean}|null>(null);
+  const pending=sales.state.active?.saveUncertain===true?sales.state.active:null;
+  const resumeId=pending?.id??null;
 
   return <section aria-label="Paused original checkout" className="mx-auto max-w-xl space-y-3 rounded-xl border p-4">
     <h1 className="text-xl font-bold">Original checkout paused</h1>
     <p>No new sale can be recorded.</p>
-    {receiptId ? <>
+    {receipt ? <>
       <p role="status">Sale already recorded. No second sale was recorded.</p>
-      <Link className="primary inline-flex min-h-11 items-center" href={`/businesses/${businessId}/sales/${receiptId}/receipt`}>View original receipt</Link>
-    </> : resumeId && isUuid(resumeId) &&
+      <Link className="primary inline-flex min-h-11 items-center" href={`/businesses/${businessId}/sales/${receipt.saleId}/receipt${receipt.packing?"?packing=1":""}`}>View original receipt</Link>
+    </> : pending && resumeId && isUuid(resumeId) &&
       <button type="button" className="secondary min-h-11" disabled={busy} onClick={()=>start(async()=>{
         setMessage("");
         try {
-          const recover=pilot?recoverOriginalDepotPilotSale:recoverOriginalCheckoutRehearsal;
-          const result=await recover({businessId,sessionOwnerId},resumeId);
+          const scope={businessId,sessionOwnerId};
+          const isPacking=pending.draft.packing!==undefined;
+          if(isPacking&&!packingRehearsal) {
+            setMessage("Could not check this carry-crate sale yet. Keep its reference and don’t record it again.");
+            return;
+          }
+          const result=isPacking
+            ? await recoverOriginalPackingRehearsal(scope,resumeId,pending.draft)
+            : await (pilot?recoverOriginalDepotPilotSale:recoverOriginalCheckoutRehearsal)(scope,resumeId);
           if("recovered" in result && result.recovered) {
-            setReceiptId(result.recovered.saleId);
+            setReceipt({saleId:result.recovered.saleId,packing:isPacking});
             // Keep the original reference after failed cleanup rather than replacing it.
             if(!await sales.complete(resumeId)) setMessage("The receipt was found, but this device could not clear the draft.");
           } else setMessage(result.error);

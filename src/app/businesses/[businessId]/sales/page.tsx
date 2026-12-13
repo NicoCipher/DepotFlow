@@ -35,10 +35,11 @@ export default async function BusinessSalesPage({params,searchParams}:{
   // The database is the release authority. Do not depend on a public
   // Vercel environment flag that can drift from the tenant write gate.
   const pilot=rehearse?"not_selected":await readPageOriginalPilotAccess(supabase,businessId);
+  const packingRequested=canRehearsePackingChoice(search.packCrate,allowSyntheticWrite,pilot==="ready");
   const readiness=pilot==="ready"?"ready":pilot==="paused"?"sales_off":pilot==="unavailable"?"recovery_unavailable":await readPageSalesReadiness(supabase,businessId);
   if (readiness !== "ready") {
     if(allowSyntheticWrite||pilot==="paused") return <PausedOriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId}
-      pilot={pilot==="paused"} key={accountDepotKey}/>;
+      pilot={pilot==="paused"} packingRehearsal={packingRequested} key={accountDepotKey}/>;
     return (
       <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
         <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
@@ -79,9 +80,8 @@ export default async function BusinessSalesPage({params,searchParams}:{
 
   if(pilot==="ready"&&(!catalog.products.length||!catalog.customers.length))
     return checkoutUnavailable("Add available drinks and a customer before recording a sale.");
-  const packingRequested=canRehearsePackingChoice(search.packCrate,allowSyntheticWrite,pilot==="ready");
   const packingPreview = packingRequested
-    ? await (supabase as SupabaseClient).rpc("disposable_packing_options",{p_business:businessId})
+    ? await (supabase as SupabaseClient).rpc("owner_packing_checkout_options",{p_business:businessId})
     : null;
   const packingPreviewOptions = packingPreview && !packingPreview.error
     ? parsePackingOptions(packingPreview.data)

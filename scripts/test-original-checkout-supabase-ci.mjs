@@ -1581,7 +1581,8 @@ try{
    for(const name of ["packing-crate-ledger","packing-deposit-quote","paid-packing-checkout",
      "packing-checkout-recovery","packing-checkout-options","scoped-packing-save","review-scoped-packing","owner-packing-return","packing-refund-record"])
      execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","docs/release-evidence/candidate-"+name+".sql"],{stdio:"inherit"});
-   execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","docs/release-evidence/candidate-owner-service-packing-obligations.sql"],{stdio:"inherit"});
+   for(const candidate of ["candidate-owner-service-packing-obligations","candidate-owner-review-packing-checkout"])
+     execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f",`docs/release-evidence/${candidate}.sql`],{stdio:"inherit"});
    execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","supabase/tests/business-browser/install_disposable_packing_review.sql"],{stdio:"inherit"});
    execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","supabase/tests/business-browser/install_disposable_packing_save.sql"],{stdio:"inherit"});
    const packingOwner=await own.auth.getUser();
@@ -1618,7 +1619,7 @@ try{
    // hasn't yet seen the newly installed fixture function.
    let fixtureOptions;
    for(let attempt=0;attempt<20;attempt++) {
-     fixtureOptions=await own.rpc("disposable_packing_options",{p_business:depot});
+     fixtureOptions=await own.rpc("owner_packing_checkout_options",{p_business:depot});
      if(fixtureOptions.error?.code!=="PGRST202") break;
      await delay(100);
    }
@@ -1626,14 +1627,14 @@ try{
    assert.equal(fixtureOptions.data.length,1);
    assert.equal(fixtureOptions.data[0].available,1);
    const fixtureCrate=fixtureOptions.data[0];
-   const reviewed=await own.rpc("disposable_packing_review",{p_business:depot,p_customer:noOpeningCustomer,
+   const reviewed=await own.rpc("owner_review_packing_checkout",{p_business:depot,p_customer:noOpeningCustomer,
      p_selection:[{crateTypeId:fixtureCrate.id,quantity:1}]});
    assert.ifError(reviewed.error);
    assert.equal(reviewed.data.state,"no_deposit");
    assert.equal(reviewed.data.amount,0);
-   const notOwner=await foreign.rpc("disposable_packing_options",{p_business:depot});
+   const notOwner=await foreign.rpc("owner_packing_checkout_options",{p_business:depot});
    assert.equal(notOwner.error?.code,"42501");
-   const unused=await own.rpc("disposable_packing_check",{p_business:depot,p_request:randomUUID()});
+   const unused=await own.rpc("owner_check_packing_checkout",{p_business:depot,p_request:randomUUID()});
    assert.ifError(unused.error);
    assert.equal(unused.data.status,"unknown");
    const countRoot=process.env.DEPOTFLOW_PINNED_COUNT_RECOVERY_FIXTURE;
@@ -1763,7 +1764,7 @@ try{
    sql(`update private.packing_checkout_gate set enabled=false where business_id='${depot}'`);
    try {
      assert.equal((await packingSave(own)).error?.code,"42501");
-     const afterPause=await own.rpc("disposable_packing_check",{p_business:depot,p_request:packingRequest.p_request});
+     const afterPause=await own.rpc("owner_check_packing_checkout",{p_business:depot,p_request:packingRequest.p_request});
      assert.ifError(afterPause.error);
      assert.equal(afterPause.data.status,"saved");
      assert.equal(afterPause.data.saleId,savedPacking.data.id);
@@ -1841,7 +1842,7 @@ try{
        (private.owner_depot_deposit_terms('${depot}')->>'revision')::bigint,200,
        jsonb_build_array(jsonb_build_object('crateTypeId','${fixtureCrate.id}','completeAmount',3000,'crateOnlyAmount',1000)));
      commit;`);
-   const paidReview=await own.rpc("disposable_packing_review",{p_business:depot,p_customer:client,p_selection:packingRequest.p_selection});
+   const paidReview=await own.rpc("owner_review_packing_checkout",{p_business:depot,p_customer:client,p_selection:packingRequest.p_selection});
    assert.ifError(paidReview.error);
    assert.equal(paidReview.data.state,"deposit_due");
    assert.equal(paidReview.data.amount,1000);
@@ -1864,7 +1865,7 @@ try{
    const paidRepeat=await paidSave(own);
    assert.ifError(paidRepeat.error);
    assert.deepEqual(paidRepeat.data,paidResult.data);
-   const paidCheck=await own.rpc("disposable_packing_check",{p_business:depot,p_request:paidInput.p_request});
+   const paidCheck=await own.rpc("owner_check_packing_checkout",{p_business:depot,p_request:paidInput.p_request});
    assert.ifError(paidCheck.error);
    assert.equal(paidCheck.data.saleId,paidResult.data.id);
    assert.deepEqual(paidCheck.data.packingDeposit,paidResult.data.packingDeposit);
@@ -1937,9 +1938,24 @@ try{
      await checkout.getByRole("button",{name:"Check Sale",exact:true}).waitFor();
      assert.equal(Number(sql(`select count(*) from public.sales where business_id='${depot}'`)),initialSales+1);
      assert.deepEqual(getStock(),[initialStock[0]-1,initialStock[1]]);
-     await paidPhone.reload();
-     await checkout.getByRole("button",{name:"Check Sale",exact:true}).click();
-     await paidPhone.getByRole("heading",{name:"Sale already recorded",exact:true}).waitFor();
+     // Verify recovery from the actual paused Sales screen, not a still-open
+     // checkout left over from before the gate changed.
+     sql(`update private.full_checkout_pilot set enabled=false where singleton;
+       update private.packing_checkout_gate set enabled=false where business_id='${depot}'`);
+     assert.equal((await own.rpc("can_record_business_sale",{p_business_id:depot})).data,false);
+     const ordinaryPath=new URL(checkoutPath);
+     ordinaryPath.searchParams.delete("packCrate");
+     assert.equal((await paidPhone.goto(ordinaryPath.href)).status(),200);
+     const pausedCheckout=paidPhone.getByRole("region",{name:"Paused original checkout",exact:true});
+     await pausedCheckout.getByRole("heading",{name:"Original checkout paused",exact:true}).waitFor();
+     await pausedCheckout.getByRole("button",{name:"Check Sale",exact:true}).click();
+     await pausedCheckout.getByText("Could not check this carry-crate sale yet. Keep its reference and don’t record it again.",{exact:true}).waitFor();
+     assert.equal(await pausedCheckout.getByRole("link",{name:"View original receipt",exact:true}).count(),0);
+     assert.equal((await paidPhone.goto(checkoutPath)).status(),200);
+     await pausedCheckout.getByRole("heading",{name:"Original checkout paused",exact:true}).waitFor();
+     assert.equal(await paidPhone.getByRole("button",{name:"Confirm & save sale",exact:true}).count(),0);
+     await pausedCheckout.getByRole("button",{name:"Check Sale",exact:true}).click();
+     await pausedCheckout.getByText("Sale already recorded. No second sale was recorded.",{exact:true}).waitFor();
      await paidPhone.getByRole("link",{name:"View original receipt",exact:true}).click();
      await paidPhone.getByRole("heading",{name:"Sale receipt",exact:true}).waitFor();
      const receiptId=new URL(paidPhone.url()).pathname.split("/").at(-2);
@@ -1953,11 +1969,7 @@ try{
      assert.equal(sql(`select quantity from private.packing_bare_crate_stock where business_id='${depot}' and crate_type_id='${fixtureCrate.id}'`),"0");
      assert.equal(await paidPhone.getByRole("region",{name:"Receipt sharing",exact:true}).count(),0);
      assert.equal(Number(sql(`select count(*) from public.sales where business_id='${depot}'`)),initialSales+1);
-     console.log("PASS: mobile mixed drink tenders and a separate carry-crate deposit recover the original receipt after a lost response, without duplicate deductions.");
-     // Rehearse rollback: stop new sales at both gates before servicing the
-     // exact already-issued crate via the same customer Returns screen.
-     sql(`update private.full_checkout_pilot set enabled=false where singleton;
-       update private.packing_checkout_gate set enabled=false where business_id='${depot}'`);
+     console.log("PASS: signed paused Sales recovers the exact packing receipt with mixed drink tenders after a lost response, without duplicate deductions.");
      assert.equal(sql(`select enabled from private.packing_checkout_gate where business_id='${depot}'`),"f");
      await paidPhone.getByRole("link",{name:"View carry-crate returns",exact:true}).click();
      const carryReturn=paidPhone.getByRole("region",{name:"Carry crates from this sale",exact:true});
