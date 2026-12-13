@@ -1,4 +1,5 @@
 import { isUuid } from "./ids.ts";
+import { withBoundedSaleDraftLock } from "./sale-draft-lock.ts";
 
 type StockReview = {
   businessId:string;
@@ -113,4 +114,70 @@ export function readPendingPackingCount(raw:string|null,scope:PackingCountScope)
   return planPackingPhysicalCrateCount(pending,pending,pending.totalPhysical).status==="ready"
     ? {kind:"packing",pending}
     : {kind:"invalid"};
+}
+
+type CountStorage = Pick<Storage,"getItem"|"setItem"|"removeItem">;
+type CountLocks = Pick<LockManager,"request">;
+
+function recoverySlot(scope:PackingCountScope):string|null {
+  const depotId=normalizedUuid(scope.depotId),ownerId=normalizedUuid(scope.ownerId);
+  // Same key and Web Lock as #403, not a new slot for the v2 format.
+  return depotId&&ownerId ? `depotflow:depot-crate-count:v1:${depotId}:${ownerId}` : null;
+}
+
+function samePending(a:StoredPackingCount,b:StoredPackingCount) {
+  // Both objects were rebuilt by readPendingPackingCount in a fixed order.
+  return JSON.stringify(a)===JSON.stringify(b);
+}
+
+export async function reservePackingCount(
+  storage:CountStorage,locks:CountLocks|undefined,scope:PackingCountScope,proposal:StoredPackingCount,
+):Promise<{kind:"reserved";pending:StoredPackingCount}|{kind:"held"|"blocked"}> {
+  const key=recoverySlot(scope), next=readPendingPackingCount(JSON.stringify(proposal),scope);
+  if(!key||!locks||next.kind!=="packing") return {kind:"blocked"};
+  let outcome:{kind:"reserved";pending:StoredPackingCount}|{kind:"held"|"blocked"}={kind:"blocked"};
+  try {
+    await withBoundedSaleDraftLock(locks,key,()=>{
+      const previous=readPendingPackingCount(storage.getItem(key),scope);
+      if(previous.kind==="packing"||previous.kind==="ordinary") {
+        outcome={kind:"held"};
+      } else if(previous.kind==="empty") {
+        storage.setItem(key,JSON.stringify(next.pending));
+        const persisted=readPendingPackingCount(storage.getItem(key),scope);
+        if(persisted.kind==="packing"&&samePending(persisted.pending,next.pending))
+          outcome={kind:"reserved",pending:persisted.pending};
+      }
+    });
+  } catch {
+    return {kind:"blocked"};
+  }
+  return outcome;
+}
+
+/** Only after the owner acknowledges the displayed immutable result. Closing
+ * the drawer, losing a response or performing a lookup can't clear a marker. */
+export async function acknowledgePackingCount(
+  storage:CountStorage,locks:CountLocks|undefined,scope:PackingCountScope,
+  reviewed:StoredPackingCount,receipt:unknown,
+):Promise<boolean> {
+  const key=recoverySlot(scope), prior=readPendingPackingCount(JSON.stringify(reviewed),scope);
+  if(!key||!locks||prior.kind!=="packing") return false;
+  let cleared=false;
+  try {
+    await withBoundedSaleDraftLock(locks,key,()=>{
+      const current=readPendingPackingCount(storage.getItem(key),scope);
+      if(current.kind!=="packing"||!samePending(current.pending,prior.pending)) return;
+      let closed=false;
+      if(receipt&&typeof receipt==="object"&&!Array.isArray(receipt)) {
+        const row=receipt as Record<string,unknown>;
+        closed=row.status==="closed"&&row.businessId===current.pending.businessId&&row.requestId===current.pending.requestId;
+      }
+      if(!closed&&readPackingCountRecovery(receipt,current.pending).kind!=="recorded") return;
+      storage.removeItem(key);
+      cleared=storage.getItem(key)===null;
+    });
+  } catch {
+    return false;
+  }
+  return cleared;
 }
