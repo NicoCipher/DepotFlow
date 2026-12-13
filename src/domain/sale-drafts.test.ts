@@ -19,6 +19,7 @@ import {
   isSaleRequestId,
   replaceActiveSaleId,
   setActiveSaleSaveUncertain,
+  lockActivePaidPackingSale,
   recoverConfirmedUnsavedSplit,
   selectSaleCustomer,
 } from "./sale-drafts.ts";
@@ -440,4 +441,28 @@ test("older Cash + Transfer parked drafts remain on original saver after multi u
   assert.equal(restored.splitTransfer,"1000");
   assert.deepEqual(restored.multiMethods,[]);
   assert.deepEqual(restored.multiReceived,{cash:"0",transfer:"0",pos:"0"});
+});
+
+test("paid packing confirmation is atomic with the saved uncertainty lock",()=>{
+ const request="a7300000-0000-4000-9000-000000000099";
+ const customerId="a7300000-0000-4000-9000-000000000055";
+ const crateTypeId="a7300000-0000-4000-9000-000000000061";
+ const draft={...emptySaleDraft,customerId,step:"review" as const,packing:{customerId,selected:[{crateTypeId,quantity:1}]}};
+ const state=readSaleDrafts(JSON.stringify(updateActiveSale(emptySaleDrafts,null,draft,request)));
+ assert.ok(state.active);
+ const expected=state.active.draft;
+ const deposit={amount:1100,revision:3,method:"pos" as const};
+ const next=lockActivePaidPackingSale(state,request,null,expected,deposit);
+ const stored=readSaleDrafts(JSON.stringify(next));
+ assert.equal(stored.active?.id,request);
+ assert.equal(stored.active?.saveUncertain,true);
+ assert.deepEqual(stored.active?.draft.packing,{...draft.packing,deposit});
+ assert.deepEqual(state.active?.draft.packing,draft.packing);
+ assert.equal(Boolean(state.active?.saveUncertain),false);
+ assert.throws(()=>lockActivePaidPackingSale(stored,request,null,stored.active!.draft,deposit),/active sale changed/);
+ assert.throws(()=>lockActivePaidPackingSale(state,request,"another resume",expected,deposit),/active sale changed/);
+ assert.throws(()=>lockActivePaidPackingSale(state,request,null,{...expected,paid:"80"},deposit),/active sale changed/);
+ assert.throws(()=>lockActivePaidPackingSale(state,request,null,expected,{...deposit,amount:0}),/valid carry-crate/);
+ const ordinary=updateActiveSale(state,request,{packing:undefined},request);
+ assert.throws(()=>lockActivePaidPackingSale(ordinary,request,null,ordinary.active!.draft,deposit),/valid carry-crate/);
 });

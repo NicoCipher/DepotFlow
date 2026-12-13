@@ -1,4 +1,4 @@
-import { readPackingSaleDraft } from "./packing-sale-draft.ts";
+import { readPackingSaleDraft, readPackingDepositConfirmation, type PackingDepositConfirmation } from "./packing-sale-draft.ts";
 import { isUuid } from "./ids.ts";
 import { paymentMethods, type MultiMethodAmounts } from "./multi-tenders.ts";
 import type { SaleTenderMethod } from "./sale-tenders.ts";
@@ -81,6 +81,31 @@ export function setActiveSaleSaveUncertain(
     ...state,
     active: { ...state.active, saveUncertain },
   };
+}
+
+
+/** Persist the exact separately collected crate deposit and lock the sale in
+ * one local-draft mutation. An in-flight or changed draft is never rewritten. */
+export function lockActivePaidPackingSale(
+ state:SaleDrafts, expectedId:string, expectedResumedAt:string|null, expectedDraft:SaleDraft,
+ confirmation:PackingDepositConfirmation,
+):SaleDrafts {
+ const active=state.active;
+ const deposit=readPackingDepositConfirmation(confirmation);
+ if (!active || !isSaleRequestId(expectedId) || active.id!==expectedId ||
+    (active.resumedAt??null)!==expectedResumedAt || active.saveUncertain ||
+    active.draft.step!=="review" || JSON.stringify(active.draft)!==JSON.stringify(expectedDraft))
+   throw new Error("The active sale changed. Check it again before recording the crate deposit.");
+ const packing=readPackingSaleDraft(active.draft.packing,active.draft.customerId);
+ if (!packing || packing==="needs_review" || !deposit)
+   throw new Error("The active sale needs a valid carry-crate deposit review.");
+ const next=updateActiveSale(state,expectedId,{packing:{...packing,deposit}},expectedId);
+ const locked=setActiveSaleSaveUncertain(next,expectedId,true);
+ const restored=readSaleDrafts(JSON.stringify(locked)).active;
+ if (restored?.id!==expectedId || restored.saveUncertain!==true ||
+     JSON.stringify(restored.draft.packing)!==JSON.stringify(locked.active?.draft.packing))
+   throw new Error("The active sale could not keep its crate deposit for recovery.");
+ return locked;
 }
 
 export function hasSaleWork(draft: SaleDraft) {
