@@ -1828,7 +1828,13 @@ try{
      await carryReturn.getByText(fixtureCrate.label,{exact:true}).waitFor();
      await carryReturn.getByText("1 owed",{exact:true}).waitFor();
      const packingBalance=paidPhone.getByRole("region",{name:"Crates owed",exact:true});
-     await packingBalance.getByText(fixtureCrate.label+" · Carry crate",{exact:true}).waitFor();
+     const balanceLine=packingBalance.locator(`[data-packing-sale="${receiptId}"]`);
+     await balanceLine.getByText(fixtureCrate.label+" · Carry crate",{exact:true}).waitFor();
+     const balanceBefore=Number(await packingBalance.getAttribute("data-crates-owed"));
+     const totalBefore=Number(sql(`select
+       coalesce((select sum(quantity) from public.crate_obligations where business_id='${depot}' and customer_id='${client}'),0)
+       +coalesce((select sum(issued-returned) from private.packing_crate_loans where business_id='${depot}' and customer_id='${client}'),0)`));
+     assert.equal(balanceBefore,totalBefore);
      const target={p_business:depot,p_customer:client,p_sale:receiptId};
      const outstanding=await own.rpc("disposable_preview_packing_return",target);
      assert.ifError(outstanding.error);
@@ -1861,7 +1867,11 @@ try{
      assert.deepEqual(afterReturn.data,[]);
      await paidPhone.reload();
      await carryReturn.getByText("No carry crates still owed on this sale.",{exact:true}).waitFor();
-     await packingBalance.getByText(fixtureCrate.label+" · Carry crate",{exact:true}).waitFor({state:"hidden"});
+     await balanceLine.waitFor({state:"hidden"});
+     if(balanceBefore>1) {
+       await packingBalance.waitFor();
+       assert.equal(Number(await packingBalance.getAttribute("data-crates-owed")),balanceBefore-1);
+     }
      assert.equal(sql(`select quantity from private.packing_bare_crate_stock where business_id='${depot}' and crate_type_id='${fixtureCrate.id}'`),"1");
      assert.equal(sql(`select count(*) from private.packing_refund_paid where business_id='${depot}' and return_request_id='${returned.p_request}'`),"0");
      const refundDue=await own.rpc("disposable_preview_packing_refunds",target);

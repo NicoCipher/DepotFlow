@@ -97,10 +97,10 @@ export async function DepotCustomerEmptiesOwed({ businessId, customerId, initial
           </li>)}
         </ul>
       </section>;
-  const cratesDetails = totalCrates > 0 && <section aria-label="Crates owed">
+  const cratesDetails = totalCrates > 0 && <section aria-label="Crates owed" data-crates-owed={totalCrates}>
         <h3 className="text-xs font-semibold text-[var(--review-muted)]">Crates owed</h3>
         <ul className="divide-y divide-[var(--rule)]">
-          {packing.loans.map(row => <li key={row.saleId+":"+row.crateTypeId} className="flex items-center justify-between gap-3 py-2 text-sm">
+          {packing.loans.map(row => <li key={row.saleId+":"+row.crateTypeId} data-packing-sale={row.saleId} className="flex items-center justify-between gap-3 py-2 text-sm">
             <span className="break-words">{row.name} · Carry crate</span>
             <strong className="tabular-nums">{number.format(row.quantityOwed)}</strong>
           </li>)}
