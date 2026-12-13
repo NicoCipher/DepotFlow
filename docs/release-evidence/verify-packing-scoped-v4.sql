@@ -216,4 +216,35 @@ begin
  then raise exception 'Refused count changed stock, receipt, or left writer authority'; end if;
 end;
 $legacy_count_fence$;
+
+-- Both #403 recovery branches need this same projection. Read it here after
+-- a later reviewed recount so current stock cannot masquerade as a receipt.
+do $count_receipt_projection$
+declare
+ d constant uuid:='a7300000-0000-4000-9000-000000000001';
+ t constant uuid:='a7300000-0000-4000-9000-000000000031';
+ first constant uuid:='a7300000-0000-4000-9000-000000000409';
+ ordinary_first constant uuid:='a7300000-0000-4000-9000-000000000412';
+ later constant uuid:='a7300000-0000-4000-9000-000000000414';
+ day date:=(now() at time zone 'Africa/Lagos')::date;
+ o integer; pr integer; orv bigint; prv bigint; saved jsonb;
+begin
+ select quantity,packing_count_revision into strict o,orv from public.empty_crate_stock where business_id=d and crate_type_id=t;
+ select quantity,packing_count_revision into strict pr,prv from private.packing_bare_crate_stock where business_id=d and crate_type_id=t;
+ perform private.count_physical_crates_with_packing(d,later,t,day,5,o,orv,pr,prv);
+ select private.project_recorded_crate_count(e) into strict saved from private.business_empty_crate_counts e
+  where e.business_id=d and e.request_id=first;
+ if not saved @> '{"status":"recorded","quantity":2,"totalPhysical":3,"reservedPacking":1}'
+  or saved->>'businessDate' is distinct from day::text or saved->>'requestId' is distinct from first::text
+ then raise exception 'Combined history lost the original date or packing split'; end if;
+ select private.project_recorded_crate_count(e) into strict saved from private.business_empty_crate_counts e
+  where e.business_id=d and e.request_id=ordinary_first;
+ if saved ? 'totalPhysical' or saved ? 'reservedPacking'
+  or saved->>'businessDate' is distinct from day::text
+ then raise exception 'Earlier ordinary receipt shape changed'; end if;
+ if pg_catalog.has_function_privilege('authenticated',
+   'private.project_recorded_crate_count(private.business_empty_crate_counts)','EXECUTE')
+ then raise exception 'Internal projection was exposed'; end if;
+end;
+$count_receipt_projection$;
 rollback;
