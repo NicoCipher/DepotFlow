@@ -694,9 +694,9 @@ try{
  assert.ok(firstActionBox.y + firstActionBox.height < 787,
    "The first action should be fully visible on the 393×852 phone above the bottom tabs");
  const shopPages=p.getByRole("navigation",{name:"Shop pages",exact:true});
- assert.deepEqual(await quick.locator("strong").allTextContents(),["Purchase","Record payment","Selling price","Customer empties"]);
+ assert.deepEqual(await quick.locator("strong").allTextContents(),["Purchase","Record payment","Selling price","Return empties"]);
  const homeBase="/businesses/"+depot;
- assert.equal(await quick.getByRole("link",{name:/^Receive stock/}).getAttribute("href"),homeBase+"/stock/receive");
+ assert.equal(await quick.getByRole("link",{name:/^Purchase/}).getAttribute("href"),homeBase+"/stock/receive");
  assert.equal(await quick.getByRole("link",{name:/^Record payment/}).getAttribute("href"),homeBase+"/customers");
  await quick.getByRole("link",{name:/^Record payment/}).click();
  await p.waitForURL(app+homeBase+"/customers");
@@ -709,7 +709,7 @@ try{
  assert.equal((await p.goto(appHome)).status(),200);
  const pricesShortcut=quick.getByRole("link",{name:/^Selling price/});
  assert.equal(await pricesShortcut.getAttribute("href"),homeBase+"/prices/manage");
- await quick.getByRole("link",{name:/^Receive stock/}).click();
+ await quick.getByRole("link",{name:/^Purchase/}).click();
  await p.getByRole("heading",{name:"Record purchase",exact:true}).waitFor();
  assert.equal((await p.goto(appHome)).status(),200);
  for(const [label,suffix] of [["Customers","customers"],["Stock","stock"],["Records","records"]]) {

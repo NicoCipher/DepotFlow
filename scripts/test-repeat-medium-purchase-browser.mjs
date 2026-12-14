@@ -301,7 +301,7 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await quickPrice.waitFor();
   const summary=attention.locator("summary");
   const stripBounds=await summary.boundingBox();
-  const customerEmpties=page.getByRole("region",{name:"Quick actions",exact:true}).getByRole("link",{name:/^Customer empties/});
+  const customerEmpties=page.getByRole("region",{name:"Quick actions",exact:true}).getByRole("link",{name:/^Return empties/});
   const returnPath=await customerEmpties.getAttribute("href");
   assert.equal(returnPath,`/businesses/${depot}/customers?task=receive-empties`);
   const customerReturn=await page.context().newPage();
