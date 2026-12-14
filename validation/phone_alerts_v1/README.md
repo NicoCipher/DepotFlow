@@ -21,14 +21,22 @@ verified active owner and exact depot before touching the fake device,
 checks capability and user activation at the permission/subscription
 boundary, and never adopts an existing handle with unknown ownership.
 An expired gesture or a not-yet-active worker requires a new tap. An
-ambiguous new enrollment tries to revoke only its own fresh local
-handle. Off never registers a worker, revokes browser-wide permission,
-or removes another account's handle; incomplete revocation is reported
-as uncertain. The model serializes only one preview controller. A real
-adapter must handle cross-tab and shared-device uniqueness separately.
+ambiguous new enrollment cleans up only after a separate proof that
+the still-current subscription has no retained bindings. Wrapper identity
+does not prove this: use a verified stable opaque subscription binding.
+The fake ID is not an endpoint or key. Scoped opt-out leaves a shared
+browser subscription alone when another depot is enrolled or the state
+is unknown. Browser unsubscribe needs an exclusive teardown lease and
+a last-binding proof; unknown results are never shown as fully off.
+This in-memory model serializes one preview controller, not real tabs or
+devices. A live adapter needs a server-verified stable binding and a
+durable lease against new enrollment, without exposing raw endpoint/key
+material in public UI, logs, or prototype state.
 
 The worker fixture is versioned at the proposed same-origin
-`/_depotflow/phone-alerts/v1/worker-v1.js` path, for that narrow scope only.
+`/_depotflow/phone-alerts/worker-v1.js` path, with a single stable
+`/_depotflow/phone-alerts/` registration scope. Version the script, not
+the registration scope, so upgrades never create a second subscription lane.
 The fixture has no fetch handler, offline behavior or caching. It ignores
 payload content, shows a generic message and focuses or opens the fixed
 same-origin `/businesses` depot picker. That real screen independently

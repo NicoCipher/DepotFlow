@@ -10,7 +10,7 @@ const scope = {
 };
 const DELAY = Promise.resolve();
 type Permission = "default" | "granted" | "denied";
-type Handle = { unsubscribe(): Promise<boolean> };
+type Handle = { bindingId: string; unsubscribe(): Promise<boolean> };
 
 function fixture(overrides: {
   ready?: boolean;
@@ -26,15 +26,21 @@ function fixture(overrides: {
   enroll?: () => Promise<boolean>;
   revoke?: () => Promise<boolean>;
   unsubscribe?: boolean;
+  freshWrappers?: boolean;
+  replaceDuringTeardown?: boolean;
+  anotherDepot?: boolean;
+  unverifiedTeardown?: boolean;
 } = {}) {
   const calls: string[] = [];
   let permission: Permission = overrides.permission ?? "default";
-  let enrollment: Handle | null = null;
+  let enrolledBinding: string | null = null;
+  let nextBinding = 51;
   let workerActive = overrides.workerActive ?? true;
   let handle: Handle | null = null;
 
   function newHandle(): Handle {
     return {
+      bindingId: "70000000-0000-4000-8000-" + String(nextBinding++).padStart(12, "0"),
       unsubscribe: async () => {
         calls.push("unsubscribe");
         if (overrides.unsubscribe === false) return false;
@@ -48,7 +54,7 @@ function fixture(overrides: {
     scopePath: PHONE_WORKER_SCOPE,
     workerPath: PHONE_WORKER_PATH,
     get active() { return workerActive; },
-    getSubscription: async () => handle,
+    getSubscription: async () => handle && overrides.freshWrappers ? { ...handle } : handle,
     subscribe: async ({ userVisibleOnly }: { userVisibleOnly: true }) => {
       calls.push("subscribe");
       assert.equal(userVisibleOnly, true);
@@ -57,7 +63,7 @@ function fixture(overrides: {
   };
   let prepared = !!overrides.existing;
   if (prepared) handle = newHandle();
-  if (overrides.owned) enrollment = handle;
+  if (overrides.owned) enrolledBinding = handle?.bindingId ?? null;
   const panel = createPhoneAlertsPreview({
     scope, ready: "ready" in overrides ? overrides.ready : true,
     mode: "mode" in overrides ? overrides.mode : "simulation",
@@ -89,26 +95,31 @@ function fixture(overrides: {
     enrollment: {
       owns: async (given, value) => {
         assert.deepEqual(given, scope);
-        return value === enrollment;
+        return value.bindingId === enrolledBinding;
       },
       enroll: async (given, value) => {
         assert.deepEqual(given, scope);
         calls.push("enroll");
         if (overrides.enroll && !await overrides.enroll()) return false;
-        enrollment = value;
+        enrolledBinding = value.bindingId;
         return true;
       },
       revoke: async (given, value) => {
         assert.deepEqual(given, scope);
-        assert.equal(value, enrollment);
+        assert.equal(value.bindingId, enrolledBinding);
         calls.push("revoke");
-        if (overrides.revoke && !await overrides.revoke()) return false;
-        enrollment = null;
-        return true;
+        if (overrides.revoke && !await overrides.revoke()) return "unconfirmed";
+        enrolledBinding = null;
+        return overrides.anotherDepot ? "retained" : "last";
+      },
+      withNoRemainingBindings: async (bindingId, unsubscribe) => {
+        if (overrides.unverifiedTeardown || overrides.anotherDepot || enrolledBinding === bindingId) return false;
+        if (overrides.replaceDuringTeardown) handle = newHandle();
+        return await unsubscribe();
       },
     },
   });
-  return { panel, calls, activate: () => { workerActive = true; } };
+  return { panel, calls, binding: () => handle?.bindingId, activate: () => { workerActive = true; } };
 }
 
 test("off by default, and merely loading a configured preview never probes or prompts", async () => {
@@ -139,13 +150,39 @@ test("unsupported Android capabilities, denied notification permission, and wron
 });
 
 test("an explicit click can rehearse an enrollment once, then turn off only that local subscription", async () => {
-  const { panel, calls } = fixture();
+  const { panel, calls } = fixture({ freshWrappers: true });
   assert.equal(await panel.perform("enable", true), "enabled");
   assert.equal(await panel.perform("enable", true), "enabled");
   assert.equal(await panel.perform("disable", true), "off");
   assert.equal(await panel.perform("disable", true), "off");
   assert.deepEqual(calls.filter(x => !["verify", "capability"].includes(x)),
     ["permission", "prepare", "subscribe", "enroll", "revoke", "unsubscribe"]);
+});
+
+test("a real replacement stays untouched even if the old binding was the depot's last one", async () => {
+  const replacement = fixture({
+    permission: "granted", existing: true, owned: true,
+    freshWrappers: true, replaceDuringTeardown: true,
+  });
+  const before = replacement.binding();
+  assert.equal(await replacement.panel.perform("disable", true), "uncertain");
+  assert.ok(replacement.binding() && replacement.binding() !== before);
+  assert.equal(replacement.calls.includes("unsubscribe"), false);
+});
+
+test("depot opt-out never unsubscribes the shared browser for another or unverified enrollment", async () => {
+  const shared = fixture({ permission: "granted", existing: true, owned: true, anotherDepot: true });
+  const before = shared.binding();
+  assert.equal(await shared.panel.perform("disable", true), "off-for-depot");
+  assert.equal(shared.binding(), before);
+  assert.equal(shared.calls.includes("unsubscribe"), false);
+
+  const unknownLease = fixture({ existing: true, owned: true, unverifiedTeardown: true });
+  assert.equal(await unknownLease.panel.perform("disable", true), "uncertain");
+  assert.equal(unknownLease.calls.includes("unsubscribe"), false);
+  const lostRevoke = fixture({ existing: true, owned: true, revoke: async () => false });
+  assert.equal(await lostRevoke.panel.perform("disable", true), "uncertain");
+  assert.equal(lostRevoke.calls.includes("unsubscribe"), false);
 });
 
 test("never adopt or unsubscribe an existing device binding that isn't proved to belong here", async () => {
@@ -201,6 +238,8 @@ test("never attach after membership disappears, and do not prompt again on an in
 });
 
 test("versioned fixture worker only shows generic copy and opens the signed-in same-origin picker", async () => {
+  assert.equal(PHONE_WORKER_SCOPE, "/_depotflow/phone-alerts/");
+  assert.equal(PHONE_WORKER_PATH, PHONE_WORKER_SCOPE + "worker-v1.js");
   assert.equal(existsSync(new URL("../../public" + PHONE_WORKER_PATH, import.meta.url)), false);
   const workerSource = readFileSync(new URL("../../validation/phone_alerts_v1/worker-v1.js", import.meta.url), "utf8");
   const handlers = new Map<string, (event: object) => void>();

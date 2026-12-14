@@ -7,6 +7,7 @@ const labels = {
   "not-enabled": "Not enabled in this preview.",
   "enabled": "Enabled in the simulation only. This phone is not subscribed.",
   "off": "Off in the simulation. No phone notifications were changed.",
+  "off-for-depot": "Off for this simulated depot. Another depot still uses this device.",
   "unsupported": "This simulated browser can’t receive phone alerts.",
   "blocked": "Notifications are blocked. Check the browser’s site permissions to try again.",
   "owner-required": "A verified active depot owner is required.",
@@ -25,6 +26,7 @@ function simulation(kind) {
   let worker = null;
   let handle = null;
   let enrolled = null;
+  let nextBinding = 51;
   let permission = kind === "denied" ? "denied" : "default";
   return createPhoneAlertsPreview({
     scope: { ownerId, depotId }, ready: true, mode: "simulation",
@@ -40,7 +42,10 @@ function simulation(kind) {
           workerPath, scopePath, active: true,
           getSubscription: async () => handle,
           subscribe: async () => {
-            handle = { unsubscribe: async () => { handle = null; return true; } };
+            handle = {
+              bindingId: "70000000-0000-4000-8000-" + String(nextBinding++).padStart(12, "0"),
+              unsubscribe: async () => { handle = null; return true; },
+            };
             return handle;
           },
         };
@@ -48,13 +53,14 @@ function simulation(kind) {
       },
     },
     enrollment: {
-      owns: async (_scope, value) => enrolled === value,
-      enroll: async (_scope, value) => { enrolled = value; return true; },
+      owns: async (_scope, value) => enrolled === value.bindingId,
+      enroll: async (_scope, value) => { enrolled = value.bindingId; return true; },
       revoke: async (_scope, value) => {
-        if (enrolled !== value) return false;
+        if (enrolled !== value.bindingId) return "unconfirmed";
         enrolled = null;
-        return true;
+        return "last";
       },
+      withNoRemainingBindings: async (_bindingId, block) => enrolled === null && await block(),
     },
   });
 }

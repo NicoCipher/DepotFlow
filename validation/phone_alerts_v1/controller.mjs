@@ -2,7 +2,7 @@
  * Disposable controller for the phone-alert UI. It has no browser globals,
  * transport, DB or live caller. Fake adapters are the only callers.
  */
-export const PHONE_WORKER_SCOPE = "/_depotflow/phone-alerts/v1/";
+export const PHONE_WORKER_SCOPE = "/_depotflow/phone-alerts/";
 export const PHONE_WORKER_PATH = PHONE_WORKER_SCOPE + "worker-v1.js";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -12,7 +12,7 @@ const id = (value) => typeof value === "string" && UUID.test(value);
 /**
  * @typedef {{ownerId: string, depotId: string}} Scope
  * @typedef {{ownerId: string, depotId: string, memberKind: string, businessStatus: string}|null} Authority
- * @typedef {{unsubscribe(): Promise<boolean>}} Handle
+ * @typedef {{bindingId: string, unsubscribe(): Promise<boolean>}} Handle
  * @typedef {{
  *  scopePath: string, workerPath: string, active: boolean,
  *  getSubscription(): Promise<Handle|null>,
@@ -29,7 +29,8 @@ const id = (value) => typeof value === "string" && UUID.test(value);
  * @typedef {{
  *  owns(scope: Scope, handle: Handle): Promise<boolean>,
  *  enroll(scope: Scope, handle: Handle): Promise<boolean>,
- *  revoke(scope: Scope, handle: Handle): Promise<boolean>,
+ *  revoke(scope: Scope, handle: Handle): Promise<"last"|"retained"|"unconfirmed">,
+ *  withNoRemainingBindings(bindingId: string, block: () => Promise<boolean>): Promise<boolean>,
  * }} FakeEnrollment
  * @typedef {{
  *  scope: Scope, mode?: "simulation", ready?: boolean,
@@ -59,11 +60,19 @@ export function createPhoneAlertsPreview(config) {
 
   /** @param {Handle} handle @param {Worker} worker */
   async function unsubscribeIfCurrent(handle, worker) {
-    // The caller has proved ownership or created this handle itself. An
-    // intervening replacement is not ours to unsubscribe.
+    // An opaque verified binding identifies the subscription, not a JS
+    // wrapper. The adapter must hold a teardown lease against new enrollments.
+    const bindingId = handle.bindingId;
+    if (!id(bindingId)) return false;
     try {
-      if (await worker.getSubscription() !== handle) return false;
-      return await handle.unsubscribe() === true && await worker.getSubscription() === null;
+      let used = false;
+      return await enrollment.withNoRemainingBindings(bindingId, async () => {
+        if (used) return false;
+        used = true;
+        const current = await worker.getSubscription();
+        if (!current || current.bindingId !== bindingId) return false;
+        return await current.unsubscribe() === true && await worker.getSubscription() === null;
+      }) === true;
     } catch {
       return false;
     }
@@ -88,11 +97,13 @@ export function createPhoneAlertsPreview(config) {
         if (!matchingWorker(worker) || worker.active !== true) return state = "uncertain";
         const handle = await worker.getSubscription();
         if (!handle) return state = "off";
+        if (!id(handle.bindingId)) return state = "uncertain";
         if (!await enrollment.owns(scope, handle)) return state = "other-binding";
         if (!await allowed()) return state = "owner-required";
-        const revoked = await Promise.resolve().then(() => enrollment.revoke(scope, handle)).catch(() => false);
-        const unsubscribed = await unsubscribeIfCurrent(handle, worker);
-        return state = revoked === true && unsubscribed ? "off" : "uncertain";
+        const revoked = await Promise.resolve().then(() => enrollment.revoke(scope, handle)).catch(() => "unconfirmed");
+        if (revoked === "retained") return state = "off-for-depot";
+        if (revoked !== "last") return state = "uncertain";
+        return state = await unsubscribeIfCurrent(handle, worker) ? "off" : "uncertain";
       }
 
       const permission = device.getPermission();
@@ -102,6 +113,7 @@ export function createPhoneAlertsPreview(config) {
       if (worker !== null && !matchingWorker(worker)) return state = "other-binding";
       const existing = worker?.active === true ? await worker.getSubscription() : null;
       if (existing) {
+        if (!id(existing.bindingId)) return state = "uncertain";
         if (!await enrollment.owns(scope, existing)) return state = "other-binding";
         if (!await allowed()) return state = "owner-required";
         return state = permission === "granted" ? "enabled" : "uncertain";
@@ -123,6 +135,7 @@ export function createPhoneAlertsPreview(config) {
       if (!await allowed()) return state = "owner-required";
       if (!device.isGestureActive()) return state = "tap-again";
       const handle = await worker.subscribe({ userVisibleOnly: true });
+      if (!id(handle.bindingId)) return state = "uncertain";
       try {
         if (await allowed() && await enrollment.enroll(scope, handle) === true) return state = "enabled";
       } catch {
