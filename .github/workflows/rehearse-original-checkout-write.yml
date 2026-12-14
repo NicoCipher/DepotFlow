@@ -5,6 +5,11 @@ on:
       - ".github/workflows/rehearse-original-checkout-write.yml"
       - "scripts/install-ci-chromium.sh"
       - "scripts/test-original-checkout-supabase-ci.mjs"
+      - "scripts/test-saved-purchase-receipt-browser.mjs"
+      - "src/components/purchase-records-page.tsx"
+      - "src/app/**/records/purchases/**"
+      - "docs/release-evidence/candidate-owner-purchase-receipt.sql"
+      - "supabase/tests/business-browser/verify-owner-purchase-receipt.sql"
       - "scripts/seed-full-checkout-ci.mjs"
       - "scripts/test-repeat-medium-purchase-browser.mjs"
       - "supabase/tests/business-browser/seed_repeat_medium_purchase_browser.sql"
@@ -36,6 +41,7 @@ jobs:
       DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY: I_VERIFY_DISPOSABLE_LOOPBACK_ONLY
       DEPOTFLOW_EXACT_CHECKOUT_E2E: "true"
       DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE: I_VERIFY_SYNTHETIC_WRITES_ONLY
+      DEPOTFLOW_PURCHASE_RECEIPT_LINKS: "1"
     steps:
       - uses: actions/checkout@v4
         with:
