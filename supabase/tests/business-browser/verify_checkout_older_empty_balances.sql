@@ -599,7 +599,50 @@ begin
 end;
 $exact_mixed_returns$;
 
+-- Status proof is disposable and is never part of the public status RPC.
+-- Its call to the existing checker owns both authorization and request fence.
+create function pg_temp.check_extra_checkout(p_depot uuid,p_request uuid,p_close boolean default false)
+returns jsonb language plpgsql as $check_extra$
+declare v_status jsonb; v_sale uuid; v_input record; v_lines jsonb;
+begin
+  v_status := public.check_business_deposit_sale_request(p_depot,p_request,p_close);
+  if v_status->>'status' is distinct from 'saved' then return v_status; end if;
+  v_sale := (v_status->>'saleId')::uuid;
+  select i.terms,i.actor_id into v_input
+  from private.checkout_extra_empty_request_inputs i
+  join public.sales s on s.business_id=i.business_id and s.request_id=i.request_id
+    and s.customer_id=i.customer_id and s.receipt_status='valid'
+  where i.business_id=p_depot and i.request_id=p_request and s.id=v_sale and i.actor_id=auth.uid();
+  if not found then raise exception 'No verified special checkout receipt' using errcode='23514'; end if;
+  with lines as (
+    select r.kind,r.physical_type as type,r.disposition,r.quantity,
+      r.previous_owed,r.remaining_before_sale
+    from private.checkout_extra_empty_receipt_lines r
+    where r.business_id=p_depot and r.sale_id=v_sale and r.actor_id=v_input.actor_id
+  ), stored as (
+    select
+      coalesce(jsonb_agg(jsonb_build_object('kind',kind,'type',type,'disposition',disposition,'quantity',quantity)
+        order by kind,type,disposition) filter (where disposition<>'older_debt'),'[]') as held,
+      coalesce(jsonb_agg(jsonb_build_object('kind',kind,'type',type,'quantity',quantity,'expectedOutstanding',previous_owed)
+        order by kind,type) filter (where disposition='older_debt'),'[]') as credits,
+      jsonb_agg(jsonb_strip_nulls(jsonb_build_object('kind',kind,'type',type,'disposition',disposition,'quantity',quantity,
+        'previousOwed',previous_owed,'remainingBeforeSale',remaining_before_sale)) order by kind,type,disposition) as display
+    from lines
+  )
+  select display into v_lines from stored
+  where held=(select coalesce(jsonb_agg(i order by i->>'kind',i->>'type',i->>'disposition'),'[]')
+      from jsonb_array_elements(v_input.terms->'held') i)
+    and credits=(select coalesce(jsonb_agg(i order by i->>'kind',i->>'type'),'[]')
+      from jsonb_array_elements(v_input.terms->'credits') i);
+  if v_lines is null or exists (select from private.checkout_extra_empty_receipt_lines
+      where business_id=p_depot and sale_id=v_sale and actor_id<>v_input.actor_id)
+  then raise exception 'Exact special checkout receipt unavailable' using errcode='23514'; end if;
+  return v_status||jsonb_build_object('extraEmptyDisposition',v_lines);
+end;
+$check_extra$;
+
 -- Rolled-back fixture for the money compartments on the same physical return.
+savepoint extra_recovery_cases;
 do $combined_extra$
 declare
   depot constant uuid := 'aac00000-0000-4000-8000-000000000011';
@@ -610,6 +653,9 @@ declare
   actor constant uuid := 'aac00000-0000-4000-8000-000000000001';
   today date := (now() at time zone 'Africa/Lagos')::date;
   reviewed jsonb; receipt jsonb; lines jsonb; rev bigint; stock_before integer;
+  closed_req constant uuid := 'aac00000-0000-4000-8000-000000000074';
+  ordinary_req constant uuid := 'aac00000-0000-4000-8000-000000000075';
+  status jsonb; proof jsonb;
 begin
   perform set_config('request.jwt.claim.sub',actor::text,true);
   update private.full_checkout_pilot set enabled=true,business_id=depot where singleton;
@@ -643,6 +689,21 @@ begin
   if (select quantity from public.crate_obligations where business_id=depot and customer_id=customer and crate_type_id=crate)<>1
      or exists(select from private.checkout_extra_empty_request_inputs where business_id=depot and request_id=req)
   then raise exception 'A failed money review spent the old crate or kept the frozen input'; end if;
+  if pg_temp.check_extra_checkout(depot,closed_req,false) is distinct from '{"status":"unknown"}'::jsonb
+     or pg_temp.check_extra_checkout(depot,closed_req,true) is distinct from '{"status":"closed"}'::jsonb
+  then raise exception 'Expected read-only unknown, then explicitly closed'; end if;
+  begin
+    perform pg_temp.compose_extra_return_checkout(depot,customer,closed_req,today,2000,lines,reviewed,null,1000,rev);
+    raise exception 'Closed request accepted a late special checkout' using errcode='PT130';
+  exception when check_violation then
+    if sqlerrm<>'This depot sale request was closed. It cannot be saved.' then raise; end if;
+  end;
+  if exists(select from public.sales where business_id=depot and request_id=closed_req)
+     or exists(select from private.checkout_extra_empty_request_inputs where business_id=depot and request_id=closed_req)
+     or exists(select from public.customer_payments where business_id=depot and customer_id=customer)
+     or (select quantity from public.crate_obligations where business_id=depot and customer_id=customer and crate_type_id=crate) is distinct from 1
+     or (select total_bottles from public.stock where business_id=depot and product_id=castle) is distinct from stock_before
+  then raise exception 'Rejected late special checkout changed a balance, stock or request'; end if;
   receipt := pg_temp.compose_extra_return_checkout(depot,customer,req,today,2000,lines,reviewed,null,1000,rev);
   set constraints private.require_checkout_older_empty_credit_receipt immediate;
   set constraints private.require_checkout_extra_empty_input_sale immediate;
@@ -655,8 +716,37 @@ begin
      or (select count(*) from public.customer_payments where business_id=depot and customer_id=customer)<>1
      or (select count(*) from private.sale_deposit_liabilities where business_id=depot and sale_id=(receipt->>'id')::uuid)<>1
   then raise exception 'Combined checkout lost or duplicated a money or empties compartment: %',receipt; end if;
+  -- An ordinary saved sale must not be accepted as a richer saved checkout.
+  update public.customers set empties_deposit_required=false where id=customer and business_id=depot;
+  perform private.save_business_sale_v2(depot,ordinary_req,customer,today,2000,'cash',
+    jsonb_set(lines,'{0,expected,stock}',to_jsonb(stock_before-2)),'[]','[]');
+  if not public.check_business_deposit_sale_request(depot,ordinary_req,false) @> '{"status":"saved","paid":2000}'
+  then raise exception 'Ordinary saved receipt no longer recoverable'; end if;
+  begin
+    perform pg_temp.check_extra_checkout(depot,ordinary_req,false);
+    raise exception 'Ordinary save recovered as special without proof' using errcode='PT130';
+  exception when check_violation then
+    if sqlerrm<>'No verified special checkout receipt' then raise; end if;
+  end;
+  update private.full_checkout_pilot set enabled=false where singleton;
+  status := pg_temp.check_extra_checkout(depot,req,false);
+  proof := jsonb_build_array(jsonb_build_object('kind','bottle','type','Synthetic Goldberg','disposition','hold','quantity',2),
+    jsonb_build_object('kind','crate','type',crate,'disposition','older_debt','quantity',1,'previousOwed',1,'remainingBeforeSale',0));
+  if not status @> jsonb_build_object('status','saved','saleId',receipt->'id','account',receipt->'account',
+       'deposit',receipt->'deposit','extraEmptyDisposition',proof)
+     or pg_temp.check_extra_checkout(depot,req,true) is distinct from status
+     or exists(select from private.business_sale_request_fences where business_id=depot and request_id=req)
+  then raise exception 'Paused recovery did not return the exact original checkout: %',status; end if;
+  perform set_config('request.jwt.claim.sub','aac00000-0000-4000-8000-000000000002',true);
+  begin
+    perform pg_temp.check_extra_checkout(depot,req,false);
+    raise exception 'Other depot could recover this checkout' using errcode='PT130';
+  exception when insufficient_privilege then null;
+  end;
   raise notice 'Verified extra-empty checkout with separate previous money and shortage deposit';
 end;
 $combined_extra$;
+rollback to extra_recovery_cases;
+release extra_recovery_cases;
 
 rollback;
