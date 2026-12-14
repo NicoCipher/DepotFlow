@@ -480,7 +480,7 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
     const group=page.locator("summary").filter({
       has:page.getByText(label,{exact:true})
     });
-    await group.getByText(String(emptyStock.data.totals[brewery]??0),{exact:true}).waitFor();
+    assert.equal((await group.locator("strong").textContent()).trim(),`${emptyStock.data.totals[brewery]??0} complete sets`);
   }
   await page.getByText("No older returns to review.",{exact:true}).waitFor();
   assert.equal(await page.getByText("Review older returns",{exact:true}).count(),0);
