@@ -48,7 +48,8 @@ export async function verifySavedPurchaseReceiptBrowser({page,outsider,sql,owner
   await statusCheck(page).waitFor();
   await page.getByText(/½ crate/).waitFor();
   await page.getByText("1 extra empty crate + 5 loose empties out",{exact:true}).waitFor();
-  assert.equal(await page.locator("details").getAttribute("open"),"");
+  const receiptCard=page.locator("details").filter({has:page.getByRole("list",{name:"Purchase receipt",exact:true})});
+  assert.equal(await receiptCard.getAttribute("open"),"");
   await page.reload();
   await statusCheck(page).waitFor();
   await page.getByRole("link",{name:"Purchases",exact:true}).click();
