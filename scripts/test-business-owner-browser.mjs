@@ -12,6 +12,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
 import sharp from "sharp";
+import { rehearsePhoneAlerts } from "./test-phone-alerts-fixture.mjs";
+
+const phoneFixtureBinding = randomUUID();
 
 const API = "http://127.0.0.1:54321";
 const APP = "http://127.0.0.1:3000";
@@ -1385,6 +1388,7 @@ try {
     env: { ...process.env, NEXT_PUBLIC_SITE_URL: APP, NEXT_PUBLIC_SUPABASE_URL: API,
       NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: env("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY"),
       DEPOTFLOW_PUBLIC_SIGNUP_ENABLED: "false",
+      DEPOTFLOW_PHONE_ALERTS_FIXTURE_BINDING: phoneFixtureBinding,
       NEXT_PUBLIC_BUSINESS_SALES_ENABLED: "true" },
     stdio: "inherit",
   });
@@ -1862,6 +1866,10 @@ try {
   assert.equal(deniedReceipt?.status(), 404, "Owner B direct access to Owner A's receipt must return 404");
 
   console.log("PASS: two real browser sessions registered separate depots; picker and direct-URL checks did not leak tenant names.");
+  if (process.env.GITHUB_ACTIONS === "true" && process.env.RUNNER_ENVIRONMENT === "github-hosted") {
+    await rehearsePhoneAlerts({ page, foreignPage: ownerBPage, business: businessA,
+      owner: owners[0].id, binding: phoneFixtureBinding, sql });
+  }
   await rehearseLegacyEmptyCrateRecovery(browser, legacyEmail, password, legacyCountCrateId, owners[0].email);
   const openingContext = await browser.newContext({
     viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,

@@ -1,3 +1,5 @@
+import { fixtureBinding, readFixtureConsent } from "@/lib/businesses/phone-alerts-fixture";
+import { PhoneAlertsFixtureControl } from "./phone-alerts-fixture-control";
 import { customerEmptiesRpc } from "@/lib/depot/customer-empties-access";
 import { readSalePayments } from "@/lib/depot/sale-payments";
 import { getDepotPageSession, readDepotPageMemberships, depotPageSalesAvailable, readPageOriginalPilotAccess } from "@/lib/businesses/depot-page-session";
@@ -53,12 +55,15 @@ export default async function DepotHome({ params }: {
     const dayLabel = new Intl.DateTimeFormat("en-NG", {
       timeZone: "Africa/Lagos", weekday: "long", day: "numeric", month: "long",
     }).format(new Date());
-    return <DepotDashboard businessId={businessId} businessName={depot.business_name} canSell={canSell} ownerId={user.id} canResume={originalAccess === "ready"}
+    const dashboard = <DepotDashboard businessId={businessId} businessName={depot.business_name} canSell={canSell} ownerId={user.id} canResume={originalAccess === "ready"}
       canSwitch={owned.length > 1} dayLabel={dayLabel} today={today}
       firstPriceCount={!firstPrices.error && typeof firstPrices.data === "number" && Number.isSafeInteger(firstPrices.data) && firstPrices.data > 0 ? firstPrices.data : 0}
       canReceive={!receiving.error && receiving.data === true}
       canPay={!payment.error && payment.data === true}
       canIntake={!intake.error && intake.data === true} />;
+    const device = await fixtureBinding();
+    const consent = device ? await readFixtureConsent(supabase, businessId, device) : null;
+    return consent ? <>{dashboard}<PhoneAlertsFixtureControl businessId={businessId} initial={consent} /></> : dashboard;
   }
   // Keep Home's shortcut read-only. Stock independently checks setup and count permissions.
   const [preview, stockHandoff] = await Promise.all([supabase.rpc("preview_business_opening_readiness", { p_business_id: businessId }),
