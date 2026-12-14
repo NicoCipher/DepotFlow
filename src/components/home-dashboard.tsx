@@ -1,3 +1,4 @@
+import { CustomerIcon } from "@/components/customer-icon";
 import { depotHomeActionTargets, depotStockLinks } from "@/domain/depot-stock-links";
 import { DepotMasthead } from "@/components/depot-masthead";
 import Link from "next/link";
@@ -20,13 +21,14 @@ export type HomeSnapshot = {
 type IconName =
   | "arrow" | "cart" | "wallet" | "sales" | "receive" | "payment"
   | "count" | "empties" | "clock" | "warning" | "people" | "activity"
-  | "check" | "box" | "settings" | "tag";
+  | "check" | "box" | "settings" | "tag" | "purchase";
 
 function HomeIcon({ name, size = 22 }: { name: IconName; size?: number }) {
   const shapes: Record<IconName, ReactNode> = {
     tag: <><path d="M3 4h8l9 9a2 2 0 0 1 0 2.8l-5.2 5.2a2 2 0 0 1-2.8 0l-9-9V4z"/><circle cx="7.6" cy="8.4" r="1.1" /></>,
     arrow: <path d="M5 12h14m-6-6 6 6-6 6" />,
     cart: <><circle cx="9" cy="20" r="1" /><circle cx="19" cy="20" r="1" /><path d="M2 3h2l2.5 12.5a2 2 0 0 0 2 1.5h10a2 2 0 0 0 2-1.5L22 7H5" /></>,
+    purchase: <><path d="M2 3h2l2.5 12.5h13l2-7H18M5 8h4m5-5v8m-4-4h8"/><circle cx="8.5" cy="20" r="1"/><circle cx="18.5" cy="20" r="1"/></>,
     wallet: <><rect x="3" y="5" width="18" height="15" rx="3" /><path d="M3 9h18m-5 5h2" /></>,
     sales: <><rect x="5" y="2.5" width="14" height="19" rx="2" /><path d="M8 7h8M8 11h8m-8 4h5" /></>,
     receive: <><path d="m3 8 9-5 9 5v10l-9 5-9-5V8Z" /><path d="m3 8 9 5 9-5M12 13v10m0-20v7" /></>,
@@ -57,7 +59,8 @@ const homeActions = [
   { id: "empties", icon: "empties", title: "Customer empties", description: "Crates & bottles owed", colour: "bg-violet-50 text-violet-800" },
 ] as const;
 type HomeAction = (typeof homeActions)[number];
-type ActionTarget = ({ href: string; note?: string } | { reason: string }) & { title?: string; icon?: IconName };
+type QuickActionIcon = IconName | "empties-return";
+type ActionTarget = ({ href: string; note?: string } | { reason: string }) & { title?: string; icon?: QuickActionIcon };
 type HomeTargets = Record<HomeAction["id"], ActionTarget>;
 const originalTargets: HomeTargets = {
   receive: { href: "/stock/receive" }, payment: { href: "/customers" },
@@ -71,7 +74,7 @@ function QuickAction({ action, target }: { action: HomeAction; target: ActionTar
   const style = "group flex min-h-[4.25rem] min-w-0 items-center gap-2.5 rounded-xl border p-3 text-left no-underline sm:min-h-32 sm:flex-col sm:items-start sm:justify-between sm:gap-3 sm:rounded-2xl sm:p-4";
   const content = <>
     <span className={`inline-grid size-9 shrink-0 place-items-center rounded-lg sm:size-11 sm:rounded-xl ${available ? action.colour : "bg-stone-200 text-stone-600"}`}>
-      <HomeIcon name={target.icon ?? action.icon} size={20}/>
+      {target.icon === "empties-return" ? <CustomerIcon name="empties-return" className="size-5 shrink-0"/> : <HomeIcon name={target.icon ?? action.icon} size={20}/>}
     </span>
     <span className="min-w-0 flex-1 sm:w-full sm:flex-initial">
       <strong className={`block text-[13px] font-bold leading-4 sm:text-base sm:leading-5 ${available ? "text-stone-950" : "text-stone-700"}`}>{target.title ?? action.title}</strong>
