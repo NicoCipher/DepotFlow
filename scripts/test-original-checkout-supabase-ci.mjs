@@ -709,6 +709,7 @@ try{
  assert.equal(sql("select amount from public.money_owed where business_id='"+depot+"' and customer_id='"+customer+"'"),beforeShortcutBalance);
  const customerAccount=p.getByRole("link",{name:/^View account for /})
    .and(p.locator(`a[href="${homeBase}/customers/${customer}/pay"]`));
+ assert.equal((await p.goto(app+homeBase+"/customers")).status(),200);
  await customerAccount.waitFor();
  assert.equal((await p.goto(app+homeBase+"/customers?task=payment")).status(),200);
  await customerAccount.waitFor();
