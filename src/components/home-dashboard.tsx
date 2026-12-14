@@ -1,3 +1,4 @@
+import { CustomerIcon } from "@/components/customer-icon";
 import { depotHomeActionTargets, depotStockLinks } from "@/domain/depot-stock-links";
 import { DepotMasthead } from "@/components/depot-masthead";
 import Link from "next/link";
@@ -58,7 +59,8 @@ const homeActions = [
   { id: "empties", icon: "empties", title: "Customer empties", description: "Crates & bottles owed", colour: "bg-violet-50 text-violet-800" },
 ] as const;
 type HomeAction = (typeof homeActions)[number];
-type ActionTarget = ({ href: string; note?: string } | { reason: string }) & { title?: string; icon?: IconName };
+type QuickActionIcon = IconName | "empties-return";
+type ActionTarget = ({ href: string; note?: string } | { reason: string }) & { title?: string; icon?: QuickActionIcon };
 type HomeTargets = Record<HomeAction["id"], ActionTarget>;
 const originalTargets: HomeTargets = {
   receive: { href: "/stock/receive" }, payment: { href: "/customers" },
@@ -72,7 +74,7 @@ function QuickAction({ action, target }: { action: HomeAction; target: ActionTar
   const style = "group flex min-h-[4.25rem] min-w-0 items-center gap-2.5 rounded-xl border p-3 text-left no-underline sm:min-h-32 sm:flex-col sm:items-start sm:justify-between sm:gap-3 sm:rounded-2xl sm:p-4";
   const content = <>
     <span className={`inline-grid size-9 shrink-0 place-items-center rounded-lg sm:size-11 sm:rounded-xl ${available ? action.colour : "bg-stone-200 text-stone-600"}`}>
-      <HomeIcon name={target.icon ?? action.icon} size={20}/>
+      {target.icon === "empties-return" ? <CustomerIcon name="empties-return" className="size-5 shrink-0"/> : <HomeIcon name={target.icon ?? action.icon} size={20}/>}
     </span>
     <span className="min-w-0 flex-1 sm:w-full sm:flex-initial">
       <strong className={`block text-[13px] font-bold leading-4 sm:text-base sm:leading-5 ${available ? "text-stone-950" : "text-stone-700"}`}>{target.title ?? action.title}</strong>

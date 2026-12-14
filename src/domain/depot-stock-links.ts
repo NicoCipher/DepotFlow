@@ -15,7 +15,7 @@ export function depotHomeActionTargets(base: string, access: { canReceive: boole
     payment: access.canPay ? { href: links.customerAccounts, note:"Open a customer account" } : { reason:"Payments aren’t available yet" },
     count: { href: access.firstPriceCount > 0 ? links.pendingPrices : links.sellingPrices, title:"Selling price",
       icon:"tag" as const, note:access.firstPriceCount > 0 ? "Price drinks that need it" : "Open the price list" },
-    empties: access.canIntake ? { title:"Return empties", href: links.receiveEmpties, note:"Record crates and bottles brought back" }
-      : { title:"Return empties", reason:"Recording returns isn’t available yet" },
+    empties: access.canIntake ? { title:"Return empties", icon:"empties-return" as const, href: links.receiveEmpties, note:"Record crates and bottles brought back" }
+      : { title:"Return empties", icon:"empties-return" as const, reason:"Recording returns isn’t available yet" },
   };
 }

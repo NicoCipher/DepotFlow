@@ -16,6 +16,7 @@ test("the four Home tiles link to existing depot routes, not legacy or duplicate
   assert.equal(targets.count.href,base+"/prices/manage?pending=1");
   assert.equal(targets.count.title,"Selling price");
   assert.equal(targets.empties.title,"Return empties");
+  assert.equal(targets.empties.icon,"empties-return");
   assert.equal(targets.empties.href,base+"/customers?task=receive-empties");
 });
 
@@ -23,5 +24,6 @@ test("unavailable writes remain disabled; the ordinary price list remains reacha
   const targets=depotHomeActionTargets(base,{canReceive:false,canPay:false,canIntake:false,firstPriceCount:0});
   for(const action of [targets.receive,targets.payment,targets.empties]) assert.ok("reason" in action && !("href" in action));
   assert.equal(targets.empties.title,"Return empties");
+  assert.equal(targets.empties.icon,"empties-return");
   assert.deepEqual(targets.count,{href:base+"/prices/manage",title:"Selling price",icon:"tag",note:"Open the price list"});
 });
