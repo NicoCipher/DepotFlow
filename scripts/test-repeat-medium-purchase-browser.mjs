@@ -312,10 +312,8 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
     const emptiesBefore=await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot});
     assert.ifError(emptiesBefore.error);
     await customerReturn.getByRole("link",{name:/^Record return for /}).first().click();
-    await customerReturn.getByRole("heading",{name:"What’s this return for?",exact:true}).waitFor();
-    assert.equal(await customerReturn.getByRole("textbox",{name:"Nigerian Breweries",exact:true}).count(),0);
     const sharedPage=new URL(customerReturn.url()).pathname;
-    await customerReturn.getByRole("link",{name:"Stock only",exact:true}).click();
+    assert.equal(new URL(customerReturn.url()).searchParams.has("mode"),false);
     await customerReturn.getByLabel("Nigerian Breweries",{exact:true}).fill("3");
     assert.equal(new URL(customerReturn.url()).pathname,sharedPage);
     assert.equal(await customerReturn.getByRole("link",{name:"Recorded debt",exact:true}).count(),0);
@@ -324,15 +322,16 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
     assert.match(await customerReturn.getByRole("list",{name:"Complete sets returned",exact:true}).innerText(),/Nigerian Breweries: 3 complete/);
     assert.equal(await customerReturn.getByRole("list",{name:"Bottles credited",exact:true}).count(),0);
     assert.equal(await customerReturn.getByText("Customer debt: no change.",{exact:true}).count(),1);
-    await customerReturn.getByRole("link",{name:"Change return type",exact:true}).click();
-    await customerReturn.getByRole("heading",{name:"What’s this return for?",exact:true}).waitFor();
+    assert.equal(await customerReturn.getByRole("group",{name:"Apply a return to the balance",exact:true}).count(),0);
+    await customerReturn.getByRole("button",{name:"Edit counts",exact:true}).click();
+    assert.equal(await customerReturn.getByLabel("Nigerian Breweries",{exact:true}).inputValue(),"3");
     assert.equal((await customerReturn.goto(depotHome+"/stock/empties")).status(),200);
     assert.equal(await customerReturn.getByRole("link",{name:"Return empties",exact:true}).getAttribute("href"),returnPath);
     const emptiesAfter=await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot});
     assert.ifError(emptiesAfter.error);
     assert.deepEqual(emptiesAfter.data.returnedCrateStock,emptiesBefore.data.returnedCrateStock);
     assert.equal(sql(`select count(*) from private.customer_empty_intake_receipts where business_id='${depot}'`),returnsBefore);
-    console.log("PASS: Home and Stock share Return empties; choose before entering, review three stock-only sets without writing.");
+    console.log("PASS: Home and Stock share Return empties; enter counts first, review three unmatched sets without writing.");
   } finally { await customerReturn.close(); }
   const quickActionsBounds=await page.getByRole("heading",{name:"Quick actions",exact:true}).boundingBox();
   assert.ok(stripBounds&&quickActionsBounds&&stripBounds.y<quickActionsBounds.y);

@@ -65,7 +65,6 @@ export default async function ReceiveCustomerEmpties({params,searchParams}:{para
       {due&&<CustomerRefunds refunds={due} businessId={businessId} customerId={customerId} actorId={session.data.user.id}/>}
     </DepotReturnLayout>;
   }
-  if(!mode && view!=="history")return <DepotReturnLayout {...layout}><Link href={`${path}?view=history#previous-returns`} className="depot-flow-control text-sm">Previous returns</Link></DepotReturnLayout>;
   const [debt,crates,products,history,agreement,linked]=await Promise.all([
     client.from("bottle_obligations").select("bottle_type,quantity").filter("business_id","eq",businessId)
       .eq("customer_id",customerId).gt("quantity",0).order("bottle_type").limit(201),
@@ -94,8 +93,12 @@ export default async function ReceiveCustomerEmpties({params,searchParams}:{para
   const date=new Intl.DateTimeFormat("en-CA",{timeZone:"Africa/Lagos",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
   const previous = history.error ? null : readCustomerPickupHistory(history.data);
   return <DepotReturnLayout {...layout}>
-    {mode&&<ActualReturnForm key={mode} stockOnly={mode==="stock"} agreementBalance={mode==="stock"||agreement.error?null:readEmptyAgreementBalance(agreement.data)} actorId={session.data.user.id} businessId={businessId} customerId={customerId} date={date} requestId={randomUUID()}
+    {view!=="history"&&<ActualReturnForm key={mode??"ordinary"} countsFirst={!mode} stockOnly={mode==="stock"} agreementBalance={mode!=="debt"||agreement.error?null:readEmptyAgreementBalance(agreement.data)} actorId={session.data.user.id} businessId={businessId} customerId={customerId} date={date} requestId={randomUUID()}
       owed={owed} bottleTypes={[...brands.keys()]} crateOptions={crates.data.map(c=>({id:c.id,label:c.pocket_count?`${c.name} · ${c.pocket_count} pockets`:c.name}))} accountHref={base}/>}
+    {!mode&&<div className="flex flex-wrap gap-4 border-t border-[var(--rule)] pt-2">
+      <Link href={`${path}?mode=deposit`} className="depot-flow-control text-sm">Deposits</Link>
+      {agreement.data&&<Link href={`${path}?mode=debt`} className="depot-flow-control text-sm">Balance options</Link>}
+    </div>}
     {mode==="debt" && !linked.error && linked.data && <LinkedSettlementCard preview={linked.data} businessId={businessId} customerId={customerId}/>}
     {previous === null && <p role="status" className="text-sm">Previous returns couldn’t load.</p>}
     {Boolean(previous?.length) && <details id="previous-returns" open={view==="history" || undefined} className="rounded-2xl border border-[var(--rule)] p-3">

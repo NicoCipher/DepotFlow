@@ -25,15 +25,16 @@ function AddLeftover({label,options,onAdd}:{label:string;options:{id:string;labe
   </div>;
 }
 
-export function ActualReturnForm({actorId,businessId,customerId,date,requestId,owed,bottleTypes,crateOptions,accountHref,agreementBalance=null,stockOnly=false}:{
+export function ActualReturnForm({actorId,businessId,customerId,date,requestId,owed,bottleTypes,crateOptions,accountHref,agreementBalance=null,stockOnly=false,countsFirst=false}:{
   actorId:string;businessId:string;customerId:string;date:string;requestId:string;
-  owed:OwedBottle[];bottleTypes:string[];crateOptions:{id:string;label:string}[];accountHref:string;agreementBalance?:EmptyAgreementBalance|null;stockOnly?:boolean;
+  owed:OwedBottle[];bottleTypes:string[];crateOptions:{id:string;label:string}[];accountHref:string;agreementBalance?:EmptyAgreementBalance|null;stockOnly?:boolean;countsFirst?:boolean;
 }){
   const [full,setFull]=useState<Partial<Record<ReturnBrewery,string>>>({});
   const [bare,setBare]=useState<Record<string,string>>({});
   const [loose,setLoose]=useState<Record<string,string>>({});
   const [fromSets,setFromSets]=useState<Record<string,string>>({});
   const [review,setReview]=useState<ActualReturn|null>(null);
+  const [applied,setApplied]=useState<Record<string,string>>({});
   const [agreement,setAgreement]=useState<EmptyAgreement|null>(null);
   const [agreed,setAgreed]=useState(false);
   const [reason,setReason]=useState("");
@@ -57,9 +58,19 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
     return ()=>window.clearTimeout(timer);
   },[key]);
 
+  const matching = countsFirst ? review?.credits ?? [] : [];
+  const invalidAllocation = matching.some(row=>{
+    const value=applied[row.bottleType]??"";
+    return value!==""&&(!/^\d{1,4}$/.test(value)||Number(value)>row.quantity);
+  });
+  const currentPlan = review && countsFirst ? {...review,credits:matching.flatMap(row=>{
+    const quantity=Number(applied[row.bottleType]??0);
+    return quantity>0&&quantity<=row.quantity ? [{...row,quantity,fromFullSets:0}] : [];
+  })} : review;
+
   async function record(){
-    if(!loaded||busy.current)return;
-    const pending=retry??(review?{requestId,date,plan:review,agreement:agreement??undefined}:null);
+    if(!loaded||busy.current||(!retry&&invalidAllocation))return;
+    const pending=retry??(currentPlan?{requestId,date,plan:currentPlan,agreement:agreement??undefined}:null);
     if(!pending)return;
     if (!retry && (pending.plan.bare.length || pending.plan.loose.length)) {
       setError("Stock posting for bare crates and loose bottles is not available in this draft.");
@@ -90,7 +101,7 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
   </section>;
 
   if(retry||review){
-    const plan=retry?.plan??review!;
+    const plan=retry?.plan??currentPlan!;
     const agreedReceipt=retry ? retry.agreement : agreement;
     return <section className="space-y-3 rounded-2xl border border-[var(--rule)] p-4">
       <h2 className="text-lg font-extrabold">{retry?"Check return":"Review return"}</h2>
@@ -102,6 +113,15 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
         </ul>
         <p className="text-sm">Reason: {agreedReceipt.reason}</p>
       </div>}
+      {!retry&&matching.length>0&&<fieldset className="space-y-2 rounded-xl bg-[var(--surface-soft)] p-3" aria-label="Apply a return to the balance">
+        <legend className="font-bold">Apply to what they owe?</legend>
+        {matching.map(row=><div key={row.bottleType} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
+          <div><p className="text-sm font-semibold">{row.bottleType}</p><p className="text-xs text-[var(--review-muted)]">{row.expectedOwed} owed · up to {row.quantity} can go toward it</p></div>
+          <label className="text-xs font-semibold">Apply<input aria-label={`Apply ${row.bottleType} to balance`} inputMode="numeric" value={applied[row.bottleType]??""} placeholder="0"
+            onChange={event=>setApplied({...applied,[row.bottleType]:event.target.value})} className="ml-1 min-h-11 w-16! text-right"/></label>
+        </div>)}
+        {invalidAllocation&&<p role="alert" className="text-sm text-red-800">Enter a whole count up to the amount shown.</p>}
+      </fieldset>}
       {!agreedReceipt && !plan.credits.length && <p className="text-sm">Customer debt: no change.</p>}
       {!!plan.credits.length&&<ul aria-label="Bottles credited" className="space-y-1 text-sm">
         {plan.credits.map(x=><li key={x.bottleType}>{x.bottleType}: {x.quantity} credited · {x.expectedOwed-x.quantity} still owed</li>)}
@@ -113,10 +133,10 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
         {plan.bare.map(x=><li key={x.crateId}>{crateOptions.find(c=>c.id===x.crateId)?.label??"Bare crate"}: {x.quantity} bare</li>)}
         {plan.loose.map(x=><li key={x.bottleType}>{x.bottleType}: {x.quantity} loose</li>)}
       </ul>}
-      <p className="text-sm text-stone-600">{agreedReceipt?"Saves the return and clears the agreed empties balance. No sale or money changes.":"Saves the return and credits any matched bottles. No sale or refund."}</p>
+      <p className="text-sm text-stone-600">{agreedReceipt?"Saves the return and clears the agreed empties balance. No sale or money changes.":"No sale or refund."}</p>
       {error&&<p role="alert" className="text-sm font-semibold text-red-800">{error}</p>}
       {!retry && (plan.bare.length>0 || plan.loose.length>0) && <p role="status" className="text-sm text-[var(--review-muted)]">Preview only for bare crates and loose bottles. Stock posting is not enabled in this draft.</p>}
-      <button type="button" disabled={sending||!loaded||(!retry && Boolean(plan.bare.length||plan.loose.length))} className="primary w-full" onClick={record}>
+      <button type="button" disabled={sending||!loaded||(!retry && (invalidAllocation||Boolean(plan.bare.length||plan.loose.length)))} className="primary w-full" onClick={record}>
         {sending?"Checking…":retry?"Check same return":agreedReceipt?"Record and settle":"Record return"}
       </button>
       {!retry&&<button type="button" className="depot-flow-control" onClick={()=>{setError("");setReview(null);}}>Edit counts</button>}
@@ -128,11 +148,13 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
     setError("");
     try{
       if(agreed&&(!agreementBalance||reason.trim().length<8))throw new Error("Add a short reason for the agreement.");
-      setReview(planActualReturn(full,loose,bare,agreed||stockOnly?{}:fromSets,agreed||stockOnly?[]:owed));
+      setApplied({});
+      setReview(planActualReturn(full,loose,bare,agreed||stockOnly||countsFirst?{}:fromSets,agreed||stockOnly?[]:owed));
       setAgreement(!stockOnly&&agreed&&agreementBalance?{expected:agreementBalance,reason:reason.trim()}:null);
     }
     catch(err){setError(err instanceof Error?err.message:"Check the counts.");}
   }}>
+    <h2 className="text-lg font-extrabold">What came back?</h2>
     <section className="space-y-1" aria-labelledby="complete-sets-returned">
       <h2 id="complete-sets-returned" className="text-sm font-bold">Complete sets</h2>
       <div className="divide-y divide-[var(--rule)] border-y border-[var(--rule)]">
@@ -153,7 +175,7 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
         {Object.keys(loose).map(id=><Count key={id} label={id} value={loose[id]} onChange={v=>setLoose({...loose,[id]:v})}/>)}
       </div>
     </details>
-    {!stockOnly&&!!owed.length&&<section className="rounded-2xl border border-[var(--rule)] p-3" aria-labelledby="bottles-before-return">
+    {!countsFirst&&!stockOnly&&!!owed.length&&<section className="rounded-2xl border border-[var(--rule)] p-3" aria-labelledby="bottles-before-return">
       <h2 id="bottles-before-return" className="font-extrabold">Bottles owed · {owed.reduce((sum,row)=>sum+row.quantity,0)}</h2>
       <div className="mt-2 grid grid-cols-2 gap-1.5 text-xs">
         {owed.map(x=><p className="flex justify-between gap-2 rounded-md bg-stone-50 px-2 py-1.5" key={x.bottleType}><span>{x.bottleType}</span><strong>{x.quantity}</strong></p>)}
