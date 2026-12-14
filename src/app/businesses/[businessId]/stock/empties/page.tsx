@@ -28,7 +28,7 @@ export default async function StockEmptiesPage({ params, searchParams }: {
 
   return <DepotEmptyStockHeader stockHref={`/businesses/${businessId}/stock`} totals={snapshot.totals}
     customerReturnsHref={!intakeAccess.error && intakeAccess.data === true
-      ? `/businesses/${businessId}/customers?task=receive-empties` : undefined} hasSavedReturns={snapshot.returns.length>0}>
+      ? `/businesses/${businessId}/customers?task=receive-empties` : undefined} hasSavedReturns={snapshot.returns.length>0} openSavedReturns={page > 1}>
     <section className="space-y-2" aria-labelledby="add-leftover-sets">
       <header>
         <h2 id="add-leftover-sets" className="text-lg font-extrabold">Add leftover sets</h2>
