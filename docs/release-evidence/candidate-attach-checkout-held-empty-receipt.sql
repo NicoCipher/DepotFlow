@@ -93,6 +93,25 @@ begin
     where r.business_id=new.business_id and r.sale_id=v_sale and r.actor_id<>new.actor_id
       and r.disposition='older_debt'
   ) then raise exception 'Older credits do not match the reviewed checkout' using errcode='23514'; end if;
+
+  -- Compare with the ordinary writer's physical receipt rows, not the
+  -- amounts used to reduce a sold product's obligation or held intake.
+  select coalesce(jsonb_agg(i order by i->>'crateTypeId'),'[]'::jsonb)
+    into v_expected from jsonb_array_elements(new.terms#>'{currentReturns,crates}') i;
+  select coalesce(jsonb_agg(jsonb_build_object('crateTypeId',r.crate_type_id,'quantity',r.quantity)
+    order by r.crate_type_id::text),'[]'::jsonb) into v_observed
+    from public.sale_empty_crate_returns r where r.business_id=new.business_id and r.sale_id=v_sale;
+  if v_expected is distinct from v_observed then
+    raise exception 'Current returns do not match the reviewed checkout' using errcode='23514';
+  end if;
+  select coalesce(jsonb_agg(i order by i->>'bottleType'),'[]'::jsonb)
+    into v_expected from jsonb_array_elements(new.terms#>'{currentReturns,bottles}') i;
+  select coalesce(jsonb_agg(jsonb_build_object('bottleType',r.bottle_type,'quantity',r.quantity)
+    order by r.bottle_type),'[]'::jsonb) into v_observed
+    from public.sale_empty_bottle_returns r where r.business_id=new.business_id and r.sale_id=v_sale;
+  if v_expected is distinct from v_observed then
+    raise exception 'Current returns do not match the reviewed checkout' using errcode='23514';
+  end if;
   return null;
 end;
 $require$;

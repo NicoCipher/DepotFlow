@@ -360,6 +360,44 @@ begin
     or (select total_bottles from public.stock where business_id=depot and product_id=product)<>40
     or (select quantity from public.bottle_obligations where business_id=depot and customer_id=customer)<>16
   then raise exception 'Rejected credit mismatch changed a sale, receipt, stock or customer balance'; end if;
+  -- A reviewed current-sale return is part of the same frozen inputs.
+  -- A held receipt must not make that bottle silently disappear from
+  -- today's recorded returns or today's newly created obligation.
+  begin
+    perform private.reserve_checkout_extra_empty_input(depot,customer,req,
+      jsonb_set(terms,'{currentReturns,bottles}','[{"bottleType":"Synthetic Trophy","quantity":1}]'));
+    perform private.apply_checkout_older_empty_credits(depot,customer,req,credit);
+    v_receipt:=private.save_business_sale_v2(depot,req,customer,v_date,2000,'cash',v_lines,'[]','[]');
+    v_sale:=(v_receipt->>'id')::uuid;
+    perform private.attach_checkout_older_empty_credit_receipt(depot,customer,req,v_sale);
+    perform private.attach_checkout_held_empty_receipt(depot,customer,req,v_sale);
+    set constraints private.require_checkout_older_empty_credit_receipt immediate;
+    set constraints private.require_checkout_extra_empty_input_sale immediate;
+    raise exception 'Missing current-sale return passed the reviewed checkout guard' using errcode='PT130';
+  exception when check_violation then
+    if sqlerrm<>'Current returns do not match the reviewed checkout' then raise; end if;
+  end;
+  if exists(select from public.sales where business_id=depot and request_id=req)
+    or (select total_bottles from public.stock where business_id=depot and product_id=product)<>40
+    or (select quantity from public.bottle_obligations where business_id=depot and customer_id=customer)<>16
+  then raise exception 'Rejected current return mismatch changed stock or debt'; end if;
+  begin
+    perform private.reserve_checkout_extra_empty_input(depot,customer,req,
+      jsonb_set(terms,'{currentReturns,bottles}','[{"bottleType":"Synthetic Trophy","quantity":1}]'));
+    perform private.apply_checkout_older_empty_credits(depot,customer,req,credit);
+    v_receipt:=private.save_business_sale_v2(depot,req,customer,v_date,2000,'cash',
+      jsonb_set(v_lines,'{0,returnedBottles}','1'),'[]','[{"bottleType":"Synthetic Trophy","quantity":1}]');
+    v_sale:=(v_receipt->>'id')::uuid;
+    perform private.attach_checkout_older_empty_credit_receipt(depot,customer,req,v_sale);
+    perform private.attach_checkout_held_empty_receipt(depot,customer,req,v_sale);
+    set constraints private.require_checkout_older_empty_credit_receipt immediate;
+    set constraints private.require_checkout_extra_empty_input_sale immediate;
+    if (select quantity from public.empty_bottle_stock where business_id=depot and bottle_type='Synthetic Trophy') is distinct from 1
+      or (select quantity from public.bottle_obligations where business_id=depot and customer_id=customer) is distinct from 15
+    then raise exception 'Verified current return was not kept separate from held and older items'; end if;
+    raise exception 'Rollback verified positive fixture' using errcode='PT131';
+  exception when sqlstate 'PT131' then null;
+  end;
   if private.reserve_checkout_extra_empty_input(depot,customer,req,terms)<>'reserved'
   then raise exception 'First request was not reserved'; end if;
   perform private.apply_checkout_older_empty_credits(depot,customer,req,credit);
