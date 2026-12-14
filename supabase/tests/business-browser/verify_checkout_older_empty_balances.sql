@@ -405,4 +405,101 @@ begin
 end;
 $real_checkout$;
 
+-- #130 acceptance: two incompatible NB bottles and one NB crate are
+-- physically received on a two-bottle IB sale. A crate can explicitly
+-- clear the older same-type crate, or remain unallocated. The mismatched
+-- bottles are held in either case and never offset today's IB obligation.
+insert into public.customers(id,business_id,name,phone) values
+ ('aac00000-0000-4000-8000-000000000061','aac00000-0000-4000-8000-000000000011','Older crate customer','08000000061'),
+ ('aac00000-0000-4000-8000-000000000062','aac00000-0000-4000-8000-000000000011','Unallocated crate customer','08000000062');
+insert into public.crate_types(id,business_id,name,empty_family,pocket_count,is_legacy)
+ values('aac00000-0000-4000-8000-000000000032','aac00000-0000-4000-8000-000000000011','Synthetic NB','Nigerian Breweries',12,false);
+insert into public.products(id,business_id,name,bottles_per_crate,full_crate_price,bottle_price,bottles_returnable,bottle_type,crate_type_id,empty_family)
+ values
+ ('aac00000-0000-4000-8000-000000000042','aac00000-0000-4000-8000-000000000011','Synthetic Goldberg',12,9000,1000,true,'Synthetic Goldberg','aac00000-0000-4000-8000-000000000032','Nigerian Breweries'),
+ ('aac00000-0000-4000-8000-000000000043','aac00000-0000-4000-8000-000000000011','Synthetic Castle Lite',12,12000,1000,true,'Synthetic Castle Lite','aac00000-0000-4000-8000-000000000031','International Breweries');
+alter table public.crate_obligations disable trigger legacy_scope_business_write;
+insert into public.crate_obligations(customer_id,business_id,crate_type_id,crate_type,quantity)
+ select c,'aac00000-0000-4000-8000-000000000011','aac00000-0000-4000-8000-000000000032','Synthetic NB',1
+ from unnest(array['aac00000-0000-4000-8000-000000000061','aac00000-0000-4000-8000-000000000062']::uuid[]) c;
+alter table public.crate_obligations enable trigger legacy_scope_business_write;
+alter table public.stock disable trigger legacy_scope_business_write;
+insert into public.stock(product_id,total_bottles,business_id)
+ values('aac00000-0000-4000-8000-000000000043',12,'aac00000-0000-4000-8000-000000000011');
+alter table public.stock enable trigger legacy_scope_business_write;
+do $exact_mixed_returns$
+declare
+  depot constant uuid := 'aac00000-0000-4000-8000-000000000011';
+  crate constant uuid := 'aac00000-0000-4000-8000-000000000032';
+  castle constant uuid := 'aac00000-0000-4000-8000-000000000043';
+  actor constant uuid := 'aac00000-0000-4000-8000-000000000001';
+  today date := (now() at time zone 'Africa/Lagos')::date;
+  fixture record;
+  reviewed jsonb;
+  held jsonb;
+  credits jsonb;
+  lines jsonb;
+  receipt jsonb;
+  v_mixed_sale uuid;
+  stock_before integer;
+begin
+  perform set_config('request.jwt.claim.sub',actor::text,true);
+  for fixture in select * from (values
+    ('aac00000-0000-4000-8000-000000000061'::uuid,'aac00000-0000-4000-8000-000000000063'::uuid,true),
+    ('aac00000-0000-4000-8000-000000000062'::uuid,'aac00000-0000-4000-8000-000000000064'::uuid,false)
+  ) as f(customer,request,credit_crate)
+  loop
+    held := '[{"kind":"bottle","type":"Synthetic Goldberg","quantity":2,"disposition":"hold"}]'::jsonb;
+    credits := '[]'::jsonb;
+    if fixture.credit_crate then
+      credits := jsonb_build_array(jsonb_build_object('kind','crate','type',crate,'quantity',1,'expectedOutstanding',1));
+    else
+      held := held || jsonb_build_array(jsonb_build_object('kind','crate','type',crate,'quantity',1,'disposition','unallocated'));
+    end if;
+    reviewed := jsonb_build_object('held',held,'credits',credits,'currentReturns','{"crates":[],"bottles":[]}'::jsonb);
+    select total_bottles into strict stock_before from public.stock where business_id=depot and product_id=castle;
+    select jsonb_build_array(jsonb_build_object(
+       'productId',p.id,'quantity',jsonb_build_object('crates',0,'fraction',0,'bottles',2),
+       'expected',jsonb_build_object('full',p.full_crate_price,'half',p.half_crate_price,'quarter',p.quarter_crate_price,
+         'bottle',p.bottle_price,'size',p.bottles_per_crate,'crate',p.crate_type_id,'returnable',p.bottles_returnable,
+         'bottleType',p.bottle_type,'stock',stock_before),
+       'returnedCrates',0,'returnedBottles',0)) into lines from public.products p where p.id=castle;
+    set constraints private.require_checkout_older_empty_credit_receipt deferred;
+    set constraints private.require_checkout_extra_empty_input_sale deferred;
+    if private.reserve_checkout_extra_empty_input(depot,fixture.customer,fixture.request,reviewed)<>'reserved'
+    then raise exception 'Mixed-return test could not reserve checked terms'; end if;
+    if fixture.credit_crate then
+      perform private.apply_checkout_older_empty_credits(depot,fixture.customer,fixture.request,credits);
+    end if;
+    receipt := private.save_business_sale_v2(depot,fixture.request,fixture.customer,today,2000,'cash',lines,'[]','[]');
+    v_mixed_sale := (receipt->>'id')::uuid;
+    if fixture.credit_crate then
+      perform private.attach_checkout_older_empty_credit_receipt(depot,fixture.customer,fixture.request,v_mixed_sale);
+    end if;
+    perform private.attach_checkout_held_empty_receipt(depot,fixture.customer,fixture.request,v_mixed_sale);
+    set constraints private.require_checkout_older_empty_credit_receipt immediate;
+    set constraints private.require_checkout_extra_empty_input_sale immediate;
+    if private.reserve_checkout_extra_empty_input(depot,fixture.customer,fixture.request,reviewed)<>'recorded'
+       or (select count(*) from public.sales s where s.business_id=depot and s.request_id=fixture.request)<>1
+       or (select total_bottles from public.stock where business_id=depot and product_id=castle)<>stock_before-2
+       or (select quantity from public.crate_obligations where business_id=depot and customer_id=fixture.customer and crate_type_id=crate)
+          is distinct from (case when fixture.credit_crate then 0 else 1 end)
+       or not exists(select from public.bottle_obligations where business_id=depot and customer_id=fixture.customer
+           and bottle_type='Synthetic Castle Lite' and quantity=2)
+       or exists(select from public.bottle_obligations where business_id=depot and customer_id=fixture.customer
+           and bottle_type='Synthetic Goldberg' and quantity<>0)
+       or (select count(*) from private.checkout_extra_empty_receipt_lines r where r.business_id=depot and r.sale_id=v_mixed_sale)<>2
+       or not exists(select from private.checkout_extra_empty_receipt_lines r where r.business_id=depot and r.sale_id=v_mixed_sale
+           and r.kind='bottle' and r.physical_type='Synthetic Goldberg' and r.disposition='hold' and r.quantity=2)
+       or not exists(select from private.checkout_extra_empty_receipt_lines r where r.business_id=depot and r.sale_id=v_mixed_sale
+           and r.kind='crate' and r.physical_type=crate::text and r.quantity=1
+           and r.disposition=(case when fixture.credit_crate then 'older_debt' else 'unallocated' end))
+       or exists(select from public.empty_crate_stock where business_id=depot)
+       or exists(select from public.empty_bottle_stock where business_id=depot)
+    then raise exception 'Mixed-return test did not preserve exact held bottles, today debt and the explicit older crate choice'; end if;
+  end loop;
+  raise notice 'Verified exact mixed empties: held Goldberg, Castle Lite owed, and NB crate credited or unallocated';
+end;
+$exact_mixed_returns$;
+
 rollback;

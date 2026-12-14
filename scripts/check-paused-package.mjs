@@ -106,6 +106,7 @@ if (process.env.DEPOTFLOW_VERIFY_EMPTY_AGREEMENT === "1") {
   const extrasFixture="supabase/tests/business-browser/verify_checkout_older_empty_balances.sql";
   if (!/\nrollback;\s*$/.test(fs.readFileSync(extrasFixture,"utf8"))) throw new Error("Checkout quote fixture must roll back");
   await go(extrasFixture);
+  console.log("PASS: separately held Goldberg, two Castle Lite bottles owed, and the exact NB crate credited or left unallocated without stock changes to held empties.");
   console.log("PASS: checkout older empties are scoped, stale and duplicate credits are rejected, and neither step writes stock or debt.");
   await go("supabase/tests/business-browser/verify_brewery_surplus_empty_stock.sql");
   console.log("PASS: agreed settlement and surplus stock compose without cross-depot or duplicate writes.");
