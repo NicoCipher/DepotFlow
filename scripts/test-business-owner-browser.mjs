@@ -1636,6 +1636,105 @@ try {
   const unavailableSale = mobileNav.getByRole("link", { name: "Sale", exact: true });
   assert.equal(await unavailableSale.getAttribute("aria-disabled"), "true");
   assert.equal(await unavailableSale.getAttribute("href"), null);
+
+  // This script is loopback-only. Temporarily lower the existing checkout
+  // fixture to an exact one-crate read, then restore it before later sale tests.
+  const attention = depotHomePage.getByRole("region", { name: "Needs attention", exact: true });
+  assert.equal(await attention.count(), 0, "Two measured crates must not create an alert");
+  const setFixtureStock = (amount) => sql(`begin;
+    alter table public.stock disable trigger legacy_scope_business_write;
+    update public.stock set total_bottles=${amount} where product_id='${productId}' and business_id='${businessA}';
+    alter table public.stock enable trigger legacy_scope_business_write;
+    commit;`);
+  setFixtureStock(20);
+  try {
+    assert.equal((await depotHomePage.goto(APP + homeA))?.status(), 200);
+    const lowStock = attention.getByRole("link", { name: "Needs attention: Low stock. 1 drink at one crate or less", exact: true });
+    await lowStock.waitFor();
+    assert.equal(await depotHomePage.evaluate(() =>
+      document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1), true);
+    assert.equal(await lowStock.getAttribute("href"), homeA + "/stock#stock-drinks");
+    await lowStock.click();
+    await depotHomePage.waitForURL(APP + homeA + "/stock#stock-drinks");
+    await depotHomePage.getByRole("heading", { name: "Drinks", exact: true }).waitFor();
+    await depotHomePage.getByText("E2E Lager", { exact: true }).waitFor();
+
+    // The first-price rollout is optional in this browser stack. When absent,
+    // use a disposable fixture with its existing owner-scoped scalar shape to
+    // exercise two real strip rows without installing the price rollout SQL.
+    const fixtureCountMissing = sql("select to_regprocedure('public.owner_depot_first_crate_price_count(uuid)') is null") === "t";
+    if (fixtureCountMissing) {
+      const fixtureOwner = sql(`select user_id from private.business_memberships
+        where business_id='${businessA}' and member_kind='owner' and status='active'`);
+      sql(`begin;
+        create function public.owner_depot_first_crate_price_count(p_business_id uuid)
+        returns integer language sql stable security invoker set search_path='' as $fixture$
+          select case when p_business_id='${businessA}'::uuid and auth.uid()='${fixtureOwner}'::uuid
+                 then 1 else 0 end
+        $fixture$;
+        revoke all on function public.owner_depot_first_crate_price_count(uuid) from public,anon;
+        grant execute on function public.owner_depot_first_crate_price_count(uuid) to authenticated;
+        notify pgrst, 'reload schema';
+        commit;`);
+      try {
+        for (let attempt = 0; attempt < 10; attempt++) {
+          await depotHomePage.goto(APP + homeA);
+          if (await attention.locator("summary").count() === 1) break;
+          await delay(250);
+        }
+        const summary = attention.locator("summary");
+        await summary.waitFor();
+        await summary.focus();
+        await summary.press("Enter");
+        const tasks = attention.getByRole("list", { name: "Tasks needing attention" });
+        await tasks.waitFor({ state: "visible" });
+        assert.equal(await depotHomePage.evaluate(() =>
+          document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1), true);
+        assert.equal(await tasks.getByRole("listitem").count(), 2);
+        assert.equal(await tasks.getByRole("link", { name: /Low stock/ }).getAttribute("href"), homeA + "/stock#stock-drinks");
+        assert.equal(await tasks.getByRole("link", { name: /Set selling prices/ }).getAttribute("href"), homeA + "/prices/manage?pending=1");
+      } finally {
+        sql("drop function public.owner_depot_first_crate_price_count(uuid); notify pgrst, 'reload schema';");
+      }
+    }
+    // Force a capped response in the signed app by extending only this
+    // disposable depot's active roster. Unknown quantities get no stock rows.
+    const capPrefix = "E2E notification cap " + randomUUID();
+    sql(`begin;
+      alter table public.products disable trigger legacy_scope_business_write;
+      insert into public.products(
+        id,business_id,name,size,bottles_per_crate,full_crate_price,half_crate_price,
+        quarter_crate_price,bottle_price,bottles_returnable,empty_family,crate_type,
+        bottle_type,crate_type_id,is_active
+      ) select gen_random_uuid(),business_id,'${capPrefix} ' || idx,size,bottles_per_crate,
+        full_crate_price,half_crate_price,quarter_crate_price,bottle_price,bottles_returnable,
+        empty_family,crate_type,bottle_type,crate_type_id,is_active
+        from public.products cross join generate_series(1,250) as series(idx)
+        where id='${productId}';
+      alter table public.products enable trigger legacy_scope_business_write;
+      commit;`);
+    try {
+      assert.equal((await depotHomePage.goto(APP + homeA))?.status(), 200);
+      assert.equal(await attention.getByRole("link", { name: /Low stock/ }).count(), 0,
+        "Home must not publish a partial low-stock result");
+    } finally {
+      sql(`begin;
+        alter table public.products disable trigger legacy_scope_business_write;
+        delete from public.products where business_id='${businessA}' and name like '${capPrefix} %';
+        alter table public.products enable trigger legacy_scope_business_write;
+        commit;`);
+    }
+    assert.equal((await ownerBPage.goto(APP + homeA))?.status(), 404);
+    assert.equal(await ownerBPage.getByRole("region", { name: "Needs attention", exact: true }).count(), 0);
+    assert.equal(sql(`select total_bottles from public.stock where product_id='${productId}'`), "20",
+      "Following an attention item must not change stock");
+  } finally {
+    setFixtureStock(40);
+  }
+  assert.equal((await depotHomePage.goto(APP + homeA))?.status(), 200);
+  assert.equal(await attention.getByRole("link", { name: /Low stock/ }).count(), 0);
+  console.log("PASS: signed phone Home shows only measured low stock, opens existing Drinks, and hides it from another owner.");
+
   assert.equal((await depotHomePage.goto(APP + homeB))?.status(), 404);
   assert.equal(await depotHomePage.getByText(owners[1].name, { exact: true }).count(), 0);
   await signInNormally(owners[1].email, homeB);

@@ -211,18 +211,27 @@ function ShopHomeLayout({ dayLabel, shopName, headerAction, sale, money,
   );
 }
 
-export function DepotDashboard({ businessId, businessName, ownerId, canResume, dayLabel, canSell, canSwitch, today, canReceive, canPay, canIntake, firstPriceCount = 0 }: {
+export function DepotDashboard({ businessId, businessName, ownerId, canResume, dayLabel, canSell, canSwitch, today, canReceive, canPay, canIntake, firstPriceCount = 0, lowStockCount = null }: {
   businessId: string; businessName: string; ownerId: string; canResume: boolean; dayLabel: string; canSell: boolean; canSwitch: boolean; today: TodaySales | null;
-  canReceive: boolean; canPay: boolean; canIntake: boolean; firstPriceCount?: number;
+  canReceive: boolean; canPay: boolean; canIntake: boolean; firstPriceCount?: number; lowStockCount?: number | null;
 }) {
   const base = `/businesses/${businessId}`;
   const targets: HomeTargets = depotHomeActionTargets(base,{ canReceive, canPay, canIntake, firstPriceCount });
+  const tasks: HomeAttentionTask[] = [];
+  if (firstPriceCount > 0) tasks.push({
+    id: "prices", icon: "tag", title: "Set selling prices", action: "Set prices", amount: firstPriceCount,
+    note: `${firstPriceCount} ${firstPriceCount === 1 ? "drink" : "drinks"} to price`,
+    href: depotStockLinks(base).pendingPrices,
+  });
+  if (lowStockCount !== null && lowStockCount > 0) tasks.push({
+    id: "low-stock", icon: "box", title: "Low stock", action: "Check low stock", amount: lowStockCount,
+    note: `${lowStockCount} ${lowStockCount === 1 ? "drink" : "drinks"} at one crate or less`,
+    href: `${base}/stock#stock-drinks`,
+  });
   return <ShopHomeLayout dayLabel={dayLabel} shopName={businessName}
     headerAction={canSwitch && <Link href="/businesses" className="depot-flow-control">Switch depot <HomeIcon name="arrow" size={17}/></Link>}
     sale={<><SaleHero href={canSell ? `${base}/sales` : null} priceBusinessId={businessId}/>
-      <HomeAttention ownerId={ownerId} businessId={businessId} canResume={canResume}
-        tasks={firstPriceCount>0 ? [{ id:"prices", icon:"tag", title:"Set selling prices", action:"Set prices", amount:firstPriceCount,
-          note:`${firstPriceCount} ${firstPriceCount===1?"drink":"drinks"} to price`, href:depotStockLinks(base).pendingPrices }] : []}/></>}
+      <HomeAttention ownerId={ownerId} businessId={businessId} canResume={canResume} tasks={tasks}/></>}
     money={{ recordsHref: `${base}/records?range=today`, recordsLabel: "View sales",
       title: "Today’s sales", paidLabel: "Paid for drinks", compact: true,
       paidDescription: "Drink payments only. Excludes deposits and old debt.", snapshot: today }}

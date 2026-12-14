@@ -8,6 +8,7 @@ import { CustomerIcon } from "@/components/customer-icon";
 import { DepotDashboard } from "@/components/home-dashboard";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import { summarizeDepotSalesDay } from "@/domain/depot-sales-day";
+import { DEPOT_HOME_STOCK_LIMIT, depotLowStockCount } from "@/domain/depot-low-stock-attention";
 import { isUuid } from "@/domain/ids";
 import { setupNeedsPhysicalCount, setupOpeningSnapshot } from "@/domain/opening-readiness";
 
@@ -34,7 +35,7 @@ export default async function DepotHome({ params }: {
     const readFirstPriceCount = supabase.rpc.bind(supabase) as unknown as (
       name: "owner_depot_first_crate_price_count", args: { p_business_id: string }
     ) => PromiseLike<{ data: unknown; error: unknown }>;
-    const [canSell, result, receiving, payment, intake, allocations, originalAccess, firstPrices] = await Promise.all([
+    const [canSell, result, receiving, payment, intake, allocations, originalAccess, firstPrices, stock] = await Promise.all([
       depotPageSalesAvailable(supabase, businessId),
       supabase.from("sales").select("business_id,total_amount,paid_amount", { count: "exact" })
         .eq("business_id", businessId).eq("business_date", day)
@@ -45,6 +46,12 @@ export default async function DepotHome({ params }: {
       readSalePayments(supabase, businessId, [], day),
       readPageOriginalPilotAccess(supabase, businessId),
       readFirstPriceCount("owner_depot_first_crate_price_count", { p_business_id: businessId }),
+      // Use the same signed tenant-scoped relation as Stock, without pulling
+      // catalogue names, photos, prices, or customer data into Home.
+      supabase.from("products")
+        .select("id,business_id,is_active,bottles_returnable,bottles_per_crate,stock!stock_product_id_fkey(product_id,total_bottles)", { count: "exact" })
+        .eq("business_id", businessId).eq("is_active", true).eq("bottles_returnable", true)
+        .order("id").limit(DEPOT_HOME_STOCK_LIMIT),
     ]);
     const rows = result.data;
     // Never pass off a capped, partial or unverified result as a daily total.
@@ -56,6 +63,7 @@ export default async function DepotHome({ params }: {
     return <DepotDashboard businessId={businessId} businessName={depot.business_name} canSell={canSell} ownerId={user.id} canResume={originalAccess === "ready"}
       canSwitch={owned.length > 1} dayLabel={dayLabel} today={today}
       firstPriceCount={!firstPrices.error && typeof firstPrices.data === "number" && Number.isSafeInteger(firstPrices.data) && firstPrices.data > 0 ? firstPrices.data : 0}
+      lowStockCount={stock.error ? null : depotLowStockCount(businessId, stock.data, stock.count)}
       canReceive={!receiving.error && receiving.data === true}
       canPay={!payment.error && payment.data === true}
       canIntake={!intake.error && intake.data === true} />;
