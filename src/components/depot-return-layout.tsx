@@ -31,10 +31,19 @@ export function DepotReturnLayout({ businessName, customerName, path, pickerHref
       </div>
       <p className="mt-2 text-sm font-semibold">{customerName}</p>
     </header>
-    <nav aria-label="Return type" className="flex flex-wrap gap-1 border-b border-[var(--rule)] pb-2">
-      {modes.map(item=><Link key={item.id} href={`${path}?mode=${item.id}`} aria-current={mode===item.id?"page":undefined}
-        className={`inline-flex min-h-11 items-center rounded-full px-3 text-sm font-semibold ${mode===item.id?"depot-identity-icon":"text-[var(--review-muted)] hover:bg-[var(--surface-soft)]"}`}>{item.title}</Link>)}
-    </nav>
+    {mode ? <div className="flex min-h-11 items-center justify-between gap-3 border-b border-[var(--rule)] pb-2">
+      <span className="depot-identity-icon inline-flex min-h-9 items-center rounded-full px-3 text-sm font-semibold">{modes.find(item=>item.id===mode)?.title}</span>
+      <Link href={path} aria-label="Change return type" className="depot-flow-control min-h-11 px-2 text-sm">Change</Link>
+    </div> : <section aria-labelledby="choose-return-type">
+      <h2 id="choose-return-type" className="mb-2 text-sm font-bold">What’s this return for?</h2>
+      <ul className="divide-y divide-[var(--rule)] border-y border-[var(--rule)]">
+        {modes.map(item=><li key={item.id}><Link href={`${path}?mode=${item.id}`}
+          className="flex min-h-14 items-center gap-3 px-1 py-2 text-sm font-semibold text-[var(--foreground)] no-underline hover:bg-[var(--surface-soft)]">
+          <span className="flex-1">{item.title}</span>
+          <CustomerIcon name="chevron" className="size-4 shrink-0 text-[var(--review-muted)]"/>
+        </Link></li>)}
+      </ul>
+    </section>}
     {children}
   </main>;
 }

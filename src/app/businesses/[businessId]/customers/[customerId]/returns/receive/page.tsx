@@ -65,7 +65,7 @@ export default async function ReceiveCustomerEmpties({params,searchParams}:{para
       {due&&<CustomerRefunds refunds={due} businessId={businessId} customerId={customerId} actorId={session.data.user.id}/>}
     </DepotReturnLayout>;
   }
-  if(!mode && view!=="history")return <DepotReturnLayout {...layout}><p className="text-sm text-[var(--review-muted)]">Choose what the return is for.</p><Link href={`${path}?view=history#previous-returns`} className="depot-flow-control text-sm">Previous returns</Link></DepotReturnLayout>;
+  if(!mode && view!=="history")return <DepotReturnLayout {...layout}><Link href={`${path}?view=history#previous-returns`} className="depot-flow-control text-sm">Previous returns</Link></DepotReturnLayout>;
   const [debt,crates,products,history,agreement,linked]=await Promise.all([
     client.from("bottle_obligations").select("bottle_type,quantity").filter("business_id","eq",businessId)
       .eq("customer_id",customerId).gt("quantity",0).order("bottle_type").limit(201),
