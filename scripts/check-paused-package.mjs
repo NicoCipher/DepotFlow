@@ -5,7 +5,50 @@ import { createHash } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
 import { uuid_ossp } from "@electric-sql/pglite/contrib/uuid_ossp";
-const db=new PGlite({extensions:{pgcrypto,uuid_ossp}});
+const nativeRace = process.env.DEPOTFLOW_VERIFY_EXTRA_EMPTY_RACE === "1";
+if (nativeRace && (process.env.GITHUB_ACTIONS === "true" ||
+  ["DEPOTFLOW_VERIFY_EMPTY_INTAKE","DEPOTFLOW_VERIFY_BREWERY_SURPLUS","DEPOTFLOW_VERIFY_EMPTY_AGREEMENT"]
+    .some(key => process.env[key] !== "1"))) {
+  throw new Error("Native concurrency is a local rehearsal and requires the three empty-return fixtures");
+}
+let nativeClients;
+async function createNativeDisposable() {
+  const {default: EmbeddedPostgres} = await import("embedded-postgres");
+  const {tmpdir} = await import("node:os");
+  const {createServer} = await import("node:net");
+  const {once} = await import("node:events");
+  const listener = createServer().listen(0,"127.0.0.1");
+  await once(listener,"listening");
+  const {port} = listener.address();
+  await new Promise((resolve,reject) => listener.close(error => error ? reject(error) : resolve()));
+  const directory = fs.mkdtempSync(path.join(tmpdir(),"depotflow-extra-empty-race-"));
+  const server = new EmbeddedPostgres({
+    databaseDir: directory, user: "postgres", password: "disposable-only", port,
+    persistent: false, onLog: () => {},
+  });
+  const clients = [];
+  let started = false;
+  async function close() {
+    await Promise.allSettled(clients.map(client => client.end()));
+    if (started) await server.stop();
+    fs.rmSync(directory,{recursive:true,force:true});
+  }
+  try {
+    await server.initialise();
+    fs.appendFileSync(path.join(directory,"postgresql.conf"),"\nlisten_addresses='127.0.0.1'\nunix_socket_directories=''\n");
+    await server.start();
+    started = true;
+    clients.push(server.getPgClient(),server.getPgClient(),server.getPgClient());
+    await Promise.all(clients.map(client => client.connect()));
+    const [owner,controller,reader] = clients;
+    nativeClients = {owner,controller,reader};
+    return { exec: sql => owner.query(sql), query: sql => owner.query(sql), close };
+  } catch(error) {
+    await close();
+    throw error;
+  }
+}
+const db=nativeRace ? await createNativeDisposable() : new PGlite({extensions:{pgcrypto,uuid_ossp}});
 const go=async(file)=>{
   try {await db.exec(fs.readFileSync(file,"utf8"))}
   catch(e){console.error(file,e.message,e.code,e.detail,e.where,e.hint);throw new Error("Replay failed");}
@@ -112,6 +155,10 @@ if (process.env.DEPOTFLOW_VERIFY_EMPTY_AGREEMENT === "1") {
   await go("supabase/tests/business-browser/verify_brewery_surplus_empty_stock.sql");
   console.log("PASS: agreed settlement and surplus stock compose without cross-depot or duplicate writes.");
 }
+if (nativeRace) {
+  const {verifyExtraEmptyConcurrency} = await import("./check-paused-extra-empty-concurrency.mjs");
+  await verifyExtraEmptyConcurrency(nativeClients);
+}
 if(process.env.GITHUB_ACTIONS==="true" && process.env.RUNNER_TEMP) {
  const output=path.join(process.env.RUNNER_TEMP,"depotflow-original-paused-evidence");
  fs.mkdirSync(output,{recursive:true});
@@ -119,5 +166,5 @@ if(process.env.GITHUB_ACTIONS==="true" && process.env.RUNNER_TEMP) {
  fs.writeFileSync(path.join(output,"SHA256SUMS"),sha256(bundle)+"  paused-original-checkout.sql\n");
  fs.writeFileSync(path.join(output,"validation.json"),JSON.stringify({commit:process.env.GITHUB_SHA,baseSha256:sha256(baseline),sha256:sha256(bundle),...verification.rows[0]},null,2)+"\n");
 }
-console.log("PASS: release bundle installs atomically, rejects a broad enabled gate and rolls back final-step failures; no depot selected and both tenant gates off.");
+console.log("PASS: release bundle installs atomically, rejects a broad enabled gate and rolls back final-step failures; bundle starts with no depot selected and both tenant gates off.");
 } finally { await db.close(); }
