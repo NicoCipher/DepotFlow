@@ -56,7 +56,7 @@ const homeActions = [
   { id: "empties", icon: "empties", title: "Customer empties", description: "Crates & bottles owed", colour: "bg-violet-50 text-violet-800" },
 ] as const;
 type HomeAction = (typeof homeActions)[number];
-type ActionTarget = { href: string; note?: string } | { reason: string };
+type ActionTarget = ({ href: string; note?: string } | { reason: string }) & { title?: string };
 type HomeTargets = Record<HomeAction["id"], ActionTarget>;
 const originalTargets: HomeTargets = {
   receive: { href: "/stock/receive" }, payment: { href: "/customers" },
@@ -73,7 +73,7 @@ function QuickAction({ action, target }: { action: HomeAction; target: ActionTar
       <HomeIcon name={action.icon} size={20}/>
     </span>
     <span className="min-w-0 flex-1 sm:w-full sm:flex-initial">
-      <strong className={`block text-[13px] font-bold leading-4 sm:text-base sm:leading-5 ${available ? "text-stone-950" : "text-stone-700"}`}>{action.title}</strong>
+      <strong className={`block text-[13px] font-bold leading-4 sm:text-base sm:leading-5 ${available ? "text-stone-950" : "text-stone-700"}`}>{target.title ?? action.title}</strong>
       <span className={`mt-1 block text-xs leading-4 text-stone-600 ${available ? "sr-only sm:not-sr-only" : ""}`}>
         {available ? target.note ?? action.description : target.reason}
       </span>

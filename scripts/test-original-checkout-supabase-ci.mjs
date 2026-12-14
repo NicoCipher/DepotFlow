@@ -686,7 +686,7 @@ try{
  assert.equal(await p.getByRole("region",{name:"Start a sale",exact:true})
    .getByRole("link",{name:"Record a sale",exact:true}).getAttribute("href"),route);
  const quick=p.getByRole("region",{name:"Quick actions",exact:true});
- const firstAction=quick.getByRole("link",{name:/^Receive stock/});
+ const firstAction=quick.getByRole("link",{name:/^Purchase/});
  const depotMoney=p.getByRole("region",{name:"Today’s sales",exact:true});
  const firstActionBox=await firstAction.boundingBox(), depotMoneyBox=await depotMoney.boundingBox();
  assert.ok(firstActionBox && depotMoneyBox && firstActionBox.y < depotMoneyBox.y,
@@ -694,7 +694,7 @@ try{
  assert.ok(firstActionBox.y + firstActionBox.height < 787,
    "The first action should be fully visible on the 393×852 phone above the bottom tabs");
  const shopPages=p.getByRole("navigation",{name:"Shop pages",exact:true});
- assert.deepEqual(await quick.locator("strong").allTextContents(),["Receive stock","Record payment","Count stock","Customer empties"]);
+ assert.deepEqual(await quick.locator("strong").allTextContents(),["Purchase","Record payment","Count stock","Customer empties"]);
  const homeBase="/businesses/"+depot;
  assert.equal(await quick.getByRole("link",{name:/^Receive stock/}).getAttribute("href"),homeBase+"/stock/receive");
  assert.equal(await quick.getByRole("link",{name:/^Record payment/}).getAttribute("href"),homeBase+"/customers");
