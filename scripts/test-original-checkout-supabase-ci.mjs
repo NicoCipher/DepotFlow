@@ -52,7 +52,11 @@ for(const [expected,email] of [[depot,"rehearsal-owner-a@example.test"],[second,
 }
 let before=Number(sql("select count(*) from public.sales where business_id='"+depot+"'"));
 const route="/businesses/"+depot+"/sales";
-const child=spawn(process.execPath,["node_modules/next/dist/bin/next","dev","--hostname","127.0.0.1","--port","3000"],{stdio:"inherit",env:process.env});
+// This draft runs the same disposable sign-in and checkout assertions on an
+// optimized build, where Next link prefetching and browser cache headers match
+// deployment semantics. All loopback-only safety assertions above still apply.
+execFileSync(process.execPath,["node_modules/next/dist/bin/next","build"],{stdio:"inherit",env:process.env});
+const child=spawn(process.execPath,["node_modules/next/dist/bin/next","start","--hostname","127.0.0.1","--port","3000"],{stdio:"inherit",env:process.env});
 let b;
 try{
  let ready=false;
@@ -246,6 +250,86 @@ try{
  assert.equal(await screen.getByRole("navigation",{name:"Depot shortcuts",includeHidden:true}).isVisible(),false);
  await screen.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
  await screen.getByRole("searchbox",{name:"Search by name or phone"}).waitFor();
+ // Diagnostic only: record signed-in tap-to-usable on a separate 393px touch
+ // browser. Run after Sales compiled; no spinner, arbitrary sleeps or latency
+ // thresholds. The original checkout assertions below still run unchanged.
+ const timingPage=await signIn("rehearsal-owner-a@example.test");
+ try {
+   const context=timingPage.context();
+   const cdp=await context.newCDPSession(timingPage);
+   const nav=timingPage.getByRole("navigation",{name:"Mobile shop",exact:true});
+   const saleLink=nav.getByRole("link",{name:"Sale",exact:true});
+   const step=timingPage.getByRole("region",{name:"Original depot checkout"});
+   const homeUrl=app+"/businesses/"+depot;
+   const initialCount=sql("select count(*) from public.sales where business_id='"+depot+"'");
+   await cdp.send("Network.enable");
+   const measure=async(label,network,cpu,cacheDisabled)=> {
+     await cdp.send("Network.setCacheDisabled",{cacheDisabled});
+     await cdp.send("Network.emulateNetworkConditions",network);
+     await cdp.send("Emulation.setCPUThrottlingRate",{rate:cpu});
+     const samples=[];
+     for(let i=0;i<3;i++){
+       assert.equal((await timingPage.goto(homeUrl)).status(),200);
+       await saleLink.waitFor({state:"visible"});
+       await saleLink.evaluate(el=>{
+         window.depotTimingTap=null;
+         el.addEventListener("click",()=>{
+           window.depotTimingTap=performance.timeOrigin+performance.now();
+         },{capture:true,once:true});
+       });
+       const requestTypes=[];
+       const recordRequest=request=>{
+         if(new URL(request.url()).pathname===route)requestTypes.push(request.isNavigationRequest()?"document":request.resourceType());
+       };
+       timingPage.on("request",recordRequest);
+       const mark=await timingPage.evaluate(()=>({started:performance.timeOrigin+performance.now(),origin:performance.timeOrigin}));
+       const start=mark.started;
+       await saleLink.tap();
+       await timingPage.waitForURL(rehearsal);
+       await step.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
+       const search=step.getByRole("searchbox",{name:"Search by name or phone"});
+       const firstBuyer=step.getByRole("list",{name:"Choose a customer"}).getByRole("button").first();
+       await search.waitFor({state:"visible"});
+       await firstBuyer.waitFor({state:"visible"});
+       const end=await timingPage.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>{
+         resolve({origin:performance.timeOrigin, end:performance.timeOrigin+performance.now(), tap:window.depotTimingTap});
+       }))));
+       assert.ok(end.end>=start,"monotonic checkout timing");
+       const text="unmatched-mobile-timing-fixture";
+       // A visually present input alone is not evidence that React is handling it.
+       // Keep the interaction time separate so Playwright typing is not attributed
+       // to the navigation itself.
+       let attempts=0, searchReady=null;
+       // On a full navigation the input can paint before it handles typing.
+       // Clear and retype if the first event landed before hydration. A bounded
+       // unresponsive result is evidence, not an excuse to skip core assertions.
+       const expires=performance.now()+8000;
+       while(performance.now()<expires){
+         if(attempts) await search.clear({timeout:1000});
+         await search.fill(text,{timeout:1000});
+         attempts+=1;
+         try {
+           await firstBuyer.waitFor({state:"hidden",timeout:250});
+           searchReady=await timingPage.evaluate(()=>performance.timeOrigin+performance.now());
+           break;
+         } catch(error) {
+           if(error?.name!=="TimeoutError")throw error;
+         }
+       }
+       timingPage.off("request",recordRequest);
+       const mode=end.origin===mark.origin?"same-document":"new-document";
+       samples.push({visibleMs:Math.round(end.end-(end.tap??start)),
+         interactiveByMs:searchReady===null?null:Math.round(searchReady-(end.tap??start)),
+         attempts,clock:end.tap==null?"driver":"tap",mode,requestTypes});
+     }
+     console.log("DEPOTFLOW_MOBILE_SALES_TIMING "+JSON.stringify({label,cpu,network,cacheDisabled,samples}));
+   };
+   const mobileNetwork={offline:false,latency:90,downloadThroughput:500000,uploadThroughput:125000};
+   await measure("optimized loopback",{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1},1,true);
+   await measure("optimized mobile profile, cache disabled",mobileNetwork,4,true);
+   await measure("optimized mobile profile, normal cache",mobileNetwork,4,false);
+   assert.equal(sql("select count(*) from public.sales where business_id='"+depot+"'"),initialCount);
+ }finally{await timingPage.context().close();}
  const priceCheck=screen.getByRole("button",{name:"Check prices",exact:true});
  await priceCheck.click();
  const priceSheet=p.getByRole("dialog",{name:"Selling prices",exact:true});
