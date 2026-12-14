@@ -15,7 +15,7 @@ export async function rehearsePhoneAlerts({ page, foreignPage, business, owner, 
     ["'" + business + "'", "'" + owner + "'", "'" + binding + "'", "'" + episode + "'", version].join(",") + ")"
   );
   const committedClaim = (episode) => sql("begin; set local role service_role; select phone_fixture.claim('" +
-    business + "','" + owner + "','" + binding + "','" + episode + "'); commit;");
+    business + "','" + owner + "','" + binding + "','" + episode + "'); commit;", true);
   const consumed = (episode) => sql("select attempt_consumed from phone_fixture.outbox where " +
     scope + " and episode='" + episode + "'");
   const render = async () => {

@@ -26,8 +26,8 @@ function env(name) {
   if (!value) fail("Missing local test environment value: " + name);
   return value;
 }
-function sql(statement) {
-  return execFileSync("psql", [DB, "-X", "-At", "-v", "ON_ERROR_STOP=1", "-c", statement], {
+function sql(statement, quiet = false) {
+  return execFileSync("psql", [DB, "-X", "-At", ...(quiet ? ["-q"] : []), "-v", "ON_ERROR_STOP=1", "-c", statement], {
     encoding: "utf8", timeout: 15000, stdio: ["ignore", "pipe", "pipe"],
   }).trim();
 }
