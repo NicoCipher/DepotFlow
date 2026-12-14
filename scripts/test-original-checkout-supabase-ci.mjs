@@ -604,8 +604,11 @@ try{
  await assertActionInView(screen.getByRole("button",{name:/^Review · Collect/}));
  await screen.getByRole("button",{name:"Multiple methods",exact:true}).click();
  const paymentChoices=screen.getByRole("group",{name:"Select methods received"});
- const firstLeg=Math.floor(ordinaryPrice/2), secondLeg=ordinaryPrice-firstLeg;
- for (const [method,amount] of [["Cash",firstLeg],["Transfer",secondLeg]]) {
+ const firstLeg=Math.floor(ordinaryPrice/2), secondLeg=Math.floor(ordinaryPrice/3);
+ const thirdLeg=ordinaryPrice-firstLeg-secondLeg;
+ assert.ok(thirdLeg>0 && new Set([firstLeg,secondLeg,thirdLeg]).size===3,
+   "Fixture requires three distinct positive payments");
+ for (const [method,amount] of [["Cash",firstLeg],["Transfer",secondLeg],["POS",thirdLeg]]) {
    const button=paymentChoices.getByRole("button",{name:method,exact:true});
    if(await button.getAttribute("aria-pressed")!=="true") await button.click();
    await screen.getByLabel(method+" received (₦)",{exact:true}).fill(String(amount));
@@ -648,9 +651,28 @@ try{
      assert.equal(await label.locator("xpath=following-sibling::dd[1]").innerText(),"₦"+amount);
    }
  };
- const ordinaryTenders=[["Cash",firstLeg],["Bank transfer",secondLeg]];
+ const ordinaryTenders=[["Cash",firstLeg],["Bank transfer",secondLeg],["POS",thirdLeg]];
+ assert.deepEqual(JSON.parse(sql(`select json_agg(json_build_array(method,sale_amount,old_debt_amount) order by method)
+   from public.sale_tender_legs where sale_id='${ordinarySale}'`)),
+   [["cash",firstLeg,0],["pos",thirdLeg,0],["transfer",secondLeg,0]]);
  await assertVerifiedTenderRows(p,"Verified payment methods",ordinaryTenders);
  assert.equal(await p.getByRole("region",{name:"Carry crates",exact:true}).count(),0);
+ await p.evaluate(()=>{
+   window.tenderPngText=[];
+   const original=CanvasRenderingContext2D.prototype.fillText;
+   CanvasRenderingContext2D.prototype.fillText=function(value,x,y,...rest) {
+     window.tenderPngText.push({value,y});
+     return original.call(this,value,x,y,...rest);
+   };
+ });
+ const tenderPng=p.waitForEvent("download");
+ await p.getByRole("button",{name:"Save PNG",exact:true}).click();
+ assert.match((await tenderPng).suggestedFilename(),/\.png$/);
+ const drawnTenders=await p.evaluate(()=>window.tenderPngText);
+ for(const [method,amount] of ordinaryTenders) {
+   assert.ok(drawnTenders.some(label=>label.value===method && drawnTenders.some(figure=>
+     figure.y===label.y && figure.value==="₦"+amount)),`PNG did not match ${method} to the exact saved amount`);
+ }
  // Cover the owner opening an existing receipt after losing their session.
  const resumed=await signIn("rehearsal-owner-a@example.test",ordinaryReceipt);
  try {
@@ -668,6 +690,7 @@ try{
  await customerReceipt.getByText("₦"+ordinaryPrice,{exact:true}).first().waitFor();
  await assertVerifiedTenderRows(customerReceipt,"Verified payment methods",ordinaryTenders);
  await customerReceipt.close();
+ console.log("PASS: three drink payments agree in stored rows, owner receipt, public receipt, and downloaded PNG.");
  // The new Home must read this depot's ledger, and Records must link to
  // the same saved receipt, without borrowing any old single-shop route.
  const appHome=app+"/businesses/"+depot;
@@ -929,7 +952,38 @@ try{
  await p.goto(app+route+"/"+info.id+"/receipt");
  await p.getByRole("region",{name:"Payment breakdown"}).getByText("₦14500",{exact:true}).waitFor();
 
- await assertVerifiedTenderRows(p,"Verified payment methods",[["Cash",3500],["POS",1500],["Bank transfer",2500]]);
+ const recoveredTenders=[["Cash",3500],["POS",1500],["Bank transfer",2500]];
+ await assertVerifiedTenderRows(p,"Verified payment methods",recoveredTenders);
+ const assertCombinedBreakdown=async page=>{
+   const payments=page.getByRole("region",{name:"Payment breakdown"});
+   for(const [label,amount] of [["Drinks payment",7500],["Previous balance payment",1000],["Refundable deposit",6000]]) {
+     const value=payments.getByText(label,{exact:true}).locator("xpath=following-sibling::dd[1]");
+     assert.equal(await value.innerText(),"₦"+amount);
+   }
+   const savedAccount=page.getByRole("region",{name:"Customer account at this sale"});
+   await savedAccount.getByText("How payment was applied",{exact:true}).click();
+   await savedAccount.getByText("Previous balance paid by POS.",{exact:true}).waitFor();
+ };
+ await assertCombinedBreakdown(p);
+ await p.evaluate(()=>{
+   window.recoveredReceiptPng=[];
+   const original=CanvasRenderingContext2D.prototype.fillText;
+   CanvasRenderingContext2D.prototype.fillText=function(value,x,y,...rest) {
+     window.recoveredReceiptPng.push({value,y});
+     return original.call(this,value,x,y,...rest);
+   };
+ });
+ const recoveredPng=p.waitForEvent("download");
+ await p.getByRole("button",{name:"Save PNG",exact:true}).click();
+ assert.match((await recoveredPng).suggestedFilename(),/\.png$/);
+ const recoveredDrawing=await p.evaluate(()=>window.recoveredReceiptPng);
+ for(const [label,value] of [
+   ...recoveredTenders.map(([method,amount])=>[method,"₦"+amount]),
+   ["Previous balance paid by","POS · ₦1000"],["Deposit paid by","Bank transfer · ₦6000"],
+ ]) {
+   assert.ok(recoveredDrawing.some(item=>item.value===label && recoveredDrawing.some(amount=>
+     amount.y===item.y && amount.value===value)),`Recovered PNG did not preserve ${label}: ${value}`);
+ }
 
  // The owner can reconcile the combined checkout from their own workspace.
  // Derive the exact payment from the immutable scoped receipt, not time or amount alone.
@@ -1018,6 +1072,9 @@ try{
  const signedOut=await b.newPage();
  await signedOut.goto(app+"/verify/"+info.verification_token);
  await signedOut.getByRole("region",{name:"Payment breakdown"}).getByText("₦14500",{exact:true}).waitFor();
+ await assertVerifiedTenderRows(signedOut,"Split payment for drinks",recoveredTenders);
+ await assertCombinedBreakdown(signedOut);
+ console.log("PASS: after interrupted save, the same three drink tenders, previous-balance payment and deposit agree in both receipts and the downloaded PNG.");
  console.log("PASS: original Android-size checkout, full collection, one write after response loss, original receipt recovery and read after pause.");
 
  // A fresh, signed-in walk-in sale uses the same checkout without a customer row.
