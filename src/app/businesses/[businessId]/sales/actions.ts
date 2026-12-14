@@ -71,7 +71,7 @@ function submitPackingSale(input:Input,selection:PackingSelection[],deposit:Pack
   if (!packing||packing==="needs_review"||input.previous||
     Boolean(input.deposit)!==Boolean(packing.ordinaryDeposit)||
     (input.deposit&&(!twoDeposits||!packing.deposit||input.deposit.amount!==packing.ordinaryDeposit?.amount||
-      input.deposit.revision!==packing.ordinaryDeposit.revision||input.deposit.method!==packing.ordinaryDeposit.method))||(input.paymentMethod==="mixed"&&!packing.deposit)||
+      input.deposit.revision!==packing.ordinaryDeposit.revision||input.deposit.method!==packing.ordinaryDeposit.method))||(mode!=="registered"&&input.paymentMethod==="mixed"&&!packing.deposit)||
     !Number.isSafeInteger(input.paid)||input.paid<0||
     input.paid+(packing.deposit?.amount??0)+(packing.ordinaryDeposit?.amount??0)>MAX_TENDER_NAIRA||
     !Array.isArray(input.lines)||input.lines.some(line=>line?.priceVersion!==EXACT_CHECKOUT_PRICE_VERSION))
@@ -333,7 +333,8 @@ async function saveBusinessSaleInternal(input:Input,packing?:{selection:PackingS
       p_business:input.businessId,p_request:input.requestId,p_customer:input.customerId,
       p_date:input.businessDate,p_paid:input.paid,p_method:paymentMethodForRpc,p_lines:rpcLines,
       p_returned_crates:actual.crates,p_returned_bottles:actual.bottles,p_selection:packing.selection,
-      ...(packing.deposit?{p_revision:packing.deposit.revision,p_received:packing.deposit.amount,p_deposit_method:packing.deposit.method,...(split?{p_tenders:split}:{})}:{}),
+      ...(split?{p_tenders:split}:{}),
+      ...(packing.deposit?{p_revision:packing.deposit.revision,p_received:packing.deposit.amount,p_deposit_method:packing.deposit.method}:{}),
       ...(packing.ordinaryDeposit?{p_empties_revision:packing.ordinaryDeposit.revision,
         p_empties_received:packing.ordinaryDeposit.amount,p_empties_method:packing.ordinaryDeposit.method}:{}),
     })

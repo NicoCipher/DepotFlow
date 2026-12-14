@@ -56,3 +56,14 @@ test("combined recovery needs each deposit's exact method, amount and revision",
  }
  assert.equal("recovered" in registeredPackingRecovery(saved,paid,false),false);
 });
+
+test("no-fee packing recovery verifies distinct drink payment legs from the locked sale",()=>{
+  const expected=[{method:"cash" as const,amount:50},{method:"transfer" as const,amount:60}];
+  const saved={status:"saved",saleId,packing:[{...selected[0],depositTotal:0}]};
+  assert.deepEqual(registeredPackingRecovery({...saved,tenders:[...expected].reverse()},reviewed,false,expected),{recovered:{saleId}});
+  for(const tenders of [undefined,null,[],[{method:"cash",amount:60},{method:"transfer",amount:50}],
+    [{method:"cash",amount:50},{method:"pos",amount:60}],[expected[0],expected[0]]]){
+    assert.equal("recovered" in registeredPackingRecovery({...saved,tenders},reviewed,false,expected),false);
+  }
+  assert.equal("recovered" in registeredPackingRecovery({...saved,tenders:expected},reviewed,false),false);
+});

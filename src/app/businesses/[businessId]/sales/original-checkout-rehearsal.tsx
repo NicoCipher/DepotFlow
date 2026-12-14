@@ -28,6 +28,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
       kind:"depot",
       packingPreviewOptions:packingWritable ? packingPreviewOptions : undefined,
       packingSaveAvailable:packingWritable,
+      registeredPackingSplitAvailable:packingWritable && pilot && !packingFixture,
       packingCombinedDepositsAvailable:packingWritable && pilot && !packingFixture && registeredPackingCombinedDeposits,
       reviewPacking:packingWritable ? draft=>(packingFixture?reviewOriginalPackingRehearsal:reviewRegisteredPackingCheckout)(scope,draft) : undefined,
       readOnly:!canWrite,

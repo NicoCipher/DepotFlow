@@ -184,3 +184,18 @@ test("registered packing forwards both frozen deposits separately and never repa
  assert.throws(()=>prepareRegisteredPackingSale(scope,request,{...d,packing:{...packing,ordinaryDeposit:undefined}},confirmed),/Confirm the separate empties deposit/);
  assert.throws(()=>prepareRegisteredPackingSale(scope,request,{...d,packing:{...packing,deposit:undefined}},confirmed),/carry crate/i);
 });
+
+test("registered, not rehearsal, no-fee packing uses both drinks tenders without demanding a deposit",()=>{
+ const packing={customerId:id(6),selected:[{crateTypeId:id(5),quantity:1}]};
+ const d=draft({packing, paid:"400",paymentMode:"multi",multiMethods:["cash","transfer"],
+  multiReceived:{cash:"250",transfer:"150",pos:"0"},multiOldDebt:{cash:"0",transfer:"0",pos:"0"},
+  lines:[{...recipe,priceMode:"wholesale",quantity:{crates:0,fraction:0,bottles:1}}],
+ });
+ const confirmed={exactPricing:true,exactPriceVersion:"exact-naira10-per-line-v4" as const};
+ const out=prepareRegisteredPackingSale(scope,request,d,confirmed);
+ assert.deepEqual(out.input.tenders,[{method:"cash",amount:250},{method:"transfer",amount:150}]);
+ assert.equal(out.input.deposit,undefined);
+ assert.equal(out.packingDeposit,undefined);
+ assert.equal(out.ordinaryDeposit,undefined);
+ assert.throws(()=>prepareDisposablePackingSale(scope,request,d,confirmed),/confirmed carry-crate deposit/);
+});

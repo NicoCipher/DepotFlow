@@ -163,7 +163,13 @@ async function resolveRegisteredPackingCheckout(scope:SharedScope,requestId:stri
       p_business:scope.businessId,p_request:requestId,p_customer:packing.customerId,
       p_selection:packing.selected,p_close:close,
     });
-    return result.error?unavailable():registeredPackingRecovery(result.data,packing,close);
+    if (result.error) return unavailable();
+    // Recover the recorded tender legs against the existing locked review,
+    // never a new quote or a different method that happens to total the same.
+    const expectedTenders=result.data?.status!=="saved" || draft.paymentMode==="single" ? undefined : prepareRegisteredPackingSale(
+      scope,requestId,draft,{exactPricing:true,deposit:packing.ordinaryDeposit},
+    ).input.tenders;
+    return registeredPackingRecovery(result.data,packing,close,expectedTenders);
   } catch { return unavailable(); }
 }
 

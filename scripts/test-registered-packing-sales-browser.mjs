@@ -92,6 +92,73 @@ export async function verifyRegisteredPackingSales({app,sql,signIn,depot,route,i
         console.log("PASS: normal signed mobile checkout and receipt agree for the "+(paid?"paid deposit":"no-deposit")+" carry-crate sale.");
       } finally { await phone.context().close(); }
     }
+    // The registered owner can lend a crate without requiring a deposit,
+    // even when the drinks themselves were paid using two methods.
+    sql(`update private.packing_bare_crate_stock set quantity=1 where business_id='${depot}' and crate_type_id='${crateType}'`);
+    {
+      const before=counts();
+      const ordinaryReceipts=()=>Number(sql(`select count(*) from private.sale_deposit_liabilities where business_id='${depot}'`));
+      const beforeOrdinary=ordinaryReceipts();
+      const phone=await owner();
+      try {
+        const form=await pick(phone,/No Opening Balance/);
+        await form.getByRole("button",{name:"Taking a crate?",exact:true}).click();
+        await form.getByRole("button",{name:"Add one "+label,exact:true}).click();
+        await form.getByRole("group",{name:"Empties returned",exact:true}).getByRole("button",{name:"All returned",exact:true}).click();
+        await form.getByRole("button",{name:"Multiple methods",exact:true}).click();
+        const methods=form.getByRole("group",{name:"Select methods received"});
+        for(const [method,amount] of [["Cash","50"],["Transfer","60"]]) {
+          const choice=methods.getByRole("button",{name:method,exact:true});
+          if(await choice.getAttribute("aria-pressed")!=="true") await choice.click();
+          await form.getByLabel(method+" received (₦)",{exact:true}).fill(amount);
+        }
+        await form.getByRole("button",{name:"Review · Collect ₦110",exact:true}).click();
+        assert.equal(await form.getByRole("region",{name:"Carry-crate deposit",exact:true}).count(),0);
+        await form.getByRole("button",{name:"Continue to save",exact:true}).click();
+        await form.getByRole("status",{name:"Confirm saving sale",exact:true}).getByText("Collect ₦110",{exact:false}).waitFor();
+        let dropped=false;
+        const path=url=>url.pathname===route;
+        await phone.route(path,async intercepted=>{
+          const req=intercepted.request();
+          if(dropped||req.method()!=="POST"||!req.headers()["next-action"]) return intercepted.continue();
+          dropped=true;
+          assert.equal((await intercepted.fetch()).status(),200);
+          await intercepted.abort();
+        });
+        const failed=phone.waitForEvent("requestfailed",{predicate:req=>new URL(req.url()).pathname===route&&req.method()==="POST"&&Boolean(req.headers()["next-action"])});
+        await form.getByRole("button",{name:"Confirm & save sale",exact:true}).click();
+        await failed;
+        await form.getByRole("button",{name:"Check Sale",exact:true}).waitFor();
+        assert.equal(dropped,true);
+        await phone.unroute(path);
+        assert.deepEqual(counts(),[before[0]+1,before[1]-1,before[2]-1,before[3]]);
+        assert.equal(ordinaryReceipts(),beforeOrdinary);
+        sql("update private.full_checkout_pilot set enabled=false where singleton");
+        updateIssueGate(false);
+        assert.equal((await phone.reload()).status(),200);
+        const paused=phone.getByRole("region",{name:"Paused original checkout",exact:true});
+        await paused.getByRole("button",{name:"Check Sale",exact:true}).click();
+        await paused.getByText("Sale already recorded. No second sale was recorded.",{exact:true}).waitFor();
+        const receipt=paused.getByRole("link",{name:"View original receipt",exact:true});
+        const saleId=new URL(await receipt.getAttribute("href"),app).pathname.split("/").at(-2);
+        assert.match(saleId,/^[0-9a-f-]{36}$/);
+        const legs=JSON.parse(sql(`select jsonb_agg(jsonb_build_object('method',method,'amount',sale_amount) order by method)
+          from public.sale_tender_legs where sale_id='${saleId}' and sale_amount>0`));
+        assert.deepEqual(legs,[{method:"cash",amount:50},{method:"transfer",amount:60}]);
+        await receipt.click();
+        await phone.getByRole("region",{name:"Carry crates",exact:true}).getByText("No crate deposit collected.",{exact:true}).waitFor();
+        const tenderReceipt=phone.getByRole("region",{name:"Verified payment methods",exact:true});
+        await tenderReceipt.getByText("₦50",{exact:true}).waitFor();
+        await tenderReceipt.getByText("₦60",{exact:true}).waitFor();
+        assert.deepEqual(counts(),[before[0]+1,before[1]-1,before[2]-1,before[3]]);
+        assert.equal(ordinaryReceipts(),beforeOrdinary);
+        console.log("PASS: registered no-fee packing recovers both split drink tenders and issues exactly one crate without either deposit.");
+      } finally {
+        await phone.context().close();
+        sql("update private.full_checkout_pilot set enabled=true where singleton");
+        updateIssueGate(true);
+      }
+    }
     if(process.env.DEPOTFLOW_PACKING_COMBINED_DEPOSITS_DEPOT===depot) {
       const ownerId=sql(`select user_id from private.business_memberships where business_id='${depot}' and member_kind='owner' and status='active'`);
       assert.match(ownerId,/^[0-9a-f-]{36}$/);
@@ -221,3 +288,4 @@ export async function verifyRegisteredPackingSales({app,sql,signIn,depot,route,i
     sql("update private.full_checkout_pilot set enabled="+(pilot==="t")+" where singleton");
   }
 }
+

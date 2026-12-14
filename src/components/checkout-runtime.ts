@@ -22,6 +22,7 @@ export type CheckoutRuntime = {
   exactPriceVersion?: ExactCheckoutPriceVersion;
   packingPreviewOptions?: ReadonlyArray<import("@/domain/packing-crate-selection").PackingOption>;
   packingSaveAvailable?:boolean;
+  registeredPackingSplitAvailable?:boolean;
   packingCombinedDepositsAvailable?:boolean;
   reviewPacking?(draft:Parameters<typeof saveSale>[1]):Promise<import("@/domain/packing-sale-draft").PackingDepositQuote|null>;
   refreshSaleCatalog: typeof refreshSaleCatalog;
