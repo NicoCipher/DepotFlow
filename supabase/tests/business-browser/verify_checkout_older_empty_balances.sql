@@ -465,6 +465,48 @@ alter table public.stock disable trigger legacy_scope_business_write;
 insert into public.stock(product_id,total_bottles,business_id)
  values('aac00000-0000-4000-8000-000000000043',12,'aac00000-0000-4000-8000-000000000011');
 alter table public.stock enable trigger legacy_scope_business_write;
+-- Fixture-only composition: exercise one transaction through the existing
+-- ordinary and split sale writers. No public RPC, flags or grants change.
+create function pg_temp.compose_extra_return_checkout(
+ p_depot uuid,p_customer uuid,p_request uuid,p_date date,p_paid numeric,
+ p_lines jsonb,p_reviewed jsonb,p_tenders jsonb default null
+) returns jsonb language plpgsql as $compose$
+declare v_out jsonb; v_state text; v_sale uuid;
+begin
+  -- Take the ordinary gate and owner locks before the request fence.
+  perform 1 from private.legacy_write_scope_gate where enabled for share;
+  if not found or not private.lock_full_checkout_pilot(p_depot)
+  then raise exception 'Extra-empty checkout is not enabled' using errcode='42501'; end if;
+  perform 1 from private.business_memberships m
+    join private.businesses b on b.id=m.business_id
+    where m.business_id=p_depot and m.user_id=auth.uid()
+      and m.member_kind='owner' and m.status='active' and b.status='active'
+      and b.legacy_singleton is null
+    for share of m,b;
+  if not found then raise exception 'Owner only' using errcode='42501'; end if;
+  v_state := private.reserve_checkout_extra_empty_input(p_depot,p_customer,p_request,p_reviewed);
+  if v_state='reserved' and jsonb_array_length(p_reviewed->'credits')>0 then
+    perform private.apply_checkout_older_empty_credits(p_depot,p_customer,p_request,p_reviewed->'credits');
+  end if;
+  -- Even a recorded request re-enters the original replay validator.
+  -- Matching extra returns alone is insufficient to recover different drinks or payments.
+  if p_tenders is null then
+    v_out := private.save_business_sale_v2(p_depot,p_request,p_customer,p_date,p_paid,'cash',p_lines,
+      p_reviewed#>'{currentReturns,crates}',p_reviewed#>'{currentReturns,bottles}');
+  else
+    v_out := public.save_business_split_sale(p_depot,p_request,p_customer,p_date,p_paid,p_lines,
+      p_reviewed#>'{currentReturns,crates}',p_reviewed#>'{currentReturns,bottles}',p_tenders);
+  end if;
+  v_sale := (v_out->>'id')::uuid;
+  if v_state='reserved' then
+    if jsonb_array_length(p_reviewed->'credits')>0 then
+      perform private.attach_checkout_older_empty_credit_receipt(p_depot,p_customer,p_request,v_sale);
+    end if;
+    perform private.attach_checkout_held_empty_receipt(p_depot,p_customer,p_request,v_sale);
+  end if;
+  return v_out;
+end;
+$compose$;
 do $exact_mixed_returns$
 declare
   depot constant uuid := 'aac00000-0000-4000-8000-000000000011';
@@ -480,6 +522,8 @@ declare
   receipt jsonb;
   v_mixed_sale uuid;
   stock_before integer;
+  tenders jsonb;
+  replay jsonb;
 begin
   perform set_config('request.jwt.claim.sub',actor::text,true);
   for fixture in select * from (values
@@ -504,20 +548,21 @@ begin
        'returnedCrates',0,'returnedBottles',0)) into lines from public.products p where p.id=castle;
     set constraints private.require_checkout_older_empty_credit_receipt deferred;
     set constraints private.require_checkout_extra_empty_input_sale deferred;
-    if private.reserve_checkout_extra_empty_input(depot,fixture.customer,fixture.request,reviewed)<>'reserved'
-    then raise exception 'Mixed-return test could not reserve checked terms'; end if;
-    if fixture.credit_crate then
-      perform private.apply_checkout_older_empty_credits(depot,fixture.customer,fixture.request,credits);
-    end if;
-    receipt := private.save_business_sale_v2(depot,fixture.request,fixture.customer,today,2000,'cash',lines,'[]','[]');
+    tenders := case when fixture.credit_crate then '[{"method":"cash","amount":700},{"method":"transfer","amount":1300}]'::jsonb else null end;
+    receipt := pg_temp.compose_extra_return_checkout(depot,fixture.customer,fixture.request,today,2000,lines,reviewed,tenders);
     v_mixed_sale := (receipt->>'id')::uuid;
-    if fixture.credit_crate then
-      perform private.attach_checkout_older_empty_credit_receipt(depot,fixture.customer,fixture.request,v_mixed_sale);
-    end if;
-    perform private.attach_checkout_held_empty_receipt(depot,fixture.customer,fixture.request,v_mixed_sale);
     set constraints private.require_checkout_older_empty_credit_receipt immediate;
     set constraints private.require_checkout_extra_empty_input_sale immediate;
-    if private.reserve_checkout_extra_empty_input(depot,fixture.customer,fixture.request,reviewed)<>'recorded'
+    replay := pg_temp.compose_extra_return_checkout(depot,fixture.customer,fixture.request,today,2000,lines,reviewed,tenders);
+    begin
+      perform pg_temp.compose_extra_return_checkout(depot,fixture.customer,fixture.request,today,1900,lines,reviewed,
+        case when tenders is null then null else '[{"method":"cash","amount":700},{"method":"transfer","amount":1200}]'::jsonb end);
+      raise exception 'Changed tender reused a saved extra-return request' using errcode='PT130';
+    exception when invalid_parameter_value then null;
+    end;
+    if replay is distinct from receipt
+       or (select count(*) from public.sale_tender_legs l join public.sales s on s.id=l.sale_id where l.sale_id=v_mixed_sale and s.business_id=depot)
+          <> (case when tenders is null then 0 else 2 end)
        or (select count(*) from public.sales s where s.business_id=depot and s.request_id=fixture.request)<>1
        or (select total_bottles from public.stock where business_id=depot and product_id=castle)<>stock_before-2
        or (select quantity from public.crate_obligations where business_id=depot and customer_id=fixture.customer and crate_type_id=crate)
@@ -536,6 +581,16 @@ begin
        or exists(select from public.empty_bottle_stock where business_id=depot)
     then raise exception 'Mixed-return test did not preserve exact held bottles, today debt and the explicit older crate choice'; end if;
   end loop;
+  update private.full_checkout_pilot set enabled=false where singleton;
+  if not public.check_business_deposit_sale_request(depot,'aac00000-0000-4000-8000-000000000063',p_close=>false)
+    @> '{"status":"saved","paid":2000}'::jsonb
+  then raise exception 'Pausing writes blocked read-only recovery of the split extra-return sale'; end if;
+  begin
+    perform pg_temp.compose_extra_return_checkout(depot,'aac00000-0000-4000-8000-000000000062',
+      'aac00000-0000-4000-8000-000000000065',today,2000,lines,reviewed);
+    raise exception 'Paused extra-return composer accepted a new sale' using errcode='PT130';
+  exception when insufficient_privilege then null;
+  end;
   raise notice 'Verified exact mixed empties: held Goldberg, Castle Lite owed, and NB crate credited or unallocated';
 end;
 $exact_mixed_returns$;
