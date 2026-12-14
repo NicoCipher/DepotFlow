@@ -24,6 +24,13 @@ declare
   snapshot constant text := $a$ returning id into v_id;
   for v_line in select value from jsonb_array_elements(p_lines) loop$a$;
   paid_limit constant text := $a$  if p_paid>v_total then$a$;
+  walk_in_guard constant text := $a$  if p_customer_id is null and (not private.matches_walk_in_sale(p_business_id,p_request_id)
+      or p_paid<>v_total or v_total<=0 or v_has_shortage or v_deposit.transaction_id is not null
+      or exists(select 1 from jsonb_array_elements(p_lines) x
+        where coalesce(x->'emptyDecisions','[]'::jsonb)<>'[]'::jsonb)) then
+    raise exception using errcode='22023',message='Walk-in sales must be paid in full with no deposit or empties owed.';
+  end if;$a$;
+  charge_anchor text := paid_limit;
   write_loop constant text := $a$    v_line_total:=v_crates::numeric*coalesce(v_product.full_crate_price,0)+ceil(((v_fraction/2)*coalesce(v_half_price,0)
       +(v_fraction%2)*coalesce(v_quarter_price,0)+v_eighths*coalesce(v_product.full_crate_price::numeric,0)/8)/50)*50+v_loose::numeric*coalesce(v_product.bottle_price,0);
     insert into public.sale_items$a$;
@@ -35,6 +42,13 @@ begin
     affected := (length(definition)-length(replace(definition,anchor,'')))/length(anchor);
     if affected <> 1 then raise exception 'Tenant exact sale writer source changed. Review its SQL before rehearsing.'; end if;
   end loop;
+  -- A prior walk-in layer puts its guard immediately before paid_limit.
+  -- Finalize the authoritative quote before either layer compares payment.
+  if strpos(definition,'private.matches_walk_in_sale(p_business_id,p_request_id)')>0 then
+    charge_anchor := walk_in_guard||E'\n'||paid_limit;
+    affected := (length(definition)-length(replace(definition,charge_anchor,'')))/length(charge_anchor);
+    if affected <> 1 then raise exception 'Walk-in checkout guard source changed. Review before rehearsing exact pricing.'; end if;
+  end if;
   definition := replace(definition,decl,$b$  v_total integer := 0;
   v_line_total numeric;
   v_exact boolean := false;
@@ -65,7 +79,7 @@ begin
     else
     if ((v_crates>0 or v_eighths>0) and v_product.full_crate_price is null)$b$);
   definition := replace(definition,first_end,first_end||E'\n    end if;');
-  definition := replace(definition,paid_limit,$b$  if v_exact then
+  definition := replace(definition,charge_anchor,$b$  if v_exact then
     v_exact_charge := private.exact_checkout_charge(v_exact_ratios);
     if exists (select from jsonb_array_elements(p_lines) x
       where (x->>'quotedTotalKobo') is distinct from (v_exact_charge->>'totalKobo')) then
@@ -73,7 +87,7 @@ begin
     end if;
     v_total := trim_scale((v_exact_charge->>'totalKobo')::numeric / 100);
   end if;
-  if p_paid>v_total then$b$);
+$b$||charge_anchor);
   definition := replace(definition,snapshot,$b$ returning id into v_id;
   if v_exact then
     insert into private.exact_receipt_rounding(sale_id,business_id,price_version,subtotal_kobo,rounding_kobo)
