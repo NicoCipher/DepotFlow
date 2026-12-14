@@ -39,8 +39,54 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
     "docs/release-evidence/candidate-first-big-ice-returned-sets.sql",
     "supabase/tests/business-browser/verify_first_big_ice_returned_sets.sql",
   ];
+  async function probeFirstPurchaseOptions() {
+    const names="private.first_catalogue_purchase_options(uuid),public.first_catalogue_purchase_options(uuid)";
+    const catalog=()=>sql(`select string_agg(provolatile::text,'' order by oid)
+      from pg_proc where oid in ('private.first_catalogue_purchase_options(uuid)'::regprocedure,
+        'public.first_catalogue_purchase_options(uuid)'::regprocedure)`);
+    assert.equal(catalog(),"vv","The base candidate must install both VOLATILE declarations itself");
+    const stockFacts=()=>sql(`select jsonb_build_array(
+      (select count(*) from public.products where business_id='${depot}'),
+      (select count(*) from public.stock where business_id='${depot}'),
+      (select coalesce(sum(total_bottles),0) from public.stock where business_id='${depot}'),
+      (select count(*) from public.stock_movements where business_id='${depot}'))`);
+    const before=stockFacts();
+    const params={p_business_id:depot};
+    const awaitOptions=async expected=>{
+      let result;
+      for(let i=0;i<30;i++){
+        result=await ownerClient.rpc("first_catalogue_purchase_options",params);
+        const code=result.error?.code;
+        if(expected==="25006" && code===expected)return result;
+        if(expected==="ok" && !result.error){assert.ok(Array.isArray(result.data));return result;}
+        // The schema cache can briefly report the missing or preceding shape.
+        if(code && code!=="PGRST202" && !(expected==="ok" && code==="25006"))assert.ifError(result.error);
+        await delay(350);
+      }
+      assert.fail(`PostgREST did not observe purchase-options mode ${expected}: ${result?.error?.code??"ok"}`);
+    };
+    // Probe the candidate itself now, not the later sealed-pack file whose
+    // compatibility ALTER would hide a broken initial declaration.
+    const installed=await awaitOptions("ok");
+    const setFixtureVolatility=mode=>{
+      assert.ok(mode==="stable"||mode==="volatile");
+      sql(names.split(",").map(name=>`alter function ${name} ${mode};`).join(" ")+" notify pgrst, 'reload schema'");
+    };
+    try {
+      setFixtureVolatility("stable");
+      const old=await awaitOptions("25006");
+      assert.match(old.error.message,/FOR SHARE.*read.only|read.only.*FOR SHARE/i);
+    } finally {
+      setFixtureVolatility("volatile");
+    }
+    const restored=await awaitOptions("ok");
+    assert.deepEqual(restored.data,installed.data);
+    assert.equal(stockFacts(),before);
+    console.log("PASS: signed PostgREST POST loads base first-purchase options before the sealed-pack repair; STABLE reproduces 25006, VOLATILE restores the same options without stock changes.");
+  }
   for (const file of fixtureFiles) {
     execFileSync("psql", [dbUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-f", file], {stdio:"inherit"});
+    if(file==="docs/release-evidence/candidate-first-catalogue-purchases.sql")await probeFirstPurchaseOptions();
   }
   execFileSync("psql", [dbUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-v", "depotflow_disposable_mixed_return_probe=1", "-f",
     "supabase/tests/business-browser/verify_mixed_empty_return_baseline.sql"], {stdio:"inherit"});
