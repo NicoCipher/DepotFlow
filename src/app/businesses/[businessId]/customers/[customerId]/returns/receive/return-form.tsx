@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { withBoundedSaleDraftLock } from "@/domain/sale-draft-lock";
 import { CustomerIcon, type CustomerIconName } from "@/components/customer-icon";
 import { useEffect, useId, useRef, useState } from "react";
 import {fullSetGroups,planActualReturn,recordedReturnReceiptCopy,type ActualReturn,type CrateReturnCredit,type EmptyAgreement,type EmptyAgreementBalance,type OwedBottle,type ReturnBrewery} from "@/domain/customer-return-intake";
@@ -52,16 +53,22 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
   const busy=useRef(false);
   const key=`depotflow:customer-empties-intake:${actorId}:${businessId}:${customerId}`;
   useEffect(()=>{
-    const timer=window.setTimeout(()=>{
+    const sync=()=>{
       try{
         const pending=window.localStorage.getItem(key);
-        if(pending)setRetry(JSON.parse(pending));
+        setRetry(pending?JSON.parse(pending):null);
         setLoaded(true);
       } catch {
+        setLoaded(false);
         setError("Allow browser storage or use another tab before recording this return.");
       }
-    },0);
-    return ()=>window.clearTimeout(timer);
+    };
+    const storage=(event:StorageEvent)=>{
+      if(!busy.current && (event.key===key||event.key===null))sync();
+    };
+    const timer=window.setTimeout(sync,0);
+    if(navigator.locks)window.addEventListener("storage",storage);
+    return ()=>{window.clearTimeout(timer);window.removeEventListener("storage",storage);};
   },[key]);
 
   const matching = countsFirst ? review?.credits ?? [] : [];
@@ -90,17 +97,58 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
       setError("Stock posting for bare crates and loose bottles is not available in this draft.");
       return;
     }
-    try{window.localStorage.setItem(key,JSON.stringify(pending));}
-    catch{setError("The return wasn’t sent. This browser couldn’t save a safe retry.");return;}
     busy.current=true;setSending(true);setError("");
+    const locks=navigator.locks;
+    const serialized=JSON.stringify(pending);
+    const clear=async ()=>{
+      if(!locks){window.localStorage.removeItem(key);return;}
+      try {
+        await withBoundedSaleDraftLock(locks,key,()=>{
+          const current=window.localStorage.getItem(key);
+          if(current && JSON.parse(current).requestId===pending.requestId)window.localStorage.removeItem(key);
+        });
+      } catch {
+        // A finished reply is still valid. Keep the durable marker if cleanup
+        // is uncertain; another check must use the exact same request.
+      }
+    };
+    try{
+      if(!locks)window.localStorage.setItem(key,serialized);
+      else {
+        let claimed=false;
+        await withBoundedSaleDraftLock(locks,key,()=>{
+          const current=window.localStorage.getItem(key);
+          if(current!==null){
+            const held=JSON.parse(current);
+            if(!retry||held.requestId!==pending.requestId||JSON.stringify(held)!==serialized){
+              setRetry(held);
+              setError("Check the return already open in this browser first.");
+              return;
+            }
+          } else if(retry){
+            setRetry(null);
+            setReview(null);
+            setError("This return is no longer pending in this browser. Check previous returns before starting again.");
+            return;
+          }
+          window.localStorage.setItem(key,serialized);
+          if(window.localStorage.getItem(key)!==serialized)throw new Error("Pending return was not stored.");
+          claimed=true;
+        });
+        if(!claimed){busy.current=false;setSending(false);return;}
+      }
+    } catch{
+      setError(locks?"The return wasn’t sent. Check whether another tab is recording a return, then try again.":"The return wasn’t sent. This browser couldn’t save a safe retry.");
+      busy.current=false;setSending(false);return;
+    }
     try{
       const result=await saveCustomerActualReturn({actorId,businessId,customerId,...pending});
       if(result.ok){
-        setSaved({...pending,stockPosted:result.stockPosted});setRetry(null);window.localStorage.removeItem(key);
+        setSaved({...pending,stockPosted:result.stockPosted});setRetry(null);await clear();
       } else{
         setError(result.message);
         if(result.retry)setRetry(pending);
-        else{setRetry(null);window.localStorage.removeItem(key);setReview(null);}
+        else{setRetry(null);await clear();setReview(null);}
       }
     } catch {
       setRetry(pending);setError("Return not confirmed. Check this same return before entering it again.");
