@@ -60,9 +60,9 @@ export default async function ReceiveCustomerEmpties({params,searchParams}:{para
   return <section className="mx-auto w-full max-w-xl space-y-4 pb-8">
     <Link href={base} className="depot-flow-control">← Customer account</Link>
     <header><h1>Return empties</h1><p className="text-sm text-stone-600">{customer.data.name}</p></header>
-    {!linked.error && linked.data && <LinkedSettlementCard preview={linked.data} businessId={businessId} customerId={customerId}/>}
     <ActualReturnForm agreementBalance={agreement.error?null:readEmptyAgreementBalance(agreement.data)} actorId={session.data.user.id} businessId={businessId} customerId={customerId} date={date} requestId={randomUUID()}
       owed={owed} bottleTypes={[...brands.keys()]} crateOptions={crates.data.map(c=>({id:c.id,label:c.pocket_count?`${c.name} · ${c.pocket_count} pockets`:c.name}))} accountHref={base}/>
+    {!linked.error && linked.data && <LinkedSettlementCard preview={linked.data} businessId={businessId} customerId={customerId}/>}
     {previous === null && <p role="status" className="text-sm">Previous returns couldn’t load.</p>}
     {Boolean(previous?.length) && <details id="previous-returns" open={view==="history" || undefined} className="rounded-2xl border border-[var(--rule)] p-3">
       <summary className="min-h-11 cursor-pointer py-3 font-extrabold">Previous returns</summary>
