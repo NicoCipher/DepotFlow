@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "src/**"
+      - "validation/phone_alerts_v1/transport/**"
       - "public/icons/depotflow*"
       - "scripts/probe-hosted-auth-signup*.mjs"
       - "scripts/compare-pg17-schema*.mjs"
@@ -50,6 +51,11 @@ jobs:
 
       - name: Repeat purchase server action contract (no network)
         run: node --experimental-strip-types --test scripts/test-medium-repeat-action.test.mjs
+
+      - name: Verify dormant Web Push transport without provider access
+        run: |
+          npm ci --prefix validation/phone_alerts_v1/transport --ignore-scripts --no-audit --no-fund
+          node --test validation/phone_alerts_v1/transport/web-push-transport.test.mjs
 
       - name: Typecheck
         run: npm run typecheck
