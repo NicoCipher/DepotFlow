@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { CustomerIcon } from "@/components/customer-icon";
+import { countActivityEnabled } from "@/domain/depot-crate-count-activity-visibility";
 import { BrewerySurplusEmptyStock } from "@/components/brewery-surplus-empty-stock";
 import { parseBrewerySurplusRead } from "@/domain/brewery-surplus-empty-stock";
 import { canRunCrateCountRehearsal } from "@/domain/depot-crate-count-rehearsal";
@@ -42,7 +44,12 @@ export default async function StockEmptiesPage({ params, searchParams }: {
   if (!snapshot) notFound();
 
   return <section className="mx-auto w-full max-w-2xl space-y-4 pb-8">
-    <Link href={`/businesses/${businessId}/stock`} className="depot-flow-control min-h-11">← Stock</Link>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <Link href={`/businesses/${businessId}/stock`} className="depot-flow-control min-h-11">← Stock</Link>
+      {countActivityEnabled()&&<Link href={href+"/count-history"} prefetch={false} className="depot-flow-control min-h-11">
+        <CustomerIcon name="history" className="size-4"/> Count history
+      </Link>}
+    </div>
     <header>
       <h1 className="text-2xl font-extrabold">Add surplus empties</h1>
       <p className="mt-1 text-sm leading-6 text-[var(--review-muted)]">Add complete sets left over after settling a customer return. A complete set is a crate with all its empty bottles.</p>

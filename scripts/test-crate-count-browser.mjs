@@ -73,5 +73,45 @@ export async function verifyCrateCountBrowser({page, otherPage, sql}) {
   assert.equal(snapshot(),"7|1|1");
   assert.equal((await page.goto(APP+PATH)).status(),200);
   await page.getByRole("heading",{name:"Add surplus empties",exact:true}).waitFor();
+  if(process.env.DEPOTFLOW_EMPTY_CRATE_COUNT_ACTIVITY==="1"){
+    const owner=process.env.DEPOTFLOW_CRATE_COUNT_E2E_OWNER;
+    const history=APP+PATH+"/count-history";
+    sql(`begin;
+      update private.business_crate_count_gate set enabled=false where singleton;
+      insert into private.business_empty_crate_counts
+        (business_id,request_id,actor_id,crate_type_id,expected_quantity,previous_quantity,new_quantity,business_date,created_at)
+      select '${DEPOT}',('a7319220-0000-4000-9000-'||lpad(n::text,12,'0'))::uuid,'${owner}','${CRATE}',
+        7,7,8,date '2026-12-01','2026-12-14T03:14:00Z'
+      from generate_series(1,25) g(n);
+      commit;`);
+    const readOnlySnapshot=()=>[snapshot(),sql("select enabled from private.business_crate_count_gate where singleton"),
+      ...["public.empty_bottle_stock","public.stock_movements"].map(table=>
+        sql("select md5(coalesce(string_agg(to_jsonb(t)::text,',' order by to_jsonb(t)::text),'')) from "+table+" t"))
+    ];
+    const unchanged=readOnlySnapshot();
+    assert.equal(unchanged[1],"f","Read test must leave the writer paused");
+    await page.getByRole("link",{name:"Count history",exact:true}).click();
+    await page.waitForURL(history);
+    await page.getByRole("heading",{name:"Crate count history",exact:true}).waitFor();
+    await page.getByText(/Crates reserved for carrying orders aren’t included/).waitFor();
+    const items=page.getByRole("list",{name:"Recorded crate counts",exact:true}).getByRole("listitem");
+    assert.equal(await items.count(),20);
+    assert.equal(await items.first().locator("time").getAttribute("datetime"),"2026-12-13");
+    await items.first().getByText("Count rehearsal crate",{exact:true}).waitFor();
+    const older=page.getByRole("link",{name:"Older counts",exact:true});
+    await older.click();
+    await page.waitForURL(u=>u.searchParams.has("beforeId"));
+    assert.equal(await items.count(),6);
+    assert.equal(await items.first().locator("time").getAttribute("datetime"),"2026-12-01");
+    assert.equal(await older.count(),0);
+    await page.reload();
+    await items.first().waitFor();
+    assert.equal(await items.count(),6);
+    const denied=await otherPage.goto(history);
+    assert.ok([404,200].includes(denied?.status()));
+    assert.equal(await otherPage.getByRole("list",{name:"Recorded crate counts",exact:true}).count(),0);
+    assert.deepEqual(readOnlySnapshot(),unchanged,"Reading dated activity changed stock, fences, gate or count receipts");
+    console.log("PASS: signed mobile Count history reads the original dates, pages stable ties and denies another owner while writes are paused.");
+  }
   console.log("PASS: signed-in mobile crate count recovers a dropped response once, cancels a noncommit, and preserves surplus view.");
 }
