@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DepotFlow · Phone alerts preview</title>
+  <style>
+    :root{font:100% system-ui,sans-serif;color:#123026;background:#f7f6f0}
+    *{box-sizing:border-box}
+    body{margin:0}
+    main{max-width:27rem;margin:0 auto;padding:1rem}
+    header{background:#084b39;color:white;border-radius:1.25rem;padding:1.25rem}
+    header p{margin:0;color:#ccecdf;font-size:.875rem}
+    h1{margin:.3rem 0 0;font-size:1.8rem;line-height:1.15}
+    section{margin-top:1rem;background:white;border:1px solid #d7dfd7;border-radius:1rem;padding:1rem}
+    p{line-height:1.5}
+    label{display:block;font-size:.875rem;font-weight:700;margin-bottom:.25rem}
+    select,button{min-height:2.75rem;max-width:100%;border-radius:.65rem;padding:.5rem .8rem;font:inherit;color:inherit}
+    select{width:100%;border:1px solid #8fa89b;background:white}
+    button{border:1px solid #abc0b7;background:white;font-weight:700}
+    button.primary{background:#ecf782;border-color:#ecf782}
+    button:focus-visible,select:focus-visible{outline:2px solid #084b39;outline-offset:3px}
+    button:disabled{opacity:.55}
+    .actions{display:flex;gap:.5rem;flex-wrap:wrap}
+    .muted{color:#405d51;font-size:.875rem}
+  </style>
+</head>
+<body>
+  <main>
+    <header><p>DepotFlow · Owner preview</p><h1>Phone alerts</h1></header>
+    <p class="muted">Simulation only. This does not register this phone, prompt for permission, or send a notification.</p>
+    <section aria-labelledby="preview-label">
+      <h2 id="preview-label">Alerts when DepotFlow is closed</h2>
+      <label for="scenario">Simulated phone</label>
+      <select id="scenario">
+        <option value="supported">Supported Android browser</option>
+        <option value="denied">Notifications blocked</option>
+        <option value="unsupported">Browser without Web Push</option>
+      </select>
+      <p id="state" role="status" aria-atomic="true">Not enabled in this preview.</p>
+      <div class="actions">
+        <button id="enable" class="primary" type="button">Enable phone alerts</button>
+        <button id="disable" type="button">Turn off alerts</button>
+      </div>
+    </section>
+    <section aria-labelledby="privacy-label">
+      <h2 id="privacy-label">What appears on the lock screen</h2>
+      <p><strong>DepotFlow</strong><br>Open DepotFlow to see what needs attention.</p>
+      <p class="muted">No names, stock quantities, or account details. Tapping the real alert would open the signed-in depot picker.</p>
+    </section>
+  </main>
+  <script type="module" src="./preview.mjs"></script>
+</body>
+</html>
