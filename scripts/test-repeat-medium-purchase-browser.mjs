@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { verifyPausedReturnReceiptPostgrest } from "../docs/release-evidence/paused-return-recovery/verify-postgrest.mjs";
+import { verifyPausedReturnPhone } from "../docs/release-evidence/paused-return-recovery/verify-phone.mjs";
 
 const base = "http://127.0.0.1:3000";
 const api = "http://127.0.0.1:54321";
@@ -526,17 +527,9 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient, foreig
       assert.equal(visibleDebt.data?.quantity,5,"Signed-in owner did not see exactly the synthetic crate balance");
       const stockBefore=Number(sql(`select coalesce((select quantity from public.empty_crate_stock where business_id='${depot}' and crate_type_id='${writerCrate}'),0)`));
       const receiptsBefore=Number(sql(`select count(*) from private.customer_return_v2_stock_receipts where business_id='${depot}'`));
-      assert.equal((await customerReturn.goto(writerPage)).status(),200);
-      await customerReturn.getByText("Bare crates and loose bottles",{exact:true}).click();
-      await customerReturn.getByLabel("Add crate type",{exact:true}).selectOption(writerCrate);
-      await customerReturn.getByRole("textbox",{name:/Synthetic regular NB repeat guard.*12 pockets/}).fill("4");
-      await customerReturn.getByRole("button",{name:"Review return",exact:true}).click();
-      const apply=customerReturn.getByRole("group",{name:"Apply crates to the balance",exact:true});
-      await apply.waitFor();
-      await apply.getByRole("combobox",{name:"Crate type",exact:true}).selectOption(writerCrate);
-      await apply.getByLabel(/How many to apply/).fill("2");
-      await customerReturn.getByText("Crates: 2 applied · 3 still owed.",{exact:true}).waitFor();
-      await customerReturn.getByRole("button",{name:"Record return",exact:true}).click();
+      const identity=await verifyPausedReturnPhone({
+        page:customerReturn,sql,writerPage,depot,customer:writerCustomer,actorId:draftOwner,crate:writerCrate,
+      });
       const savedHeading=customerReturn.getByRole("heading",{name:"Return recorded",exact:true});
       await savedHeading.waitFor();
       const finalReceipt=savedHeading.locator("..");
@@ -548,14 +541,8 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient, foreig
       assert.equal(Number(sql(`select quantity from public.crate_obligations where business_id='${depot}' and customer_id='${writerCustomer}' and crate_type_id='${writerCrate}'`)),3);
       assert.equal(Number(sql(`select count(*) from private.customer_return_v2_stock_receipts where business_id='${depot}'`)),receiptsBefore+1);
       console.log("PASS: signed-in final return receipt confirms four recorded, two applied, three still owed, no money moved and no contradictory no-change copy.");
-      // Read only the identity of the known synthetic UI save. The prior
-      // held quantities and credits below are specified independently.
-      const identity=JSON.parse(sql(`select jsonb_build_object('id',r.request_id,'date',r.business_date)
-        from private.customer_empty_intake_receipts r join private.customer_return_v2_crate_credit k
-          using(business_id,request_id)
-        where r.business_id='${depot}' and r.customer_id='${writerCustomer}'
-          and k.crate_id='${writerCrate}'
-        order by r.recorded_at desc,r.request_id desc limit 1`));
+      // Compare the captured browser UUID against independently specified
+      // quantities/credit in the separate transport boundary checks.
       await verifyPausedReturnReceiptPostgrest({
         sql,ownerClient,foreignClient,anonymousClient,actorId:draftOwner,otherDepot,
         args:{
