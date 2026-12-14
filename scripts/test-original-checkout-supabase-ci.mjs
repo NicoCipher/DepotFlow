@@ -570,8 +570,11 @@ try{
  await assertActionInView(screen.getByRole("button",{name:/^Review · Collect/}));
  await screen.getByRole("button",{name:"Multiple methods",exact:true}).click();
  const paymentChoices=screen.getByRole("group",{name:"Select methods received"});
- const firstLeg=Math.floor(ordinaryPrice/2), secondLeg=ordinaryPrice-firstLeg;
- for (const [method,amount] of [["Cash",firstLeg],["Transfer",secondLeg]]) {
+ const firstLeg=Math.floor(ordinaryPrice/2), secondLeg=Math.floor(ordinaryPrice/3);
+ const thirdLeg=ordinaryPrice-firstLeg-secondLeg;
+ assert.ok(thirdLeg>0 && new Set([firstLeg,secondLeg,thirdLeg]).size===3,
+   "Fixture requires three distinct positive payments");
+ for (const [method,amount] of [["Cash",firstLeg],["Transfer",secondLeg],["POS",thirdLeg]]) {
    const button=paymentChoices.getByRole("button",{name:method,exact:true});
    if(await button.getAttribute("aria-pressed")!=="true") await button.click();
    await screen.getByLabel(method+" received (₦)",{exact:true}).fill(String(amount));
@@ -614,8 +617,27 @@ try{
      assert.equal(await label.locator("xpath=following-sibling::dd[1]").innerText(),"₦"+amount);
    }
  };
- const ordinaryTenders=[["Cash",firstLeg],["Bank transfer",secondLeg]];
+ const ordinaryTenders=[["Cash",firstLeg],["Bank transfer",secondLeg],["POS",thirdLeg]];
+ assert.deepEqual(JSON.parse(sql(`select json_agg(json_build_array(method,sale_amount,old_debt_amount) order by method)
+   from public.sale_tender_legs where sale_id='${ordinarySale}'`)),
+   [["cash",firstLeg,0],["pos",thirdLeg,0],["transfer",secondLeg,0]]);
  await assertVerifiedTenderRows(p,"Verified payment methods",ordinaryTenders);
+ await p.evaluate(()=>{
+   window.tenderPngText=[];
+   const original=CanvasRenderingContext2D.prototype.fillText;
+   CanvasRenderingContext2D.prototype.fillText=function(value,x,y,...rest) {
+     window.tenderPngText.push({value,y});
+     return original.call(this,value,x,y,...rest);
+   };
+ });
+ const tenderPng=p.waitForEvent("download");
+ await p.getByRole("button",{name:"Save PNG",exact:true}).click();
+ assert.match((await tenderPng).suggestedFilename(),/\.png$/);
+ const drawnTenders=await p.evaluate(()=>window.tenderPngText);
+ for(const [method,amount] of ordinaryTenders) {
+   assert.ok(drawnTenders.some(label=>label.value===method && drawnTenders.some(figure=>
+     figure.y===label.y && figure.value==="₦"+amount)),`PNG did not match ${method} to the exact saved amount`);
+ }
  // Cover the owner opening an existing receipt after losing their session.
  const resumed=await signIn("rehearsal-owner-a@example.test",ordinaryReceipt);
  try {
@@ -633,6 +655,7 @@ try{
  await customerReceipt.getByText("₦"+ordinaryPrice,{exact:true}).first().waitFor();
  await assertVerifiedTenderRows(customerReceipt,"Verified payment methods",ordinaryTenders);
  await customerReceipt.close();
+ console.log("PASS: three drink payments agree in stored rows, owner receipt, public receipt, and downloaded PNG.");
  // The new Home must read this depot's ledger, and Records must link to
  // the same saved receipt, without borrowing any old single-shop route.
  const appHome=app+"/businesses/"+depot;
