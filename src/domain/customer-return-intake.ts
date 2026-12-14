@@ -54,3 +54,5 @@ export function readEmptyAgreementBalance(value: unknown): EmptyAgreementBalance
   if (!value.bottles.length && !value.crates.length) return null;
   return { bottles:value.bottles, crates:value.crates };
 }
+
+export type CrateReturnCredit = {crateId:string;expectedOwed:number;quantity:number};
