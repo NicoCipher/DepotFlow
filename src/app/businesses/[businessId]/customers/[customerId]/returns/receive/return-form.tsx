@@ -64,7 +64,13 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
       }
     };
     const storage=(event:StorageEvent)=>{
-      if(!busy.current && (event.key===key||event.key===null))sync();
+      if(busy.current || (event.key!==key && event.key!==null))return;
+      if(event.key===key && event.newValue!==null){
+        // Even a marker that has since cleared invalidates this tab's old
+        // review. The owner must explicitly review before a distinct return.
+        setReview(null);
+      }
+      sync();
     };
     const timer=window.setTimeout(sync,0);
     if(navigator.locks)window.addEventListener("storage",storage);
@@ -105,7 +111,7 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
       try {
         await withBoundedSaleDraftLock(locks,key,()=>{
           const current=window.localStorage.getItem(key);
-          if(current && JSON.parse(current).requestId===pending.requestId)window.localStorage.removeItem(key);
+          if(current===serialized)window.localStorage.removeItem(key);
         });
       } catch {
         // A finished reply is still valid. Keep the durable marker if cleanup
@@ -121,6 +127,7 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
           if(current!==null){
             const held=JSON.parse(current);
             if(!retry||held.requestId!==pending.requestId||JSON.stringify(held)!==serialized){
+              setReview(null);
               setRetry(held);
               setError("Check the return already open in this browser first.");
               return;

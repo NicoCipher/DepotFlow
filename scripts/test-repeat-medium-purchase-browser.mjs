@@ -392,8 +392,27 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
     assert.equal(await customerReturn.getByRole("list",{name:"Bottles credited",exact:true}).count(),0);
     assert.equal(await customerReturn.getByText("Customer debt: no change.",{exact:true}).count(),1);
     assert.equal(await customerReturn.getByRole("group",{name:"Apply a return to the balance",exact:true}).count(),0);
-    await customerReturn.getByRole("button",{name:"Edit counts",exact:true}).click();
+    const peerReturn=await page.context().newPage();
+    try {
+      assert.equal((await peerReturn.goto(base+sharedPage)).status(),200);
+      const returnCustomer=sharedPage.split("/").at(-3);
+      assert.match(returnCustomer??"",/^[a-f0-9-]{36}$/i);
+      const returnDraftKey=`depotflow:customer-empties-intake:${draftOwner}:${depot}:${returnCustomer}`;
+      await peerReturn.evaluate(key=>{
+        localStorage.setItem(key,JSON.stringify({requestId:"b7780000-0000-4000-8000-000000000001",date:"2026-12-14",version:2,
+          plan:{complete:[{brewery:"NB",quantity:2}],bare:[],loose:[],credits:[]}}));
+      },returnDraftKey);
+      await customerReturn.getByRole("heading",{name:"Check return",exact:true}).waitFor();
+      await peerReturn.evaluate(key=>localStorage.removeItem(key),returnDraftKey);
+      await customerReturn.getByRole("button",{name:"Review return",exact:true}).waitFor();
+      assert.equal(await customerReturn.getByRole("button",{name:"Record return",exact:true}).count(),0);
+      assert.equal(await customerReturn.getByRole("heading",{name:"Review return",exact:true}).count(),0);
+    } finally { await peerReturn.close(); }
     assert.equal(await customerReturn.getByLabel("Nigerian Breweries",{exact:true}).inputValue(),"3");
+    await customerReturn.getByRole("button",{name:"Review return",exact:true}).click();
+    await customerReturn.getByRole("heading",{name:"Review return",exact:true}).waitFor();
+    await customerReturn.getByRole("button",{name:"Record return",exact:true}).waitFor();
+    console.log("PASS: a signed tab drops its stale review after another tab claims and clears; explicit fresh review still works.");
     assert.equal((await customerReturn.goto(depotHome+"/stock/empties")).status(),200);
     assert.equal(await customerReturn.getByRole("link",{name:"Record returned crates",exact:true}).getAttribute("href"),returnPath);
     const emptiesAfter=await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot});

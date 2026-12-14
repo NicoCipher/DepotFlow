@@ -27,9 +27,9 @@ await b.evaluate(()=>{window.finished=record()});await b.waitForFunction(()=>win
 assert.equal(await b.evaluate(()=>window.claim.requestId),first);
 await b.evaluate(async()=>{window.reply({ok:false,retry:true});await window.finished});
 assert.equal(await b.evaluate(()=>JSON.parse(localStorage.getItem(window.key)).requestId),first);
-await b.evaluate(()=>localStorage.setItem(window.key,JSON.stringify({...window.claim,requestId:"83000000-0000-4000-8000-000000000002"})));
+await b.evaluate(()=>localStorage.setItem(window.key,JSON.stringify({...JSON.parse(localStorage.getItem(window.key)),date:"2026-12-13"})));
 await a.evaluate(async()=>{window.reply({ok:true,stockPosted:true});await window.finished});
-assert.equal(await b.evaluate(()=>JSON.parse(localStorage.getItem(window.key)).requestId),"83000000-0000-4000-8000-000000000002");
+assert.equal(await b.evaluate(()=>JSON.parse(localStorage.getItem(window.key)).date),"2026-12-13");
 await b.evaluate(()=>localStorage.removeItem(window.key));
 await b.reload();await b.addScriptTag({content:boot("83000000-0000-4000-8000-000000000003")});
 await b.evaluate(()=>{window.finished=record()});await b.waitForFunction(()=>window.claim?.requestId);
