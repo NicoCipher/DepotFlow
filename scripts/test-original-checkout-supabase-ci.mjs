@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
+import { verifyCrateCountBrowser } from "./test-crate-count-browser.mjs";
 import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
 const api="http://127.0.0.1:54321",app="http://127.0.0.1:3000",db="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 assert.equal(process.env.GITHUB_ACTIONS,"true");
@@ -35,6 +36,7 @@ try{
   assert.match(loginId,/^[0-9a-f-]{36}$/);
   const count=sql(`with changed as (update private.business_memberships set user_id='${loginId}' where business_id='${depotId}' and user_id='${id}' and status='active' returning 1) select count(*) from changed`);
   assert.equal(count,"1");
+  if (depotId === depot) process.env.DEPOTFLOW_CRATE_COUNT_E2E_OWNER=loginId;
  }
 }finally{sql("update private.business_auth_signup_gate set enabled="+(signup==="t"?"true":"false")+" where singleton");}
 // The production depot picker is already enabled. The historical migration
@@ -1570,6 +1572,11 @@ try{
  try {
    await verifyRepeatMediumBrowser({page:medium,sql,ownerClient:clients.get(depot)});
  } finally { await medium.context().close(); }
+ if(process.env.DEPOTFLOW_CRATE_COUNT_E2E==="I_VERIFY_SYNTHETIC_CRATE_COUNT_ONLY") {
+   const crateCountPhone=await signIn("rehearsal-owner-a@example.test");
+   try { await verifyCrateCountBrowser({page:crateCountPhone,otherPage:bPage,sql}); }
+   finally { await crateCountPhone.context().close(); }
+ }
 }finally{
  if(b) await b.close();
  child.kill();

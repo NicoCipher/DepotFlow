@@ -405,6 +405,59 @@ jobs:
           $post_sql_fixture$;
           SQL
 
+      - name: Rehearse dated empty-crate count recovery on the disposable database
+        run: |
+          set -euo pipefail
+          # Combine the existing rollback-only fixture and the candidate in one
+          # transaction so neither fixture rows nor the new RPC survive.
+          python3 - <<'PY' | psql -h /tmp -p 55439 -d postgres -X -v ON_ERROR_STOP=1
+          from pathlib import Path
+          import re
+
+          fixture = Path("supabase/tests/tenant_empty_crate_count_atomic.sql").read_text()
+          candidate = Path("docs/release-evidence/candidate-check-business-empty-crate-count.sql").read_text()
+          verification = Path("docs/release-evidence/verify-check-business-empty-crate-count.sql").read_text()
+          close = Path("docs/release-evidence/candidate-close-business-empty-crate-count.sql").read_text()
+          activity = Path("docs/release-evidence/candidate-owner-empty-crate-count-activity.sql").read_text()
+          activity_test = Path("docs/release-evidence/verify-owner-empty-crate-count-activity.sql").read_text()
+          def without_transaction(source):
+              source, start = re.subn(r"(?m)^begin;[ \t]*$", "", source)
+              source, end = re.subn(r"(?m)^commit;[ \t]*$", "", source)
+              if (start, end) != (1, 1):
+                  raise SystemExit("Unexpected crate-count candidate transaction boundaries")
+              return source
+          fixture, rollback_count = re.subn(r"\nrollback;\s*\Z", "\n", fixture)
+          if rollback_count != 1:
+              raise SystemExit("Unexpected crate-count fixture transaction boundaries")
+          print(fixture, without_transaction(candidate), without_transaction(close), verification, without_transaction(activity), activity_test, "rollback;", sep="\n")
+          PY
+          remaining="$(psql -h /tmp -p 55439 -d postgres -X -At -v ON_ERROR_STOP=1 -c \
+            "select to_regprocedure('public.check_business_empty_crate_count(uuid,uuid)') is null and to_regclass('private.business_empty_crate_count_fences') is null and to_regprocedure('public.owner_empty_crate_count_activity(uuid,date,timestamptz,uuid)') is null;")"
+          test "$remaining" = t
+
+      - name: Verify both empty-crate save and close lock orders
+        run: |
+          set -euo pipefail
+          # Separate local clone because the race requires committed fixture
+          # rows across connections. No credential or remote URL is used.
+          createdb -h /tmp -p 55439 -T postgres depotflow_crate_count_race
+          trap 'dropdb -h /tmp -p 55439 --if-exists depotflow_crate_count_race' EXIT
+          db=(psql -h /tmp -p 55439 -d depotflow_crate_count_race -X -v ON_ERROR_STOP=1)
+          "${db[@]}" -f docs/release-evidence/candidate-check-business-empty-crate-count.sql
+          "${db[@]}" -f docs/release-evidence/candidate-close-business-empty-crate-count.sql
+          python3 - <<'PY' | "${db[@]}"
+          from pathlib import Path
+          import re
+
+          fixture = Path("supabase/tests/tenant_empty_crate_count_atomic.sql").read_text()
+          committed, end = re.subn(r"\nrollback;\s*\Z", "\ncommit;\n", fixture)
+          if end != 1:
+              raise SystemExit("Unexpected crate-count fixture expiry")
+          print(committed)
+          print("update private.businesses set status='active' where id='89b00000-0000-4000-9000-000000000021';")
+          PY
+          python3 docs/release-evidence/verify-business-empty-crate-count-race.py
+
       - name: Run real-concurrency checks
         run: |
           set -euo pipefail
