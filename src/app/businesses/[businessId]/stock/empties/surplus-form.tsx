@@ -5,6 +5,12 @@ import { useRouter } from "next/navigation";
 import { breweries, breweryLabels, type BreweryCounts, type SurplusReturn } from "@/domain/brewery-surplus-empty-stock";
 import { saveBrewerySurplus } from "./actions";
 
+const shortDate = new Intl.DateTimeFormat("en-NG", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+function returnDateLabel(date: string) {
+  const time = Date.parse(date + "T00:00:00Z");
+  return Number.isFinite(time) ? shortDate.format(time) : date;
+}
+
 export function BrewerySurplusForm({ businessId, actorId, returns }: { businessId: string; actorId: string; returns: SurplusReturn[] }) {
   const router = useRouter();
   const [receiptId, setReceiptId] = useState("");
@@ -13,7 +19,7 @@ export function BrewerySurplusForm({ businessId, actorId, returns }: { businessI
   const [pending, startTransition] = useTransition();
   const available = returns.filter((entry) => !posted.includes(entry.requestId));
   const selected = available.find((entry) => entry.requestId === receiptId);
-  return <div className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] p-4">
+  return <div className="border-t border-[var(--rule)] pt-3">
     {feedback && <p role={feedback.ok ? "status" : "alert"} className="mb-3 text-sm font-semibold">{feedback.text}</p>}
     {available.length ? <form key={receiptId} className="grid gap-4" onSubmit={(event) => {
       event.preventDefault();
@@ -55,8 +61,7 @@ export function BrewerySurplusForm({ businessId, actorId, returns }: { businessI
           className="min-h-11 w-full rounded-xl border border-[var(--rule)] bg-[var(--surface-soft)] px-3 text-base">
           <option value="">Choose a return</option>
           {available.map((entry, index) => <option key={entry.requestId} value={entry.requestId}>
-            {entry.customer} · {entry.date} · {breweries.flatMap((brewery) => entry.complete[brewery]
-                ? [`${entry.complete[brewery]} ${brewery}`] : []).join(", ")}{available.some((other, j) => j !== index &&
+            {entry.customer} · {returnDateLabel(entry.date)}{available.some((other, j) => j !== index &&
                   other.customer === entry.customer && other.date === entry.date) ? ` · Return ${index + 1}` : ""}
           </option>)}
         </select>
@@ -65,7 +70,7 @@ export function BrewerySurplusForm({ businessId, actorId, returns }: { businessI
         <fieldset disabled={pending} className="grid gap-3">
           <legend className="mb-2 text-sm font-bold">Complete sets left over</legend>
           {breweries.map((brewery) => selected.complete[brewery] ? <div key={brewery}
-            className="grid grid-cols-[minmax(0,1fr)_4.5rem] items-center gap-2 rounded-xl border border-[var(--rule)] px-3 py-2">
+            className="grid grid-cols-[minmax(0,1fr)_4.5rem] items-center gap-2 border-b border-[var(--rule)] py-2">
             <label htmlFor={`surplus-${brewery}`} className="text-sm font-semibold">{breweryLabels[brewery]}
               <span className="block text-xs font-normal text-[var(--review-muted)]">{selected.complete[brewery]} received</span>
             </label>
