@@ -469,7 +469,9 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   // This suite installed the actual surplus RPC; the earlier packing
   // rehearsal intentionally uses only its own stock and receipt candidates.
   assert.equal((await page.goto(`${base}/businesses/${depot}/stock/empties`)).status(),200);
-  await page.getByRole("heading",{name:"Add surplus empties",exact:true}).waitFor();
+  await page.getByRole("heading",{name:"Empty crates",exact:true}).waitFor();
+  await page.locator("summary").filter({hasText:"Review older returns"}).click();
+  await page.getByRole("heading",{name:"Add leftover sets",exact:true}).waitFor();
   assert.equal(await page.getByRole("heading",{name:"Count empty crates",exact:true}).count(),0);
   console.log("PASS: ordinary Stock → Empties still opens the signed surplus screen.");
 
