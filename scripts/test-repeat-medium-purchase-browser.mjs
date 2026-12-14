@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
+import { verifyPausedReturnReceiptPostgrest } from "../docs/release-evidence/paused-return-recovery/verify-postgrest.mjs";
 
 const base = "http://127.0.0.1:3000";
 const api = "http://127.0.0.1:54321";
@@ -11,7 +12,7 @@ const where = `p.business_id='${depot}' AND p.catalogue_product_id='${mediumSku}
 const route = `${base}/businesses/${depot}/stock/receive`;
 const readStock = sql => Number(sql(`select s.total_bottles from public.stock s join public.products p on (p.id,p.business_id)=(s.product_id,s.business_id) where ${where}`));
 
-export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
+export async function verifyRepeatMediumBrowser({ page, sql, ownerClient, foreignClient, anonymousClient, otherDepot }) {
   assert.equal(process.env.GITHUB_ACTIONS, "true");
   assert.equal(process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE, "I_VERIFY_SYNTHETIC_WRITES_ONLY");
   assert.equal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY, "I_VERIFY_DISPOSABLE_LOOPBACK_ONLY");
@@ -406,6 +407,8 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
     execFileSync("psql", [dbUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-f", "docs/release-evidence/candidate-customer-return-v2.sql"], {stdio:"inherit"});
     execFileSync("psql", [dbUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-v", "depotflow_disposable_mixed_return_probe=1", "-f",
       "supabase/tests/business-browser/verify_customer_return_v2_gate.sql"], {stdio:"inherit"});
+    execFileSync("psql", [dbUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-f",
+      "docs/release-evidence/paused-return-recovery/candidate-paused-return-receipt.sql"], {stdio:"inherit"});
     sql("notify pgrst, 'reload schema'");
     let dormantV2;
     for(let i=0;i<30;i++){
@@ -545,6 +548,22 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
       assert.equal(Number(sql(`select quantity from public.crate_obligations where business_id='${depot}' and customer_id='${writerCustomer}' and crate_type_id='${writerCrate}'`)),3);
       assert.equal(Number(sql(`select count(*) from private.customer_return_v2_stock_receipts where business_id='${depot}'`)),receiptsBefore+1);
       console.log("PASS: signed-in final return receipt confirms four recorded, two applied, three still owed, no money moved and no contradictory no-change copy.");
+      // Read only the identity of the known synthetic UI save. The prior
+      // held quantities and credits below are specified independently.
+      const identity=JSON.parse(sql(`select jsonb_build_object('id',r.request_id,'date',r.business_date)
+        from private.customer_empty_intake_receipts r join private.customer_return_v2_crate_credit k
+          using(business_id,request_id)
+        where r.business_id='${depot}' and r.customer_id='${writerCustomer}'
+          and k.crate_id='${writerCrate}'
+        order by r.recorded_at desc,r.request_id desc limit 1`));
+      await verifyPausedReturnReceiptPostgrest({
+        sql,ownerClient,foreignClient,anonymousClient,actorId:draftOwner,otherDepot,
+        args:{
+          p_business_id:depot,p_customer_id:writerCustomer,p_request_id:identity.id,p_business_date:identity.date,
+          p_complete:[],p_bare:[{crateId:writerCrate,quantity:4}],p_loose:[],p_bottle_credits:[],
+          p_crate_credit:{crateId:writerCrate,expectedOwed:5,quantity:2},
+        },
+      });
     } finally {
       sql(`update private.customer_return_v2_gate set enabled=false where business_id='${depot}'`);
     }

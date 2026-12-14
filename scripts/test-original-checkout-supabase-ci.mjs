@@ -1638,7 +1638,11 @@ try{
  // change those historical baselines. Use the same real GoTrue session and phone viewport.
  const medium = await signIn("rehearsal-owner-a@example.test");
  try {
-   await verifyRepeatMediumBrowser({page:medium,sql,ownerClient:clients.get(depot)});
+   await verifyRepeatMediumBrowser({
+    page:medium,sql,ownerClient:clients.get(depot),foreignClient:clients.get(second),otherDepot:second,
+    anonymousClient:createClient(api,process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+      {auth:{persistSession:false,autoRefreshToken:false}}),
+   });
  } finally { await medium.context().close(); }
  const savedPurchase=await signIn("rehearsal-owner-b@example.test");
  const otherPurchase=await signIn("rehearsal-owner-a@example.test");

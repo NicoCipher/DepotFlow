@@ -68,8 +68,13 @@ const write=opts=>asRole("authenticated",()=>row(`select public.record_customer_
 const actor=async id=>row("select set_config('fixture.actor',$1,false)",[id]);
 async function recover(opts={}) {
   await exec("begin read only");
-  try{return (await row(`select pg_temp.lookup_saved_return(${argSQL},$9::jsonb) as result`,args(opts))).result;}
-  finally{await exec("rollback");}
+  try{
+    const fixture=(await row(`select pg_temp.lookup_saved_return(${argSQL},$9::jsonb) as result`,args(opts))).result;
+    await exec("set local role authenticated");
+    const facade=(await row(`select public.find_paused_customer_return_v2(${argSQL},$9::jsonb) as result`,args(opts))).result;
+    assert.deepEqual(facade,fixture,"Read-only authenticated facade must agree with the no-grants fixture");
+    return facade;
+  } finally{await exec("rollback");}
 }
 const ledger=()=>row(`select
   (select count(*)::int from private.customer_empty_intake_receipts) receipts,
@@ -134,6 +139,9 @@ try {
     insert into private.customer_return_v2_gate values ('${d}',true);
   `);
   await exec(await load("./lookup-fixture.sql"));
+  // Mirror the original migration's schema USAGE in this synthetic database.
+  await exec("grant usage on schema private to authenticated");
+  await exec(await load("./candidate-paused-return-receipt.sql"));
 
   await actor(a);
   if(db.observer)await exec("begin; set local role authenticated");

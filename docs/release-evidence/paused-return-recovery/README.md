@@ -59,3 +59,29 @@ role grants, server-authenticated identity, bounded input, revoked/cross-owner
 checks through the actual transport, and signed mobile recovery after an
 intentionally lost response. Do not add a broad journal-table GRANT, use a
 service key as a substitute for owner access, or alter the paused writer.
+
+## Candidate authenticated transport (disposable only)
+
+`candidate-paused-return-receipt.sql` is not an active migration. It adds a
+public invoker function backed by a private, fixed-search-path stable reader.
+Both have explicit authenticated execution only; no underlying ledger grants,
+public definer, caller-supplied actor, writer calls, flags, or app caller. The
+reader is deliberately available only when existing V2 writes are unavailable.
+It validates the signed user against the original receipt actor and current
+owner/customer/depot scope, then compares the original exact held input and
+UUID, with bounded JSON and the committed V2 evidence. It returns only the
+confirmation UUID/version and, when present, the immutable crate allocation.
+It never returns raw receipts, ledger data, or reasons for a miss.
+
+The direct fixture compares this facade against the session-local reference
+in a read-only PostgreSQL transaction. The signed disposable checkout loads
+the candidate only on loopback, reads its actual saved four-crate return after
+pausing the writer, repeats the exact read, and checks wrong/signed-out callers,
+a disabled owner with a previously valid session, altered and unknown input,
+writer denial and unchanged stock/debt/receipt rows.
+
+A miss or transport error remains unresolved, not permission to retry or clear
+the held attempt. No app recovery or rollout is proposed. A future release
+needs exact deployed prerequisite/ACL review, separate approval to stage the
+reader, and signed mobile handling of a genuinely lost response while a held
+attempt survives a reload. The signed disposable RPC proof is not that UI proof.
