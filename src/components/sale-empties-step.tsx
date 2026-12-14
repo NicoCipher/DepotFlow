@@ -3,6 +3,9 @@
 import { useState } from "react";
 import Link from "next/link";
 import { SaleIcon } from "@/components/sale-icon";
+import { PackingCrateChoice, type PackingCrateControl } from "@/components/packing-crate-choice";
+import { uncratedDrinkCount, validPackingSelection } from "@/domain/packing-crate-selection";
+import { WALK_IN } from "@/domain/walk-in-sale";
 import { CustomerIcon } from "@/components/customer-icon";
 import { EmptyQuantityRow } from "@/components/empty-quantity-row";
 import { BulkEmptyReturnGroup } from "@/components/bulk-empty-return-group";
@@ -34,6 +37,7 @@ type Props = {
   allowDepositCheckout?: (result: EmptiesMatchResult) => boolean;
   describeDepositIssue?: (result: EmptiesMatchResult) => { message: string; canOpenPrices: boolean } | null;
   refreshDepositPrices?: () => void;
+  packing?: PackingCrateControl;
 };
 
 function add(map: Record<string, string>, key: string, amount: number) {
@@ -45,7 +49,7 @@ function selectDefaultZero(event: { currentTarget: HTMLInputElement }) {
   if (event.currentTarget.value === "0") event.currentTarget.select();
 }
 
-export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, allowDepositCheckout, describeDepositIssue, refreshDepositPrices }: Props) {
+export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, allowDepositCheckout, describeDepositIssue, refreshDepositPrices, packing }: Props) {
   const state = draft.emptiesV2;
   const [choice, setChoice] = useState({
     productId: "",
@@ -62,6 +66,9 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
   const customer = catalog.customers.find(
     (item) => item.id === draft.customerId,
   );
+  const packingNamed = Boolean(customer && customer.id !== WALK_IN);
+  const packingLoose = packing ? uncratedDrinkCount(draft.lines,catalog.products) : 0;
+  const packingBlocked = packing ? !validPackingSelection(packing.selected,packing.options,packingNamed,packingLoose) : false;
   const crateName = new Map(
     catalog.crateTypes.map((crate) => [crate.id, crate.name]),
   );
@@ -303,6 +310,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
 
   return (
     <>
+      {packing && <PackingCrateChoice {...packing} named={packingNamed} loose={packingLoose}/>}
       <section aria-labelledby="empties-choice-heading" className="space-y-2">
         <h2 id="empties-choice-heading" className="sr-only">What came back?</h2>
         {expected && (
@@ -963,7 +971,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
           type="button"
           className="primary min-w-0 flex-1"
           disabled={
-            hasFieldErrors || !result || (state.mode === "exact" && !exactConfirmed) || (state.mode === "actual" && !actualHasException) || hasUnmatchedSaleEmpties(result) || Boolean(error) || depositBlocked
+            hasFieldErrors || !result || (state.mode === "exact" && !exactConfirmed) || (state.mode === "actual" && !actualHasException) || hasUnmatchedSaleEmpties(result) || Boolean(error) || depositBlocked || packingBlocked
           }
           onClick={() => {
             if (result) update(paymentStepAfterEmpties(draft, result));

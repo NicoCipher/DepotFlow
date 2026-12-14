@@ -1,3 +1,4 @@
+import { readPackingSaleDraft, readPackingDepositConfirmation, type PackingDepositConfirmation } from "./packing-sale-draft.ts";
 import { isUuid } from "./ids.ts";
 import { paymentMethods, type MultiMethodAmounts } from "./multi-tenders.ts";
 import type { SaleTenderMethod } from "./sale-tenders.ts";
@@ -82,6 +83,37 @@ export function setActiveSaleSaveUncertain(
   };
 }
 
+
+/** Persist the exact separately collected crate deposit and lock the sale in
+ * one local-draft mutation. An in-flight or changed draft is never rewritten. */
+export function lockActivePaidPackingSale(
+ state:SaleDrafts, expectedId:string, expectedResumedAt:string|null, expectedDraft:SaleDraft,
+ confirmation:PackingDepositConfirmation, ordinaryConfirmation?:PackingDepositConfirmation,
+):SaleDrafts {
+ const active=state.active;
+ const deposit=readPackingDepositConfirmation(confirmation);
+ const ordinaryDeposit=ordinaryConfirmation===undefined?undefined:readPackingDepositConfirmation(ordinaryConfirmation);
+ if (!active || !isSaleRequestId(expectedId) || active.id!==expectedId ||
+    (active.resumedAt??null)!==expectedResumedAt || active.saveUncertain ||
+    active.draft.step!=="review" || JSON.stringify(active.draft)!==JSON.stringify(expectedDraft))
+   throw new Error("The active sale changed. Check it again before recording the crate deposit.");
+ const packing=readPackingSaleDraft(active.draft.packing,active.draft.customerId);
+ if (!packing || packing==="needs_review" || !deposit)
+   throw new Error("The active sale needs a valid carry-crate deposit review.");
+ if (ordinaryConfirmation!==undefined&&!ordinaryDeposit)
+   throw new Error("Check the separate empties deposit before saving.");
+ // Do not silently preserve an old confirmation after the operator
+ // reopens a proved unsaved draft and re-reviews the current amounts.
+ const frozen={customerId:packing.customerId,selected:packing.selected,deposit,...(ordinaryDeposit?{ordinaryDeposit}:{})};
+ const next=updateActiveSale(state,expectedId,{packing:frozen},expectedId);
+ const locked=setActiveSaleSaveUncertain(next,expectedId,true);
+ const restored=readSaleDrafts(JSON.stringify(locked)).active;
+ if (restored?.id!==expectedId || restored.saveUncertain!==true ||
+     JSON.stringify(restored.draft.packing)!==JSON.stringify(locked.active?.draft.packing))
+   throw new Error("The active sale could not keep its deposit confirmations for recovery.");
+ return locked;
+}
+
 export function hasSaleWork(draft: SaleDraft) {
   return Boolean(draft.customerId || draft.lines.length);
 }
@@ -130,8 +162,11 @@ export function readSaleDrafts(raw: string | null): SaleDrafts {
 function cleanDraft(draft: SaleDraft): SaleDraft {
   // Preserve existing valid quantities and empties exactly; old saved drafts
   // predate the separate previous-debt payment field.
+  const {packing: rawPacking,...rest}=draft;
+  const packing=readPackingSaleDraft(rawPacking,draft.customerId);
   return {
-    ...draft,
+    ...rest,
+    ...(packing===undefined?{}:{packing}),
     oldDebtPaid: typeof draft.oldDebtPaid === "string" ? draft.oldDebtPaid : "0",
     paymentMode: draft.paymentMode === "split" ? "split" : draft.paymentMode === "multi" ? "multi" : "single",
     multiMethods: Array.isArray(draft.multiMethods) && draft.multiMethods.length <= 3 &&

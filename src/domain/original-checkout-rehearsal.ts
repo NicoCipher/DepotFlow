@@ -14,3 +14,8 @@ export function canWriteOriginalCheckoutRehearsal(disposableFlag:unknown,supabas
     ci==="true" && writeFlag==="I_VERIFY_SYNTHETIC_WRITES_ONLY" &&
     businessId==="a7300000-0000-4000-9000-000000000001";
 }
+
+/** Presentation-only crate fixture; cannot activate a hosted pilot or write. */
+export function canRehearsePackingChoice(selection:unknown,allowSyntheticWrite:unknown,pilot:unknown) {
+  return selection==="1" && allowSyntheticWrite===true && pilot===false;
+}

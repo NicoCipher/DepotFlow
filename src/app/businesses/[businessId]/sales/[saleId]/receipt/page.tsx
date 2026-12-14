@@ -1,3 +1,8 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
+import { isConfiguredPackingAccountDepot } from "@/domain/packing-account-access";
+import { readRegisteredPackingReceipt } from "@/domain/packing-owner-receipt";
+import { readTestPackingReceipt } from "@/domain/packing-sale-draft";
 import { randomUUID } from "node:crypto";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import { readSalePayments } from "@/lib/depot/sale-payments";
@@ -23,9 +28,10 @@ import { ShareReceipt } from "@/components/share-receipt";
 type ReceiptBusiness = { name: string; address: string; phone: string };
 
 export default async function BusinessSaleReceiptPage({
-  params,
+  params, searchParams,
 }: {
   params: Promise<{ businessId: string; saleId: string }>;
+  searchParams?: Promise<{packing?:string|string[]}>;
 }) {
   const { businessId, saleId } = await params;
   if (!isUuid(businessId) || !isUuid(saleId)) notFound();
@@ -58,10 +64,30 @@ export default async function BusinessSaleReceiptPage({
     .order("id");
   if (itemsError || !items) throw new Error("Could not load the saved sale details.");
 
-  const snapshot=sale.request_id
-    ? await supabase.rpc("check_business_deposit_sale_request",{
+  const configuredPacking=isConfiguredPackingAccountDepot(businessId,process.env.DEPOTFLOW_PACKING_ACCOUNT_DEPOT);
+  const packingFixture=!configuredPacking && sale.request_id && (await searchParams)?.packing==="1"
+    && canWriteOriginalCheckoutRehearsal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
+      process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,businessId);
+  const [snapshot,packingRead]=await Promise.all([
+    sale.request_id ? supabase.rpc("check_business_deposit_sale_request",{
       p_business_id:businessId,p_request_id:sale.request_id,p_close:false,
-    }) : null;
+    }) : null,
+    configuredPacking ? (supabase as SupabaseClient).rpc("owner_read_registered_packing_receipt",{
+      p_business:businessId,p_sale:sale.id,
+    }) : packingFixture ? (supabase as SupabaseClient).rpc("disposable_packing_check",{
+      p_business:businessId,p_request:sale.request_id,
+    }) : null,
+  ]);
+  const fixtureData=packingRead?.data;
+  const packingReceipt=packingRead && !packingRead.error ? (
+    configuredPacking ? readRegisteredPackingReceipt(packingRead.data,sale.id)
+      : fixtureData?.status==="saved" && fixtureData.saleId===sale.id
+        ? readTestPackingReceipt(fixtureData.packing ?? [],fixtureData.packingDeposit) : null
+  ) : null;
+  const carryCrates=packingReceipt?.items??null;
+  const packingDeposit=packingReceipt?.deposit;
+  const checkingPacking=Boolean(configuredPacking||packingFixture);
+  const carryCrateSharingBlocked=checkingPacking && (carryCrates===null || carryCrates.length>0);
   const detail=snapshot?.data;
   const knownOldSchema=Boolean(snapshot?.error && ["PGRST202","42883"].includes(snapshot.error.code));
   const hasSnapshot=Boolean(detail && typeof detail==="object" && !Array.isArray(detail) && detail.status==="saved" && detail.saleId===sale.id);
@@ -189,6 +215,20 @@ export default async function BusinessSaleReceiptPage({
           </div>)}
         </dl>
       </section>}
+      {carryCrates && carryCrates.length>0 && (
+        <section aria-label="Carry crates" className="rounded-2xl border border-[var(--rule)] px-4 py-3 text-sm">
+          <h2 className="font-extrabold">Carry crates</h2>
+          <ul className="mt-2 space-y-1">
+            {carryCrates.map(crate=><li key={crate.id} className="flex justify-between gap-3"><span>{crate.name}</span><strong>{crate.quantity}</strong></li>)}
+          </ul>
+          {packingDeposit ? (
+            <dl className="mt-2 flex justify-between gap-3">
+              <dt>Carry-crate deposit{sale.receipt_status==="voided" ? " (voided)" : " collected"}</dt>
+              <dd className="text-right font-bold tabular-nums">{formatSaleTicketNaira(packingDeposit.amount)} · {methodLabel(packingDeposit.method)}</dd>
+            </dl>
+          ) : <p className="mt-2">No crate deposit collected.</p>}
+        </section>
+      )}
       {deposit && <DepositReceiptSummary formatAmount={formatSaleTicketNaira} payment={deposit} voided={sale.receipt_status==="voided"} empties={empties} />}
       {account&&<AccountReceiptSummary formatAmount={formatSaleTicketNaira} account={account} voided={sale.receipt_status==="voided"} />}
       {allocations?.failed && <p role="status" className="text-sm">Later payments couldn’t load. The original checkout is shown.</p>}
@@ -204,7 +244,11 @@ export default async function BusinessSaleReceiptPage({
         <SalePaymentForm depot={businessId} sale={saleId} request={randomUUID()} saleDay={sale.business_date}
           today={businessDateInLagos()} remaining={settled.remaining} offers={allocations.data.offers} />}
       {!shareAllowed && <p role="status" className="rounded-xl border border-[var(--rule)] p-4 text-sm">Sharing is unavailable until the payment can be verified on the customer’s copy.</p>}
-      {shareAllowed && <section aria-label="Receipt sharing" className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] p-3 sm:p-4"><ShareReceipt
+      {checkingPacking && carryCrates?.length && sale.customer_id ? <Link className="depot-flow-control"
+        href={`/businesses/${businessId}/customers/${sale.customer_id}/returns?packingSale=${sale.id}`}>View carry-crate returns</Link> : null}
+      {checkingPacking && carryCrates===null && <p role="status" className="text-sm">Could not verify the carry-crate details. Try again.</p>}
+      {carryCrateSharingBlocked && <p role="status" className="text-sm">Sharing is unavailable until carry-crate details can be included in the customer’s copy.</p>}
+      {shareAllowed && !carryCrateSharingBlocked && <section aria-label="Receipt sharing" className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] p-3 sm:p-4"><ShareReceipt
         url={url}
         number={sale.receipt_number}
         qrDataUrl={qr}

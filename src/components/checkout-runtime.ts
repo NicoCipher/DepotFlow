@@ -20,6 +20,11 @@ export type CheckoutRuntime = {
   /** Current exact checkout is available only in the isolated rehearsal. */
   exactPricing?: boolean;
   exactPriceVersion?: ExactCheckoutPriceVersion;
+  packingPreviewOptions?: ReadonlyArray<import("@/domain/packing-crate-selection").PackingOption>;
+  packingSaveAvailable?:boolean;
+  registeredPackingSplitAvailable?:boolean;
+  packingCombinedDepositsAvailable?:boolean;
+  reviewPacking?(draft:Parameters<typeof saveSale>[1]):Promise<import("@/domain/packing-sale-draft").PackingDepositQuote|null>;
   refreshSaleCatalog: typeof refreshSaleCatalog;
   readBalance(customerId: string, signal: AbortSignal): Promise<Response>;
   requestSaleReview(customerId:string,signal?:AbortSignal):Promise<SaleReviewResult & {depositRates?:CheckoutDepositRates|null}>;
@@ -27,7 +32,7 @@ export type CheckoutRuntime = {
   saveSale(requestId:string,draft:Parameters<typeof saveSale>[1],confirmed:ConfirmedDepotPayment):Promise<CheckoutSaveResponse>;
   recoverSale(requestId:string,draft:Parameters<typeof saveSale>[1]):Promise<CheckoutSaveResponse>;
   /** Optional explicit close; the existing request is checked and fenced atomically. */
-  closeMissingSale?(requestId:string):Promise<CheckoutSaveResponse>;
+  closeMissingSale?(requestId:string,draft:Parameters<typeof saveSale>[1]):Promise<CheckoutSaveResponse>;
   splitEnabled: boolean;
   multiEnabled: boolean;
   links: {

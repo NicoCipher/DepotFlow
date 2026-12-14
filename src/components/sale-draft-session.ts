@@ -2,6 +2,7 @@
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { checkoutDraftStorage, type CheckoutDraftScope } from "@/domain/checkout-draft-scope";
 import { withBoundedSaleDraftLock } from "@/domain/sale-draft-lock";
+import type { PackingDepositConfirmation } from "@/domain/packing-sale-draft";
 import { transitionSaleToReview } from "@/domain/sale-review-transition";
 import {
   emptySaleDraft,
@@ -20,6 +21,7 @@ import {
   isSaleRequestId,
   replaceActiveSaleId,
   setActiveSaleSaveUncertain,
+  lockActivePaidPackingSale,
   recoverConfirmedUnsavedSplit,
   type SaleDrafts,
 } from "@/domain/sale-drafts";
@@ -146,6 +148,8 @@ export function useSaleDrafts(owner: string | CheckoutDraftScope) {
       const newId = crypto.randomUUID();
       return mutate((current) => recoverConfirmedUnsavedSplit(current, expectedId, newId));
     },
+    lockPaidPackingSave: (expectedId:string, expectedResumedAt:string|null, expectedDraft:SaleDraft, confirmed:PackingDepositConfirmation, ordinary?:PackingDepositConfirmation) =>
+      mutate((current) => lockActivePaidPackingSale(current, expectedId, expectedResumedAt, expectedDraft, confirmed, ordinary)),
     setSaveUncertain: (expectedId: string, value: boolean) =>
       mutate((current) =>
         setActiveSaleSaveUncertain(current, expectedId, value),

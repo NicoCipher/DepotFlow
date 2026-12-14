@@ -1,0 +1,229 @@
+{
+  "format": 1,
+  "rehearsalOnly": true,
+  "preconditions": "synthetic PG17.12 only; never interpreted as production baseline",
+  "steps": [
+    {
+      "group": "Core",
+      "path": "docs/release-evidence/candidate-packing-crate-ledger.sql",
+      "ref": "6cf357c3824c8991e94083acdd18bb543267a33c",
+      "blob": "3f6803c6e5a52356f56ee0b83ff84444cf928aaf",
+      "position": 1,
+      "reservations": {
+        "public.crate_types": "SHARE ROW EXCLUSIVE",
+        "public.customers": "SHARE ROW EXCLUSIVE",
+        "public.sales": "SHARE ROW EXCLUSIVE"
+      }
+    },
+    {
+      "group": "Core",
+      "path": "docs/release-evidence/candidate-packing-deposit-quote.sql",
+      "ref": "6cf357c3824c8991e94083acdd18bb543267a33c",
+      "blob": "11392e0f8948ed24b7c0e560490f9faf4a96075e",
+      "position": 2,
+      "reservations": {}
+    },
+    {
+      "group": "Core",
+      "path": "docs/release-evidence/candidate-paid-packing-checkout.sql",
+      "ref": "6cf357c3824c8991e94083acdd18bb543267a33c",
+      "blob": "75279d44c20f22c85825411df6605d5471b4bc90",
+      "position": 3,
+      "reservations": {
+        "auth.users": "SHARE ROW EXCLUSIVE",
+        "private.depot_deposit_term_revisions": "SHARE ROW EXCLUSIVE",
+        "public.customers": "SHARE ROW EXCLUSIVE",
+        "public.sales": "SHARE ROW EXCLUSIVE"
+      }
+    },
+    {
+      "group": "Core",
+      "path": "docs/release-evidence/candidate-packing-checkout-recovery.sql",
+      "ref": "6cf357c3824c8991e94083acdd18bb543267a33c",
+      "blob": "4ab99f0e216e23235659a22b5721b5c965277bae",
+      "position": 4,
+      "reservations": {}
+    },
+    {
+      "group": "Core",
+      "path": "docs/release-evidence/candidate-packing-checkout-options.sql",
+      "ref": "6cf357c3824c8991e94083acdd18bb543267a33c",
+      "blob": "4232be1460c3a0d3a7c06e478bef2317160c258d",
+      "position": 5,
+      "reservations": {
+        "private.businesses": "SHARE ROW EXCLUSIVE"
+      }
+    },
+    {
+      "group": "Core",
+      "path": "docs/release-evidence/candidate-scoped-packing-save.sql",
+      "ref": "6cf357c3824c8991e94083acdd18bb543267a33c",
+      "blob": "057cff60cbfa38a3518f770754b46f58db84c15e",
+      "position": 6,
+      "reservations": {}
+    },
+    {
+      "group": "Core",
+      "path": "docs/release-evidence/candidate-review-scoped-packing.sql",
+      "ref": "6cf357c3824c8991e94083acdd18bb543267a33c",
+      "blob": "84be764e802eceeac2e0b8a24821f449c6eebca5",
+      "position": 7,
+      "reservations": {}
+    },
+    {
+      "group": "Core",
+      "path": "docs/release-evidence/candidate-owner-packing-return.sql",
+      "ref": "6cf357c3824c8991e94083acdd18bb543267a33c",
+      "blob": "8d69db7ea9acf956190afadf938579d7216028f2",
+      "position": 8,
+      "reservations": {}
+    },
+    {
+      "group": "Core",
+      "path": "docs/release-evidence/candidate-packing-refund-record.sql",
+      "ref": "6cf357c3824c8991e94083acdd18bb543267a33c",
+      "blob": "612816145361d7785e91307739a1fc488e7d6c5b",
+      "position": 9,
+      "reservations": {
+        "auth.users": "SHARE ROW EXCLUSIVE",
+        "private.businesses": "SHARE ROW EXCLUSIVE"
+      }
+    },
+    {
+      "group": "Owner checkout",
+      "path": "docs/release-evidence/candidate-owner-service-packing-obligations.sql",
+      "ref": "6cf357c3824c8991e94083acdd18bb543267a33c",
+      "blob": "da8e030b3d56baebc7dfd55a227dd86bcc724578",
+      "position": 10,
+      "reservations": {}
+    },
+    {
+      "group": "Owner checkout",
+      "path": "docs/release-evidence/candidate-owner-review-packing-checkout.sql",
+      "ref": "6cf357c3824c8991e94083acdd18bb543267a33c",
+      "blob": "78cd70dd8a2f7343108b2afa89bf56848b74e4a8",
+      "position": 11,
+      "reservations": {}
+    },
+    {
+      "group": "Owner checkout",
+      "path": "docs/release-evidence/candidate-owner-save-packing-checkout.sql",
+      "ref": "6cf357c3824c8991e94083acdd18bb543267a33c",
+      "blob": "c40158fa672419d0baa9b4b18ea9a67155c4b883",
+      "position": 12,
+      "reservations": {}
+    },
+    {
+      "group": "Owner checkout",
+      "path": "docs/release-evidence/candidate-owner-packing-account-summary.sql",
+      "ref": "6cf357c3824c8991e94083acdd18bb543267a33c",
+      "blob": "d056d3bdd2151fabdb7ad22eb696cd1e337dc885",
+      "position": 13,
+      "reservations": {}
+    },
+    {
+      "group": "Pinned Count prerequisites",
+      "path": "docs/release-evidence/candidate-check-business-empty-crate-count.sql",
+      "ref": "7d5b338b733ed386d3da97887ba3ae7124532f50",
+      "blob": "c11ea9e95d3e8f23419f330bf35cba79381e8abb",
+      "position": 14,
+      "reservations": {}
+    },
+    {
+      "group": "Pinned Count prerequisites",
+      "path": "docs/release-evidence/candidate-close-business-empty-crate-count.sql",
+      "ref": "7d5b338b733ed386d3da97887ba3ae7124532f50",
+      "blob": "9e3d7ba97564ce6319f0a7108b95e6f06cb84642",
+      "position": 15,
+      "reservations": {
+        "private.business_empty_crate_counts": "SHARE ROW EXCLUSIVE",
+        "private.businesses": "SHARE ROW EXCLUSIVE"
+      }
+    },
+    {
+      "group": "Combined Count",
+      "path": "docs/release-evidence/candidate-packing-source-revision.sql",
+      "ref": "6cf357c3824c8991e94083acdd18bb543267a33c",
+      "blob": "311897f5b0e38286cf70353fd7cab41ab474b99a",
+      "position": 16,
+      "reservations": {
+        "auth.users": "SHARE ROW EXCLUSIVE",
+        "public.empty_crate_stock": "ACCESS EXCLUSIVE"
+      }
+    },
+    {
+      "group": "Combined Count",
+      "path": "docs/release-evidence/candidate-count-physical-crates-with-packing.sql",
+      "ref": "6cf357c3824c8991e94083acdd18bb543267a33c",
+      "blob": "a7d61a5a1393fbee6dc19f6f3bea1079d61583bb",
+      "position": 17,
+      "reservations": {
+        "auth.users": "SHARE ROW EXCLUSIVE",
+        "private.business_empty_crate_counts": "SHARE ROW EXCLUSIVE"
+      }
+    },
+    {
+      "group": "Combined Count",
+      "path": "docs/release-evidence/candidate-compose-crate-count-recovery.sql",
+      "ref": "6cf357c3824c8991e94083acdd18bb543267a33c",
+      "blob": "edb115af9f21a156ed687178860025bfec15d8dc",
+      "position": 18,
+      "reservations": {}
+    },
+    {
+      "group": "Account and receipt",
+      "path": "docs/release-evidence/candidate-owner-packing-account-access.sql",
+      "ref": "6cf357c3824c8991e94083acdd18bb543267a33c",
+      "blob": "a4f62063f44d8cec1390946197bf4efb5a346c85",
+      "position": 19,
+      "reservations": {}
+    },
+    {
+      "group": "Account and receipt",
+      "path": "docs/release-evidence/candidate-owner-packing-receipt.sql",
+      "ref": "6cf357c3824c8991e94083acdd18bb543267a33c",
+      "blob": "5a4a70865e3c82ba97ccbffdfd1966e840babec3",
+      "position": 20,
+      "reservations": {}
+    },
+    {
+      "group": "Scoped service",
+      "path": "docs/release-evidence/candidate-packing-service-write-scope.sql",
+      "ref": "6cf357c3824c8991e94083acdd18bb543267a33c",
+      "blob": "5f557f8a2d48a993952b3162ceafff8c74e41723",
+      "position": 21,
+      "reservations": {
+        "private.businesses": "SHARE ROW EXCLUSIVE"
+      }
+    },
+    {
+      "group": "Scoped service",
+      "path": "docs/release-evidence/candidate-packing-service-request-status.sql",
+      "ref": "6cf357c3824c8991e94083acdd18bb543267a33c",
+      "blob": "af6f54dd2ba721b782a4396ff9e765372a495b21",
+      "position": 22,
+      "reservations": {}
+    },
+    {
+      "group": "Registered Count",
+      "path": "docs/release-evidence/candidate-owner-packing-count-review.sql",
+      "ref": "6cf357c3824c8991e94083acdd18bb543267a33c",
+      "blob": "a45d424bc88a3a81847d86a78b0dbcd6105a0ba5",
+      "position": 23,
+      "reservations": {
+        "private.businesses": "SHARE ROW EXCLUSIVE",
+        "public.crate_types": "SHARE ROW EXCLUSIVE"
+      }
+    },
+    {
+      "group": "Registered Count",
+      "path": "docs/release-evidence/candidate-owner-registered-packing-count-write.sql",
+      "ref": "6cf357c3824c8991e94083acdd18bb543267a33c",
+      "blob": "a99d4a899ed9258982dd246e305257872326a208",
+      "position": 24,
+      "reservations": {
+        "private.business_empty_crate_counts": "SHARE ROW EXCLUSIVE"
+      }
+    }
+  ]
+}

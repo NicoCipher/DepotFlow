@@ -1,4 +1,5 @@
 import { formatQuantity, toBottles, validateStock } from "./quantity.ts";
+import { readPackingSaleDraft, type PackingSaleDraft } from "./packing-sale-draft.ts";
 import { normalizePhone } from "./customers.ts";
 import { formatNaira } from "./products.ts";
 import { emptyMultiAmounts, paymentMethods, type MultiMethodAmounts } from "./multi-tenders.ts";
@@ -287,6 +288,7 @@ export function matchesSaleCustomer(customer: SaleCustomer, query: string) {
 }
 export type SaleDraft = {
   customerId: string;
+  packing?: PackingSaleDraft;
   lines: DraftLine[];
   step:
     | "customer"
@@ -333,7 +335,7 @@ export type SaleDraft = {
 /** Only customer-bound decisions require an extra confirmation when switching accounts. */
 export function hasCustomerBoundSaleWork(draft: SaleDraft): boolean {
   const empties = draft.emptiesV2;
-  return draft.lines.length > 0 ||
+  return draft.lines.length > 0 || draft.packing !== undefined ||
     Number(draft.paid) > 0 || Number(draft.oldDebtPaid) > 0 ||
     Boolean(draft.paymentMethod) ||
     (draft.paymentMode !== "single") ||
@@ -354,6 +356,7 @@ export function changeSaleCustomer(draft: SaleDraft, customerId: string): Partia
   if (draft.customerId === customerId) return { customerId, step: "drinks" };
   return {
     customerId,
+    ...(draft.packing===undefined?{}:{packing:undefined}),
     step: "drinks",
     paid: "0",
     oldDebtPaid: "0",
@@ -395,7 +398,7 @@ export function saleSaveConfirmationKey(draft: SaleDraft, currentOldDebt: number
     draft.paymentMode, draft.splitCash, draft.splitTransfer, draft.splitCashToSale,
     draft.multiMethods, draft.multiReceived, draft.multiOldDebt,
     draft.businessDate,
-    currentOldDebt, reviewedAmount,
+    currentOldDebt, reviewedAmount, ...(draft.packing===undefined?[]:[draft.packing]),
   ]);
 }
 
@@ -507,9 +510,12 @@ export function readSaleDraft(raw: string | null): SaleDraft {
     const legacyNeedsReentry = !hasV2Empties && d.allEmpties === false;
     const unconfirmedExact = !legacyNeedsReentry && rawEmpties.mode !== "actual" &&
       (typeof rawEmpties.confirmedAllReturned !== "string" || !rawEmpties.confirmedAllReturned);
+    const {packing: rawPacking,...rest}=d;
+    const packing=readPackingSaleDraft(rawPacking,d.customerId);
     return {
       ...emptySaleDraft,
-      ...d,
+      ...rest,
+      ...(packing===undefined?{}:{packing}),
       step:
         (legacyNeedsReentry || unconfirmedExact) && (d.step === "payment" || d.step === "review")
           ? "empties"

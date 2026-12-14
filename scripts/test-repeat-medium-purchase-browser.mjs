@@ -309,9 +309,11 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await summary.press("Enter");
   assert.equal(await attention.getByRole("link",{name:/Paused sales/}).count(),0);
   await quickPrice.click();
-  await page.getByRole("heading",{name:"Set selling prices",exact:true}).waitFor();
-  const priceItem=page.getByRole("listitem").filter({hasText:"Medium Heineken"});
-  const field=priceItem.getByLabel("New crate price (₦)",{exact:true});
+  await page.getByRole("heading",{name:"Selling prices",exact:true}).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("pending"),"1");
+  await page.getByRole("button",{name:/^Needs price/}).and(page.locator('[aria-pressed="true"]')).waitFor();
+  const priceItem=page.getByRole("list",{name:"Crate selling prices"}).getByRole("listitem").filter({hasText:"Medium Heineken"});
+  const field=priceItem.getByRole("textbox",{name:/^New crate price \(₦\).*Medium Heineken/});
   if (!(await field.isVisible())) await priceItem.locator("summary").click();
   await field.fill("19000");
   await priceItem.getByRole("button",{name:"Save price",exact:true}).click();
@@ -465,6 +467,27 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   const newNone=noOut.data.recent.find(r=>!afterGroups.data.recent.some(old=>old.id===r.id));
   assert.ok(newNone&&newNone.lines.length===1&&newNone.lines[0].fullCratesOut===0);
   console.log("PASS: None sent saves a full-crate purchase without deducting any empties.");
+
+  // Both return receipts in this fixture were already posted to stock by
+  // the brewery-pool writer. They must not return as uncounted older returns.
+  const emptyStock=await ownerClient.rpc("owner_brewery_surplus_empty_stock",{
+    p_business_id:depot,p_include_returns:true,p_offset:0
+  });
+  assert.ifError(emptyStock.error);
+  assert.deepEqual(emptyStock.data.returns,[]);
+  assert.deepEqual(emptyStock.data.totals,noOut.data.returnedCrateStock);
+  assert.equal((await page.goto(`${base}/businesses/${depot}/stock/empties`)).status(),200);
+  await page.getByRole("heading",{name:"Empty crates",exact:true}).waitFor();
+  for(const [brewery,label] of [["NB","NB"],["IB","International Breweries"],["GN","Guinness"]]){
+    const group=page.locator("summary").filter({
+      has:page.getByText(label,{exact:true})
+    });
+    assert.equal((await group.locator("strong").textContent()).trim(),`${emptyStock.data.totals[brewery]??0} complete sets`);
+  }
+  await page.getByText("No older returns to review.",{exact:true}).waitFor();
+  assert.equal(await page.getByText("Review older returns",{exact:true}).count(),0);
+  assert.equal(await page.getByRole("heading",{name:"Count empty crates",exact:true}).count(),0);
+  console.log("PASS: ordinary Empty Crates shows exact brewery totals and does not offer to count posted returns again.");
 
 
 }

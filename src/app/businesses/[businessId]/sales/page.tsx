@@ -1,18 +1,21 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { parsePackingOptions } from "@/domain/packing-crate-selection";
 import { EXACT_CHECKOUT_PRICE_VERSION } from "@/domain/exact-checkout-review";
 import { readDepotCheckoutPriceVersion } from "@/lib/businesses/sales-availability";
 import { getDepotPageSession, readDepotPageMemberships, readPageOriginalPilotAccess, readPageSalesReadiness } from "@/lib/businesses/depot-page-session";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { isConfiguredPackingAccountDepot, isConfiguredPackingCombinedDepositsDepot, isConfiguredPackingSalesDepot } from "@/domain/packing-account-access";
 import { isUuid } from "@/domain/ids";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import { loadDepotCheckoutCatalogue } from "@/lib/businesses/checkout-catalogue";
 import { BusinessCheckout } from "./business-checkout";
 import { OriginalCheckoutRehearsal,PausedOriginalCheckoutRehearsal } from "./original-checkout-rehearsal";
-import { canRehearseOriginalCheckout,canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
+import { canRehearsePackingChoice,canRehearseOriginalCheckout,canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
 
 export default async function BusinessSalesPage({params,searchParams}:{
   params:Promise<{businessId:string}>;
-  searchParams:Promise<{rehearseOriginal?:string|string[];exactPricing?:string|string[];paused?:string|string[]}>;
+  searchParams:Promise<{rehearseOriginal?:string|string[];exactPricing?:string|string[];paused?:string|string[];packCrate?:string|string[]}>;
 }) {
   const {businessId}=await params;
   if(!isUuid(businessId)) notFound();
@@ -33,10 +36,13 @@ export default async function BusinessSalesPage({params,searchParams}:{
   // The database is the release authority. Do not depend on a public
   // Vercel environment flag that can drift from the tenant write gate.
   const pilot=rehearse?"not_selected":await readPageOriginalPilotAccess(supabase,businessId);
+  const registeredPackingRecovery=!rehearse &&
+    isConfiguredPackingAccountDepot(businessId,process.env.DEPOTFLOW_PACKING_ACCOUNT_DEPOT);
+  const packingRequested=canRehearsePackingChoice(search.packCrate,allowSyntheticWrite,pilot==="ready");
   const readiness=pilot==="ready"?"ready":pilot==="paused"?"sales_off":pilot==="unavailable"?"recovery_unavailable":await readPageSalesReadiness(supabase,businessId);
   if (readiness !== "ready") {
     if(allowSyntheticWrite||pilot==="paused") return <PausedOriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId}
-      pilot={pilot==="paused"} key={accountDepotKey}/>;
+      pilot={pilot==="paused"} registeredPackingRecovery={registeredPackingRecovery} packingRehearsal={packingRequested} key={accountDepotKey}/>;
     return (
       <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
         <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
@@ -59,7 +65,7 @@ export default async function BusinessSalesPage({params,searchParams}:{
   }
 
   function checkoutUnavailable(message: string) {
-    if(pilot==="ready") return <><p role="alert">{message}</p><PausedOriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId} pilot/></>;
+    if(pilot==="ready") return <><p role="alert">{message}</p><PausedOriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId} pilot registeredPackingRecovery={registeredPackingRecovery}/></>;
     return <section className="mx-auto max-w-2xl space-y-5 pb-8">
       <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
       <h1 className="text-2xl font-extrabold">Record a sale</h1>
@@ -77,9 +83,21 @@ export default async function BusinessSalesPage({params,searchParams}:{
 
   if(pilot==="ready"&&(!catalog.products.length||!catalog.customers.length))
     return checkoutUnavailable("Add available drinks and a customer before recording a sale.");
+  const registeredPackingIssuance=pilot==="ready" && liveExact===EXACT_CHECKOUT_PRICE_VERSION &&
+    isConfiguredPackingSalesDepot(businessId,process.env.DEPOTFLOW_PACKING_ACCOUNT_DEPOT,process.env.DEPOTFLOW_PACKING_SALES_DEPOT);
+  const registeredPackingCombinedDeposits=registeredPackingIssuance&&isConfiguredPackingCombinedDepositsDepot(
+    businessId,process.env.DEPOTFLOW_PACKING_ACCOUNT_DEPOT,process.env.DEPOTFLOW_PACKING_SALES_DEPOT,
+    process.env.DEPOTFLOW_PACKING_COMBINED_DEPOSITS_DEPOT);
+  const packingPreview = packingRequested||registeredPackingIssuance
+    ? await (supabase as SupabaseClient).rpc("owner_packing_checkout_options",{p_business:businessId})
+    : null;
+  const packingPreviewOptions = packingPreview && !packingPreview.error
+    ? parsePackingOptions(packingPreview.data)
+    : undefined;
   if(rehearse||pilot==="ready") return <OriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId}
     businessName={business.business_name} catalog={catalog} depositRates={depositRates}
-    allowSyntheticWrite={allowSyntheticWrite} exactPriceVersion={liveExact ?? (allowSyntheticWrite&&search.exactPricing==="1"&&process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true" ? EXACT_CHECKOUT_PRICE_VERSION : undefined)} pilot={pilot==="ready"} initiallyShowPaused={pilot==="ready" && search.paused==="1"}/>;
+    allowSyntheticWrite={allowSyntheticWrite}
+    registeredPackingIssuance={registeredPackingIssuance} registeredPackingCombinedDeposits={registeredPackingCombinedDeposits} registeredPackingRecovery={registeredPackingRecovery} packingRehearsal={packingRequested} packingPreviewOptions={packingPreviewOptions} exactPriceVersion={liveExact ?? (allowSyntheticWrite&&search.exactPricing==="1"&&process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true" ? EXACT_CHECKOUT_PRICE_VERSION : undefined)} pilot={pilot==="ready"} initiallyShowPaused={pilot==="ready" && search.paused==="1"}/>;
 
   return <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
     <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>

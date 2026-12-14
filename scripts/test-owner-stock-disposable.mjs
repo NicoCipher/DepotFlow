@@ -1,5 +1,7 @@
 // In-process disposable PostgreSQL; never accepts a connection string.
 import fs from "node:fs";
+import { createHash } from "node:crypto";
+import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
 import { uuid_ossp } from "@electric-sql/pglite/contrib/uuid_ossp";
@@ -72,6 +74,19 @@ try {
  await db.exec("rollback to savepoint pilot_handoff;");
 } catch(e) {console.error("Pilot handoff",e.message,e.code,e.detail,e.where);throw new Error("Pilot opening acceptance failed");}
 console.log("PASS: exact owner attestation, missing returns, stale review, audited activation, and sales still paused");
+await db.exec("savepoint packing_opening_provenance;");
+await db.exec(pilotTable);
+await db.exec(pilotActivation);
+for (const name of ["packing-crate-ledger", "packing-source-revision"]) {
+  const candidate = fs.readFileSync("docs/release-evidence/candidate-" + name + ".sql","utf8");
+  if (!/^begin;/m.test(candidate) || !/\ncommit;\s*$/.test(candidate))
+    throw new Error("Packing candidate transaction shape changed");
+  await db.exec(candidate.replace(/^begin;$/m,"").replace(/\ncommit;\s*$/,""));
+}
+await go("docs/release-evidence/verify-packing-opening-provenance.sql");
+await db.exec("rollback to savepoint packing_opening_provenance;");
+console.log("PASS: a held opening crate cannot move into packing; verified posting and active transfer conserve one crate.");
+
 await db.exec(`${reconcile}\n${depositTerms}\n${depositSettings}\nrollback;`);
 console.log("PASS: tenant-owned deposit rates, exact packaging, isolated settings saves and stale-write protection");
 console.log("PASS: verified bare-crate reconciliation, audit replay and stock conflict protection");
@@ -205,4 +220,127 @@ await go("supabase/tests/business-browser/verify_first_medium_nb_pool_purchase.s
 await go("docs/release-evidence/candidate-repeat-medium-nb-purchases.sql");
 await go("supabase/tests/business-browser/verify_repeat_medium_nb_purchases.sql");
 console.log("PASS: exact Medium NB SQL preserves repeat receipts, stock, stale checks and depot isolation");
+
+for (const name of [
+  "exact-checkout-kobo-quote", "exact-sale-line-precision", "exact-receipt-rounding",
+  "tenant-exact-sale-writer", "exact-checkout-pilot-capability", "exact-per-line-cutover",
+  "walk-in-exact-price-order",
+]) await go("docs/release-evidence/candidate-"+name+".sql");
+await go("docs/release-evidence/candidate-packing-crate-ledger.sql");
+await go("docs/release-evidence/candidate-packing-source-revision.sql");
+await go("docs/release-evidence/candidate-count-physical-crates-with-packing.sql");
+await go("docs/release-evidence/candidate-owner-packing-count-review.sql");
+const scopedCountFixture = fs.readFileSync("docs/release-evidence/verify-packing-scoped-v4.sql","utf8");
+const packingCountPreviewAssertions = fs.readFileSync("docs/release-evidence/verify-owner-packing-count-review.sql","utf8");
+if (!/\nrollback;\s*$/.test(scopedCountFixture)) throw new Error("Packing Count preview fixture must roll back");
+
+const countRecoveryRoot = process.env.DEPOTFLOW_PINNED_COUNT_RECOVERY_FIXTURE;
+if (countRecoveryRoot) {
+  const pin = [
+    ["check", "36fda14735c306984a8d321d68623b14430523e13e984b7898973a22aa5039f5"],
+    ["close", "cc9d34b4a01ceb4ed23039931520c7c00c526e482e05823033fdd64852d55374"],
+  ];
+  for (const [name, digest] of pin) {
+    const bytes = fs.readFileSync(join(countRecoveryRoot, "docs/release-evidence",
+      "candidate-" + name + "-business-empty-crate-count.sql"));
+    if (createHash("sha256").update(bytes).digest("hex") !== digest)
+      throw new Error("Pinned count recovery fixture changed: " + name);
+    await db.exec(bytes.toString("utf8"));
+  }
+  await go("docs/release-evidence/candidate-compose-crate-count-recovery.sql");
+  await go("docs/release-evidence/candidate-owner-registered-packing-count-write.sql");
+  const countWriteAssertions = fs.readFileSync("docs/release-evidence/verify-owner-registered-packing-count-write.sql","utf8");
+  const recoveryAssertions = fs.readFileSync("docs/release-evidence/verify-composed-crate-count-recovery.sql","utf8");
+  await db.exec(scopedCountFixture.replace(/\nrollback;\s*$/, () => "\n" + recoveryAssertions + "\n" + packingCountPreviewAssertions + "\n" + countWriteAssertions + "\nrollback;"));
+  console.log("PASS: scoped Count write works with the broad gate off; an ordinary direct count is denied and its own scoped receipt survives pause.");
+  console.log("PASS: full-schema composed count recovers original date and packing split, denies another owner, and rolls back after cancellation.");
+} else {
+  await db.exec(scopedCountFixture.replace(/\nrollback;\s*$/, () => "\n" + packingCountPreviewAssertions + "\nrollback;"));
+}
+console.log("PASS: exact registered Count preview is read-only, default disabled, and scoped to owner and crate.");
+console.log("PASS: physical count of three preserves two ordinary and one reserved packing crate.");
+console.log("PASS: packing stock reclassification rejects stale 2→1→2 reviews and preserves exact replay.");
+console.log("PASS: scoped v4 named packing saves exactly once with original receipt and rolls back on shortage.");
+await go("docs/release-evidence/candidate-packing-deposit-quote.sql");
+await go("docs/release-evidence/verify-packing-deposit-quote.sql");
+console.log("PASS: packing quote uses exact owner crate-only rates; stale, changed, and forged terms are rejected.");
+await go("docs/release-evidence/candidate-paid-packing-checkout.sql");
+await go("docs/release-evidence/candidate-packing-checkout-recovery.sql");
+await go("docs/release-evidence/candidate-packing-checkout-options.sql");
+await go("docs/release-evidence/candidate-scoped-packing-save.sql");
+await go("docs/release-evidence/candidate-owner-save-packing-checkout.sql");
+await go("docs/release-evidence/verify-owner-save-packing-checkout-acl.sql");
+const scopedPackingPath="docs/release-evidence/verify-scoped-packing-save.sql";
+const scopedPackingFixture=fs.readFileSync(scopedPackingPath,"utf8");
+if(!scopedPackingFixture.includes("private.save_scoped_paid_packing(")||!scopedPackingFixture.includes("private.save_scoped_no_deposit_packing(")
+   ||!/\nrollback;\s*$/.test(scopedPackingFixture)) throw new Error("Unexpected scoped packing fixture");
+await db.exec(scopedPackingFixture
+ .replace(/(?<!\x27)private\.save_scoped_paid_packing\(/g,"public.owner_save_paid_packing_checkout(")
+ .replace(/(?<!\x27)private\.save_scoped_no_deposit_packing\(/g,"public.owner_save_no_deposit_packing_checkout("));
+console.log("PASS: owner packing write candidates preserve scope, pause, exact paid receipt and replay without a fallback.");
+await go("docs/release-evidence/verify-scoped-packing-save.sql");
+console.log("PASS: packing save honors the scoped pause and can recover the original receipt.");
+const packingPaidFixture=fs.readFileSync("docs/release-evidence/verify-paid-packing-checkout.sql","utf8");
+if (!/\nrollback;\s*$/.test(packingPaidFixture)) throw new Error("Paid packing fixture must roll back by default");
+await db.exec(packingPaidFixture.replace(/\nrollback;\s*$/, "\ncommit;"));
+await go("docs/release-evidence/verify-packing-checkout-recovery.sql");
+console.log("PASS: separate Check Sale request recovers paid packing while paused without saving again or exposing another depot.");
+console.log("PASS: scoped paid packing records a separate tender exactly once, never adds to drink revenue or customer debt.");
+await go("docs/release-evidence/verify-combined-packing-deposits.sql");
+console.log("PASS: distinct ordinary and packing deposits commit together or both roll back; recovery and retry preserve each amount.");
+await go("docs/release-evidence/verify-packing-split-and-old-balance.sql");
+const mixedPackingFixture=fs.readFileSync("docs/release-evidence/verify-packing-split-and-old-balance.sql","utf8");
+const exactOwnerAnchor=" perform set_config('request.jwt.claim.sub',owner,true);";
+if(mixedPackingFixture.split(exactOwnerAnchor).length!==2||!mixedPackingFixture.includes("private.save_named_sale_with_paid_packing(")
+   ||!/\nrollback;\s*$/.test(mixedPackingFixture)) throw new Error("Unexpected mixed packing fixture");
+await db.exec(mixedPackingFixture
+ .replace(exactOwnerAnchor,exactOwnerAnchor+"\n insert into private.packing_checkout_gate(business_id,enabled) values(d,true) on conflict(business_id) do update set enabled=true;")
+ .replaceAll("private.save_named_sale_with_paid_packing(","public.owner_save_paid_packing_checkout("));
+console.log("PASS: split drink tender, previous balance, and both deposit receipts save and recover atomically.");
+await go("docs/release-evidence/candidate-owner-packing-return.sql");
+await go("docs/release-evidence/verify-owner-packing-return.sql");
+console.log("PASS: owner packing return restores one crate and records refund due without paying it.");
+await go("docs/release-evidence/candidate-packing-refund-record.sql");
+await db.exec("begin; set local statement_timeout='5s'; select private.seed_scoped_packing_refund_claims('a7300000-0000-4000-9000-000000000001'); commit;");
+await go("docs/release-evidence/verify-packing-refund-record.sql");
+await go("docs/release-evidence/candidate-owner-service-packing-obligations.sql");
+await go("docs/release-evidence/verify-owner-service-packing-obligations.sql");
+await go("docs/release-evidence/candidate-owner-packing-account-summary.sql");
+await go("docs/release-evidence/verify-owner-packing-account-summary.sql");
+await go("docs/release-evidence/candidate-owner-packing-account-access.sql");
+await go("docs/release-evidence/verify-owner-packing-account-access.sql");
+await go("docs/release-evidence/candidate-owner-packing-receipt.sql");
+await go("docs/release-evidence/verify-owner-packing-receipt.sql");
+console.log("PASS: selected owner reads immutable carry-crate sale receipt, ordinary receipt and paid deposit independently of issuance.");
+console.log("PASS: owner-only packing balance access survives paused or removed issuance gate; unrelated depots remain off.");
+console.log("PASS: a signed owner retains an exact packing debt summary after issuance pauses, with bounded details.");
+console.log("PASS: scoped authenticated owner can service exact carry-crate obligations while both checkout gates are off.");
+console.log("PASS: owner records packing refund once without moving stock or money; transfer evidence cannot be reused.");
+await go("docs/release-evidence/verify-packing-checkout-options.sql");
+console.log("PASS: packing options default off and exclude unverified stock.");
+await go("docs/release-evidence/verify-no-deposit-packing-tenders.sql");
+const noDepositFixture=fs.readFileSync("docs/release-evidence/verify-no-deposit-packing-tenders.sql","utf8");
+if(!noDepositFixture.includes("private.save_scoped_no_deposit_packing(")||!/\nrollback;\s*$/.test(noDepositFixture))
+ throw new Error("Unexpected no-deposit packing fixture");
+await db.exec(noDepositFixture.replace(/(?<!\x27)private\.save_scoped_no_deposit_packing\(/g,"public.owner_save_no_deposit_packing_checkout("));
+console.log("PASS: public packing write candidates preserve mixed tender, old balance, and separate ordinary and packing deposits.");
+console.log("PASS: no-deposit carry crate preserves mixed tenders and prior balance.");
+await go("docs/release-evidence/candidate-review-scoped-packing.sql");
+await go("docs/release-evidence/verify-review-scoped-packing.sql");
+await go("docs/release-evidence/candidate-owner-review-packing-checkout.sql");
+await go("docs/release-evidence/verify-owner-review-packing-checkout.sql");
+console.log("PASS: authenticated packing options and quotes stay scoped; exact packing recovery survives pause without writes.");
+console.log("PASS: packing review quotes actual crate-only terms or zero without writing a sale.");
+await go("supabase/tests/business-browser/install_disposable_packing_review.sql");
+await go("supabase/tests/business-browser/verify_disposable_packing_review.sql");
+console.log("PASS: armed synthetic actor can review and recover with no other client privileges.");
+await go("supabase/tests/business-browser/install_disposable_packing_save.sql");
+await go("supabase/tests/business-browser/verify_disposable_packing_save_acl.sql");
+console.log("PASS: disposable carry-crate save blocks unrelated role access.");
+await go("docs/release-evidence/candidate-packing-service-write-scope.sql");
+await go("docs/release-evidence/candidate-packing-service-request-status.sql");
+await go("docs/release-evidence/verify-packing-service-write-scope.sql");
+console.log("PASS: registered return and refund writes are guarded independently; saved state remains readable on pause.");
 } finally {await db.close();}
+
+await import("./test-owner-packing-account-window.mjs");

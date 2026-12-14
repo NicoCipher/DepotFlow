@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canRehearseOriginalCheckout,canWriteOriginalCheckoutRehearsal } from "./original-checkout-rehearsal.ts";
+import { canRehearsePackingChoice,canRehearseOriginalCheckout,canWriteOriginalCheckoutRehearsal } from "./original-checkout-rehearsal.ts";
 
 test("only the explicitly selected disposable loopback rehearsal can mount",()=>{
   const flag="I_VERIFY_DISPOSABLE_LOOPBACK_ONLY",loopback="http://127.0.0.1:54321";
@@ -20,4 +20,12 @@ test("writing requires loopback, a second explicit CI switch and the synthetic d
   assert.equal(canWriteOriginalCheckoutRehearsal(flag,url,undefined,safe,depot),false);
   assert.equal(canWriteOriginalCheckoutRehearsal(flag,"https://example.supabase.co","true",safe,depot),false);
   assert.equal(canWriteOriginalCheckoutRehearsal(flag,url,"true",safe,"a7300000-0000-4000-9000-000000000002"),false);
+});
+
+test("packing preview is only available on explicitly selected synthetic checkout",()=>{
+  assert.equal(canRehearsePackingChoice("1",true,false),true);
+  assert.equal(canRehearsePackingChoice("1",false,false),false);
+  assert.equal(canRehearsePackingChoice("1",true,true),false);
+  assert.equal(canRehearsePackingChoice(undefined,true,false),false);
+  assert.equal(canRehearsePackingChoice(["1"],true,false),false);
 });
