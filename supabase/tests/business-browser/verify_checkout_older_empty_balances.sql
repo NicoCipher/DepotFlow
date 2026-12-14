@@ -521,6 +521,21 @@ begin
     set constraints private.require_checkout_older_empty_credit_receipt deferred;
     set constraints private.require_checkout_extra_empty_input_sale deferred;
     tenders := case when fixture.credit_crate then '[{"method":"cash","amount":700},{"method":"transfer","amount":1300}]'::jsonb else null end;
+    if fixture.credit_crate then
+      if not exists(select from private.checkout_extra_empty_pilot where singleton and not enabled and business_id is null)
+      then raise exception 'Extra-empty checkout did not install paused and unassigned'; end if;
+      begin
+        perform pg_temp.compose_extra_return_checkout(depot,fixture.customer,fixture.request,today,2000,lines,reviewed,tenders);
+        raise exception 'Ordinary enrollment unexpectedly activated extra returns' using errcode='PT130';
+      exception when insufficient_privilege then
+        if sqlerrm<>'Extra-empty checkout is not enrolled' then raise; end if;
+      end;
+      if exists(select from private.checkout_extra_empty_request_inputs where business_id=depot and request_id=fixture.request)
+         or (select quantity from public.crate_obligations where business_id=depot and customer_id=fixture.customer and crate_type_id=crate) is distinct from 1
+         or (select total_bottles from public.stock where business_id=depot and product_id=castle) is distinct from stock_before
+      then raise exception 'Unenrolled extra checkout changed a request, stock or crate debt'; end if;
+      update private.checkout_extra_empty_pilot set enabled=true,business_id=depot where singleton;
+    end if;
     receipt := pg_temp.compose_extra_return_checkout(depot,fixture.customer,fixture.request,today,2000,lines,reviewed,tenders);
     v_mixed_sale := (receipt->>'id')::uuid;
     set constraints private.require_checkout_older_empty_credit_receipt immediate;
@@ -572,7 +587,8 @@ do $extra_recovery_acl$
 begin
  if exists (
   select from unnest(array['anon','authenticated','service_role']) role_name
-  where has_function_privilege(role_name,'private.check_checkout_extra_empty_receipt(uuid,uuid,boolean)','execute')
+  where has_table_privilege(role_name,'private.checkout_extra_empty_pilot','SELECT,INSERT,UPDATE,DELETE')
+     or has_function_privilege(role_name,'private.check_checkout_extra_empty_receipt(uuid,uuid,boolean)','execute')
      or has_function_privilege(role_name,'private.save_checkout_with_extra_empties(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb,integer,integer,text,bigint,integer,text)','execute')
      or has_function_privilege(role_name,'private.assert_checkout_extra_empty_receipt(private.checkout_extra_empty_request_inputs,uuid)','execute')
  ) then raise exception 'Staged extra checkout helpers acquired direct API grants'; end if;
@@ -686,6 +702,7 @@ begin
     if sqlerrm<>'No verified special checkout receipt' then raise; end if;
   end;
   update private.full_checkout_pilot set enabled=false where singleton;
+  update private.checkout_extra_empty_pilot set enabled=false where singleton;
   status := private.check_checkout_extra_empty_receipt(depot,req,false);
   proof := jsonb_build_array(jsonb_build_object('kind','bottle','type','Synthetic Goldberg','disposition','hold','quantity',2),
     jsonb_build_object('kind','crate','type',crate,'disposition','older_debt','quantity',1,'previousOwed',1,'remainingBeforeSale',0));

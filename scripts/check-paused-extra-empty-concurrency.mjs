@@ -142,4 +142,39 @@ export async function verifyExtraEmptyConcurrency({owner, controller, reader}) {
    console.log(commitFirst?"PASS: distinct requests cannot both consume the same earlier NB crate; stale request left no sale, hold, or request row":"PASS: after the first request rolls back, the waiting distinct sale consumes the older NB crate once");
   }
 
+  // Pausing only the extra-return cohort must also wait for a commit and
+  // must not turn off the existing ordinary checkout pilot.
+  for (const commit of [true,false]) {
+    const customer=key("61"), request=key(commit?"9201":"9202");
+    const reviewed={currentReturns:{crates:[],bottles:[]},
+      held:[{kind:"bottle",type:"Synthetic Goldberg",quantity:1,disposition:"hold"}],credits:[]};
+    const call=queryFor(customer,request,reviewed);
+    await controller.query("update private.full_checkout_pilot set enabled=true where singleton");
+    await controller.query("update private.checkout_extra_empty_pilot set enabled=true where singleton");
+    const before=await state(customer,request);
+    await owner.query("begin");
+    await owner.query("select set_config('request.jwt.claim.sub',$1,true)",[actor]);
+    const result=(await owner.query(...call)).rows[0].r;
+    const pause=controller.query("update private.checkout_extra_empty_pilot set enabled=false where singleton").then(()=>null,e=>e);
+    let observed=false;
+    for(let i=0;i<80;i++){
+      if((await reader.query("select $1::int=any(pg_blocking_pids($2)) blocked",[ownerPid,controllerPid])).rows[0].blocked){observed=true;break;}
+      await delay(20);
+    }
+    assert.ok(observed,"extra-return pilot pause must wait for checkout");
+    await owner.query(commit?"commit":"rollback");
+    assert.equal(await pause,null);
+    assert.equal((await reader.query("select enabled from private.full_checkout_pilot where singleton")).rows[0].enabled,true);
+    const after=await state(customer,request);
+    assert.deepEqual(after,commit?{stock:before.stock-2,old:before.old,sales:1,lines:1}:before);
+    const proof=(await reader.query("select private.check_checkout_extra_empty_receipt($1,$2,false) r",[depot,request])).rows[0].r;
+    if(commit) {
+      assert.equal(proof.saleId,result.id);
+      assert.deepEqual(proof.extraEmptyDisposition,reviewed.held);
+    } else assert.equal(proof.status,"unknown");
+    await assert.rejects(controller.query(...call),{code:"42501",message:"Extra-empty checkout is not enrolled"});
+    assert.deepEqual(await state(customer,request),after);
+    console.log(commit?"PASS: isolated extra-return pause preserves a committed receipt and ordinary checkout":"PASS: isolated pause after rollback leaves no extra checkout state");
+  }
+
 }

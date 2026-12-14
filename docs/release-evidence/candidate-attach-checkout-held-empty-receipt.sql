@@ -161,6 +161,18 @@ end;
 $check_extra$;
 revoke all on function private.check_checkout_extra_empty_receipt(uuid,uuid,boolean)
 from public,anon,authenticated,service_role;
+-- Extra-return writes are never armed by the ordinary checkout pilot alone.
+-- The paused installation selects nobody; checkout and recovery do not change it.
+create table private.checkout_extra_empty_pilot (
+  singleton boolean primary key default true check(singleton),
+  business_id uuid references private.businesses(id),
+  enabled boolean not null default false,
+  check (not enabled or business_id is not null)
+);
+insert into private.checkout_extra_empty_pilot default values;
+alter table private.checkout_extra_empty_pilot enable row level security;
+revoke all on private.checkout_extra_empty_pilot from public,anon,authenticated,service_role;
+
 -- An owner-only staged write operation. No application route, API grant
 -- or production switch is added by this candidate.
 create function private.save_checkout_with_extra_empties(
@@ -183,6 +195,10 @@ begin
       and b.legacy_singleton is null
     for share of m,b;
   if not found then raise exception 'Owner only' using errcode='42501'; end if;
+  -- Hold the scope-specific gate through commit so a pause cannot overtake this request.
+  perform 1 from private.checkout_extra_empty_pilot g
+  where g.singleton and g.enabled and g.business_id=p_depot for share;
+  if not found then raise exception 'Extra-empty checkout is not enrolled' using errcode='42501'; end if;
   if p_method is null
     or (p_method='mixed') is distinct from (p_tenders is not null)
     or num_nonnulls(p_opening,p_old_amount,p_old_method) not in (0,3)
