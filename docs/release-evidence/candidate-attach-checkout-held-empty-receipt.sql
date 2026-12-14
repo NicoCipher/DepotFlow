@@ -76,6 +76,23 @@ begin
     where r.business_id=new.business_id and r.sale_id=v_sale and r.actor_id<>new.actor_id
       and r.disposition in ('hold','unallocated')
   ) then raise exception 'Held returns do not match the saved checkout receipt' using errcode='23514'; end if;
+
+  -- A valid locked intent and a valid receipt may still disagree with what
+  -- was reviewed. Bind the physical credit and starting balance in the
+  -- immutable request to this transaction's exact receipt.
+  select coalesce(jsonb_agg(i order by i->>'kind',i->>'type'),'[]'::jsonb)
+    into v_expected from jsonb_array_elements(new.terms->'credits') i;
+  select coalesce(jsonb_agg(jsonb_build_object('kind',r.kind,'type',r.physical_type,
+    'quantity',r.quantity,'expectedOutstanding',r.previous_owed)
+    order by r.kind,r.physical_type),'[]'::jsonb) into v_observed
+  from private.checkout_extra_empty_receipt_lines r
+    where r.business_id=new.business_id and r.sale_id=v_sale and r.actor_id=new.actor_id
+      and r.disposition='older_debt';
+  if v_expected is distinct from v_observed or exists (
+    select 1 from private.checkout_extra_empty_receipt_lines r
+    where r.business_id=new.business_id and r.sale_id=v_sale and r.actor_id<>new.actor_id
+      and r.disposition='older_debt'
+  ) then raise exception 'Older credits do not match the reviewed checkout' using errcode='23514'; end if;
   return null;
 end;
 $require$;

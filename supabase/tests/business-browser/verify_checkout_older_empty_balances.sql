@@ -330,17 +330,41 @@ begin
   update private.business_selection_gate set enabled=true where singleton;
   set constraints private.require_checkout_older_empty_credit_receipt deferred;
   set constraints private.require_checkout_extra_empty_input_sale deferred;
-  if private.reserve_checkout_extra_empty_input(depot,customer,req,terms)<>'reserved'
-  then raise exception 'First request was not reserved'; end if;
-  perform private.apply_checkout_older_empty_credits(depot,customer,req,credit);
-  if (select quantity from public.bottle_obligations where business_id=depot and customer_id=customer)<>14
-  then raise exception 'The older credit did not reduce the previous 16 bottles first'; end if;
   select jsonb_build_array(jsonb_build_object(
     'productId',p.id,'quantity',jsonb_build_object('crates',0,'fraction',0,'bottles',2),
     'expected',jsonb_build_object('full',p.full_crate_price,'half',p.half_crate_price,
       'quarter',p.quarter_crate_price,'bottle',p.bottle_price,'size',p.bottles_per_crate,
       'crate',p.crate_type_id,'returnable',p.bottles_returnable,'bottleType',p.bottle_type,'stock',40),
     'returnedCrates',0,'returnedBottles',0)) into v_lines from public.products p where p.id=product;
+  -- The immutable request approved one old bottle, while the internally
+  -- attached receipt shows two. Checking both records independently
+  -- is not enough unless their exact physical credits agree.
+  begin
+    perform private.reserve_checkout_extra_empty_input(
+      depot,customer,req,jsonb_set(terms,'{credits,0,quantity}','1'));
+    perform private.apply_checkout_older_empty_credits(depot,customer,req,credit);
+    v_receipt:=private.save_business_sale_v2(depot,req,customer,v_date,2000,'cash',v_lines,'[]','[]');
+    v_sale:=(v_receipt->>'id')::uuid;
+    perform private.attach_checkout_older_empty_credit_receipt(depot,customer,req,v_sale);
+    perform private.attach_checkout_held_empty_receipt(depot,customer,req,v_sale);
+    set constraints private.require_checkout_older_empty_credit_receipt immediate;
+    set constraints private.require_checkout_extra_empty_input_sale immediate;
+    raise exception 'Different older credit passed the reviewed checkout guard' using errcode='PT130';
+  exception when check_violation then
+    if sqlerrm<>'Older credits do not match the reviewed checkout' then raise; end if;
+  end;
+  if exists(select from private.checkout_extra_empty_request_inputs where business_id=depot and request_id=req)
+    or exists(select from private.checkout_older_empty_credit_intents where business_id=depot and request_id=req)
+    or exists(select from public.sales where business_id=depot and request_id=req)
+    or exists(select from private.checkout_extra_empty_receipt_lines where business_id=depot and sale_id=v_sale)
+    or (select total_bottles from public.stock where business_id=depot and product_id=product)<>40
+    or (select quantity from public.bottle_obligations where business_id=depot and customer_id=customer)<>16
+  then raise exception 'Rejected credit mismatch changed a sale, receipt, stock or customer balance'; end if;
+  if private.reserve_checkout_extra_empty_input(depot,customer,req,terms)<>'reserved'
+  then raise exception 'First request was not reserved'; end if;
+  perform private.apply_checkout_older_empty_credits(depot,customer,req,credit);
+  if (select quantity from public.bottle_obligations where business_id=depot and customer_id=customer)<>14
+  then raise exception 'The older credit did not reduce the previous 16 bottles first'; end if;
   v_receipt:=private.save_business_sale_v2(depot,req,customer,v_date,2000,'cash',v_lines,'[]','[]');
   v_sale:=(v_receipt->>'id')::uuid;
   perform private.attach_checkout_older_empty_credit_receipt(depot,customer,req,v_sale);
