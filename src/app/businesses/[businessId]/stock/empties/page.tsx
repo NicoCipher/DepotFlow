@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { BrewerySurplusEmptyStock } from "@/components/brewery-surplus-empty-stock";
+import { DepotEmptyStockHeader } from "@/components/depot-empty-stock-header";
 import { parseBrewerySurplusRead } from "@/domain/brewery-surplus-empty-stock";
 import { isUuid } from "@/domain/ids";
 import { getDepotPageSession } from "@/lib/businesses/depot-page-session";
@@ -22,18 +22,18 @@ export default async function StockEmptiesPage({ params, searchParams }: {
   const snapshot = error ? null : parseBrewerySurplusRead(data);
   if (!snapshot) notFound();
 
-  return <section className="mx-auto w-full max-w-2xl space-y-4 pb-8">
-    <Link href={`/businesses/${businessId}/stock`} className="depot-flow-control min-h-11">← Stock</Link>
-    <header>
-      <h1 className="text-2xl font-extrabold">Add surplus empties</h1>
-      <p className="mt-1 text-sm leading-6 text-[var(--review-muted)]">Add complete sets left over after settling a customer return. A complete set is a crate with all its empty bottles.</p>
-    </header>
-    {snapshot.returns.length > 0 ? <BrewerySurplusForm key={page} businessId={businessId} actorId={user.id} returns={snapshot.returns.slice(0, 20)} />
-      : <p className="rounded-2xl border border-[var(--rule)] p-4 text-sm">No saved returns with complete sets left to review.</p>}
-    {(page > 1 || snapshot.returns.length > 20) && <nav aria-label="Saved return pages" className="flex flex-wrap gap-2">
-      {page > 1 && <Link href={`${href}?page=${page - 1}`} className="depot-flow-control min-h-11">Newer returns</Link>}
-      {snapshot.returns.length > 20 && <Link href={`${href}?page=${page + 1}`} className="depot-flow-control min-h-11">Older returns</Link>}
-    </nav>}
-    <BrewerySurplusEmptyStock totals={snapshot.totals} />
-  </section>;
+  return <DepotEmptyStockHeader stockHref={`/businesses/${businessId}/stock`} totals={snapshot.totals}>
+    <section className="space-y-2" aria-labelledby="add-leftover-sets">
+      <header>
+        <h2 id="add-leftover-sets" className="text-lg font-extrabold">Add leftover sets</h2>
+        <p className="text-sm text-[var(--review-muted)]">Choose the saved customer return they came from.</p>
+      </header>
+      {snapshot.returns.length > 0 ? <BrewerySurplusForm key={page} businessId={businessId} actorId={user.id} returns={snapshot.returns.slice(0, 20)} />
+        : <p className="border-t border-[var(--rule)] py-3 text-sm text-[var(--review-muted)]">No saved returns have leftover sets to review.</p>}
+      {(page > 1 || snapshot.returns.length > 20) && <nav aria-label="Saved return pages" className="flex flex-wrap gap-2">
+        {page > 1 && <Link href={`${href}?page=${page - 1}`} className="depot-flow-control min-h-11">Newer returns</Link>}
+        {snapshot.returns.length > 20 && <Link href={`${href}?page=${page + 1}`} className="depot-flow-control min-h-11">Older returns</Link>}
+      </nav>}
+    </section>
+  </DepotEmptyStockHeader>;
 }
