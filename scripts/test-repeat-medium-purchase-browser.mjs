@@ -46,6 +46,9 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
     "supabase/tests/business-browser/verify_mixed_empty_return_baseline.sql"], {stdio:"inherit"});
   execFileSync("psql", [dbUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-v", "depotflow_disposable_mixed_return_probe=1", "-f",
     "supabase/tests/business-browser/verify_guarded_mixed_empty_return_candidate.sql"], {stdio:"inherit"});
+  execFileSync("psql", [dbUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-f", "docs/release-evidence/candidate-customer-return-v2.sql"], {stdio:"inherit"});
+  execFileSync("psql", [dbUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-v", "depotflow_disposable_mixed_return_probe=1", "-f",
+    "supabase/tests/business-browser/verify_customer_return_v2_gate.sql"], {stdio:"inherit"});
   sql("notify pgrst, 'reload schema'");
   let poolBefore;
   for (let i=0; i<15; i++) {
