@@ -50,7 +50,7 @@ export default async function BusinessCustomersPage({
   }
 
   const query = await searchParams;
-  const task = !isSetup && (query.task === "returns" || query.task === "receive-empties") ? query.task : null;
+  const task = !isSetup && (query.task === "returns" || query.task === "receive-empties" || query.task === "record-payment") ? query.task : null;
   const search = (query.q ?? "").trim().replace(/\s+/g, " ").slice(0, 120);
   const rawPage = Number(query.page ?? "1");
   const page = Number.isSafeInteger(rawPage) && rawPage > 0
@@ -78,9 +78,10 @@ export default async function BusinessCustomersPage({
     supabase.from("walk_in_sale_customers").select("sale_id", { head: true }).eq("business_id", businessId).limit(1),
     task === "receive-empties" ? customerEmptiesRpc(supabase)("can_record_customer_empty_intake", { p_business_id: businessId })
       : task === "returns" ? readDepotPageReturnAccess(supabase, businessId) : null,
-    !isSetup && !task ? supabase.rpc("can_record_business_customer_payment", { p_business_id: businessId }) : null,
+    !isSetup && (!task || task === "record-payment") ? supabase.rpc("can_record_business_customer_payment", { p_business_id: businessId }) : null,
   ]);
-  const activeTask = taskAccess?.data === true && !taskAccess.error ? task : null;
+  const access = task === "record-payment" ? paymentAccess : taskAccess;
+  const activeTask = access?.data === true && !access.error ? task : null;
   if (result.error || !result.data || result.count === null ||
       result.data.some((customer) => customer.business_id !== businessId)) {
     throw new Error("Could not verify the selected depot's customers.");
@@ -130,8 +131,9 @@ export default async function BusinessCustomersPage({
     const canReadMoney=paymentAccess?.data===true && !paymentAccess.error;
     const ids=result.data.map(customer=>customer.id);
     const showCardBalances = !activeTask && ids.length > 0;
+    const showMoney = (showCardBalances || activeTask === "record-payment") && ids.length > 0;
     const [amounts, crateRows, bottleRows] = await Promise.all([
-      canReadMoney && showCardBalances ? supabase.from("money_owed")
+      canReadMoney && showMoney ? supabase.from("money_owed")
         .select("amount,business_id,customer_id").eq("business_id",businessId).in("customer_id",ids) : null,
       showCardBalances ? supabase.from("crate_obligations")
         .select("business_id,customer_id,quantity", { count: "exact" })
@@ -148,15 +150,15 @@ export default async function BusinessCustomersPage({
       <CustomerDirectory path={list} query={search} total={total} page={page}
         hasNext={page<totalPages} previousHref={customerListUrl(page-1)} nextHref={customerListUrl(page+1)}
         addHref="#add-customer" task={task} notices={notices}
-        description={activeTask==="returns"?"Choose a customer to see returns from deposit sales.":activeTask==="receive-empties"?"Choose who brought the empties back. They don’t need an existing balance.":undefined}>
+        description={activeTask==="record-payment"?"Choose the customer who paid. The payment form opens after you select them.":activeTask==="returns"?"Choose a customer to see returns from deposit sales.":activeTask==="receive-empties"?"Choose who brought the empties back. They don’t need an existing balance.":undefined}>
         {result.data.length ? result.data.map(customer => <CustomerDirectoryCard key={customer.id} name={customer.name}
-          phone={customer.phone} href={`${list}/${customer.id}/${activeTask==="receive-empties" ? "returns/receive" : activeTask==="returns" ? "returns" : "pay"}`}
+          phone={customer.phone} href={`${list}/${customer.id}/${activeTask==="receive-empties" ? "returns/receive" : activeTask==="returns" ? "returns" : activeTask==="record-payment" ? "pay?open=payment#record-customer-payment" : "pay"}`}
           balances={showCardBalances ? {
             money: verified ? moneyByCustomer.get(customer.id) ?? null : undefined,
             crates: crateBalances?.get(customer.id) ?? null,
             bottles: bottleBalances?.get(customer.id) ?? null,
-          } : undefined}
-          actionLabel={activeTask==="receive-empties"?"Record return":activeTask==="returns"?"View returns":undefined}/>) : null}
+          } : activeTask==="record-payment" && verified ? {money:moneyByCustomer.get(customer.id)??null} : undefined}
+          actionLabel={activeTask==="record-payment"?((moneyByCustomer.get(customer.id)??0)>0?"Record payment":"Check balance"):activeTask==="receive-empties"?"Record return":activeTask==="returns"?"View returns":undefined}/>) : null}
       </CustomerDirectory>
       {!task && <Link href={`${list}/archived`} className="depot-flow-control min-h-11 gap-2 text-sm">
         <CustomerIcon name="history" className="size-4"/> Archived customers

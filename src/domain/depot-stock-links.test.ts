@@ -8,11 +8,12 @@ test("the four Home tiles link to existing depot routes, not legacy or duplicate
   const targets=depotHomeActionTargets(base,{canReceive:true,canPay:true,canIntake:true,firstPriceCount:2});
   assert.deepEqual(Object.keys(targets),["receive","payment","count","empties"]);
   assert.deepEqual([targets.receive.href,targets.payment.href,targets.count.href,targets.empties.href],[
-    links.purchase,links.customerAccounts,links.pendingPrices,links.receiveEmpties,
+    links.purchase,links.recordPayment,links.pendingPrices,links.receiveEmpties,
   ]);
   assert.equal(targets.receive.title,"Purchase");
   assert.equal(targets.receive.icon,"purchase");
-  assert.equal(targets.payment.href,base+"/customers");
+  assert.equal(targets.payment.href,base+"/customers?task=record-payment");
+  assert.equal(links.customerAccounts,base+"/customers");
   assert.equal(targets.count.href,base+"/prices/manage?pending=1");
   assert.equal(targets.count.title,"Selling price");
   assert.equal(targets.empties.title,"Return empties");
