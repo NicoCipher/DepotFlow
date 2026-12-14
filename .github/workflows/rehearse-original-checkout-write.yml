@@ -3,6 +3,23 @@ on:
   pull_request:
     paths:
       - ".github/workflows/rehearse-original-checkout-write.yml"
+      - "scripts/verify-packing-stage-review.mjs"
+      - "docs/release-evidence/packing-stage-review-manifest.json"
+      - "docs/release-evidence/packing-stage-synthetic-checkpoints.json"
+      - "docs/release-evidence/candidate-packing-crate-ledger.sql"
+      - "docs/release-evidence/candidate-packing-deposit-quote.sql"
+      - "docs/release-evidence/candidate-paid-packing-checkout.sql"
+      - "docs/release-evidence/candidate-packing-checkout-recovery.sql"
+      - "docs/release-evidence/candidate-packing-checkout-options.sql"
+      - "docs/release-evidence/candidate-scoped-packing-save.sql"
+      - "docs/release-evidence/candidate-review-scoped-packing.sql"
+      - "docs/release-evidence/candidate-owner-packing-return.sql"
+      - "docs/release-evidence/candidate-packing-refund-record.sql"
+      - "docs/release-evidence/candidate-owner-packing-account-summary.sql"
+      - "docs/release-evidence/candidate-owner-packing-account-access.sql"
+      - "docs/release-evidence/candidate-owner-packing-receipt.sql"
+      - "docs/release-evidence/candidate-packing-service-write-scope.sql"
+      - "docs/release-evidence/candidate-packing-service-request-status.sql"
       - "scripts/install-ci-chromium.sh"
       - "scripts/test-original-checkout-supabase-ci.mjs"
       - "scripts/test-packing-count-screen.mjs"
@@ -63,6 +80,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: "Read the pinned #403 recovery fixtures"
+        uses: actions/checkout@v4
+        with:
+          ref: 7d5b338b733ed386d3da97887ba3ae7124532f50
+          path: .ci-count-recovery-source
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            docs/release-evidence/candidate-check-business-empty-crate-count.sql
+            docs/release-evidence/candidate-close-business-empty-crate-count.sql
+      - name: Verify pinned carry-crate stage package without a database
+        run: node scripts/verify-packing-stage-review.mjs . .ci-count-recovery-source
       - name: Install application dependencies
         run: npm ci
       - name: Prepare isolated Supabase project with repository migrations
@@ -139,16 +168,6 @@ jobs:
           done
       - name: Install browser runner
         run: bash scripts/install-ci-chromium.sh
-      - name: Read the pinned #403 recovery fixtures
-        uses: actions/checkout@v4
-        with:
-          ref: 7d5b338b733ed386d3da97887ba3ae7124532f50
-          path: .ci-count-recovery-source
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            docs/release-evidence/candidate-check-business-empty-crate-count.sql
-            docs/release-evidence/candidate-close-business-empty-crate-count.sql
       - name: Load checkout candidates and run app-to-Supabase check
         env:
           DEPOTFLOW_PINNED_COUNT_RECOVERY_FIXTURE: .ci-count-recovery-source
