@@ -93,7 +93,18 @@ export async function verifyRegisteredPackingSales({app,sql,signIn,depot,route,i
       } finally { await phone.context().close(); }
     }
     if(process.env.DEPOTFLOW_PACKING_COMBINED_DEPOSITS_DEPOT===depot) {
-      for(const splitDrinks of [false,true]) {
+      const ownerId=sql(`select user_id from private.business_memberships where business_id='${depot}' and member_kind='owner' and status='active'`);
+      assert.match(ownerId,/^[0-9a-f-]{36}$/);
+      const ordinaryReceipts=()=>Number(sql(`select count(*) from private.sale_deposit_liabilities where business_id='${depot}'`));
+      const changeDeposits=(ordinary,crate)=>sql(`begin;
+        select set_config('request.jwt.claim.sub','${ownerId}',true);
+        select private.save_owner_depot_deposit_terms('${depot}',
+          (private.owner_depot_deposit_terms('${depot}')->>'revision')::bigint,${ordinary},
+          jsonb_build_array(jsonb_build_object('crateTypeId','${crateType}','completeAmount',3000,'crateOnlyAmount',${crate})));
+        commit;`);
+      for(const scenario of ["cash","split","stale-ordinary","stale-carry"]) {
+        const splitDrinks=scenario==="split";
+        const staleTerms=scenario.startsWith("stale-");
         sql(`update private.packing_bare_crate_stock set quantity=1 where business_id='${depot}' and crate_type_id='${crateType}'`);
         const before=counts();
         const ordinary=Number(sql(`select bottle_amount from private.depot_deposit_term_revisions where business_id='${depot}' order by revision desc limit 1`));
@@ -133,6 +144,22 @@ export async function verifyRegisteredPackingSales({app,sql,signIn,depot,route,i
           await crate.getByRole("checkbox",{name:"I collected the ₦1,000 crate deposit",exact:true}).check();
           await continueSave.click();
           await form.getByRole("status",{name:"Confirm saving sale",exact:true}).getByText("Collect "+money(1110+ordinary),{exact:false}).waitFor();
+          if(staleTerms) {
+            const beforeOrdinary=ordinaryReceipts();
+            const beforeRevision=Number(sql(`select max(revision) from private.depot_deposit_term_revisions where business_id='${depot}'`));
+            changeDeposits(ordinary+Number(scenario==="stale-ordinary")*10,1000+Number(scenario==="stale-carry")*10);
+            try {
+              assert.equal(Number(sql(`select max(revision) from private.depot_deposit_term_revisions where business_id='${depot}'`)),beforeRevision+1);
+              await form.getByRole("button",{name:"Confirm & save sale",exact:true}).click();
+              await form.getByText(/The deposit changed.*Review what to collect|The deposit changed.*review what to collect/).waitFor();
+              await form.getByRole("button",{name:"Check Sale",exact:true}).waitFor();
+              assert.equal(await phone.getByRole("heading",{name:"Sale recorded",exact:true}).count(),0);
+              assert.deepEqual(counts(),before);
+              assert.equal(ordinaryReceipts(),beforeOrdinary);
+              console.log("PASS: signed mobile refuses "+scenario+" deposit terms without recording a sale, stock movement or either deposit.");
+            } finally { changeDeposits(ordinary,1000); }
+            continue;
+          }
           let dropped=false;
           await phone.route(path,async intercepted=>{
             const req=intercepted.request();
@@ -147,7 +174,6 @@ export async function verifyRegisteredPackingSales({app,sql,signIn,depot,route,i
           await form.getByRole("button",{name:"Check Sale",exact:true}).waitFor();
           assert.equal(dropped,true);
           await phone.unroute(path);
-          const ownerId=sql(`select user_id from private.business_memberships where business_id='${depot}' and member_kind='owner' and status='active'`);
           const key="depotflow:depot-sale-drafts:v1:"+ownerId+":"+depot;
           const original=await phone.evaluate(key=>JSON.parse(localStorage.getItem(key)||"null")?.active,key);
           assert.ok(original?.saveUncertain);
