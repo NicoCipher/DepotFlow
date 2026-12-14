@@ -1,42 +1,13 @@
 # DepotFlow
 
-DepotFlow is a mobile-first operations app for drinks wholesalers and distributors.
+A phone-first app for drinks wholesalers and distributors. Record crate and bottle sales, receive purchases, and check what’s in stock. Money owed, crates owed, bottles owed and refundable deposits are tracked separately.
 
-It is designed around the real day-to-day workflow of a small drinks shop: customers,
-stock, sales, payments, and returnable crates and bottles.
+[Open DepotFlow](https://depotflow-bice.vercel.app). Depot records require sign-in; public self-service onboarding isn’t announced here.
 
-## Why DepotFlow
+Two workflows you can inspect in the code:
 
-Many small distributors still manage stock, customer debt, empty crates, and bottle
-returns manually.
-
-DepotFlow aims to make those daily tasks faster without forcing the shop owner to
-learn accounting or ERP terminology.
-
-The interface prioritizes:
-
-- fast customer lookup
-- simple crate and bottle quantity entry
-- clear separation of money owed, crates owed, bottles owed, and deposits
-- stock controls that prevent overselling
-- mobile-first operation
-
-## Current Status
-
-Early development.
-
-Currently implemented:
-
-- Next.js mobile-first foundation
-- Supabase authentication
-- single-owner access control
-- Row Level Security
-- customer management
-- customer search
-- quantity and stock-domain utilities
-
-Sales, stock operations, empties, and payment workflows are being developed
-incrementally.
+- [Record empties sent with a purchase](https://github.com/NicoCipher/DepotFlow/pull/396).
+- [Show split drink payments without mixing in deposits or past balances](https://github.com/NicoCipher/DepotFlow/pull/400).
 
 ## Tech Stack
 
