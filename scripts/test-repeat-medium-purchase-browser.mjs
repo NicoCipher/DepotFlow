@@ -309,9 +309,11 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await summary.press("Enter");
   assert.equal(await attention.getByRole("link",{name:/Paused sales/}).count(),0);
   await quickPrice.click();
-  await page.getByRole("heading",{name:"Set selling prices",exact:true}).waitFor();
-  const priceItem=page.getByRole("listitem").filter({hasText:"Medium Heineken"});
-  const field=priceItem.getByLabel("New crate price (₦)",{exact:true});
+  await page.getByRole("heading",{name:"Selling prices",exact:true}).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("pending"),"1");
+  await page.getByRole("button",{name:/^Needs price/}).and(page.locator('[aria-pressed="true"]')).waitFor();
+  const priceItem=page.getByRole("list",{name:"Crate selling prices"}).getByRole("listitem").filter({hasText:"Medium Heineken"});
+  const field=priceItem.getByRole("textbox",{name:/^New crate price \(₦\).*Medium Heineken/});
   if (!(await field.isVisible())) await priceItem.locator("summary").click();
   await field.fill("19000");
   await priceItem.getByRole("button",{name:"Save price",exact:true}).click();
