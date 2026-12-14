@@ -392,8 +392,68 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
     assert.equal(await customerReturn.getByRole("list",{name:"Bottles credited",exact:true}).count(),0);
     assert.equal(await customerReturn.getByText("Customer debt: no change.",{exact:true}).count(),1);
     assert.equal(await customerReturn.getByRole("group",{name:"Apply a return to the balance",exact:true}).count(),0);
-    await customerReturn.getByRole("button",{name:"Edit counts",exact:true}).click();
+    const peerReturn=await page.context().newPage();
+    try {
+      assert.equal((await peerReturn.goto(base+sharedPage)).status(),200);
+      const returnCustomer=sharedPage.split("/").at(-3);
+      assert.match(returnCustomer??"",/^[a-f0-9-]{36}$/i);
+      const returnDraftKey=`depotflow:customer-empties-intake:${draftOwner}:${depot}:${returnCustomer}`;
+      await peerReturn.evaluate(key=>{
+        localStorage.setItem(key,JSON.stringify({requestId:"b7780000-0000-4000-8000-000000000001",date:"2026-12-14",version:2,
+          plan:{complete:[{brewery:"NB",quantity:2}],bare:[],loose:[],credits:[]}}));
+      },returnDraftKey);
+      await customerReturn.getByRole("heading",{name:"Check return",exact:true}).waitFor();
+      await peerReturn.evaluate(key=>localStorage.removeItem(key),returnDraftKey);
+      await customerReturn.getByRole("button",{name:"Review return",exact:true}).waitFor();
+      assert.equal(await customerReturn.getByRole("button",{name:"Record return",exact:true}).count(),0);
+      assert.equal(await customerReturn.getByRole("heading",{name:"Review return",exact:true}).count(),0);
+    } finally { await peerReturn.close(); }
     assert.equal(await customerReturn.getByLabel("Nigerian Breweries",{exact:true}).inputValue(),"3");
+    await customerReturn.getByRole("button",{name:"Review return",exact:true}).click();
+    await customerReturn.getByRole("heading",{name:"Review return",exact:true}).waitFor();
+    await customerReturn.getByRole("button",{name:"Record return",exact:true}).waitFor();
+    console.log("PASS: a signed tab drops its stale review after another tab claims and clears; explicit fresh review still works.");
+    const [quietReturn,silentPeer]=await Promise.all([page.context().newPage(),page.context().newPage()]);
+    try {
+      const key=`depotflow:customer-empties-intake:${draftOwner}:${depot}:${sharedPage.split("/").at(-3)}`;
+      // Register on this separate tab before the app mounts any storage
+      // listeners. Suppress only the relevant notifications and count them
+      // so this test cannot pass merely because a message had not arrived.
+      await quietReturn.addInitScript(key=>{
+        window.returnFixtureBlockedEvents=[];
+        window.addEventListener("storage",event=>{
+          if(event.key!==key&&event.key!==key+":claim-epoch")return;
+          window.returnFixtureBlockedEvents.push({key:event.key,cleared:event.newValue===null});
+          event.stopImmediatePropagation();
+        });
+      },key);
+      assert.equal((await silentPeer.goto(base+sharedPage)).status(),200);
+      assert.equal((await quietReturn.goto(base+sharedPage)).status(),200);
+      await quietReturn.getByLabel("Nigerian Breweries",{exact:true}).fill("3");
+      await quietReturn.getByRole("button",{name:"Review return",exact:true}).click();
+      await quietReturn.getByRole("heading",{name:"Review return",exact:true}).waitFor();
+      const staleSave=quietReturn.getByRole("button",{name:"Record return",exact:true});
+      await staleSave.waitFor();
+      await silentPeer.evaluate(key=>{
+        localStorage.setItem(key+":claim-epoch","0123456789abcdef0123456789abcdef");
+        localStorage.setItem(key,JSON.stringify({requestId:"b7780000-0000-4000-9000-000000000001",date:"2026-12-14",version:2,
+          plan:{complete:[{brewery:"NB",quantity:2}],bare:[],loose:[],credits:[]}}));
+        localStorage.removeItem(key);
+      },key);
+      await quietReturn.waitForFunction(key=>{
+        const events=window.returnFixtureBlockedEvents;
+        return events.some(item=>item.key===key&&!item.cleared)&&events.some(item=>item.key===key&&item.cleared)
+          &&events.some(item=>item.key===key+":claim-epoch");
+      },key);
+      assert.equal(await quietReturn.getByRole("heading",{name:"Review return",exact:true}).count(),1,"The old Review must survive the suppressed events.");
+      await staleSave.click();
+      await quietReturn.getByText("Another tab started a return. Review these counts again before recording.",{exact:true}).waitFor();
+      assert.equal(await quietReturn.evaluate(key=>localStorage.getItem(key),key),null);
+      await quietReturn.getByRole("button",{name:"Review return",exact:true}).click();
+      await quietReturn.getByRole("heading",{name:"Review return",exact:true}).waitFor();
+      await staleSave.waitFor();
+      console.log("PASS: a signed tab with storage events suppressed must still Review again after a settled peer claim; no request was sent.");
+    } finally {await Promise.all([quietReturn.close(),silentPeer.close()]);}
     assert.equal((await customerReturn.goto(depotHome+"/stock/empties")).status(),200);
     assert.equal(await customerReturn.getByRole("link",{name:"Record returned crates",exact:true}).getAttribute("href"),returnPath);
     const emptiesAfter=await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot});

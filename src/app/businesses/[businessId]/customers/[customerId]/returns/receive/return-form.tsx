@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { withBoundedSaleDraftLock } from "@/domain/sale-draft-lock";
 import { CustomerIcon, type CustomerIconName } from "@/components/customer-icon";
 import { useEffect, useId, useRef, useState } from "react";
 import {fullSetGroups,planActualReturn,recordedReturnReceiptCopy,type ActualReturn,type CrateReturnCredit,type EmptyAgreement,type EmptyAgreementBalance,type OwedBottle,type ReturnBrewery} from "@/domain/customer-return-intake";
@@ -50,18 +51,32 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
   const [error,setError]=useState("");
   const [sending,setSending]=useState(false);
   const busy=useRef(false);
+  const reviewEpoch=useRef<string|null>(null);
   const key=`depotflow:customer-empties-intake:${actorId}:${businessId}:${customerId}`;
+  const epochKey=`${key}:claim-epoch`;
   useEffect(()=>{
-    const timer=window.setTimeout(()=>{
+    const sync=()=>{
       try{
         const pending=window.localStorage.getItem(key);
-        if(pending)setRetry(JSON.parse(pending));
+        setRetry(pending?JSON.parse(pending):null);
         setLoaded(true);
       } catch {
+        setLoaded(false);
         setError("Allow browser storage or use another tab before recording this return.");
       }
-    },0);
-    return ()=>window.clearTimeout(timer);
+    };
+    const storage=(event:StorageEvent)=>{
+      if(busy.current || (event.key!==key && event.key!==null))return;
+      if(event.key===key && event.newValue!==null){
+        // Even a marker that has since cleared invalidates this tab's old
+        // review. The owner must explicitly review before a distinct return.
+        setReview(null);
+      }
+      sync();
+    };
+    const timer=window.setTimeout(sync,0);
+    if(navigator.locks)window.addEventListener("storage",storage);
+    return ()=>{window.clearTimeout(timer);window.removeEventListener("storage",storage);};
   },[key]);
 
   const matching = countsFirst ? review?.credits ?? [] : [];
@@ -90,17 +105,74 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
       setError("Stock posting for bare crates and loose bottles is not available in this draft.");
       return;
     }
-    try{window.localStorage.setItem(key,JSON.stringify(pending));}
-    catch{setError("The return wasn’t sent. This browser couldn’t save a safe retry.");return;}
     busy.current=true;setSending(true);setError("");
+    const locks=navigator.locks;
+    const reviewedAtEpoch=reviewEpoch.current;
+    const serialized=JSON.stringify(pending);
+    const clear=async ()=>{
+      if(!locks){window.localStorage.removeItem(key);return;}
+      try {
+        await withBoundedSaleDraftLock(locks,key,()=>{
+          const current=window.localStorage.getItem(key);
+          if(current===serialized)window.localStorage.removeItem(key);
+        });
+      } catch {
+        // A finished reply is still valid. Keep the durable marker if cleanup
+        // is uncertain; another check must use the exact same request.
+      }
+    };
+    try{
+      if(!locks)window.localStorage.setItem(key,serialized);
+      else {
+        let claimed=false;
+        await withBoundedSaleDraftLock(locks,key,()=>{
+          const current=window.localStorage.getItem(key);
+          if(current!==null){
+            const held=JSON.parse(current);
+            if(!retry||held.requestId!==pending.requestId||JSON.stringify(held)!==serialized){
+              setReview(null);
+              setRetry(held);
+              setError("Check the return already open in this browser first.");
+              return;
+            }
+          } else if(retry){
+            setRetry(null);
+            setReview(null);
+            setError("This return is no longer pending in this browser. Check previous returns before starting again.");
+            return;
+          }
+          if(!retry){
+            // A settled peer claim must invalidate an earlier Review even
+            // if this tab never received its storage events.
+            if(window.localStorage.getItem(epochKey)!==reviewedAtEpoch){
+              setReview(null);
+              setError("Another tab started a return. Review these counts again before recording.");
+              return;
+            }
+            // Persist the new epoch before the marker. A partial local write
+            // can only require a new Review; it cannot send the request.
+            const epoch=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
+            window.localStorage.setItem(epochKey,epoch);
+            if(window.localStorage.getItem(epochKey)!==epoch)throw new Error("Return claim was not stored.");
+          }
+          window.localStorage.setItem(key,serialized);
+          if(window.localStorage.getItem(key)!==serialized)throw new Error("Pending return was not stored.");
+          claimed=true;
+        });
+        if(!claimed){busy.current=false;setSending(false);return;}
+      }
+    } catch{
+      setError(locks?"The return wasn’t sent. Check whether another tab is recording a return, then try again.":"The return wasn’t sent. This browser couldn’t save a safe retry.");
+      busy.current=false;setSending(false);return;
+    }
     try{
       const result=await saveCustomerActualReturn({actorId,businessId,customerId,...pending});
       if(result.ok){
-        setSaved({...pending,stockPosted:result.stockPosted});setRetry(null);window.localStorage.removeItem(key);
+        setSaved({...pending,stockPosted:result.stockPosted});setRetry(null);await clear();
       } else{
         setError(result.message);
         if(result.retry)setRetry(pending);
-        else{setRetry(null);window.localStorage.removeItem(key);setReview(null);}
+        else{setRetry(null);await clear();setReview(null);}
       }
     } catch {
       setRetry(pending);setError("Return not confirmed. Check this same return before entering it again.");
@@ -212,7 +284,9 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
       if(agreed&&(!agreementBalance||reason.trim().length<8))throw new Error("Add a short reason for the agreement.");
       setApplied({});
       setCrateChoice({crateId:"",quantity:""});
-      setReview(planActualReturn(full,loose,bare,agreed||stockOnly||countsFirst?{}:fromSets,agreed||stockOnly?[]:owed));
+      const plan=planActualReturn(full,loose,bare,agreed||stockOnly||countsFirst?{}:fromSets,agreed||stockOnly?[]:owed);
+      if(navigator.locks)reviewEpoch.current=window.localStorage.getItem(epochKey);
+      setReview(plan);
       setAgreement(!stockOnly&&agreed&&agreementBalance?{expected:agreementBalance,reason:reason.trim()}:null);
     }
     catch(err){setError(err instanceof Error?err.message:"Check the counts.");}
