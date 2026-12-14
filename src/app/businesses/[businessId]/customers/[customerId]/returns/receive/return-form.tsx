@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { CustomerIcon, type CustomerIconName } from "@/components/customer-icon";
 import { useEffect, useId, useRef, useState } from "react";
-import {fullSetGroups,planActualReturn,type ActualReturn,type CrateReturnCredit,type EmptyAgreement,type EmptyAgreementBalance,type OwedBottle,type ReturnBrewery} from "@/domain/customer-return-intake";
+import {fullSetGroups,planActualReturn,recordedReturnReceiptCopy,type ActualReturn,type CrateReturnCredit,type EmptyAgreement,type EmptyAgreementBalance,type OwedBottle,type ReturnBrewery} from "@/domain/customer-return-intake";
 import {saveCustomerActualReturn} from "./actions";
 
 function Count({ label,value,onChange,icon,legacy=false }:{label:string;value:string;onChange:(v:string)=>void;icon?:CustomerIconName;legacy?:boolean}){
@@ -107,13 +107,17 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
     } finally {busy.current=false;setSending(false);}
   }
 
-  if(saved)return <section className="space-y-2 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
-    <h2 className="text-lg font-extrabold">Return recorded</h2>
-    <p className="text-sm">{saved.agreement?"The agreed empties balance was cleared.":saved.plan.credits.length?"Matched bottles were deducted from what this customer owed.":"The customer’s balance did not change."}</p>
-    {saved.crateCredit&&<p className="text-sm">{saved.crateCredit.quantity} crates applied · {saved.crateCredit.expectedOwed-saved.crateCredit.quantity} still owed.</p>}
-    <p className="text-sm">{saved.stockPosted ? (saved.version===2?"Returned empties added to stock. No money moved.":"Complete sets were added to empties stock by brewery. No money moved.") : "No stock or money changed."}</p>
-    <Link href={accountHref} className="depot-flow-control">Customer account</Link>
-  </section>;
+  if(saved){
+    const receipt=recordedReturnReceiptCopy(saved);
+    return <section className="space-y-2 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
+      <h2 className="text-lg font-extrabold">Return recorded</h2>
+      {receipt.counted&&<p className="text-sm">{receipt.counted}</p>}
+      {receipt.balance&&<p className="text-sm">{receipt.balance}</p>}
+      {receipt.crateAllocation&&<p className="text-sm">{receipt.crateAllocation}</p>}
+      <p className="text-sm">{receipt.stockAndMoney}</p>
+      <Link href={accountHref} className="depot-flow-control">Customer account</Link>
+    </section>;
+  }
 
   if(retry||review){
     const plan=retry?.plan??currentPlan!;

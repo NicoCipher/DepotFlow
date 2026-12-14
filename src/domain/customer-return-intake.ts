@@ -1,3 +1,5 @@
+import { returnQuantity } from "./customer-return-history.ts";
+
 export const fullSetGroups = [
   { id: "NB", name: "Nigerian Breweries" },
   { id: "IB", name: "International Breweries" },
@@ -56,3 +58,22 @@ export function readEmptyAgreementBalance(value: unknown): EmptyAgreementBalance
 }
 
 export type CrateReturnCredit = {crateId:string;expectedOwed:number;quantity:number};
+
+// Presentation only: these facts come from a confirmed save, not live balances.
+export function recordedReturnReceiptCopy({plan,agreement,crateCredit,stockPosted,version}:{
+  plan:ActualReturn;agreement?:EmptyAgreement;crateCredit?:CrateReturnCredit;stockPosted:boolean;version?:2;
+}){
+  const counted=stockPosted&&version===2 ? ([
+    [returnQuantity(plan.complete),"complete set"],
+    [returnQuantity(plan.bare),"bare crate"],
+    [returnQuantity(plan.loose),"loose bottle"],
+  ] as const).filter(([quantity])=>quantity>0).map(([quantity,item])=>`${quantity} ${item}${quantity===1?"":"s"}`).join(" · ") : "";
+  return {
+    counted:counted?`${counted} recorded.`:null,
+    balance:agreement?"The agreed empties balance was cleared.":plan.credits.length
+      ?"Matched bottles were deducted from what this customer owed."
+      :crateCredit?null:"The customer’s balance did not change.",
+    crateAllocation:crateCredit?`${crateCredit.quantity} ${crateCredit.quantity===1?"crate":"crates"} applied · ${crateCredit.expectedOwed-crateCredit.quantity} still owed.`:null,
+    stockAndMoney:stockPosted ? (version===2?"Returned empties added to stock. No money moved.":"Complete sets were added to empties stock by brewery. No money moved.") : "No stock or money changed.",
+  };
+}

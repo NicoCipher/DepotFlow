@@ -428,11 +428,17 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
       await apply.getByLabel(/How many to apply/).fill("2");
       await customerReturn.getByText("Crates: 2 applied · 3 still owed.",{exact:true}).waitFor();
       await customerReturn.getByRole("button",{name:"Record return",exact:true}).click();
-      await customerReturn.getByRole("heading",{name:"Return recorded",exact:true}).waitFor();
+      const savedHeading=customerReturn.getByRole("heading",{name:"Return recorded",exact:true});
+      await savedHeading.waitFor();
+      const finalReceipt=savedHeading.locator("..");
+      await finalReceipt.getByText("4 bare crates recorded.",{exact:true}).waitFor();
+      await finalReceipt.getByText("2 crates applied · 3 still owed.",{exact:true}).waitFor();
+      await finalReceipt.getByText("Returned empties added to stock. No money moved.",{exact:true}).waitFor();
+      assert.equal(await finalReceipt.getByText("The customer’s balance did not change.",{exact:true}).count(),0);
       assert.equal(Number(sql(`select quantity from public.empty_crate_stock where business_id='${depot}' and crate_type_id='${writerCrate}'`)),stockBefore+4);
       assert.equal(Number(sql(`select quantity from public.crate_obligations where business_id='${depot}' and customer_id='${writerCustomer}' and crate_type_id='${writerCrate}'`)),3);
       assert.equal(Number(sql(`select count(*) from private.customer_return_v2_stock_receipts where business_id='${depot}'`)),receiptsBefore+1);
-      console.log("PASS: signed-in phone records four returned crates once and applies two against the verified five owed.");
+      console.log("PASS: signed-in final return receipt confirms four recorded, two applied, three still owed, no money moved and no contradictory no-change copy.");
     } finally {
       sql(`update private.customer_return_v2_gate set enabled=false where business_id='${depot}'`);
     }
