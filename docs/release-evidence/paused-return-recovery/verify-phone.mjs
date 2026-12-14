@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 export async function verifyPausedReturnPhone({page,sql,writerPage,depot,customer,actorId,crate}){
-  for(const id of [depot,customer,actorId,crate])assert.match(id,/^[a-f0-9]{36}$/);
+  for(const id of [depot,customer,actorId,crate])assert.match(id,/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);
   assert.equal(page.viewportSize()?.width,393);
   const pathname=new URL(writerPage).pathname;
   const key=`depotflow:customer-empties-intake:${actorId}:${depot}:${customer}`;
