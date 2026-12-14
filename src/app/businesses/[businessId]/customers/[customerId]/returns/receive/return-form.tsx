@@ -1,15 +1,16 @@
 "use client";
 
 import Link from "next/link";
+import { CustomerIcon, type CustomerIconName } from "@/components/customer-icon";
 import { useEffect, useId, useRef, useState } from "react";
 import {fullSetGroups,planActualReturn,type ActualReturn,type EmptyAgreement,type EmptyAgreementBalance,type OwedBottle,type ReturnBrewery} from "@/domain/customer-return-intake";
 import {saveCustomerActualReturn} from "./actions";
 
-function Count({ label,value,onChange }:{label:string;value:string;onChange:(v:string)=>void}){
-  return <label className="flex! min-w-0 items-center justify-between gap-3 text-sm">
-    <span>{label}</span>
+function Count({ label,value,onChange,icon }:{label:string;value:string;onChange:(v:string)=>void;icon?:CustomerIconName}){
+  return <label className="flex! min-h-14 min-w-0 items-center justify-between gap-3 px-1 py-2 text-sm">
+    <span className="flex min-w-0 items-center gap-3 font-semibold">{icon&&<CustomerIcon name={icon} className="size-5 shrink-0 text-[var(--review-muted)]"/>}<span className="break-words">{label}</span></span>
     <input value={value} onChange={e=>onChange(e.target.value)} inputMode="numeric" pattern="[0-9]*" maxLength={4}
-      placeholder="0" className="w-20! shrink-0 text-right tabular-nums" />
+      placeholder="0" className="min-h-11 w-20! shrink-0 text-right tabular-nums" />
   </label>;
 }
 function AddLeftover({label,options,onAdd}:{label:string;options:{id:string;label:string}[];onAdd:(id:string)=>void}){
@@ -24,9 +25,9 @@ function AddLeftover({label,options,onAdd}:{label:string;options:{id:string;labe
   </div>;
 }
 
-export function ActualReturnForm({actorId,businessId,customerId,date,requestId,owed,bottleTypes,crateOptions,accountHref,agreementBalance=null}:{
+export function ActualReturnForm({actorId,businessId,customerId,date,requestId,owed,bottleTypes,crateOptions,accountHref,agreementBalance=null,stockOnly=false}:{
   actorId:string;businessId:string;customerId:string;date:string;requestId:string;
-  owed:OwedBottle[];bottleTypes:string[];crateOptions:{id:string;label:string}[];accountHref:string;agreementBalance?:EmptyAgreementBalance|null;
+  owed:OwedBottle[];bottleTypes:string[];crateOptions:{id:string;label:string}[];accountHref:string;agreementBalance?:EmptyAgreementBalance|null;stockOnly?:boolean;
 }){
   const [full,setFull]=useState<Partial<Record<ReturnBrewery,string>>>({});
   const [bare,setBare]=useState<Record<string,string>>({});
@@ -60,6 +61,10 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
     if(!loaded||busy.current)return;
     const pending=retry??(review?{requestId,date,plan:review,agreement:agreement??undefined}:null);
     if(!pending)return;
+    if (!retry && (pending.plan.bare.length || pending.plan.loose.length)) {
+      setError("Stock posting for bare crates and loose bottles is not available in this draft.");
+      return;
+    }
     try{window.localStorage.setItem(key,JSON.stringify(pending));}
     catch{setError("The return wasn’t sent. This browser couldn’t save a safe retry.");return;}
     busy.current=true;setSending(true);setError("");
@@ -97,6 +102,7 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
         </ul>
         <p className="text-sm">Reason: {agreedReceipt.reason}</p>
       </div>}
+      {!agreedReceipt && !plan.credits.length && <p className="text-sm">Customer debt: no change.</p>}
       {!!plan.credits.length&&<ul aria-label="Bottles credited" className="space-y-1 text-sm">
         {plan.credits.map(x=><li key={x.bottleType}>{x.bottleType}: {x.quantity} credited · {x.expectedOwed-x.quantity} still owed</li>)}
       </ul>}
@@ -109,7 +115,8 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
       </ul>}
       <p className="text-sm text-stone-600">{agreedReceipt?"Saves the return and clears the agreed empties balance. No sale or money changes.":"Saves the return and credits any matched bottles. No sale or refund."}</p>
       {error&&<p role="alert" className="text-sm font-semibold text-red-800">{error}</p>}
-      <button type="button" disabled={sending||!loaded} className="primary w-full" onClick={record}>
+      {!retry && (plan.bare.length>0 || plan.loose.length>0) && <p role="status" className="text-sm text-[var(--review-muted)]">Preview only for bare crates and loose bottles. Stock posting is not enabled in this draft.</p>}
+      <button type="button" disabled={sending||!loaded||(!retry && Boolean(plan.bare.length||plan.loose.length))} className="primary w-full" onClick={record}>
         {sending?"Checking…":retry?"Check same return":agreedReceipt?"Record and settle":"Record return"}
       </button>
       {!retry&&<button type="button" className="depot-flow-control" onClick={()=>{setError("");setReview(null);}}>Edit counts</button>}
@@ -121,12 +128,32 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
     setError("");
     try{
       if(agreed&&(!agreementBalance||reason.trim().length<8))throw new Error("Add a short reason for the agreement.");
-      setReview(planActualReturn(full,loose,bare,agreed?{}:fromSets,agreed?[]:owed));
-      setAgreement(agreed&&agreementBalance?{expected:agreementBalance,reason:reason.trim()}:null);
+      setReview(planActualReturn(full,loose,bare,agreed||stockOnly?{}:fromSets,agreed||stockOnly?[]:owed));
+      setAgreement(!stockOnly&&agreed&&agreementBalance?{expected:agreementBalance,reason:reason.trim()}:null);
     }
     catch(err){setError(err instanceof Error?err.message:"Check the counts.");}
   }}>
-    {!!owed.length&&<section className="rounded-2xl border border-[var(--rule)] p-3" aria-labelledby="bottles-before-return">
+    <section className="space-y-1" aria-labelledby="complete-sets-returned">
+      <h2 id="complete-sets-returned" className="text-sm font-bold">Complete sets</h2>
+      <div className="divide-y divide-[var(--rule)] border-y border-[var(--rule)]">
+        {fullSetGroups.map(x=><Count key={x.id} icon="crate" label={x.name} value={full[x.id]??""}
+          onChange={v=>setFull({...full,[x.id]:v})}/>)}
+      </div>
+    </section>
+    <details className="group border-b border-[var(--rule)]">
+      <summary className="flex min-h-14 cursor-pointer list-none items-center gap-3 px-1 py-2 [&::-webkit-details-marker]:hidden">
+        <CustomerIcon name="bottle" className="size-5 shrink-0 text-[var(--review-muted)]"/>
+        <span className="min-w-0 flex-1 text-sm font-semibold">Bare crates and loose bottles</span>
+        <CustomerIcon name="chevron" className="size-4 text-[var(--review-muted)] group-open:rotate-90"/>
+      </summary>
+      <div className="space-y-2 pb-2">
+        <AddLeftover label="Add crate type" options={crateOptions.filter(x=>!(x.id in bare))} onAdd={id=>setBare({...bare,[id]:""})}/>
+        {Object.keys(bare).map(id=><Count key={id} label={crateOptions.find(c=>c.id===id)?.label??id} value={bare[id]} onChange={v=>setBare({...bare,[id]:v})}/>)}
+        <AddLeftover label="Add bottle type" options={bottleTypes.filter(id=>!(id in loose)).map(id=>({id,label:id}))} onAdd={id=>setLoose({...loose,[id]:""})}/>
+        {Object.keys(loose).map(id=><Count key={id} label={id} value={loose[id]} onChange={v=>setLoose({...loose,[id]:v})}/>)}
+      </div>
+    </details>
+    {!stockOnly&&!!owed.length&&<section className="rounded-2xl border border-[var(--rule)] p-3" aria-labelledby="bottles-before-return">
       <h2 id="bottles-before-return" className="font-extrabold">Bottles owed · {owed.reduce((sum,row)=>sum+row.quantity,0)}</h2>
       <div className="mt-2 grid grid-cols-2 gap-1.5 text-xs">
         {owed.map(x=><p className="flex justify-between gap-2 rounded-md bg-stone-50 px-2 py-1.5" key={x.bottleType}><span>{x.bottleType}</span><strong>{x.quantity}</strong></p>)}
@@ -139,7 +166,7 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
           onChange={v=>setFromSets({...fromSets,[x.bottleType]:v})}/>)}
       </details>}
     </section>}
-    {agreementBalance&&<section className="rounded-2xl border border-[var(--rule)] p-3">
+    {!stockOnly&&agreementBalance&&<section className="rounded-2xl border border-[var(--rule)] p-3">
       <label className="flex! items-center gap-3 text-sm font-semibold">
         <input type="checkbox" checked={agreed} onChange={e=>setAgreed(e.target.checked)}/>
         Settle the full empties balance by agreement
@@ -149,21 +176,6 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
           placeholder="What the depot and customer agreed"/>
       </label>}
     </section>}
-    <section className="space-y-2 rounded-2xl border border-[var(--rule)] p-3" aria-labelledby="complete-sets-returned">
-      <h2 id="complete-sets-returned" className="font-extrabold">Complete sets</h2>
-      <p className="text-xs text-stone-600">A crate with all its empty bottles.</p>
-      {fullSetGroups.map(x=><Count key={x.id} label={x.name} value={full[x.id]??""}
-        onChange={v=>setFull({...full,[x.id]:v})}/>)}
-    </section>
-    <details className="rounded-2xl border border-[var(--rule)] px-3">
-      <summary className="min-h-11 cursor-pointer py-3 font-extrabold">Bare crates and loose bottles</summary>
-      <div className="space-y-2 pb-2">
-        <AddLeftover label="Add crate type" options={crateOptions.filter(x=>!(x.id in bare))} onAdd={id=>setBare({...bare,[id]:""})}/>
-        {Object.keys(bare).map(id=><Count key={id} label={crateOptions.find(c=>c.id===id)?.label??id} value={bare[id]} onChange={v=>setBare({...bare,[id]:v})}/>)}
-        <AddLeftover label="Add bottle type" options={bottleTypes.filter(id=>!(id in loose)).map(id=>({id,label:id}))} onAdd={id=>setLoose({...loose,[id]:""})}/>
-        {Object.keys(loose).map(id=><Count key={id} label={id} value={loose[id]} onChange={v=>setLoose({...loose,[id]:v})}/>)}
-      </div>
-    </details>
     {error&&<p role="alert" className="text-sm font-semibold text-red-800">{error}</p>}
     <button type="submit" disabled={!loaded} className="primary w-full">Review return</button>
   </form>;

@@ -65,7 +65,7 @@ export function DepotEmptyStockHeader({
         <EmptyDetails values={details.unassigned} />
       </details>}
     {customerReturnsHref && <Link href={customerReturnsHref} className="primary flex min-h-11 w-full items-center gap-2.5 px-3.5">
-      <CustomerIcon name="empties-return" className="size-5 shrink-0" /> <span className="flex-1">Record returned crates</span>
+      <CustomerIcon name="empties-return" className="size-5 shrink-0" /> <span className="flex-1">Return empties</span>
       <CustomerIcon name="chevron" className="size-4 shrink-0" />
     </Link>}
     {(hasSavedReturns || openSavedReturns) ? <details className="group border-y border-[var(--rule)]" open={openSavedReturns || undefined}>
