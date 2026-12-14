@@ -20,13 +20,14 @@ export type HomeSnapshot = {
 type IconName =
   | "arrow" | "cart" | "wallet" | "sales" | "receive" | "payment"
   | "count" | "empties" | "clock" | "warning" | "people" | "activity"
-  | "check" | "box" | "settings" | "tag";
+  | "check" | "box" | "settings" | "tag" | "purchase";
 
 function HomeIcon({ name, size = 22 }: { name: IconName; size?: number }) {
   const shapes: Record<IconName, ReactNode> = {
     tag: <><path d="M3 4h8l9 9a2 2 0 0 1 0 2.8l-5.2 5.2a2 2 0 0 1-2.8 0l-9-9V4z"/><circle cx="7.6" cy="8.4" r="1.1" /></>,
     arrow: <path d="M5 12h14m-6-6 6 6-6 6" />,
     cart: <><circle cx="9" cy="20" r="1" /><circle cx="19" cy="20" r="1" /><path d="M2 3h2l2.5 12.5a2 2 0 0 0 2 1.5h10a2 2 0 0 0 2-1.5L22 7H5" /></>,
+    purchase: <><path d="M2 3h2l2.5 12.5h13l2-7H18M5 8h4m5-5v8m-4-4h8"/><circle cx="8.5" cy="20" r="1"/><circle cx="18.5" cy="20" r="1"/></>,
     wallet: <><rect x="3" y="5" width="18" height="15" rx="3" /><path d="M3 9h18m-5 5h2" /></>,
     sales: <><rect x="5" y="2.5" width="14" height="19" rx="2" /><path d="M8 7h8M8 11h8m-8 4h5" /></>,
     receive: <><path d="m3 8 9-5 9 5v10l-9 5-9-5V8Z" /><path d="m3 8 9 5 9-5M12 13v10m0-20v7" /></>,
