@@ -10,7 +10,7 @@ import {
 const initial: CustomerPaymentState = { message: "", saved: false };
 
 export function BusinessCustomerPaymentForm({
-  businessId, customerId, requestId, businessDate, outstanding, returnLinks,
+  businessId, customerId, requestId, businessDate, outstanding, returnLinks, initiallyOpen = false,
 }: {
   businessId: string;
   customerId: string;
@@ -18,15 +18,16 @@ export function BusinessCustomerPaymentForm({
   businessDate: string;
   outstanding: number;
   returnLinks?: ReactNode;
+  initiallyOpen?: boolean;
 }) {
   const [stableRequestId] = useState(requestId);
   const [state, action, pending] = useActionState(recordBusinessCustomerPayment, initial);
 
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initiallyOpen);
   const panelId = useId();
 
   return (
-    <div className="space-y-3">
+    <div id="record-customer-payment" className="scroll-mt-4 space-y-3">
       <div className="relative flex flex-wrap items-center gap-2" role="group" aria-label="Customer actions">
         <button type="button" className="primary inline-flex min-h-11 items-center gap-2" aria-expanded={open} aria-controls={panelId}
           disabled={pending} onClick={() => setOpen(!open)}>

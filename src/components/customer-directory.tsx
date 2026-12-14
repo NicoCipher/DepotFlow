@@ -10,13 +10,13 @@ export function CustomerDirectory({
 }: {
   path: string; query: string; total: number; page: number; hasNext: boolean;
   previousHref: string; nextHref: string; addHref: string;
-  task?: "returns" | "receive-empties" | null; description?: string;
+  task?: "returns" | "receive-empties" | "record-payment" | null; description?: string;
   notices?: ReactNode; children: ReactNode;
 }) {
   const clearPath = task ? `${path}?${new URLSearchParams({task})}` : path;
   return <section aria-label="Customer list" data-customer-directory>
     <header className="mb-3 sm:mb-4">
-      <h1 className="m-0 text-2xl font-bold tracking-tight sm:text-3xl">{task==="receive-empties"?"Who returned empties?":"Customers"}</h1>
+      <h1 className="m-0 text-2xl font-bold tracking-tight sm:text-3xl">{task==="receive-empties"?"Who returned empties?":task==="record-payment"?"Who paid?":"Customers"}</h1>
       {description && <p className="mt-1 text-sm text-stone-600">{description}</p>}
       <Link href={addHref} className="primary mt-3 inline-flex min-h-11 w-full items-center justify-center gap-2 sm:w-auto">
         <CustomerIcon name="person-add" className="size-5 shrink-0"/> Add customer

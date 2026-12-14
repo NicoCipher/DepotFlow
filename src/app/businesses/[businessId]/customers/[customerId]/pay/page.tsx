@@ -24,7 +24,7 @@ export default async function BusinessCustomerPaymentPage({
   searchParams,
 }: {
   params: Promise<{ businessId: string; customerId: string }>;
-  searchParams: Promise<{ updated?: string }>;
+  searchParams: Promise<{ updated?: string; open?: string }>;
 }) {
   const { businessId, customerId } = await params;
   if (!isUuid(businessId) || !isUuid(customerId)) notFound();
@@ -124,7 +124,8 @@ export default async function BusinessCustomerPaymentPage({
   const showPayment = paymentAvailable && owed !== null && owed > 0;
   const accountPath = `/businesses/${businessId}/customers/${customerId}`;
   const returnPath = `${accountPath}/returns`;
-  const { updated } = await searchParams;
+  const { updated, open } = await searchParams;
+  const openPayment = open === "payment";
   const returnLinks = <CustomerReturnActions returnPath={returnPath} canReturnEmpties={canReturnEmpties}
     canReturnDeposits={canReturnDeposits} alignEnd={showPayment}/>;
   const moneyDetails = (
@@ -162,9 +163,12 @@ export default async function BusinessCustomerPaymentPage({
     </Suspense>}
     actions={!customerResult.data.archived_at && <>
       {!showPayment && (canReturnEmpties || canReturnDeposits) && <div className="relative flex flex-wrap gap-2" role="group" aria-label="Customer actions">{returnLinks}</div>}
+      {openPayment && !showPayment && <p id="record-customer-payment" className="scroll-mt-4 text-sm" role="status">
+        {moneyUnavailable ? "Can’t verify the balance right now. No payment was recorded." : "This customer has no outstanding payment to record."}
+      </p>}
       {showPayment && <BusinessCustomerPaymentForm
         businessId={businessId} customerId={customerId} requestId={randomUUID()}
-        businessDate={lagosBusinessDate()} outstanding={owed} returnLinks={returnLinks}
+        businessDate={lagosBusinessDate()} outstanding={owed} returnLinks={returnLinks} initiallyOpen={openPayment}
       />}
       {priorEntry && !priorEntry.error && !priorEntry.data && !balanceFailed && !balanceResult?.data &&
         !historyIncomplete && !activity.length && !hasLinkedSale &&

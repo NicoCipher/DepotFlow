@@ -697,11 +697,19 @@ try{
  assert.deepEqual(await quick.locator("strong").allTextContents(),["Purchase","Record payment","Selling price","Return empties"]);
  const homeBase="/businesses/"+depot;
  assert.equal(await quick.getByRole("link",{name:/^Purchase/}).getAttribute("href"),homeBase+"/stock/receive");
- assert.equal(await quick.getByRole("link",{name:/^Record payment/}).getAttribute("href"),homeBase+"/customers");
+ assert.equal(await quick.getByRole("link",{name:/^Record payment/}).getAttribute("href"),homeBase+"/customers?task=record-payment");
  await quick.getByRole("link",{name:/^Record payment/}).click();
- await p.waitForURL(app+homeBase+"/customers");
+ await p.waitForURL(app+homeBase+"/customers?task=record-payment");
+ await p.getByRole("heading",{name:"Who paid?",exact:true}).waitFor();
+ const shortcutPayment=p.locator(`a[href="${homeBase}/customers/${customer}/pay?open=payment#record-customer-payment"]`);
+ const beforeShortcutBalance=sql("select amount from public.money_owed where business_id='"+depot+"' and customer_id='"+customer+"'");
+ await shortcutPayment.click();
+ await p.getByRole("form",{name:"Record a debt payment",exact:true}).waitFor();
+ assert.equal(await p.getByRole("button",{name:"Hide payment form",exact:true}).count(),1);
+ assert.equal(sql("select amount from public.money_owed where business_id='"+depot+"' and customer_id='"+customer+"'"),beforeShortcutBalance);
  const customerAccount=p.getByRole("link",{name:/^View account for /})
    .and(p.locator(`a[href="${homeBase}/customers/${customer}/pay"]`));
+ assert.equal((await p.goto(app+homeBase+"/customers")).status(),200);
  await customerAccount.waitFor();
  assert.equal((await p.goto(app+homeBase+"/customers?task=payment")).status(),200);
  await customerAccount.waitFor();
