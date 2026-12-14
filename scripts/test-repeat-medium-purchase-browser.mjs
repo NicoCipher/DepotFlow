@@ -311,8 +311,11 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
     const returnsBefore=sql(`select count(*) from private.customer_empty_intake_receipts where business_id='${depot}'`);
     const emptiesBefore=await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot});
     assert.ifError(emptiesBefore.error);
-    await customerReturn.getByRole("link",{name:/^Record return for /}).first().click();
-    const sharedPage=new URL(customerReturn.url()).pathname;
+    const returnLink=customerReturn.getByRole("link",{name:/^Record return for /}).first();
+    const sharedPage=await returnLink.getAttribute("href");
+    assert.ok(sharedPage?.endsWith("/returns/receive"));
+    await returnLink.click();
+    await customerReturn.waitForURL(base+sharedPage);
     assert.equal(new URL(customerReturn.url()).searchParams.has("mode"),false);
     await customerReturn.getByLabel("Nigerian Breweries",{exact:true}).fill("3");
     assert.equal(new URL(customerReturn.url()).pathname,sharedPage);

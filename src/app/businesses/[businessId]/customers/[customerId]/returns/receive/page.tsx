@@ -97,7 +97,7 @@ export default async function ReceiveCustomerEmpties({params,searchParams}:{para
       owed={owed} bottleTypes={[...brands.keys()]} crateOptions={crates.data.map(c=>({id:c.id,label:c.pocket_count?`${c.name} · ${c.pocket_count} pockets`:c.name}))} accountHref={base}/>}
     {!mode&&<div className="flex flex-wrap gap-4 border-t border-[var(--rule)] pt-2">
       <Link href={`${path}?mode=deposit`} className="depot-flow-control text-sm">Deposits</Link>
-      {agreement.data&&<Link href={`${path}?mode=debt`} className="depot-flow-control text-sm">Balance options</Link>}
+      {readEmptyAgreementBalance(agreement.data)!==null&&<Link href={`${path}?mode=debt`} className="depot-flow-control text-sm">Balance options</Link>}
     </div>}
     {mode==="debt" && !linked.error && linked.data && <LinkedSettlementCard preview={linked.data} businessId={businessId} customerId={customerId}/>}
     {previous === null && <p role="status" className="text-sm">Previous returns couldn’t load.</p>}
