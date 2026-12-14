@@ -18,7 +18,7 @@ declare
  crate constant uuid:='a7300000-0000-4000-9000-000000000031';
  product constant uuid:='a7300000-0000-4000-9000-000000000041';
  request constant uuid:='a7300000-0000-4000-9000-000000000161';
- legs constant jsonb:='[{"method":"cash","amount":4500},{"method":"transfer","amount":3000}]';
+ legs constant jsonb:='[{"method":"cash","amount":3500},{"method":"transfer","amount":2500},{"method":"pos","amount":1500}]';
  stock integer; opening integer; rev bigint; items jsonb; saved jsonb; reviewed jsonb; token uuid;
  paid_old integer:=300; payments bigint; sales bigint; deposits bigint;
 begin
@@ -86,10 +86,15 @@ begin
    items,'[]','[]',opening,paid_old,'cash',legs,rev,6000,'transfer');
   raise exception 'Same-request changed old payment method';
  exception when invalid_parameter_value then null; end;
+ if (select count(*) from public.sale_tender_legs where sale_id=(saved->>'id')::uuid and old_debt_amount=0)<>3
+  or (select sum(sale_amount) from public.sale_tender_legs where sale_id=(saved->>'id')::uuid)<>7500
+  or not exists(select from public.customer_payments where business_id=d and customer_id=customer
+    and method='pos' and amount=300 and receipt_number=saved->'account'->>'debtPaymentReference')
+ then raise exception 'Tender rows and previous-balance receipt did not stay separate'; end if;
  select verification_token into strict token from public.sales where id=(saved->>'id')::uuid;
  reviewed:=public.verify_receipt(token);
  if not reviewed @> jsonb_build_object('account',saved->'account','refundable_deposit',saved->'deposit',
-   'tenders','[{"method":"cash","saleAmount":4500,"oldDebtAmount":0},{"method":"transfer","saleAmount":3000,"oldDebtAmount":0}]'::jsonb)
+   'tenders','[{"method":"cash","saleAmount":3500,"oldDebtAmount":0},{"method":"transfer","saleAmount":2500,"oldDebtAmount":0},{"method":"pos","saleAmount":1500,"oldDebtAmount":0}]'::jsonb)
  then raise exception 'Public repayment receipt did not preserve three separate purposes: %',reviewed; end if;
  -- One-method sale that gets every expected empty back still supports an
  -- independently recorded balance payment, without creating a deposit.
@@ -103,7 +108,11 @@ begin
  then raise exception 'No-deposit combined sale lost the previous-balance split: %',reviewed; end if;
  update private.business_sales_gate set enabled=false where singleton;
  update private.business_customer_payment_gate set enabled=false where singleton;
- if not public.check_business_deposit_sale_request(d,request) @> jsonb_build_object('status','saved','account',saved->'account')
+ if not public.check_business_deposit_sale_request(d,request,p_close=>false) @> jsonb_build_object(
+   'status','saved','saleId',saved->>'id','account',saved->'account','deposit',saved->'deposit')
+  or (select count(*) from public.sales where business_id=d and request_id=request)<>1
+  or (select count(*) from public.customer_payments
+    where business_id=d and receipt_number=saved->'account'->>'debtPaymentReference')<>1
  then raise exception 'Saved payment could not recover while writes were paused'; end if;
  perform set_config('request.jwt.claim.sub',outsider::text,true);
  begin
