@@ -1,0 +1,114 @@
+name: Verify owner empty-set packing (disposable Supabase)
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/rehearse-owner-empty-set-assembly.yml"
+      - "docs/release-evidence/candidate-assemble-empty-sets.sql"
+      - "docs/release-evidence/candidate-owner-empty-set-assembly.sql"
+      - "docs/release-evidence/verify-owner-empty-set-assembly.sql"
+      - "scripts/test-owner-empty-set-assembly-ci.mjs"
+      - "src/app/businesses/*/stock/empties/**"
+      - "src/domain/owner-empty-set-submit.ts"
+permissions:
+  contents: read
+
+jobs:
+  browser-isolation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY: I_VERIFY_DISPOSABLE_LOOPBACK_ONLY
+      DEPOTFLOW_EMPTY_SET_ASSEMBLY_E2E: I_VERIFY_SYNTHETIC_WRITES_ONLY
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read the pinned checkout reserve candidates
+        uses: actions/checkout@v4
+        with:
+          ref: 584dc18c3f8d39879e0b441263c0e3c723262c35
+          path: .ci-pinned-checkout-reserve
+          persist-credentials: false
+          sparse-checkout: |
+            docs/release-evidence/candidate-packing-crate-ledger.sql
+            docs/release-evidence/candidate-packing-source-revision.sql
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install application dependencies
+        run: npm ci
+      - name: Prepare isolated Supabase project with repository migrations
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/depotflow-business-e2e/supabase"
+          cp supabase/tests/business-browser/config.toml "$RUNNER_TEMP/depotflow-business-e2e/supabase/config.toml"
+          cp -R supabase/migrations "$RUNNER_TEMP/depotflow-business-e2e/supabase/migrations"
+          test "$(find "$RUNNER_TEMP/depotflow-business-e2e/supabase/migrations" -name '*.sql' | wc -l)" -gt 100
+          # The canonical catalogue ID is assigned explicitly in hosted data.
+          # Pin the ID before any FK exists, in the disposable copy only.
+          test "${GITHUB_ACTIONS}" = "true"
+          catalogue="$RUNNER_TEMP/depotflow-business-e2e/supabase/migrations/20260929110631_business_product_cost_catalogue.sql"
+          anchor='-- Deliberately leave Desperado'
+          test "$(grep -Fc -- "$anchor" "$catalogue")" = 1
+          sed -i "/^$anchor/i update public.product_catalogue set id='8c0fed6f-0241-4f32-b8fa-a35b16da2e69' where name='Medium Heineken';" "$catalogue"
+          # Production Supabase projects have this platform-owned event-trigger
+          # function before project migrations run. This test-only stub exists
+          # solely in the disposable project copy.
+          cat > "$RUNNER_TEMP/depotflow-business-e2e/supabase/migrations/20260912230000_test_platform_rls_auto_enable.sql" <<'SQL'
+          create or replace function public.rls_auto_enable()
+          returns event_trigger
+          language plpgsql
+          as $function$
+          begin
+            null;
+          end;
+          $function$;
+          SQL
+          # Supabase's local bootstrap grants broader default table reads than
+          # the hosted project baseline. Recreate the verified production
+          # client-read baseline in this disposable database only, immediately
+          # before the ACL-hardening migration under test.
+          cat > "$RUNNER_TEMP/depotflow-business-e2e/supabase/migrations/20261030095900_test_platform_client_acl_baseline.sql" <<'SQL'
+          revoke select on table public.sale_empty_decisions, public.shop_profile from anon;
+          grant select on table public.sale_empty_decisions, public.shop_profile to authenticated;
+          SQL
+      - name: Start disposable PostgreSQL 17 and Supabase services
+        working-directory: ${{ runner.temp }}/depotflow-business-e2e
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          docker info >/dev/null
+          npx --yes supabase@2.119.0 start -x storage-api,realtime,imgproxy,edge-runtime,logflare,vector,studio,postgres-meta
+          npx --yes supabase@2.119.0 status -o env > "$RUNNER_TEMP/depotflow-business-status.env"
+          test -s "$RUNNER_TEMP/depotflow-business-status.env"
+      - name: Apply migrations with explicit disposable-only cutover simulation
+        shell: bash
+        run: |
+          set -euo pipefail
+          set -a
+          source "$RUNNER_TEMP/depotflow-business-status.env"
+          set +a
+          test "${DB_URL}" = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -c "select current_setting('server_version_num')::int / 10000" | grep -q 17
+          migration_dir="$RUNNER_TEMP/depotflow-business-e2e/supabase/migrations"
+          for f in "$migration_dir"/*.sql; do
+            # Seed installs the newer purchase migration after the frozen checkout candidates.
+            if [[ "$f" == *20261210133000_stock_deliveries_with_cost.sql ]]; then continue; fi
+            echo "Applying $f"
+            if [[ "$f" == *20261018124000_finalize_legacy_creation_api_cutover.sql ]]; then
+              # This one-way legacy API cutover is exercised only in this
+              # throwaway database. First prove pre-cutover compatibility;
+              # then simulate explicit operator approval in disposable CI.
+              psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f supabase/tests/legacy_creation_pre_cutover_compat.sql
+              psql "$DB_URL" -X -v ON_ERROR_STOP=1 -c "update private.legacy_creation_cutover_gate set authorized=true,authorized_at=now() where singleton"
+              psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
+                -c "BEGIN; SET LOCAL depotflow.legacy_creation_cutover_attempt='confirmed';" \
+                -f "$f"
+            else
+              psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f "$f"
+            fi
+          done
+      - name: Install browser runner
+        run: bash scripts/install-ci-chromium.sh
