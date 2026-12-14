@@ -2,13 +2,18 @@ export function depotStockLinks(base: string) {
   return {
     purchase: `${base}/stock/receive`,
     receiveEmpties: `${base}/customers?task=receive-empties`,
+    drinkCounts: `${base}/stock#stock-drinks`,
+    customerAccounts: `${base}/customers`,
   };
 }
 
-export function depotHomeStockActions(base: string, access: { canReceive: boolean; canIntake: boolean }) {
+export function depotHomeActionTargets(base: string, access: { canReceive: boolean; canPay: boolean; canIntake: boolean }) {
   const links = depotStockLinks(base);
-  const actions: { id: "purchase" | "empties"; href: string; title: string; note: string }[] = [];
-  if (access.canReceive) actions.push({ id: "purchase", href: links.purchase, title: "Record purchase", note: "Drinks that came in" });
-  if (access.canIntake) actions.push({ id: "empties", href: links.receiveEmpties, title: "Record returned crates", note: "Crates and bottles brought back" });
-  return actions;
+  return {
+    receive: access.canReceive ? { href: links.purchase, note:"Record a purchase" } : { reason:"Purchases aren’t available yet" },
+    payment: access.canPay ? { href: links.customerAccounts, note:"Open a customer account" } : { reason:"Payments aren’t available yet" },
+    count: { href: links.drinkCounts, note:"Review saved counts in Stock" },
+    empties: access.canIntake ? { href: links.receiveEmpties, note:"Record crates and bottles brought back" }
+      : { reason:"Recording returns isn’t available yet" },
+  };
 }

@@ -667,10 +667,9 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await pausedSale.waitFor();
   assert.equal(await pausedSale.isDisabled(), true);
   assert.equal(await page.getByRole("link", { name: "Record a sale" }).count(), 0);
-  const homePages = page.getByRole("navigation", { name: /^(Mobile shop|Shop)$/ });
-  assert.deepEqual(await page.getByRole("navigation",{name:"Shop pages",exact:true}).getByRole("link").allTextContents(),["Deposit prices"]);
-  assert.equal(await homePages.getByRole("link", { name: "Customers", exact: true }).filter({visible:true}).getAttribute("href"), depot + "/customers");
-  assert.equal(await homePages.getByRole("link", { name: "Stock", exact: true }).filter({visible:true}).getAttribute("href"), depot + "/stock");
+  const homePages = page.getByRole("navigation", { name: "Shop pages", exact: true });
+  assert.equal(await homePages.getByRole("link", { name: "Customers", exact: true }).getAttribute("href"), depot + "/customers");
+  assert.equal(await homePages.getByRole("link", { name: "Stock", exact: true }).getAttribute("href"), depot + "/stock");
   assert.equal(sql(`select status from private.businesses where id='${businessId}'`), "active");
   assert.equal(sql(`select sum(total_bottles) from public.stock where business_id='${businessId}'`), "43");
   assert.equal(sql(`select amount::int from public.money_owed where business_id='${businessId}'`), "1200");
@@ -681,7 +680,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
       ["Customers", "/customers", "Customers"],
       ["Stock", "/stock", "Current stock"],
     ]) {
-      const link = homePages.getByRole("link", { name: label, exact: true }).filter({visible:true});
+      const link = homePages.getByRole("link", { name: label, exact: true });
       await link.click();
       await page.waitForURL(APP + depot + suffix);
       await page.getByRole("heading", { name: heading, exact: true }).waitFor();
@@ -722,7 +721,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   // Real owner-only price editor works even while this active depot's sale gate is off.
   const deniedPriceEditor = await otherOwnerPage.goto(APP + depot + "/prices/manage");
   assert.equal(deniedPriceEditor?.status(),404,"Another owner opened this depot's selling-price editor");
-  await homePages.getByRole("link",{name:"Stock",exact:true}).filter({visible:true}).click();
+  await homePages.getByRole("link",{name:"Stock",exact:true}).click();
   await page.getByRole("link",{name:"Edit selling prices",exact:true}).click();
   await page.getByRole("heading",{name:"Selling prices",exact:true}).waitFor();
   const filterPrices=page.getByRole("textbox",{name:"Find a drink",exact:true});

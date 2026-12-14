@@ -301,17 +301,15 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await quickPrice.waitFor();
   const summary=attention.locator("summary");
   const stripBounds=await summary.boundingBox();
-  const homeStock=page.getByRole("region",{name:"Stock shortcuts",exact:true});
-  assert.deepEqual(await homeStock.locator("strong").allTextContents(),["Record purchase","Record returned crates"]);
-  const returnShortcut=homeStock.getByRole("link",{name:/^Record returned crates/});
-  const returnPath=await returnShortcut.getAttribute("href");
+  const customerEmpties=page.getByRole("region",{name:"Quick actions",exact:true}).getByRole("link",{name:/^Customer empties/});
+  const returnPath=await customerEmpties.getAttribute("href");
   assert.equal(returnPath,`/businesses/${depot}/customers?task=receive-empties`);
-  const returnPage=await page.context().newPage();
+  const customerReturn=await page.context().newPage();
   try {
-    assert.equal((await returnPage.goto(base+returnPath)).status(),200);
-    await returnPage.getByText("Choose who brought the empties back. They don’t need an existing balance.",{exact:true}).waitFor();
-  } finally { await returnPage.close(); }
-  const quickActionsBounds=await page.getByRole("heading",{name:"Stock shortcuts",exact:true}).boundingBox();
+    assert.equal((await customerReturn.goto(base+returnPath)).status(),200);
+    await customerReturn.getByText("Choose who brought the empties back. They don’t need an existing balance.",{exact:true}).waitFor();
+  } finally { await customerReturn.close(); }
+  const quickActionsBounds=await page.getByRole("heading",{name:"Quick actions",exact:true}).boundingBox();
   assert.ok(stripBounds&&quickActionsBounds&&stripBounds.y<quickActionsBounds.y);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
   await summary.press("Enter");
