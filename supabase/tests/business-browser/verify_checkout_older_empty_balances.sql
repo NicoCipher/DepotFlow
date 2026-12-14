@@ -469,7 +469,8 @@ alter table public.stock enable trigger legacy_scope_business_write;
 -- ordinary and split sale writers. No public RPC, flags or grants change.
 create function pg_temp.compose_extra_return_checkout(
  p_depot uuid,p_customer uuid,p_request uuid,p_date date,p_paid numeric,
- p_lines jsonb,p_reviewed jsonb,p_tenders jsonb default null
+ p_lines jsonb,p_reviewed jsonb,p_tenders jsonb default null,
+ p_opening integer default null,p_revision bigint default null
 ) returns jsonb language plpgsql as $compose$
 declare v_out jsonb; v_state text; v_sale uuid;
 begin
@@ -490,7 +491,10 @@ begin
   end if;
   -- Even a recorded request re-enters the original replay validator.
   -- Matching extra returns alone is insufficient to recover different drinks or payments.
-  if p_tenders is null then
+  if p_opening is not null then
+    v_out := public.save_business_sale_with_previous_balance(p_depot,p_request,p_customer,p_date,p_paid,'cash',p_lines,
+      p_reviewed#>'{currentReturns,crates}',p_reviewed#>'{currentReturns,bottles}',p_opening,300,'pos',null,p_revision,200,'transfer');
+  elsif p_tenders is null then
     v_out := private.save_business_sale_v2(p_depot,p_request,p_customer,p_date,p_paid,'cash',p_lines,
       p_reviewed#>'{currentReturns,crates}',p_reviewed#>'{currentReturns,bottles}');
   else
@@ -594,5 +598,65 @@ begin
   raise notice 'Verified exact mixed empties: held Goldberg, Castle Lite owed, and NB crate credited or unallocated';
 end;
 $exact_mixed_returns$;
+
+-- Rolled-back fixture for the money compartments on the same physical return.
+do $combined_extra$
+declare
+  depot constant uuid := 'aac00000-0000-4000-8000-000000000011';
+  customer constant uuid := 'aac00000-0000-4000-8000-000000000071';
+  req constant uuid := 'aac00000-0000-4000-8000-000000000073';
+  crate constant uuid := 'aac00000-0000-4000-8000-000000000032';
+  castle constant uuid := 'aac00000-0000-4000-8000-000000000043';
+  actor constant uuid := 'aac00000-0000-4000-8000-000000000001';
+  today date := (now() at time zone 'Africa/Lagos')::date;
+  reviewed jsonb; receipt jsonb; lines jsonb; rev bigint; stock_before integer;
+begin
+  perform set_config('request.jwt.claim.sub',actor::text,true);
+  update private.full_checkout_pilot set enabled=true,business_id=depot where singleton;
+  insert into public.customers(id,business_id,name,phone,empties_deposit_required)
+    values(customer,depot,'Combined fixture','08000000071',true);
+  alter table public.money_owed disable trigger legacy_scope_business_write;
+  insert into public.money_owed(customer_id,business_id,amount) values(customer,depot,1000);
+  alter table public.money_owed enable trigger legacy_scope_business_write;
+  alter table public.crate_obligations disable trigger legacy_scope_business_write;
+  insert into public.crate_obligations(customer_id,business_id,crate_type_id,crate_type,quantity)
+    values(customer,depot,crate,'Synthetic NB',1);
+  alter table public.crate_obligations enable trigger legacy_scope_business_write;
+  rev := (private.save_owner_depot_deposit_terms(depot,0,100,'[]')->>'revision')::bigint;
+  reviewed := jsonb_build_object('held','[{"kind":"bottle","type":"Synthetic Goldberg","quantity":2,"disposition":"hold"}]'::jsonb,
+    'credits',jsonb_build_array(jsonb_build_object('kind','crate','type',crate,'quantity',1,'expectedOutstanding',1)),
+    'currentReturns','{"crates":[],"bottles":[]}'::jsonb);
+  select total_bottles into strict stock_before from public.stock where business_id=depot and product_id=castle;
+  select jsonb_build_array(jsonb_build_object(
+     'productId',p.id,'quantity',jsonb_build_object('crates',0,'fraction',0,'bottles',2),
+     'expected',jsonb_build_object('full',p.full_crate_price,'half',p.half_crate_price,'quarter',p.quarter_crate_price,
+       'bottle',p.bottle_price,'size',p.bottles_per_crate,'crate',p.crate_type_id,'returnable',p.bottles_returnable,
+       'bottleType',p.bottle_type,'stock',stock_before),'returnedCrates',0,'returnedBottles',0))
+  into lines from public.products p where p.id=castle;
+  set constraints private.require_checkout_older_empty_credit_receipt deferred;
+  set constraints private.require_checkout_extra_empty_input_sale deferred;
+  begin
+    perform pg_temp.compose_extra_return_checkout(depot,customer,req,today,2000,lines,reviewed,null,1001,rev);
+    raise exception 'Stale old-money review passed' using errcode='PT130';
+  exception when serialization_failure then null;
+  end;
+  if (select quantity from public.crate_obligations where business_id=depot and customer_id=customer and crate_type_id=crate)<>1
+     or exists(select from private.checkout_extra_empty_request_inputs where business_id=depot and request_id=req)
+  then raise exception 'A failed money review spent the old crate or kept the frozen input'; end if;
+  receipt := pg_temp.compose_extra_return_checkout(depot,customer,req,today,2000,lines,reviewed,null,1000,rev);
+  set constraints private.require_checkout_older_empty_credit_receipt immediate;
+  set constraints private.require_checkout_extra_empty_input_sale immediate;
+  if not receipt @> '{"paid":2000,"account":{"paidOld":300,"oldDebtMethod":"pos","paidSale":2000,"cd":700},"deposit":{"amount":200,"method":"transfer"}}'
+     or (select amount from public.money_owed where business_id=depot and customer_id=customer) is distinct from 700
+     or (select quantity from public.crate_obligations where business_id=depot and customer_id=customer and crate_type_id=crate) is distinct from 0
+     or (select total_bottles from public.stock where business_id=depot and product_id=castle) is distinct from stock_before-2
+     or (select count(*) from private.checkout_extra_empty_receipt_lines where business_id=depot and sale_id=(receipt->>'id')::uuid)<>2
+     or pg_temp.compose_extra_return_checkout(depot,customer,req,today,2000,lines,reviewed,null,1000,rev) is distinct from receipt
+     or (select count(*) from public.customer_payments where business_id=depot and customer_id=customer)<>1
+     or (select count(*) from private.sale_deposit_liabilities where business_id=depot and sale_id=(receipt->>'id')::uuid)<>1
+  then raise exception 'Combined checkout lost or duplicated a money or empties compartment: %',receipt; end if;
+  raise notice 'Verified extra-empty checkout with separate previous money and shortage deposit';
+end;
+$combined_extra$;
 
 rollback;

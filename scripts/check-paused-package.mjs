@@ -151,6 +151,7 @@ if (process.env.DEPOTFLOW_VERIFY_EMPTY_AGREEMENT === "1") {
   await go(extrasFixture);
   console.log("PASS: separately held Goldberg, two Castle Lite bottles owed, and the exact NB crate credited or left unallocated without stock changes to held empties.");
   console.log("PASS: fixture-only extra-return composition preserves split tender, rejects changed replay and permits read-only recovery while checkout is paused.");
+  console.log("PASS: held empties, older crate credit, previous-balance POS payment and shortage deposit stay separate on the same saved request.");
   console.log("PASS: checkout older empties are scoped, stale and duplicate credits are rejected, and neither step writes stock or debt.");
   await go("supabase/tests/business-browser/verify_brewery_surplus_empty_stock.sql");
   console.log("PASS: agreed settlement and surplus stock compose without cross-depot or duplicate writes.");
