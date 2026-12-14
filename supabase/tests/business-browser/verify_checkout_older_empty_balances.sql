@@ -599,47 +599,16 @@ begin
 end;
 $exact_mixed_returns$;
 
--- Status proof is disposable and is never part of the public status RPC.
--- Its call to the existing checker owns both authorization and request fence.
-create function pg_temp.check_extra_checkout(p_depot uuid,p_request uuid,p_close boolean default false)
-returns jsonb language plpgsql as $check_extra$
-declare v_status jsonb; v_sale uuid; v_input record; v_lines jsonb;
+-- Even a depot owner cannot call the private helper directly from the API.
+do $extra_recovery_acl$
 begin
-  v_status := public.check_business_deposit_sale_request(p_depot,p_request,p_close);
-  if v_status->>'status' is distinct from 'saved' then return v_status; end if;
-  v_sale := (v_status->>'saleId')::uuid;
-  select i.terms,i.actor_id into v_input
-  from private.checkout_extra_empty_request_inputs i
-  join public.sales s on s.business_id=i.business_id and s.request_id=i.request_id
-    and s.customer_id=i.customer_id and s.receipt_status='valid'
-  where i.business_id=p_depot and i.request_id=p_request and s.id=v_sale and i.actor_id=auth.uid();
-  if not found then raise exception 'No verified special checkout receipt' using errcode='23514'; end if;
-  with lines as (
-    select r.kind,r.physical_type as type,r.disposition,r.quantity,
-      r.previous_owed,r.remaining_before_sale
-    from private.checkout_extra_empty_receipt_lines r
-    where r.business_id=p_depot and r.sale_id=v_sale and r.actor_id=v_input.actor_id
-  ), stored as (
-    select
-      coalesce(jsonb_agg(jsonb_build_object('kind',kind,'type',type,'disposition',disposition,'quantity',quantity)
-        order by kind,type,disposition) filter (where disposition<>'older_debt'),'[]') as held,
-      coalesce(jsonb_agg(jsonb_build_object('kind',kind,'type',type,'quantity',quantity,'expectedOutstanding',previous_owed)
-        order by kind,type) filter (where disposition='older_debt'),'[]') as credits,
-      jsonb_agg(jsonb_strip_nulls(jsonb_build_object('kind',kind,'type',type,'disposition',disposition,'quantity',quantity,
-        'previousOwed',previous_owed,'remainingBeforeSale',remaining_before_sale)) order by kind,type,disposition) as display
-    from lines
-  )
-  select display into v_lines from stored
-  where held=(select coalesce(jsonb_agg(i order by i->>'kind',i->>'type',i->>'disposition'),'[]')
-      from jsonb_array_elements(v_input.terms->'held') i)
-    and credits=(select coalesce(jsonb_agg(i order by i->>'kind',i->>'type'),'[]')
-      from jsonb_array_elements(v_input.terms->'credits') i);
-  if v_lines is null or exists (select from private.checkout_extra_empty_receipt_lines
-      where business_id=p_depot and sale_id=v_sale and actor_id<>v_input.actor_id)
-  then raise exception 'Exact special checkout receipt unavailable' using errcode='23514'; end if;
-  return v_status||jsonb_build_object('extraEmptyDisposition',v_lines);
+ if exists (
+  select from unnest(array['anon','authenticated','service_role']) role_name
+  where has_function_privilege(role_name,'private.check_checkout_extra_empty_receipt(uuid,uuid,boolean)','execute')
+     or has_function_privilege(role_name,'private.assert_checkout_extra_empty_receipt(private.checkout_extra_empty_request_inputs,uuid)','execute')
+ ) then raise exception 'Staged extra checkout helpers acquired direct API grants'; end if;
 end;
-$check_extra$;
+$extra_recovery_acl$;
 
 -- Rolled-back fixture for the money compartments on the same physical return.
 savepoint extra_recovery_cases;
@@ -689,8 +658,8 @@ begin
   if (select quantity from public.crate_obligations where business_id=depot and customer_id=customer and crate_type_id=crate)<>1
      or exists(select from private.checkout_extra_empty_request_inputs where business_id=depot and request_id=req)
   then raise exception 'A failed money review spent the old crate or kept the frozen input'; end if;
-  if pg_temp.check_extra_checkout(depot,closed_req,false) is distinct from '{"status":"unknown"}'::jsonb
-     or pg_temp.check_extra_checkout(depot,closed_req,true) is distinct from '{"status":"closed"}'::jsonb
+  if private.check_checkout_extra_empty_receipt(depot,closed_req,false) is distinct from '{"status":"unknown"}'::jsonb
+     or private.check_checkout_extra_empty_receipt(depot,closed_req,true) is distinct from '{"status":"closed"}'::jsonb
   then raise exception 'Expected read-only unknown, then explicitly closed'; end if;
   begin
     perform pg_temp.compose_extra_return_checkout(depot,customer,closed_req,today,2000,lines,reviewed,null,1000,rev);
@@ -723,23 +692,23 @@ begin
   if not public.check_business_deposit_sale_request(depot,ordinary_req,false) @> '{"status":"saved","paid":2000}'
   then raise exception 'Ordinary saved receipt no longer recoverable'; end if;
   begin
-    perform pg_temp.check_extra_checkout(depot,ordinary_req,false);
+    perform private.check_checkout_extra_empty_receipt(depot,ordinary_req,false);
     raise exception 'Ordinary save recovered as special without proof' using errcode='PT130';
   exception when check_violation then
     if sqlerrm<>'No verified special checkout receipt' then raise; end if;
   end;
   update private.full_checkout_pilot set enabled=false where singleton;
-  status := pg_temp.check_extra_checkout(depot,req,false);
+  status := private.check_checkout_extra_empty_receipt(depot,req,false);
   proof := jsonb_build_array(jsonb_build_object('kind','bottle','type','Synthetic Goldberg','disposition','hold','quantity',2),
     jsonb_build_object('kind','crate','type',crate,'disposition','older_debt','quantity',1,'previousOwed',1,'remainingBeforeSale',0));
   if not status @> jsonb_build_object('status','saved','saleId',receipt->'id','account',receipt->'account',
        'deposit',receipt->'deposit','extraEmptyDisposition',proof)
-     or pg_temp.check_extra_checkout(depot,req,true) is distinct from status
+     or private.check_checkout_extra_empty_receipt(depot,req,true) is distinct from status
      or exists(select from private.business_sale_request_fences where business_id=depot and request_id=req)
   then raise exception 'Paused recovery did not return the exact original checkout: %',status; end if;
   perform set_config('request.jwt.claim.sub','aac00000-0000-4000-8000-000000000002',true);
   begin
-    perform pg_temp.check_extra_checkout(depot,req,false);
+    perform private.check_checkout_extra_empty_receipt(depot,req,false);
     raise exception 'Other depot could recover this checkout' using errcode='PT130';
   exception when insufficient_privilege then null;
   end;
