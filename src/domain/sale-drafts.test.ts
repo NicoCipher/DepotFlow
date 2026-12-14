@@ -19,6 +19,7 @@ import {
   isSaleRequestId,
   replaceActiveSaleId,
   setActiveSaleSaveUncertain,
+  pendingSaleRoute,
   recoverConfirmedUnsavedSplit,
   selectSaleCustomer,
 } from "./sale-drafts.ts";
@@ -440,4 +441,35 @@ test("older Cash + Transfer parked drafts remain on original saver after multi u
   assert.equal(restored.splitTransfer,"1000");
   assert.deepEqual(restored.multiMethods,[]);
   assert.deepEqual(restored.multiReceived,{cash:"0",transfer:"0",pos:"0"});
+});
+
+test("reviewed extra empties carries its route across a lost reply, pause and reopen", () => {
+  const id = "40000000-0000-4000-8000-000000008830";
+  let state = updateActiveSale(emptySaleDrafts,null,draft,id);
+  state = setActiveSaleSaveUncertain(state,id,true,"extra-empties-v1");
+  state = setActiveSaleSaveUncertain(state,id,true);
+  state = parkActiveSale(state,id,now);
+  state = resumeSale(readSaleDrafts(JSON.stringify(state)),id,now);
+  assert.deepEqual(pendingSaleRoute(state.active),{kind:"extra-empties-v1",requestId:id});
+  assert.throws(()=>setActiveSaleSaveUncertain(state,id,true,"ordinary"),/original sale request/);
+  assert.throws(()=>setActiveSaleSaveUncertain(state,id,false),/close the original/);
+  const closed = recoverConfirmedUnsavedSplit(state,id,"40000000-0000-4000-8000-000000008831");
+  assert.equal(pendingSaleRoute(closed.active),null);
+});
+
+test("unknown saved route stays locked and cannot silently become an ordinary checkout", () => {
+  const id = "40000000-0000-4000-8000-000000008832";
+  const ordinary = updateActiveSale(emptySaleDrafts,null,draft,id);
+  const pending = setActiveSaleSaveUncertain(ordinary,id,true);
+  const read = (route: unknown, uncertain = true) => readSaleDrafts(JSON.stringify({
+    ...pending,active:{...pending.active,saveRequestKind:route,saveUncertain:uncertain},
+  }));
+  assert.deepEqual(pendingSaleRoute(read(undefined).active),{kind:"ordinary",requestId:id});
+  for (const state of [read("newer-request-kind"),read(null),read("extra-empties-v1",false)]) {
+    assert.equal(state.active?.saveUncertain,true);
+    assert.deepEqual(pendingSaleRoute(state.active),{kind:"blocked"});
+    assert.throws(()=>setActiveSaleSaveUncertain(state,id,true,"ordinary"));
+    assert.throws(()=>recoverConfirmedUnsavedSplit(state,id,"40000000-0000-4000-8000-000000008833"));
+    assert.deepEqual(pendingSaleRoute(readSaleDrafts(JSON.stringify(state)).active),{kind:"blocked"});
+  }
 });

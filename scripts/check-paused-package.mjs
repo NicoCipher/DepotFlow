@@ -5,7 +5,50 @@ import { createHash } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
 import { uuid_ossp } from "@electric-sql/pglite/contrib/uuid_ossp";
-const db=new PGlite({extensions:{pgcrypto,uuid_ossp}});
+const nativeRace = process.env.DEPOTFLOW_VERIFY_EXTRA_EMPTY_RACE === "1";
+if (nativeRace && (process.env.GITHUB_ACTIONS === "true" ||
+  ["DEPOTFLOW_VERIFY_EMPTY_INTAKE","DEPOTFLOW_VERIFY_BREWERY_SURPLUS","DEPOTFLOW_VERIFY_EMPTY_AGREEMENT"]
+    .some(key => process.env[key] !== "1"))) {
+  throw new Error("Native concurrency is a local rehearsal and requires the three empty-return fixtures");
+}
+let nativeClients;
+async function createNativeDisposable() {
+  const {default: EmbeddedPostgres} = await import("embedded-postgres");
+  const {tmpdir} = await import("node:os");
+  const {createServer} = await import("node:net");
+  const {once} = await import("node:events");
+  const listener = createServer().listen(0,"127.0.0.1");
+  await once(listener,"listening");
+  const {port} = listener.address();
+  await new Promise((resolve,reject) => listener.close(error => error ? reject(error) : resolve()));
+  const directory = fs.mkdtempSync(path.join(tmpdir(),"depotflow-extra-empty-race-"));
+  const server = new EmbeddedPostgres({
+    databaseDir: directory, user: "postgres", password: "disposable-only", port,
+    persistent: false, onLog: () => {},
+  });
+  const clients = [];
+  let started = false;
+  async function close() {
+    await Promise.allSettled(clients.map(client => client.end()));
+    if (started) await server.stop();
+    fs.rmSync(directory,{recursive:true,force:true});
+  }
+  try {
+    await server.initialise();
+    fs.appendFileSync(path.join(directory,"postgresql.conf"),"\nlisten_addresses='127.0.0.1'\nunix_socket_directories=''\n");
+    await server.start();
+    started = true;
+    clients.push(server.getPgClient(),server.getPgClient(),server.getPgClient());
+    await Promise.all(clients.map(client => client.connect()));
+    const [owner,controller,reader] = clients;
+    nativeClients = {owner,controller,reader};
+    return { exec: sql => owner.query(sql), query: sql => owner.query(sql), close };
+  } catch(error) {
+    await close();
+    throw error;
+  }
+}
+const db=nativeRace ? await createNativeDisposable() : new PGlite({extensions:{pgcrypto,uuid_ossp}});
 const go=async(file)=>{
   try {await db.exec(fs.readFileSync(file,"utf8"))}
   catch(e){console.error(file,e.message,e.code,e.detail,e.where,e.hint);throw new Error("Replay failed");}
@@ -95,8 +138,28 @@ if (process.env.DEPOTFLOW_VERIFY_EMPTY_AGREEMENT === "1") {
   const fixture="supabase/tests/business-browser/verify_owner_agreed_empty_settlement.sql";
   if (!/\nrollback;\s*$/.test(fs.readFileSync(fixture,"utf8"))) throw new Error("Agreement fixture must roll back");
   await go(fixture);
+  await go("docs/release-evidence/candidate-checkout-older-empty-balances.sql");
+  await go("docs/release-evidence/candidate-lock-checkout-older-empty-credits.sql");
+  await go("docs/release-evidence/candidate-checkout-extra-empty-receipt-lines.sql");
+  await go("docs/release-evidence/candidate-checkout-older-empty-credit-intents.sql");
+  await go("docs/release-evidence/candidate-apply-checkout-older-empty-credits.sql");
+  await go("docs/release-evidence/candidate-attach-checkout-older-empty-credit-receipt.sql");
+  await go("docs/release-evidence/candidate-checkout-extra-empty-request-inputs.sql");
+  await go("docs/release-evidence/candidate-attach-checkout-held-empty-receipt.sql");
+  const extrasFixture="supabase/tests/business-browser/verify_checkout_older_empty_balances.sql";
+  if (!/\nrollback;\s*$/.test(fs.readFileSync(extrasFixture,"utf8"))) throw new Error("Checkout quote fixture must roll back");
+  await go(extrasFixture);
+  console.log("PASS: separately held Goldberg, two Castle Lite bottles owed, and the exact NB crate credited or left unallocated without stock changes to held empties.");
+  console.log("PASS: fixture-only extra-return composition preserves split tender, rejects changed replay and permits read-only recovery while checkout is paused.");
+  console.log("PASS: held empties, older crate credit, previous-balance POS payment and shortage deposit stay separate on the same saved request.");
+  console.log("PASS: paused recovery returns the original held-empties proof; ordinary receipts cannot substitute; a closed request posts nothing.");
+  console.log("PASS: checkout older empties are scoped, stale and duplicate credits are rejected, and neither step writes stock or debt.");
   await go("supabase/tests/business-browser/verify_brewery_surplus_empty_stock.sql");
   console.log("PASS: agreed settlement and surplus stock compose without cross-depot or duplicate writes.");
+}
+if (nativeRace) {
+  const {verifyExtraEmptyConcurrency} = await import("./check-paused-extra-empty-concurrency.mjs");
+  await verifyExtraEmptyConcurrency(nativeClients);
 }
 if(process.env.GITHUB_ACTIONS==="true" && process.env.RUNNER_TEMP) {
  const output=path.join(process.env.RUNNER_TEMP,"depotflow-original-paused-evidence");
@@ -105,5 +168,5 @@ if(process.env.GITHUB_ACTIONS==="true" && process.env.RUNNER_TEMP) {
  fs.writeFileSync(path.join(output,"SHA256SUMS"),sha256(bundle)+"  paused-original-checkout.sql\n");
  fs.writeFileSync(path.join(output,"validation.json"),JSON.stringify({commit:process.env.GITHUB_SHA,baseSha256:sha256(baseline),sha256:sha256(bundle),...verification.rows[0]},null,2)+"\n");
 }
-console.log("PASS: release bundle installs atomically, rejects a broad enabled gate and rolls back final-step failures; no depot selected and both tenant gates off.");
+console.log("PASS: release bundle installs atomically, rejects a broad enabled gate and rolls back final-step failures; bundle starts with no depot selected and both tenant gates off.");
 } finally { await db.close(); }
