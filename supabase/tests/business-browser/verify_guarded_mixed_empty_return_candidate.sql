@@ -21,6 +21,22 @@ alter table private.fixture_leftover_return_receipts enable row level security;
 revoke all on private.fixture_leftover_return_context, private.fixture_leftover_return_receipts
   from public, anon, authenticated, service_role;
 
+create table private.fixture_partial_crate_credit (
+  business_id uuid not null, request_id uuid not null, customer_id uuid not null,
+  actor_id uuid not null, crate_id uuid not null, expected integer not null, quantity integer not null,
+  primary key (business_id,request_id),
+  check(quantity>0 and expected>=quantity),
+  foreign key(business_id,request_id) references private.fixture_leftover_return_receipts(business_id,request_id)
+);
+create table private.fixture_partial_crate_context (
+  tx bigint not null, business_id uuid not null, request_id uuid not null,
+  primary key(tx,business_id,request_id),
+  foreign key(business_id,request_id) references private.fixture_partial_crate_credit(business_id,request_id)
+);
+alter table private.fixture_partial_crate_credit enable row level security;
+alter table private.fixture_partial_crate_context enable row level security;
+revoke all on private.fixture_partial_crate_credit,private.fixture_partial_crate_context from public,anon,authenticated,service_role;
+
 -- Extend only the exact two physical-state paths, with an exact positive delta
 -- and immutable receipt source. All current authorization branches remain.
 do $splice$
@@ -28,6 +44,19 @@ declare
   s text:=pg_get_functiondef('private.scope_legacy_operational_write()'::regprocedure);
   anchor constant text:='  select g.business_id into v_business';
   patch constant text:=$guard$
+  if tg_table_schema='public' and tg_table_name='crate_obligations' and tg_op='UPDATE' then
+    if new.business_id is not distinct from old.business_id
+       and new.customer_id is not distinct from old.customer_id
+       and new.crate_type_id is not distinct from old.crate_type_id
+       and new.crate_type is not distinct from old.crate_type
+       and exists (
+          select 1 from private.fixture_partial_crate_context x
+          join private.fixture_partial_crate_credit k using (business_id,request_id)
+          where x.tx=txid_current() and k.actor_id=auth.uid() and k.business_id=new.business_id
+            and k.customer_id=new.customer_id and k.crate_id=new.crate_type_id and k.expected=old.quantity
+            and new.quantity=old.quantity-k.quantity
+       ) then return new; end if;
+  end if;
   if tg_table_schema='public' and tg_op in ('INSERT','UPDATE') then
     if tg_table_name='empty_crate_stock' then
      if exists (
@@ -113,6 +142,56 @@ $writer$;
 revoke all on function private.fixture_stock_only_mixed_return(uuid,uuid,uuid,date,jsonb,jsonb,jsonb)
   from public,anon,authenticated,service_role;
 
+-- Proof only: exact named bare crates, one identified debt, not family-level guessing.
+create function private.fixture_return_with_partial_crate_credit(
+  d uuid,c uuid,req uuid,dt date,complete jsonb,bare jsonb,loose jsonb,
+  crate uuid,expected integer,apply_count integer
+) returns jsonb language plpgsql security definer set search_path='' as $credit$
+declare
+  a uuid:=auth.uid();
+  old private.fixture_partial_crate_credit%rowtype;
+  current_qty integer;
+  saved jsonb;
+  physical integer;
+  touched bigint;
+begin
+  if expected is null or apply_count is null or apply_count<1 or apply_count>expected or crate is null then
+    raise exception 'Invalid crate balance credit' using errcode='22023'; end if;
+  perform 1 from private.business_memberships m join private.businesses b on b.id=m.business_id
+   where m.business_id=d and m.user_id=a and m.member_kind='owner' and m.status='active'
+     and b.status='active' and b.legacy_singleton is null for share of m,b;
+  if not found then raise exception 'Depot unavailable' using errcode='42501'; end if;
+  perform 1 from public.customers k where k.business_id=d and k.id=c and k.archived_at is null for update;
+  if not found then raise exception 'Customer unavailable' using errcode='42501'; end if;
+  select * into old from private.fixture_partial_crate_credit k where k.business_id=d and k.request_id=req;
+  if found then
+    if old.actor_id<>a or old.customer_id<>c or old.crate_id<>crate or old.expected<>expected or old.quantity<>apply_count then
+      raise exception 'This credit request was already used' using errcode='22023'; end if;
+    saved:=private.fixture_stock_only_mixed_return(d,c,req,dt,complete,bare,loose);
+    return saved||jsonb_build_object('crateCredit',old.quantity,'crateRemaining',old.expected-old.quantity);
+  end if;
+  if exists(select 1 from private.customer_empty_intake_receipts k where k.business_id=d and k.request_id=req) then
+    raise exception 'Do not reallocate an already saved return here' using errcode='22023'; end if;
+  select quantity into current_qty from public.crate_obligations k
+    where k.business_id=d and k.customer_id=c and k.crate_type_id=crate for update;
+  if current_qty is distinct from expected then raise exception 'The crate balance changed' using errcode='40001'; end if;
+  saved:=private.fixture_stock_only_mixed_return(d,c,req,dt,complete,bare,loose);
+  select coalesce(sum((x->>'quantity')::int),0) into physical
+    from jsonb_array_elements(saved->'bare') x where x->>'crateId'=crate::text;
+  if physical<apply_count then raise exception 'Only matching crates from this return may be applied' using errcode='22023'; end if;
+  insert into private.fixture_partial_crate_credit values(d,req,c,a,crate,expected,apply_count);
+  insert into private.fixture_partial_crate_context values(txid_current(),d,req);
+  update public.crate_obligations k set quantity=expected-apply_count
+    where k.business_id=d and k.customer_id=c and k.crate_type_id=crate and k.quantity=expected;
+  get diagnostics touched=row_count;
+  if touched<>1 then raise exception 'The crate balance changed' using errcode='40001'; end if;
+  delete from private.fixture_partial_crate_context x where x.tx=txid_current() and x.business_id=d and x.request_id=req;
+  return saved||jsonb_build_object('crateCredit',apply_count,'crateRemaining',expected-apply_count);
+end;
+$credit$;
+revoke all on function private.fixture_return_with_partial_crate_credit(uuid,uuid,uuid,date,jsonb,jsonb,jsonb,uuid,integer,integer)
+  from public,anon,authenticated,service_role;
+
 do $proof$
 declare
   d constant uuid:='a7300000-0000-4000-9000-000000000001';
@@ -172,4 +251,45 @@ begin
   raise notice 'PASS guarded candidate: real composed guard posts 3 full + 1 bare + 4 loose once, refuses historical replay and direct writes, and rolls back all effects on a late failure';
 end
 $proof$;
+-- Insert one synthetic balance solely for the following rolled-back proof.
+alter table public.crate_obligations disable trigger legacy_scope_business_write;
+insert into public.crate_obligations(customer_id,crate_type_id,business_id,quantity)
+  values('a7300000-0000-4000-9000-000000000051','e2258000-0000-4000-9000-000000000112','a7300000-0000-4000-9000-000000000001',5)
+  on conflict(customer_id,crate_type_id) do update set quantity=excluded.quantity;
+alter table public.crate_obligations enable trigger legacy_scope_business_write;
+
+do $partial$
+declare
+  d constant uuid:='a7300000-0000-4000-9000-000000000001';
+  c constant uuid:='a7300000-0000-4000-9000-000000000051';
+  crate constant uuid:='e2258000-0000-4000-9000-000000000112';
+  req uuid:=gen_random_uuid(); stale uuid:=gen_random_uuid(); excess uuid:=gen_random_uuid();
+  who uuid; dt date:=(now() at time zone 'Africa/Lagos')::date;
+  bare jsonb:=jsonb_build_array(jsonb_build_object('crateId',crate,'quantity',4));
+  s jsonb; before_qty int;
+begin
+  select user_id into strict who from private.business_memberships where business_id=d and member_kind='owner' and status='active';
+  perform set_config('request.jwt.claim.sub',who::text,true);
+  select quantity into strict before_qty from public.empty_crate_stock where business_id=d and crate_type_id=crate;
+  s:=private.fixture_return_with_partial_crate_credit(d,c,req,dt,'[]',bare,'[]',crate,5,2);
+  if s->>'crateCredit' is distinct from '2' or s->>'crateRemaining' is distinct from '3'
+     or s is distinct from private.fixture_return_with_partial_crate_credit(d,c,req,dt,'[]',bare,'[]',crate,5,2)
+  then raise exception 'Partial crate credit or exact retry changed'; end if;
+  begin
+    perform private.fixture_return_with_partial_crate_credit(d,c,stale,dt,'[]',bare,'[]',crate,5,1);
+    raise exception 'Stale reviewed balance was used';
+  exception when serialization_failure then null; end;
+  begin
+    perform private.fixture_return_with_partial_crate_credit(d,c,excess,dt,'[]',
+      jsonb_build_array(jsonb_build_object('crateId',crate,'quantity',1)),'[]',crate,3,2);
+    raise exception 'Applied more crates than came back';
+  exception when invalid_parameter_value then null; end;
+  if exists(select 1 from private.customer_empty_intake_receipts where business_id=d and request_id in (stale,excess))
+     or (select quantity from public.crate_obligations where business_id=d and customer_id=c and crate_type_id=crate) is distinct from 3
+     or (select quantity from public.empty_crate_stock where business_id=d and crate_type_id=crate) is distinct from before_qty+4
+     or exists(select 1 from private.fixture_partial_crate_context)
+    then raise exception 'Stale or invalid crate allocation changed durable effects'; end if;
+  raise notice 'PASS partial crate return: four exact bare crates reach stock once, two clear from five owed and three remain; stale and over-applied credit write nothing';
+end
+$partial$;
 rollback;
