@@ -418,6 +418,8 @@ jobs:
           candidate = Path("docs/release-evidence/candidate-check-business-empty-crate-count.sql").read_text()
           verification = Path("docs/release-evidence/verify-check-business-empty-crate-count.sql").read_text()
           close = Path("docs/release-evidence/candidate-close-business-empty-crate-count.sql").read_text()
+          activity = Path("docs/release-evidence/candidate-owner-empty-crate-count-activity.sql").read_text()
+          activity_test = Path("docs/release-evidence/verify-owner-empty-crate-count-activity.sql").read_text()
           def without_transaction(source):
               source, start = re.subn(r"(?m)^begin;[ \t]*$", "", source)
               source, end = re.subn(r"(?m)^commit;[ \t]*$", "", source)
@@ -427,10 +429,10 @@ jobs:
           fixture, rollback_count = re.subn(r"\nrollback;\s*\Z", "\n", fixture)
           if rollback_count != 1:
               raise SystemExit("Unexpected crate-count fixture transaction boundaries")
-          print(fixture, without_transaction(candidate), without_transaction(close), verification, "rollback;", sep="\n")
+          print(fixture, without_transaction(candidate), without_transaction(close), verification, without_transaction(activity), activity_test, "rollback;", sep="\n")
           PY
           remaining="$(psql -h /tmp -p 55439 -d postgres -X -At -v ON_ERROR_STOP=1 -c \
-            "select to_regprocedure('public.check_business_empty_crate_count(uuid,uuid)') is null and to_regclass('private.business_empty_crate_count_fences') is null;")"
+            "select to_regprocedure('public.check_business_empty_crate_count(uuid,uuid)') is null and to_regclass('private.business_empty_crate_count_fences') is null and to_regprocedure('public.owner_empty_crate_count_activity(uuid,date,timestamptz,uuid)') is null;")"
           test "$remaining" = t
 
       - name: Verify both empty-crate save and close lock orders
