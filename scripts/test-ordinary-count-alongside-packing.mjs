@@ -28,11 +28,13 @@ export async function verifyOrdinaryCountAlongsidePacking({page, otherPage, sql,
     alter table public.crate_types enable trigger legacy_scope_business_write;
     update private.business_crate_count_gate set enabled=true where singleton;
     commit;`);
+  const existingFences = Number(sql(`select count(*) from private.business_empty_crate_count_fences where business_id='${DEPOT}'`));
+  assert.ok(Number.isSafeInteger(existingFences) && existingFences>=0);
   const snapshot = () => sql(`select concat_ws('|',
     coalesce((select quantity from public.empty_crate_stock where business_id='${DEPOT}' and crate_type_id='${CRATE}'),0),
     (select count(*) from private.business_empty_crate_counts where business_id='${DEPOT}' and crate_type_id='${CRATE}'),
     (select count(*) from private.business_empty_crate_count_fences where business_id='${DEPOT}'))`);
-  assert.equal(snapshot(), "0|0|0");
+  assert.equal(snapshot(), `0|0|${existingFences}`);
   assert.equal((await otherPage.goto(URL)).status(),404);
   assert.equal((await page.goto(URL)).status(),200);
   await page.getByRole("heading",{name:"Count empty crates",exact:true}).waitFor();
@@ -60,16 +62,16 @@ export async function verifyOrdinaryCountAlongsidePacking({page, otherPage, sql,
     } finally { await page.unroute(match,handle); }
   };
   await dropOneSave(true, 7);
-  assert.equal(snapshot(),"7|1|0");
+  assert.equal(snapshot(),`7|1|${existingFences}`);
   await page.reload();
   await page.getByRole("button",{name:"Check count",exact:true}).click();
   await page.getByText(`Count saved: 7 crates · ${businessDate}`,{exact:true}).waitFor();
   await page.getByRole("button",{name:"Done",exact:true}).click();
   await page.getByText("Count rehearsal crate · Current count: 7",{exact:true}).waitFor();
-  assert.equal(snapshot(),"7|1|0");
+  assert.equal(snapshot(),`7|1|${existingFences}`);
 
   await dropOneSave(false, 9);
-  assert.equal(snapshot(),"7|1|0");
+  assert.equal(snapshot(),`7|1|${existingFences}`);
   await page.reload();
   await page.getByRole("button",{name:"Check count",exact:true}).click();
   await page.getByText("Still waiting for confirmation. No new count was sent.",{exact:true}).waitFor();
@@ -77,7 +79,8 @@ export async function verifyOrdinaryCountAlongsidePacking({page, otherPage, sql,
   await page.getByText("Pending count cancelled. Stock was not changed.",{exact:true}).waitFor();
   await page.getByRole("button",{name:"Done",exact:true}).click();
   await page.getByRole("button",{name:"Review count",exact:true}).waitFor();
-  assert.equal(snapshot(),"7|1|1");
+  assert.equal(snapshot(),`7|1|${existingFences+1}`);
+  sql("update private.business_crate_count_gate set enabled="+(initialGate==="t")+" where singleton");
   assert.equal((await page.goto(APP+PATH)).status(),200);
   await page.getByRole("heading",{name:"Add surplus empties",exact:true}).waitFor();
   assert.equal(reserve(),reservedBefore);

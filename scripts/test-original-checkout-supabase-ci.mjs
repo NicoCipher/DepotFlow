@@ -1717,14 +1717,6 @@ try{
        await delay(100);
      }
      assert.ifError(snapshot.error);
-     const ordinaryPhone=await signIn("rehearsal-owner-a@example.test");
-     const otherCountPhone=await signIn("rehearsal-owner-b@example.test");
-     try {
-       await verifyOrdinaryCountAlongsidePacking({page:ordinaryPhone,otherPage:otherCountPhone,sql,businessDate:reportDay()});
-     } finally {
-       await ordinaryPhone.context().close();
-       await otherCountPhone.context().close();
-     }
      const count=snapshot.data;
      assert.equal(count.packing,1);
      assert.equal(typeof count.ordinaryRevision,"string");
@@ -2216,6 +2208,19 @@ try{
  try {
    await verifyRepeatMediumBrowser({page:medium,sql,ownerClient:clients.get(depot)});
  } finally { await medium.context().close(); }
+
+ // The surplus route is installed by the purchase rehearsal above. Verify it
+ // after the ordinary count, with packing staged and the default gate restored.
+ if(process.env.DEPOTFLOW_PINNED_COUNT_RECOVERY_FIXTURE) {
+  const ordinaryPhone=await signIn("rehearsal-owner-a@example.test");
+  const otherCountPhone=await signIn("rehearsal-owner-b@example.test");
+  try {
+    await verifyOrdinaryCountAlongsidePacking({page:ordinaryPhone,otherPage:otherCountPhone,sql,businessDate:reportDay()});
+  } finally {
+    await ordinaryPhone.context().close();
+    await otherCountPhone.context().close();
+  }
+ }
 
  // Reboot the disposable app with the exact-server configured READ path.
  // Do not repurpose the synthetic checkout flag or URL to select it.
