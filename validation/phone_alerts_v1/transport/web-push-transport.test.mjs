@@ -4,6 +4,7 @@ import { EventEmitter } from "node:events";
 import test from "node:test";
 import ece from "http_ece";
 import { createPushTransport } from "./web-push-transport.mjs";
+import { createIsolatedPilotDispatch } from "./isolated-pilot.mjs";
 
 const ENDPOINT = "https://fcm.googleapis.com/fcm/send/fixture-not-an-actual-token";
 const GENERIC = { title: "DepotFlow", body: "Open DepotFlow to see what needs attention.", path: "/businesses" };
@@ -179,5 +180,85 @@ test("uncertain or malformed durable authorization refuses transport", async () 
     });
     assert.deepEqual(await run(row.workId), { status: approval === "throw" ? "uncertain-claim" : "held" });
     assert.equal(state.requests.length, 0);
+  }
+});
+
+function signedPilot(rehearsed, overrides = {}) {
+  const { row, adapter } = rehearsed;
+  const config = {
+    mode: "signed-fixture", enabled: true, pilotId: randomUUID(), ownerId: row.ownerId,
+    depotId: row.depotId, deviceId: row.deviceId, gateRevision: 1,
+    previewOrigin: "https://depotflow-preview.example.invalid",
+    authOrigin: "https://depotflow-auth.example.invalid", expiresAt: 1_061_000,
+    ...overrides.config,
+  };
+  const durable = {
+    readScopedPending: async (id) => {
+      const pending = await adapter.readPending(id);
+      return pending && { ...pending, pilotId: config.pilotId, gateRevision: config.gateRevision };
+    },
+    consumeScopedIfCurrent: async (fence, scope) => {
+      assert.equal(scope.pilotId, config.pilotId);
+      assert.equal(scope.gateRevision, 1);
+      assert.equal(scope.ownerId, row.ownerId);
+      assert.equal(scope.depotId, row.depotId);
+      assert.equal(scope.deviceId, row.deviceId);
+      return adapter.consumeIfCurrent(fence);
+    },
+    ...overrides.durable,
+  };
+  return { config, dispatch: createIsolatedPilotDispatch({
+    config, durable, loadVapid: adapter.loadVapid, requestDouble: adapter.request,
+    now: () => 1_000_000, ...overrides.options,
+  }) };
+}
+
+test("isolated pilot has no production path; absent, wrong origin or non-isolated auth do not read storage", async () => {
+  const rehearsalCase = rehearsal();
+  const { row, state } = rehearsalCase;
+  for (const config of [
+    { enabled: undefined }, { enabled: "true" }, { mode: "preview" },
+    { previewOrigin: "https://preview.example.org" },
+    { authOrigin: "https://depotflow-preview.example.invalid" },
+  ]) {
+    assert.deepEqual(await signedPilot(rehearsalCase, { config }).dispatch(row.workId), { status: "disabled" });
+  }
+  assert.deepEqual(await signedPilot(rehearsalCase, {
+    options: { requestDouble: undefined },
+  }).dispatch(row.workId), { status: "disabled" });
+  assert.equal(state.reads, 0);
+  assert.equal(state.requests.length, 0);
+});
+
+test("pilot rejects wrong owner/device and expiry; exact scope works once through the existing transport", async () => {
+  for (const config of [{ ownerId: randomUUID() }, { deviceId: randomUUID() }, { expiresAt: 999_999 }]) {
+    const c = rehearsal();
+    assert.deepEqual(await signedPilot(c, { config }).dispatch(c.row.workId), { status: "held" });
+    assert.equal(c.state.requests.length, 0);
+    assert.equal(c.state.permits, 0);
+  }
+  const c = rehearsal();
+  const pilot = signedPilot(c);
+  assert.deepEqual(await pilot.dispatch(c.row.workId), { status: "accepted" });
+  assert.deepEqual(await pilot.dispatch(c.row.workId), { status: "held" });
+  assert.equal(c.state.requests.length, 1);
+});
+
+test("pilot expiry during preparation and durable gate revocation deny new attempts", async () => {
+  for (const condition of ["expired", "revoked"]) {
+    const c = rehearsal();
+    let time = 1_000_000;
+    const p = signedPilot(c, {
+      durable: { consumeScopedIfCurrent: async () => false },
+      options: {
+        now: () => time,
+        loadVapid: async () => {
+          if (condition === "expired") time = 1_061_000;
+          return vapid;
+        },
+      },
+    });
+    assert.deepEqual(await p.dispatch(c.row.workId), { status: "held" });
+    assert.equal(c.state.requests.length, 0);
   }
 });
