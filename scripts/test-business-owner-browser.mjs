@@ -745,7 +745,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   assert.equal(await priceList.getByRole("listitem").count(),1);
   await priceRow.getByText("₦8,000",{exact:true}).waitFor();
   async function saveGoldbergPrice(newPrice, displayed) {
-    const input=priceRow.getByLabel("New crate price (₦)",{exact:true});
+    const input=priceRow.getByRole("textbox",{name:/^New crate price \(₦\).*Goldberg/});
     if (!(await input.isVisible())) await priceRow.locator("summary").click();
     await input.fill(newPrice);
     await priceRow.getByRole("button",{name:"Save price",exact:true}).click();
