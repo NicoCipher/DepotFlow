@@ -5,6 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
 import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
+import { verifySavedPurchaseReceiptBrowser } from "./test-saved-purchase-receipt-browser.mjs";
 const api="http://127.0.0.1:54321",app="http://127.0.0.1:3000",db="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 assert.equal(process.env.GITHUB_ACTIONS,"true");
 assert.equal(process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,"I_VERIFY_SYNTHETIC_WRITES_ONLY");
@@ -1570,6 +1571,14 @@ try{
  try {
    await verifyRepeatMediumBrowser({page:medium,sql,ownerClient:clients.get(depot)});
  } finally { await medium.context().close(); }
+ const savedPurchase=await signIn("rehearsal-owner-b@example.test");
+ const otherPurchase=await signIn("rehearsal-owner-a@example.test");
+ try {
+   await verifySavedPurchaseReceiptBrowser({page:savedPurchase,outsider:otherPurchase,sql,ownerClient:clients.get(second)});
+ } finally {
+   await savedPurchase.context().close();
+   await otherPurchase.context().close();
+ }
 }finally{
  if(b) await b.close();
  child.kill();
