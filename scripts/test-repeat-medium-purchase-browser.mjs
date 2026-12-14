@@ -316,7 +316,7 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await attention.getByRole("link",{name:/Paused sales/}).waitFor();
   await summary.press("Enter");
   assert.equal(await attention.getByRole("link",{name:/Paused sales/}).count(),0);
-  const priceTile=page.getByRole("region",{name:"Quick actions",exact:true}).getByRole("link",{name:/^Set selling price/});
+  const priceTile=page.getByRole("region",{name:"Quick actions",exact:true}).getByRole("link",{name:/^Price/});
   assert.equal(await priceTile.getAttribute("href"),`/businesses/${depot}/prices/manage?pending=1`);
   assert.equal(await priceTile.getAttribute("href"),await quickPrice.getAttribute("href"));
   await priceTile.click();
