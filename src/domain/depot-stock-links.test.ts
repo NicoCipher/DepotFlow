@@ -5,20 +5,20 @@ import { depotHomeActionTargets, depotStockLinks } from "./depot-stock-links.ts"
 const base="/businesses/demo-depot";
 test("the four Home tiles link to existing depot routes, not legacy or duplicate workflows", () => {
   const links=depotStockLinks(base);
-  const targets=depotHomeActionTargets(base,{canReceive:true,canPay:true,canIntake:true});
+  const targets=depotHomeActionTargets(base,{canReceive:true,canPay:true,canIntake:true,firstPriceCount:2});
   assert.deepEqual(Object.keys(targets),["receive","payment","count","empties"]);
   assert.deepEqual([targets.receive.href,targets.payment.href,targets.count.href,targets.empties.href],[
-    links.purchase,links.customerAccounts,links.drinkCounts,links.receiveEmpties,
+    links.purchase,links.customerAccounts,links.pendingPrices,links.receiveEmpties,
   ]);
   assert.equal(targets.receive.title,"Purchase");
   assert.equal(targets.payment.href,base+"/customers");
-  assert.equal(targets.count.href,base+"/stock#stock-drinks");
-  assert.equal(targets.count.note,"Review saved counts in Stock");
+  assert.equal(targets.count.href,base+"/prices/manage?pending=1");
+  assert.equal(targets.count.title,"Set selling price");
   assert.equal(targets.empties.href,base+"/customers?task=receive-empties");
 });
 
-test("unavailable writes remain disabled; opening saved Stock counts stays read-only", () => {
-  const targets=depotHomeActionTargets(base,{canReceive:false,canPay:false,canIntake:false});
+test("unavailable writes remain disabled; the ordinary price list remains reachable", () => {
+  const targets=depotHomeActionTargets(base,{canReceive:false,canPay:false,canIntake:false,firstPriceCount:0});
   for(const action of [targets.receive,targets.payment,targets.empties]) assert.ok("reason" in action && !("href" in action));
-  assert.deepEqual(targets.count,{href:base+"/stock#stock-drinks",note:"Review saved counts in Stock"});
+  assert.deepEqual(targets.count,{href:base+"/prices/manage",title:"Set selling price",icon:"tag",note:"Open the price list"});
 });

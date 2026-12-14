@@ -1,4 +1,4 @@
-import { depotHomeActionTargets } from "@/domain/depot-stock-links";
+import { depotHomeActionTargets, depotStockLinks } from "@/domain/depot-stock-links";
 import { DepotMasthead } from "@/components/depot-masthead";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -20,10 +20,11 @@ export type HomeSnapshot = {
 type IconName =
   | "arrow" | "cart" | "wallet" | "sales" | "receive" | "payment"
   | "count" | "empties" | "clock" | "warning" | "people" | "activity"
-  | "check" | "box" | "settings";
+  | "check" | "box" | "settings" | "tag";
 
 function HomeIcon({ name, size = 22 }: { name: IconName; size?: number }) {
   const shapes: Record<IconName, ReactNode> = {
+    tag: <><path d="M3 4h8l9 9a2 2 0 0 1 0 2.8l-5.2 5.2a2 2 0 0 1-2.8 0l-9-9V4z"/><circle cx="7.6" cy="8.4" r="1.1" /></>,
     arrow: <path d="M5 12h14m-6-6 6 6-6 6" />,
     cart: <><circle cx="9" cy="20" r="1" /><circle cx="19" cy="20" r="1" /><path d="M2 3h2l2.5 12.5a2 2 0 0 0 2 1.5h10a2 2 0 0 0 2-1.5L22 7H5" /></>,
     wallet: <><rect x="3" y="5" width="18" height="15" rx="3" /><path d="M3 9h18m-5 5h2" /></>,
@@ -56,7 +57,7 @@ const homeActions = [
   { id: "empties", icon: "empties", title: "Customer empties", description: "Crates & bottles owed", colour: "bg-violet-50 text-violet-800" },
 ] as const;
 type HomeAction = (typeof homeActions)[number];
-type ActionTarget = ({ href: string; note?: string } | { reason: string }) & { title?: string };
+type ActionTarget = ({ href: string; note?: string } | { reason: string }) & { title?: string; icon?: IconName };
 type HomeTargets = Record<HomeAction["id"], ActionTarget>;
 const originalTargets: HomeTargets = {
   receive: { href: "/stock/receive" }, payment: { href: "/customers" },
@@ -70,7 +71,7 @@ function QuickAction({ action, target }: { action: HomeAction; target: ActionTar
   const style = "group flex min-h-[4.25rem] min-w-0 items-center gap-2.5 rounded-xl border p-3 text-left no-underline sm:min-h-32 sm:flex-col sm:items-start sm:justify-between sm:gap-3 sm:rounded-2xl sm:p-4";
   const content = <>
     <span className={`inline-grid size-9 shrink-0 place-items-center rounded-lg sm:size-11 sm:rounded-xl ${available ? action.colour : "bg-stone-200 text-stone-600"}`}>
-      <HomeIcon name={action.icon} size={20}/>
+      <HomeIcon name={target.icon ?? action.icon} size={20}/>
     </span>
     <span className="min-w-0 flex-1 sm:w-full sm:flex-initial">
       <strong className={`block text-[13px] font-bold leading-4 sm:text-base sm:leading-5 ${available ? "text-stone-950" : "text-stone-700"}`}>{target.title ?? action.title}</strong>
@@ -212,13 +213,13 @@ export function DepotDashboard({ businessId, businessName, ownerId, canResume, d
   canReceive: boolean; canPay: boolean; canIntake: boolean; firstPriceCount?: number;
 }) {
   const base = `/businesses/${businessId}`;
-  const targets: HomeTargets = depotHomeActionTargets(base,{ canReceive, canPay, canIntake });
+  const targets: HomeTargets = depotHomeActionTargets(base,{ canReceive, canPay, canIntake, firstPriceCount });
   return <ShopHomeLayout dayLabel={dayLabel} shopName={businessName}
     headerAction={canSwitch && <Link href="/businesses" className="depot-flow-control">Switch depot <HomeIcon name="arrow" size={17}/></Link>}
     sale={<><SaleHero href={canSell ? `${base}/sales` : null} priceBusinessId={businessId}/>
       <HomeAttention ownerId={ownerId} businessId={businessId} canResume={canResume}
         tasks={firstPriceCount>0 ? [{ id:"prices", icon:"tag", title:"Set selling prices", action:"Set prices", amount:firstPriceCount,
-          note:`${firstPriceCount} ${firstPriceCount===1?"drink":"drinks"} to price`, href:`${base}/prices/manage?pending=1` }] : []}/></>}
+          note:`${firstPriceCount} ${firstPriceCount===1?"drink":"drinks"} to price`, href:depotStockLinks(base).pendingPrices }] : []}/></>}
     money={{ recordsHref: `${base}/records?range=today`, recordsLabel: "View sales",
       title: "Today’s sales", paidLabel: "Paid for drinks", compact: true,
       paidDescription: "Drink payments only. Excludes deposits and old debt.", snapshot: today }}
