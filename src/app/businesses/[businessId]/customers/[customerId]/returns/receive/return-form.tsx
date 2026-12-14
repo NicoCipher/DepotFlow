@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { CustomerIcon, type CustomerIconName } from "@/components/customer-icon";
 import { useEffect, useId, useRef, useState } from "react";
-import {fullSetGroups,planActualReturn,type ActualReturn,type EmptyAgreement,type EmptyAgreementBalance,type OwedBottle,type ReturnBrewery} from "@/domain/customer-return-intake";
+import {fullSetGroups,planActualReturn,type ActualReturn,type CrateReturnCredit,type EmptyAgreement,type EmptyAgreementBalance,type OwedBottle,type ReturnBrewery} from "@/domain/customer-return-intake";
 import {saveCustomerActualReturn} from "./actions";
 
 function Count({ label,value,onChange,icon }:{label:string;value:string;onChange:(v:string)=>void;icon?:CustomerIconName}){
@@ -25,9 +25,9 @@ function AddLeftover({label,options,onAdd}:{label:string;options:{id:string;labe
   </div>;
 }
 
-export function ActualReturnForm({actorId,businessId,customerId,date,requestId,owed,bottleTypes,crateOptions,accountHref,agreementBalance=null,stockOnly=false,countsFirst=false}:{
+export function ActualReturnForm({actorId,businessId,customerId,date,requestId,owed,bottleTypes,crateOptions,accountHref,agreementBalance=null,stockOnly=false,countsFirst=false,canUseV2=false,owedCrates=[]}:{
   actorId:string;businessId:string;customerId:string;date:string;requestId:string;
-  owed:OwedBottle[];bottleTypes:string[];crateOptions:{id:string;label:string}[];accountHref:string;agreementBalance?:EmptyAgreementBalance|null;stockOnly?:boolean;countsFirst?:boolean;
+  owed:OwedBottle[];bottleTypes:string[];crateOptions:{id:string;label:string}[];accountHref:string;agreementBalance?:EmptyAgreementBalance|null;stockOnly?:boolean;countsFirst?:boolean;canUseV2?:boolean;owedCrates?:{crateId:string;quantity:number}[];
 }){
   const [full,setFull]=useState<Partial<Record<ReturnBrewery,string>>>({});
   const [bare,setBare]=useState<Record<string,string>>({});
@@ -35,12 +35,13 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
   const [fromSets,setFromSets]=useState<Record<string,string>>({});
   const [review,setReview]=useState<ActualReturn|null>(null);
   const [applied,setApplied]=useState<Record<string,string>>({});
+  const [crateChoice,setCrateChoice]=useState<{crateId:string;quantity:string}>({crateId:"",quantity:""});
   const [agreement,setAgreement]=useState<EmptyAgreement|null>(null);
   const [agreed,setAgreed]=useState(false);
   const [reason,setReason]=useState("");
-  const [retry,setRetry]=useState<{requestId:string;date:string;plan:ActualReturn;agreement?:EmptyAgreement}|null>(null);
+  const [retry,setRetry]=useState<{requestId:string;date:string;plan:ActualReturn;agreement?:EmptyAgreement;version?:2;crateCredit?:CrateReturnCredit}|null>(null);
   const [loaded,setLoaded]=useState(false);
-  const [saved,setSaved]=useState<{plan:ActualReturn;agreement?:EmptyAgreement;stockPosted:boolean}|null>(null);
+  const [saved,setSaved]=useState<{plan:ActualReturn;agreement?:EmptyAgreement;stockPosted:boolean;version?:2;crateCredit?:CrateReturnCredit}|null>(null);
   const [error,setError]=useState("");
   const [sending,setSending]=useState(false);
   const busy=useRef(false);
@@ -59,7 +60,15 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
   },[key]);
 
   const matching = countsFirst ? review?.credits ?? [] : [];
-  const invalidAllocation = matching.some(row=>{
+  const matchingCrates=canUseV2&&countsFirst ? owedCrates.flatMap(row=>{
+    const returned=review?.bare.find(x=>x.crateId===row.crateId)?.quantity??0;
+    return returned>0 ? [{...row,cap:Math.min(returned,row.quantity)}] : [];
+  }) : [];
+  const chosenCrate=matchingCrates.find(x=>x.crateId===crateChoice.crateId);
+  const crateQuantity=Number(crateChoice.quantity||0);
+  const badCrate=Boolean(crateChoice.quantity&&(!chosenCrate||!/^\d{1,4}$/.test(crateChoice.quantity)||crateQuantity>chosenCrate.cap));
+  const crateCredit=chosenCrate&&!badCrate&&crateQuantity>0 ? {crateId:chosenCrate.crateId,expectedOwed:chosenCrate.quantity,quantity:crateQuantity} : undefined;
+  const invalidAllocation = badCrate || matching.some(row=>{
     const value=applied[row.bottleType]??"";
     return value!==""&&(!/^\d{1,4}$/.test(value)||Number(value)>row.quantity);
   });
@@ -70,9 +79,9 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
 
   async function record(){
     if(!loaded||busy.current||(!retry&&invalidAllocation))return;
-    const pending=retry??(currentPlan?{requestId,date,plan:currentPlan,agreement:agreement??undefined}:null);
+    const pending=retry??(currentPlan?{requestId,date,plan:currentPlan,agreement:agreement??undefined,version:canUseV2&&!agreement?2 as const:undefined,crateCredit}:null);
     if(!pending)return;
-    if (!retry && (pending.plan.bare.length || pending.plan.loose.length)) {
+    if (!retry && pending.version!==2 && (pending.plan.bare.length || pending.plan.loose.length)) {
       setError("Stock posting for bare crates and loose bottles is not available in this draft.");
       return;
     }
@@ -96,13 +105,16 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
   if(saved)return <section className="space-y-2 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
     <h2 className="text-lg font-extrabold">Return recorded</h2>
     <p className="text-sm">{saved.agreement?"The agreed empties balance was cleared.":saved.plan.credits.length?"Matched bottles were deducted from what this customer owed.":"The customer’s balance did not change."}</p>
-    <p className="text-sm">{saved.stockPosted ? "Complete sets were added to empties stock by brewery. No money moved." : "No stock or money changed."}</p>
+    {saved.crateCredit&&<p className="text-sm">{saved.crateCredit.quantity} crates applied · {saved.crateCredit.expectedOwed-saved.crateCredit.quantity} still owed.</p>}
+    <p className="text-sm">{saved.stockPosted ? (saved.version===2?"Returned empties added to stock. No money moved.":"Complete sets were added to empties stock by brewery. No money moved.") : "No stock or money changed."}</p>
     <Link href={accountHref} className="depot-flow-control">Customer account</Link>
   </section>;
 
   if(retry||review){
     const plan=retry?.plan??currentPlan!;
     const agreedReceipt=retry ? retry.agreement : agreement;
+    const plannedCrate=retry ? retry.crateCredit : crateCredit;
+    const unavailable=!retry&&!canUseV2&&Boolean(plan.bare.length||plan.loose.length);
     return <section className="space-y-3 rounded-2xl border border-[var(--rule)] p-4">
       <h2 className="text-lg font-extrabold">{retry?"Check return":"Review return"}</h2>
       {agreedReceipt && <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
@@ -122,7 +134,18 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
         </div>)}
         {invalidAllocation&&<p role="alert" className="text-sm text-red-800">Enter a whole count up to the amount shown.</p>}
       </fieldset>}
-      {!agreedReceipt && !plan.credits.length && <p className="text-sm">Customer debt: no change.</p>}
+      {!retry&&matchingCrates.length>0&&<fieldset className="space-y-2 rounded-xl bg-[var(--surface-soft)] p-3" aria-label="Apply crates to the balance">
+        <legend className="font-bold">Apply crates to what they owe?</legend>
+        <label className="block text-sm">Crate type <select className="min-h-11 w-full" value={crateChoice.crateId} onChange={e=>setCrateChoice({crateId:e.target.value,quantity:""})}>
+          <option value="">Just record them</option>
+          {matchingCrates.map(row=><option key={row.crateId} value={row.crateId}>{crateOptions.find(x=>x.id===row.crateId)?.label} · {row.quantity} owed</option>)}
+        </select></label>
+        {chosenCrate&&<label className="block text-sm">How many to apply? (up to {chosenCrate.cap})<input inputMode="numeric" className="min-h-11 w-full" value={crateChoice.quantity}
+          onChange={e=>setCrateChoice({...crateChoice,quantity:e.target.value})}/></label>}
+        {badCrate&&<p role="alert" className="text-sm text-red-800">Enter a whole count up to the amount shown.</p>}
+      </fieldset>}
+      {plannedCrate&&<p className="text-sm">Crates: {plannedCrate.quantity} applied · {plannedCrate.expectedOwed-plannedCrate.quantity} still owed.</p>}
+      {!agreedReceipt && !plannedCrate && !plan.credits.length && <p className="text-sm">Customer debt: no change.</p>}
       {!!plan.credits.length&&<ul aria-label="Bottles credited" className="space-y-1 text-sm">
         {plan.credits.map(x=><li key={x.bottleType}>{x.bottleType}: {x.quantity} credited · {x.expectedOwed-x.quantity} still owed</li>)}
       </ul>}
@@ -135,8 +158,8 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
       </ul>}
       <p className="text-sm text-stone-600">{agreedReceipt?"Saves the return and clears the agreed empties balance. No sale or money changes.":"No sale or refund."}</p>
       {error&&<p role="alert" className="text-sm font-semibold text-red-800">{error}</p>}
-      {!retry && (plan.bare.length>0 || plan.loose.length>0) && <p role="status" className="text-sm text-[var(--review-muted)]">Preview only for bare crates and loose bottles. Stock posting is not enabled in this draft.</p>}
-      <button type="button" disabled={sending||!loaded||(!retry && (invalidAllocation||Boolean(plan.bare.length||plan.loose.length)))} className="primary w-full" onClick={record}>
+      {unavailable && <p role="status" className="text-sm text-[var(--review-muted)]">Preview only for bare crates and loose bottles. Stock posting is not enabled in this draft.</p>}
+      <button type="button" disabled={sending||!loaded||(!retry && (invalidAllocation||unavailable))} className="primary w-full" onClick={record}>
         {sending?"Checking…":retry?"Check same return":agreedReceipt?"Record and settle":"Record return"}
       </button>
       {!retry&&<button type="button" className="depot-flow-control" onClick={()=>{setError("");setReview(null);}}>Edit counts</button>}
@@ -149,6 +172,7 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
     try{
       if(agreed&&(!agreementBalance||reason.trim().length<8))throw new Error("Add a short reason for the agreement.");
       setApplied({});
+      setCrateChoice({crateId:"",quantity:""});
       setReview(planActualReturn(full,loose,bare,agreed||stockOnly||countsFirst?{}:fromSets,agreed||stockOnly?[]:owed));
       setAgreement(!stockOnly&&agreed&&agreementBalance?{expected:agreementBalance,reason:reason.trim()}:null);
     }

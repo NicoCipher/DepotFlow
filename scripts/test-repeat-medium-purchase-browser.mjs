@@ -342,6 +342,36 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
     assert.deepEqual(emptiesAfter.data.returnedCrateStock,emptiesBefore.data.returnedCrateStock);
     assert.equal(sql(`select count(*) from private.customer_empty_intake_receipts where business_id='${depot}'`),returnsBefore);
     console.log("PASS: Home and Stock share Return empties; enter counts first, review three unmatched sets without writing.");
+    const writerCustomer = "a7300000-0000-4000-9000-000000000051";
+    const writerCrate = "e2258000-0000-4000-9000-000000000112";
+    sql(`begin;
+      insert into private.customer_return_v2_gate values ('${depot}',true);
+      alter table public.crate_obligations disable trigger legacy_scope_business_write;
+      insert into public.crate_obligations(customer_id,crate_type_id,business_id,quantity)
+      values('${writerCustomer}','${writerCrate}','${depot}',5)
+      on conflict(customer_id,crate_type_id) do update set quantity=excluded.quantity;
+      alter table public.crate_obligations enable trigger legacy_scope_business_write; commit;`);
+    try {
+      const stockBefore=Number(sql(`select coalesce((select quantity from public.empty_crate_stock where business_id='${depot}' and crate_type_id='${writerCrate}'),0)`));
+      const receiptsBefore=Number(sql(`select count(*) from private.customer_return_v2_stock_receipts where business_id='${depot}'`));
+      assert.equal((await customerReturn.goto(`${depotHome}/customers/${writerCustomer}/returns/receive`)).status(),200);
+      await customerReturn.getByText("Bare crates and loose bottles",{exact:true}).click();
+      await customerReturn.getByLabel("Add crate type",{exact:true}).selectOption(writerCrate);
+      await customerReturn.getByRole("textbox",{name:/Synthetic regular NB repeat guard.*12 pockets/}).fill("4");
+      await customerReturn.getByRole("button",{name:"Review return",exact:true}).click();
+      const apply=customerReturn.getByRole("group",{name:"Apply crates to the balance",exact:true});
+      await apply.getByLabel("Crate type",{exact:true}).selectOption(writerCrate);
+      await apply.getByLabel(/How many to apply/).fill("2");
+      await customerReturn.getByText("Crates: 2 applied · 3 still owed.",{exact:true}).waitFor();
+      await customerReturn.getByRole("button",{name:"Record return",exact:true}).click();
+      await customerReturn.getByRole("heading",{name:"Return recorded",exact:true}).waitFor();
+      assert.equal(Number(sql(`select quantity from public.empty_crate_stock where business_id='${depot}' and crate_type_id='${writerCrate}'`)),stockBefore+4);
+      assert.equal(Number(sql(`select quantity from public.crate_obligations where business_id='${depot}' and customer_id='${writerCustomer}' and crate_type_id='${writerCrate}'`)),3);
+      assert.equal(Number(sql(`select count(*) from private.customer_return_v2_stock_receipts where business_id='${depot}'`)),receiptsBefore+1);
+      console.log("PASS: signed-in phone records four returned crates once and applies two against the verified five owed.");
+    } finally {
+      sql(`update private.customer_return_v2_gate set enabled=false where business_id='${depot}'`);
+    }
   } finally { await customerReturn.close(); }
   const quickActionsBounds=await page.getByRole("heading",{name:"Quick actions",exact:true}).boundingBox();
   assert.ok(stripBounds&&quickActionsBounds&&stripBounds.y<quickActionsBounds.y);

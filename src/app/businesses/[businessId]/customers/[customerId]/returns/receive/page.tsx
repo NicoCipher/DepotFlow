@@ -65,7 +65,7 @@ export default async function ReceiveCustomerEmpties({params,searchParams}:{para
       {due&&<CustomerRefunds refunds={due} businessId={businessId} customerId={customerId} actorId={session.data.user.id}/>}
     </DepotReturnLayout>;
   }
-  const [debt,crates,products,history,agreement,linked]=await Promise.all([
+  const [debt,crates,products,history,agreement,linked,v2Access]=await Promise.all([
     client.from("bottle_obligations").select("bottle_type,quantity").filter("business_id","eq",businessId)
       .eq("customer_id",customerId).gt("quantity",0).order("bottle_type").limit(201),
     client.from("crate_types").select("id,name,pocket_count").eq("business_id",businessId).eq("is_legacy",false).order("name").order("pocket_count").limit(501),
@@ -74,6 +74,7 @@ export default async function ReceiveCustomerEmpties({params,searchParams}:{para
     rpc("owner_customer_empty_intakes",{p_business_id:businessId,p_customer_id:customerId}),
     rpc("preview_customer_empty_agreement",{p_business_id:businessId,p_customer_id:customerId}),
     (client.rpc.bind(client) as unknown as (name:string,args:Record<string,string>)=>Promise<{data:LinkedPreview|null;error:unknown}>)("preview_linked_bottle_settlement",{p_business_id:businessId,p_customer_id:customerId}),
+    !mode&&view!=="history" ? rpc("can_record_customer_return_v2",{p_business_id:businessId}) : null,
   ]);
   const base=`/businesses/${businessId}/customers/${customerId}/pay`;
   if(debt.error||crates.error||products.error||debt.data.length>200||crates.data.length>500||products.data.length>500) {
@@ -90,10 +91,14 @@ export default async function ReceiveCustomerEmpties({params,searchParams}:{para
     const families=brands.get(row.bottle_type);
     return {bottleType:row.bottle_type,quantity:row.quantity,brewery:families?.size===1?[...families][0]:null};
   });
+  const crateDebt=v2Access?.data===true&&!v2Access.error
+    ? await client.from("crate_obligations").select("crate_type_id,quantity").eq("business_id",businessId).eq("customer_id",customerId).gt("quantity",0).limit(201) : null;
+  const canUseV2=Boolean(crateDebt&&!crateDebt.error&&crateDebt.data.length<=200);
+  const owedCrates=crateDebt&&!crateDebt.error&&canUseV2 ? crateDebt.data.map(row=>({crateId:row.crate_type_id,quantity:row.quantity})) : [];
   const date=new Intl.DateTimeFormat("en-CA",{timeZone:"Africa/Lagos",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
   const previous = history.error ? null : readCustomerPickupHistory(history.data);
   return <DepotReturnLayout {...layout}>
-    {view!=="history"&&<ActualReturnForm key={mode??"ordinary"} countsFirst={!mode} stockOnly={mode==="stock"} agreementBalance={mode!=="debt"||agreement.error?null:readEmptyAgreementBalance(agreement.data)} actorId={session.data.user.id} businessId={businessId} customerId={customerId} date={date} requestId={randomUUID()}
+    {view!=="history"&&<ActualReturnForm key={mode??"ordinary"} countsFirst={!mode} canUseV2={canUseV2} owedCrates={owedCrates} stockOnly={mode==="stock"} agreementBalance={mode!=="debt"||agreement.error?null:readEmptyAgreementBalance(agreement.data)} actorId={session.data.user.id} businessId={businessId} customerId={customerId} date={date} requestId={randomUUID()}
       owed={owed} bottleTypes={[...brands.keys()]} crateOptions={crates.data.map(c=>({id:c.id,label:c.pocket_count?`${c.name} · ${c.pocket_count} pockets`:c.name}))} accountHref={base}/>}
     {!mode&&<div className="flex flex-wrap gap-4 border-t border-[var(--rule)] pt-2">
       <Link href={`${path}?mode=deposit`} className="depot-flow-control text-sm">Deposits</Link>
