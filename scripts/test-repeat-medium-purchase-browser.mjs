@@ -352,6 +352,10 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
     assert.equal(sql("select to_regprocedure('public.can_record_customer_return_v2(uuid)') is null"),"t");
     const missingV2=await ownerClient.rpc("can_record_customer_return_v2",{p_business_id:depot});
     assert.equal(missingV2.error?.code,"PGRST202","Production-shaped fixture must start without the v2 RPC");
+    const uppercaseCustomerPage=writerPage.replace(writerCustomer,writerCustomer.toUpperCase());
+    assert.notEqual(uppercaseCustomerPage,writerPage);
+    assert.equal((await customerReturn.goto(uppercaseCustomerPage)).status(),200);
+    await customerReturn.getByText("A crate with all its empty bottles.",{exact:true}).waitFor();
     await recordLegacyReturn({installed:false});
     execFileSync("psql", [dbUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-f", "docs/release-evidence/candidate-customer-return-v2.sql"], {stdio:"inherit"});
     execFileSync("psql", [dbUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-v", "depotflow_disposable_mixed_return_probe=1", "-f",

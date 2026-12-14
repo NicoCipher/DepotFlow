@@ -55,7 +55,7 @@ export default async function ReceiveCustomerEmpties({params,searchParams}:{para
     rpc("can_record_customer_return_v2",{p_business_id:businessId}),
     rawMode==="deposit"?null:loadIntake(),
   ]);
-  if(customerResult.error||!customerResult.data||customerResult.data.business_id!==businessId||customerResult.data.id!==customerId)notFound();
+  if(customerResult.error||!customerResult.data||customerResult.data.business_id!==businessId||customerResult.data.id!==customerId.toLowerCase())notFound();
   const customer=customerResult.data;
   // Missing RPCs on the current production schema, failures and unenrolled
   // depots all keep the existing screen and receipt contract.
