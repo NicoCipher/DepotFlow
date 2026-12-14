@@ -51,7 +51,9 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
   const [error,setError]=useState("");
   const [sending,setSending]=useState(false);
   const busy=useRef(false);
+  const reviewEpoch=useRef<string|null>(null);
   const key=`depotflow:customer-empties-intake:${actorId}:${businessId}:${customerId}`;
+  const epochKey=`${key}:claim-epoch`;
   useEffect(()=>{
     const sync=()=>{
       try{
@@ -105,6 +107,7 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
     }
     busy.current=true;setSending(true);setError("");
     const locks=navigator.locks;
+    const reviewedAtEpoch=reviewEpoch.current;
     const serialized=JSON.stringify(pending);
     const clear=async ()=>{
       if(!locks){window.localStorage.removeItem(key);return;}
@@ -137,6 +140,20 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
             setReview(null);
             setError("This return is no longer pending in this browser. Check previous returns before starting again.");
             return;
+          }
+          if(!retry){
+            // A settled peer claim must invalidate an earlier Review even
+            // if this tab never received its storage events.
+            if(window.localStorage.getItem(epochKey)!==reviewedAtEpoch){
+              setReview(null);
+              setError("Another tab started a return. Review these counts again before recording.");
+              return;
+            }
+            // Persist the new epoch before the marker. A partial local write
+            // can only require a new Review; it cannot send the request.
+            const epoch=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
+            window.localStorage.setItem(epochKey,epoch);
+            if(window.localStorage.getItem(epochKey)!==epoch)throw new Error("Return claim was not stored.");
           }
           window.localStorage.setItem(key,serialized);
           if(window.localStorage.getItem(key)!==serialized)throw new Error("Pending return was not stored.");
@@ -267,7 +284,9 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
       if(agreed&&(!agreementBalance||reason.trim().length<8))throw new Error("Add a short reason for the agreement.");
       setApplied({});
       setCrateChoice({crateId:"",quantity:""});
-      setReview(planActualReturn(full,loose,bare,agreed||stockOnly||countsFirst?{}:fromSets,agreed||stockOnly?[]:owed));
+      const plan=planActualReturn(full,loose,bare,agreed||stockOnly||countsFirst?{}:fromSets,agreed||stockOnly?[]:owed);
+      if(navigator.locks)reviewEpoch.current=window.localStorage.getItem(epochKey);
+      setReview(plan);
       setAgreement(!stockOnly&&agreed&&agreementBalance?{expected:agreementBalance,reason:reason.trim()}:null);
     }
     catch(err){setError(err instanceof Error?err.message:"Check the counts.");}

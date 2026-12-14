@@ -413,6 +413,27 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
     await customerReturn.getByRole("heading",{name:"Review return",exact:true}).waitFor();
     await customerReturn.getByRole("button",{name:"Record return",exact:true}).waitFor();
     console.log("PASS: a signed tab drops its stale review after another tab claims and clears; explicit fresh review still works.");
+    const silentPeer=await page.context().newPage();
+    try {
+      assert.equal((await silentPeer.goto(base+sharedPage)).status(),200);
+      const key=`depotflow:customer-empties-intake:${draftOwner}:${depot}:${sharedPage.split("/").at(-3)}`;
+      await customerReturn.evaluate(()=>{
+        // Simulate a suspended/ignored-tab subscription. Blocking delivery
+        // cannot block the durable metadata check inside the claim lock.
+        window.addEventListener("storage",event=>event.stopImmediatePropagation(),{capture:true});
+      });
+      await silentPeer.evaluate(key=>{
+        localStorage.setItem(key+":claim-epoch","0123456789abcdef0123456789abcdef");
+        localStorage.setItem(key,JSON.stringify({requestId:"b7780000-0000-4000-9000-000000000001",date:"2026-12-14",version:2,
+          plan:{complete:[{brewery:"NB",quantity:2}],bare:[],loose:[],credits:[]}}));
+        localStorage.removeItem(key);
+      },key);
+      await customerReturn.getByRole("button",{name:"Record return",exact:true}).click();
+      await customerReturn.getByText("Another tab started a return. Review these counts again before recording.",{exact:true}).waitFor();
+      await customerReturn.getByRole("button",{name:"Review return",exact:true}).click();
+      await customerReturn.getByRole("heading",{name:"Review return",exact:true}).waitFor();
+      console.log("PASS: a signed tab with storage events suppressed must still Review again after a settled peer claim; no request was sent.");
+    } finally {await silentPeer.close();}
     assert.equal((await customerReturn.goto(depotHome+"/stock/empties")).status(),200);
     assert.equal(await customerReturn.getByRole("link",{name:"Record returned crates",exact:true}).getAttribute("href"),returnPath);
     const emptiesAfter=await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot});
