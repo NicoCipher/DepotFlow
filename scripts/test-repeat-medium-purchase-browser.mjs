@@ -466,14 +466,26 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   assert.ok(newNone&&newNone.lines.length===1&&newNone.lines[0].fullCratesOut===0);
   console.log("PASS: None sent saves a full-crate purchase without deducting any empties.");
 
-  // This suite installed the actual surplus RPC; the earlier packing
-  // rehearsal intentionally uses only its own stock and receipt candidates.
+  // Both return receipts in this fixture were already posted to stock by
+  // the brewery-pool writer. They must not return as uncounted older returns.
+  const emptyStock=await ownerClient.rpc("owner_brewery_surplus_empty_stock",{
+    p_business_id:depot,p_include_returns:true,p_offset:0
+  });
+  assert.ifError(emptyStock.error);
+  assert.deepEqual(emptyStock.data.returns,[]);
+  assert.deepEqual(emptyStock.data.totals,noOut.data.returnedCrateStock);
   assert.equal((await page.goto(`${base}/businesses/${depot}/stock/empties`)).status(),200);
   await page.getByRole("heading",{name:"Empty crates",exact:true}).waitFor();
-  await page.locator("summary").filter({hasText:"Review older returns"}).click();
-  await page.getByRole("heading",{name:"Add leftover sets",exact:true}).waitFor();
+  for(const [brewery,label] of [["NB","NB"],["IB","International Breweries"],["GN","Guinness"]]){
+    const group=page.locator("summary").filter({
+      has:page.getByText(label,{exact:true})
+    });
+    await group.getByText(String(emptyStock.data.totals[brewery]??0),{exact:true}).waitFor();
+  }
+  await page.getByText("No older returns to review.",{exact:true}).waitFor();
+  assert.equal(await page.getByText("Review older returns",{exact:true}).count(),0);
   assert.equal(await page.getByRole("heading",{name:"Count empty crates",exact:true}).count(),0);
-  console.log("PASS: ordinary Stock → Empties still opens the signed surplus screen.");
+  console.log("PASS: ordinary Empty Crates shows exact brewery totals and does not offer to count posted returns again.");
 
 
 }
