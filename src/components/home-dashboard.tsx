@@ -1,3 +1,5 @@
+import { CustomerIcon } from "@/components/customer-icon";
+import { depotHomeStockActions } from "@/domain/depot-stock-links";
 import { DepotMasthead } from "@/components/depot-masthead";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -62,7 +64,7 @@ const originalTargets: HomeTargets = {
   count: { href: "/stock/count" }, empties: { href: "/empties" },
 };
 const homeLinks = ["Customers", "Stock", "Records", "Deposit prices"] as const;
-type HomeLinks = Record<(typeof homeLinks)[number], string>;
+type HomeLinks = Partial<Record<(typeof homeLinks)[number], string>>;
 
 function QuickAction({ action, target }: { action: HomeAction; target: ActionTarget }) {
   const available = "href" in target;
@@ -82,6 +84,30 @@ function QuickAction({ action, target }: { action: HomeAction; target: ActionTar
   return available
     ? <Link href={target.href} className={`${style} border-stone-200 bg-white hover:border-emerald-300 focus-visible:outline-emerald-700`}>{content}</Link>
     : <button type="button" disabled className={`${style} cursor-not-allowed border-stone-200 bg-stone-100`}>{content}</button>;
+}
+
+function DepotStockShortcuts({ actions }: { actions: ReturnType<typeof depotHomeStockActions> }) {
+  if (!actions.length) return null;
+  return <section aria-labelledby="depot-stock-shortcuts"
+    className="min-w-0 md:col-start-1 md:row-start-2">
+    <h2 id="depot-stock-shortcuts" className="mb-2 text-lg font-extrabold tracking-tight text-[var(--foreground)]">Stock shortcuts</h2>
+    <ul className="divide-y divide-[var(--rule)] border-y border-[var(--rule)]">
+      {actions.map(action => <li key={action.id}>
+        <Link href={action.href} className="group flex min-h-[3.5rem] items-center gap-3 px-1 py-2 no-underline hover:bg-[var(--surface-soft)] focus-visible:outline-emerald-700">
+          <span className={`grid size-9 shrink-0 place-items-center rounded-lg ${action.id === "purchase"
+            ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200"
+            : "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200"}`}>
+            <CustomerIcon name={action.id === "purchase" ? "crate" : "empties-return"} className="size-5"/>
+          </span>
+          <span className="min-w-0 flex-1">
+            <strong className="block text-sm font-extrabold">{action.title}</strong>
+            <span className="block text-xs leading-4 text-[var(--review-muted)]">{action.note}</span>
+          </span>
+          <CustomerIcon name="chevron" className="size-4 shrink-0 text-[var(--review-muted)]"/>
+        </Link>
+      </li>)}
+    </ul>
+  </section>;
 }
 
 function SaleHero({ href, priceBusinessId }: { href: string | null; priceBusinessId?: string }) {
@@ -168,10 +194,11 @@ function MoneyHighlights({ recordsHref, snapshot, recordsLabel = "View sales", t
 
 /** Both active-home routes render this layout; their data and actions are supplied by their own route. */
 function ShopHomeLayout({ dayLabel, shopName, headerAction, sale, money,
-  targets, navigation, footer,
+  targets, stockActions, navigation, footer,
 }: {
   dayLabel: string; shopName?: string; headerAction?: ReactNode;
-  sale: ReactNode; money: Parameters<typeof MoneyHighlights>[0]; targets: HomeTargets; navigation: HomeLinks;
+  sale: ReactNode; money: Parameters<typeof MoneyHighlights>[0]; navigation: HomeLinks;
+  targets?: HomeTargets; stockActions?: ReturnType<typeof depotHomeStockActions>;
   footer?: ReactNode;
 }) {
   return (
@@ -188,6 +215,7 @@ function ShopHomeLayout({ dayLabel, shopName, headerAction, sale, money,
         <section aria-label="Start a sale" className="flex min-w-0 flex-col gap-3 md:col-start-1 md:row-start-1">
           {sale}
         </section>
+        {stockActions ? <DepotStockShortcuts actions={stockActions}/> : targets &&
         <section aria-labelledby="quick-heading" className="min-w-0 md:col-start-1 md:row-start-2">
           <div className="mb-4">
             <h2 id="quick-heading" className="text-lg font-extrabold tracking-tight text-stone-950 sm:text-xl">Quick actions</h2>
@@ -195,28 +223,23 @@ function ShopHomeLayout({ dayLabel, shopName, headerAction, sale, money,
           <div className="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-4 md:grid-cols-2 xl:grid-cols-4">
             {homeActions.map(action => <QuickAction key={action.id} action={action} target={targets[action.id]}/>)}
           </div>
-        </section>
+        </section>}
         <div className="min-w-0 md:col-start-2 md:row-start-1"><MoneyHighlights {...money}/></div>
       </div>
       <nav aria-label="Shop pages" className="flex flex-wrap gap-2">
-        {homeLinks.map(label => <Link key={label} href={navigation[label]} className="depot-flow-control no-underline">{label}</Link>)}
+        {homeLinks.map(label => navigation[label] ? <Link key={label} href={navigation[label]} className="depot-flow-control no-underline">{label}</Link> : null)}
       </nav>
       {footer}
     </div>
   );
 }
 
-export function DepotDashboard({ businessId, businessName, ownerId, canResume, dayLabel, canSell, canSwitch, today, canReceive, canPay, canReturn, firstPriceCount = 0 }: {
+export function DepotDashboard({ businessId, businessName, ownerId, canResume, dayLabel, canSell, canSwitch, today, canReceive, canIntake, firstPriceCount = 0 }: {
   businessId: string; businessName: string; ownerId: string; canResume: boolean; dayLabel: string; canSell: boolean; canSwitch: boolean; today: TodaySales | null;
-  canReceive: boolean; canPay: boolean; canReturn: boolean; firstPriceCount?: number;
+  canReceive: boolean; canIntake: boolean; firstPriceCount?: number;
 }) {
   const base = `/businesses/${businessId}`;
-  const targets: HomeTargets = {
-    receive: canReceive ? { href: `${base}/stock/receive`, note: "Record a purchase" } : { reason: "Not available yet" },
-    payment: canPay ? { href: `${base}/customers?task=payment` } : { reason: "Not available yet" },
-    count: { reason: "Not ready yet" },
-    empties: canReturn ? { href: `${base}/customers?task=returns`, note: "Find returns from deposit sales" } : { reason: "Not available yet" },
-  };
+  const stockActions = depotHomeStockActions(base,{ canReceive, canIntake });
   return <ShopHomeLayout dayLabel={dayLabel} shopName={businessName}
     headerAction={canSwitch && <Link href="/businesses" className="depot-flow-control">Switch depot <HomeIcon name="arrow" size={17}/></Link>}
     sale={<><SaleHero href={canSell ? `${base}/sales` : null} priceBusinessId={businessId}/>
@@ -226,8 +249,7 @@ export function DepotDashboard({ businessId, businessName, ownerId, canResume, d
     money={{ recordsHref: `${base}/records?range=today`, recordsLabel: "View sales",
       title: "Today’s sales", paidLabel: "Paid for drinks", compact: true,
       paidDescription: "Drink payments only. Excludes deposits and old debt.", snapshot: today }}
-    targets={targets} navigation={{ Customers: `${base}/customers`, Stock: `${base}/stock`,
-      Records: `${base}/records`, "Deposit prices": `${base}/deposit-prices` }}/>;
+    stockActions={stockActions} navigation={{ "Deposit prices": `${base}/deposit-prices` }}/>;
 }
 
 export function HomeDashboard({

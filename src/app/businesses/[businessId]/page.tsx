@@ -1,5 +1,6 @@
+import { customerEmptiesRpc } from "@/lib/depot/customer-empties-access";
 import { readSalePayments } from "@/lib/depot/sale-payments";
-import { getDepotPageSession, readDepotPageMemberships, depotPageSalesAvailable, readDepotPageReturnAccess, readPageOriginalPilotAccess } from "@/lib/businesses/depot-page-session";
+import { getDepotPageSession, readDepotPageMemberships, depotPageSalesAvailable, readPageOriginalPilotAccess } from "@/lib/businesses/depot-page-session";
 import { parseOwnerStartingStock } from "@/domain/owner-starting-stock";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -33,14 +34,13 @@ export default async function DepotHome({ params }: {
     const readFirstPriceCount = supabase.rpc.bind(supabase) as unknown as (
       name: "owner_depot_first_crate_price_count", args: { p_business_id: string }
     ) => PromiseLike<{ data: unknown; error: unknown }>;
-    const [canSell, result, receiving, payment, returns, allocations, originalAccess, firstPrices] = await Promise.all([
+    const [canSell, result, receiving, intake, allocations, originalAccess, firstPrices] = await Promise.all([
       depotPageSalesAvailable(supabase, businessId),
       supabase.from("sales").select("business_id,total_amount,paid_amount", { count: "exact" })
         .eq("business_id", businessId).eq("business_date", day)
         .eq("receipt_status", "valid").limit(1000),
       supabase.rpc("can_receive_business_stock", { p_business_id: businessId }),
-      supabase.rpc("can_record_business_customer_payment", { p_business_id: businessId }),
-      readDepotPageReturnAccess(supabase, businessId),
+      customerEmptiesRpc(supabase)("can_record_customer_empty_intake", { p_business_id: businessId }),
       readSalePayments(supabase, businessId, [], day),
       readPageOriginalPilotAccess(supabase, businessId),
       readFirstPriceCount("owner_depot_first_crate_price_count", { p_business_id: businessId }),
@@ -56,8 +56,7 @@ export default async function DepotHome({ params }: {
       canSwitch={owned.length > 1} dayLabel={dayLabel} today={today}
       firstPriceCount={!firstPrices.error && typeof firstPrices.data === "number" && Number.isSafeInteger(firstPrices.data) && firstPrices.data > 0 ? firstPrices.data : 0}
       canReceive={!receiving.error && receiving.data === true}
-      canPay={!payment.error && payment.data === true}
-      canReturn={!returns.error && returns.data === true} />;
+      canIntake={!intake.error && intake.data === true} />;
   }
   // Keep Home's shortcut read-only. Stock independently checks setup and count permissions.
   const [preview, stockHandoff] = await Promise.all([supabase.rpc("preview_business_opening_readiness", { p_business_id: businessId }),

@@ -301,7 +301,17 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await quickPrice.waitFor();
   const summary=attention.locator("summary");
   const stripBounds=await summary.boundingBox();
-  const quickActionsBounds=await page.getByRole("heading",{name:"Quick actions",exact:true}).boundingBox();
+  const homeStock=page.getByRole("region",{name:"Stock shortcuts",exact:true});
+  assert.deepEqual(await homeStock.locator("strong").allTextContents(),["Record purchase","Record returned crates"]);
+  const returnShortcut=homeStock.getByRole("link",{name:/^Record returned crates/});
+  const returnPath=await returnShortcut.getAttribute("href");
+  assert.equal(returnPath,`/businesses/${depot}/customers?task=receive-empties`);
+  const returnPage=await page.context().newPage();
+  try {
+    assert.equal((await returnPage.goto(base+returnPath)).status(),200);
+    await returnPage.getByText("Choose who brought the empties back. They don’t need an existing balance.",{exact:true}).waitFor();
+  } finally { await returnPage.close(); }
+  const quickActionsBounds=await page.getByRole("heading",{name:"Stock shortcuts",exact:true}).boundingBox();
   assert.ok(stripBounds&&quickActionsBounds&&stripBounds.y<quickActionsBounds.y);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
   await summary.press("Enter");
@@ -309,9 +319,11 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await summary.press("Enter");
   assert.equal(await attention.getByRole("link",{name:/Paused sales/}).count(),0);
   await quickPrice.click();
-  await page.getByRole("heading",{name:"Set selling prices",exact:true}).waitFor();
-  const priceItem=page.getByRole("listitem").filter({hasText:"Medium Heineken"});
-  const field=priceItem.getByLabel("New crate price (₦)",{exact:true});
+  await page.getByRole("heading",{name:"Selling prices",exact:true}).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("pending"),"1");
+  await page.getByRole("button",{name:/^Needs price/}).and(page.locator('[aria-pressed="true"]')).waitFor();
+  const priceItem=page.getByRole("list",{name:"Crate selling prices"}).getByRole("listitem").filter({hasText:"Medium Heineken"});
+  const field=priceItem.getByRole("textbox",{name:/^New crate price \(₦\).*Medium Heineken/});
   if (!(await field.isVisible())) await priceItem.locator("summary").click();
   await field.fill("19000");
   await priceItem.getByRole("button",{name:"Save price",exact:true}).click();

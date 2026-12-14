@@ -1,3 +1,4 @@
+import { depotStockLinks } from "@/domain/depot-stock-links";
 import { getDepotPageSession, readDepotPageMemberships, depotPageSalesAvailable } from "@/lib/businesses/depot-page-session";
 import { readPurchaseVisibleStock } from "@/domain/purchase-stock-rollout";
 import { StockOverview } from "@/components/stock-overview";
@@ -68,7 +69,7 @@ export default async function NewDepotStockPage({
     return <StockOverview name={business.business_name} drinks={drinks} drinkCount={drinks.length}
       complete={family?.totals ?? null} crates={empties.crates} bottles={empties.bottles}
       purchasesEnabled={canReceive === true} emptiesLink={`${prefix}/stock/empties`} actions={<>
-        {canReceive && <Link href={`${prefix}/stock/receive`} className="primary min-h-11 inline-flex items-center gap-2 px-4">
+        {canReceive && <Link href={depotStockLinks(prefix).purchase} className="primary min-h-11 inline-flex items-center gap-2 px-4">
           <CustomerIcon name="crate" className="size-4" /> Record purchase
         </Link>}
         {canSell && <Link href={`${prefix}/sales`} className="secondary min-h-11 inline-flex items-center px-4">Record a sale</Link>}

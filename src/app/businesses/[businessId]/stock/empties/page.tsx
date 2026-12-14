@@ -1,3 +1,4 @@
+import { depotStockLinks } from "@/domain/depot-stock-links";
 import { customerEmptiesRpc } from "@/lib/depot/customer-empties-access";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -30,7 +31,7 @@ export default async function StockEmptiesPage({ params, searchParams }: {
   const details = await readBreweryEmptyDetails(supabase, businessId);
   return <DepotEmptyStockHeader details={details} stockHref={`/businesses/${businessId}/stock`} totals={snapshot.totals}
     customerReturnsHref={!intakeAccess.error && intakeAccess.data === true
-      ? `/businesses/${businessId}/customers?task=receive-empties` : undefined} hasSavedReturns={snapshot.returns.length>0} openSavedReturns={page > 1}>
+      ? depotStockLinks(`/businesses/${businessId}`).receiveEmpties : undefined} hasSavedReturns={snapshot.returns.length>0} openSavedReturns={page > 1}>
     <section className="space-y-2" aria-labelledby="add-leftover-sets">
       <header>
         <h2 id="add-leftover-sets" className="text-lg font-extrabold">Add leftover sets</h2>
