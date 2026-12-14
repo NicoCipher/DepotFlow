@@ -686,7 +686,7 @@ try{
  assert.equal(await p.getByRole("region",{name:"Start a sale",exact:true})
    .getByRole("link",{name:"Record a sale",exact:true}).getAttribute("href"),route);
  const quick=p.getByRole("region",{name:"Quick actions",exact:true});
- const firstAction=quick.getByRole("link",{name:/^Receive stock/});
+ const firstAction=quick.getByRole("link",{name:/^Purchase/});
  const depotMoney=p.getByRole("region",{name:"Today’s sales",exact:true});
  const firstActionBox=await firstAction.boundingBox(), depotMoneyBox=await depotMoney.boundingBox();
  assert.ok(firstActionBox && depotMoneyBox && firstActionBox.y < depotMoneyBox.y,
@@ -694,18 +694,22 @@ try{
  assert.ok(firstActionBox.y + firstActionBox.height < 787,
    "The first action should be fully visible on the 393×852 phone above the bottom tabs");
  const shopPages=p.getByRole("navigation",{name:"Shop pages",exact:true});
- assert.deepEqual(await quick.locator("strong").allTextContents(),["Receive stock","Record payment","Count stock","Customer empties"]);
- assert.equal(await quick.getByRole("button",{name:/^Count stock/}).isDisabled(),true);
- assert.equal(await quick.getByRole("link",{name:/^Count stock/}).count(),0);
+ assert.deepEqual(await quick.locator("strong").allTextContents(),["Purchase","Record payment","Selling price","Return empties"]);
  const homeBase="/businesses/"+depot;
- assert.equal(await quick.getByRole("link",{name:/^Receive stock/}).getAttribute("href"),homeBase+"/stock/receive");
- assert.equal(await quick.getByRole("link",{name:/^Record payment/}).getAttribute("href"),homeBase+"/customers?task=payment");
+ assert.equal(await quick.getByRole("link",{name:/^Purchase/}).getAttribute("href"),homeBase+"/stock/receive");
+ assert.equal(await quick.getByRole("link",{name:/^Record payment/}).getAttribute("href"),homeBase+"/customers");
  await quick.getByRole("link",{name:/^Record payment/}).click();
- await p.getByText("Choose a customer to record a debt payment.",{exact:true}).waitFor();
- assert.equal(await p.getByRole("link",{name:/^View payment account for /})
-   .and(p.locator(`a[href="${homeBase}/customers/${customer}/pay"]`)).count(),1);
+ await p.waitForURL(app+homeBase+"/customers");
+ const customerAccount=p.getByRole("link",{name:/^View account for /})
+   .and(p.locator(`a[href="${homeBase}/customers/${customer}/pay"]`));
+ await customerAccount.waitFor();
+ assert.equal((await p.goto(app+homeBase+"/customers?task=payment")).status(),200);
+ await customerAccount.waitFor();
+ assert.equal(await p.getByText("Choose a customer to record a debt payment.",{exact:true}).count(),0);
  assert.equal((await p.goto(appHome)).status(),200);
- await quick.getByRole("link",{name:/^Receive stock/}).click();
+ const pricesShortcut=quick.getByRole("link",{name:/^Selling price/});
+ assert.equal(await pricesShortcut.getAttribute("href"),homeBase+"/prices/manage");
+ await quick.getByRole("link",{name:/^Purchase/}).click();
  await p.getByRole("heading",{name:"Record purchase",exact:true}).waitFor();
  assert.equal((await p.goto(appHome)).status(),200);
  for(const [label,suffix] of [["Customers","customers"],["Stock","stock"],["Records","records"]]) {

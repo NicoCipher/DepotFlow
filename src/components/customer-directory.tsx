@@ -10,7 +10,7 @@ export function CustomerDirectory({
 }: {
   path: string; query: string; total: number; page: number; hasNext: boolean;
   previousHref: string; nextHref: string; addHref: string;
-  task?: "payment" | "returns" | "receive-empties" | null; description?: string;
+  task?: "returns" | "receive-empties" | null; description?: string;
   notices?: ReactNode; children: ReactNode;
 }) {
   const clearPath = task ? `${path}?${new URLSearchParams({task})}` : path;

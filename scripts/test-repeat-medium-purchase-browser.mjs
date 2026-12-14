@@ -301,6 +301,14 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await quickPrice.waitFor();
   const summary=attention.locator("summary");
   const stripBounds=await summary.boundingBox();
+  const customerEmpties=page.getByRole("region",{name:"Quick actions",exact:true}).getByRole("link",{name:/^Return empties/});
+  const returnPath=await customerEmpties.getAttribute("href");
+  assert.equal(returnPath,`/businesses/${depot}/customers?task=receive-empties`);
+  const customerReturn=await page.context().newPage();
+  try {
+    assert.equal((await customerReturn.goto(base+returnPath)).status(),200);
+    await customerReturn.getByText("Choose who brought the empties back. They don’t need an existing balance.",{exact:true}).waitFor();
+  } finally { await customerReturn.close(); }
   const quickActionsBounds=await page.getByRole("heading",{name:"Quick actions",exact:true}).boundingBox();
   assert.ok(stripBounds&&quickActionsBounds&&stripBounds.y<quickActionsBounds.y);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
@@ -308,10 +316,15 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await attention.getByRole("link",{name:/Paused sales/}).waitFor();
   await summary.press("Enter");
   assert.equal(await attention.getByRole("link",{name:/Paused sales/}).count(),0);
-  await quickPrice.click();
-  await page.getByRole("heading",{name:"Set selling prices",exact:true}).waitFor();
-  const priceItem=page.getByRole("listitem").filter({hasText:"Medium Heineken"});
-  const field=priceItem.getByLabel("New crate price (₦)",{exact:true});
+  const priceTile=page.getByRole("region",{name:"Quick actions",exact:true}).getByRole("link",{name:/^Selling price/});
+  assert.equal(await priceTile.getAttribute("href"),`/businesses/${depot}/prices/manage?pending=1`);
+  assert.equal(await priceTile.getAttribute("href"),await quickPrice.getAttribute("href"));
+  await priceTile.click();
+  await page.getByRole("heading",{name:"Selling prices",exact:true}).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("pending"),"1");
+  await page.getByRole("button",{name:/^Needs price/}).and(page.locator('[aria-pressed="true"]')).waitFor();
+  const priceItem=page.getByRole("list",{name:"Crate selling prices"}).getByRole("listitem").filter({hasText:"Medium Heineken"});
+  const field=priceItem.getByRole("textbox",{name:/^New crate price \(₦\).*Medium Heineken/});
   if (!(await field.isVisible())) await priceItem.locator("summary").click();
   await field.fill("19000");
   await priceItem.getByRole("button",{name:"Save price",exact:true}).click();
