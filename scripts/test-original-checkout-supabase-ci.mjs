@@ -1,3 +1,4 @@
+import { verifyOrdinaryCountAlongsidePacking } from "./test-ordinary-count-alongside-packing.mjs";
 import assert from "node:assert/strict";
 import { verifyPackingCountScreen } from "./test-packing-count-screen.mjs";
 import { spawn, execFileSync } from "node:child_process";
@@ -1716,6 +1717,14 @@ try{
        await delay(100);
      }
      assert.ifError(snapshot.error);
+     const ordinaryPhone=await signIn("rehearsal-owner-a@example.test");
+     const otherCountPhone=await signIn("rehearsal-owner-b@example.test");
+     try {
+       await verifyOrdinaryCountAlongsidePacking({page:ordinaryPhone,otherPage:otherCountPhone,sql,businessDate:reportDay()});
+     } finally {
+       await ordinaryPhone.context().close();
+       await otherCountPhone.context().close();
+     }
      const count=snapshot.data;
      assert.equal(count.packing,1);
      assert.equal(typeof count.ordinaryRevision,"string");
