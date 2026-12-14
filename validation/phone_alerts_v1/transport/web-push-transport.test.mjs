@@ -3,6 +3,7 @@ import { createECDH, generateKeyPairSync, randomBytes, randomUUID, verify } from
 import { EventEmitter } from "node:events";
 import test from "node:test";
 import ece from "http_ece";
+import { exactPreviewPermit } from "./exact-preview-gate.mjs";
 import { createPushTransport } from "./web-push-transport.mjs";
 import { createIsolatedPilotDispatch } from "./isolated-pilot.mjs";
 
@@ -261,4 +262,101 @@ test("pilot expiry during preparation and durable gate revocation deny new attem
     assert.deepEqual(await p.dispatch(c.row.workId), { status: "held" });
     assert.equal(c.state.requests.length, 0);
   }
+});
+
+function exactPreview(overrides = {}) {
+  const previewOrigin = "https://preview-fixture-project-frozen.vercel.app";
+  const platform = {
+    VERCEL: "1", VERCEL_ENV: "preview", VERCEL_URL: new URL(previewOrigin).host,
+    VERCEL_PROJECT_ID: "prj_fixturePreviewOnly", VERCEL_DEPLOYMENT_ID: "dpl_fixtureImmutable",
+  };
+  const ref = "abcdefghijklmnopqrst";
+  const issuer = "https://" + ref + ".supabase.co/auth/v1";
+  const pin = {
+    enabled: true, isolatedPreviewOnly: true, pilotId: randomUUID(),
+    previewOrigin, projectId: platform.VERCEL_PROJECT_ID, deploymentId: platform.VERCEL_DEPLOYMENT_ID,
+    supabaseRef: ref, issuer, ownerId: randomUUID(), depotId: randomUUID(), deviceId: randomUUID(),
+    gateRevision: 1, expiresAt: 200_000, oidcIssuer: "https://oidc.example.invalid/team",
+    oidcAudience: "https://audience.example.invalid/team",
+  };
+  const user = {
+    kind: "verified-preview-owner-session", issuer, ownerId: pin.ownerId, depotId: pin.depotId,
+    deviceId: pin.deviceId, memberKind: "owner", membershipStatus: "active", depotStatus: "active",
+  };
+  const workload = {
+    kind: "verified-vercel-function", issuer: pin.oidcIssuer, audience: pin.oidcAudience, environment: "preview",
+    projectId: pin.projectId, deploymentId: pin.deploymentId,
+  };
+  const request = {
+    host: platform.VERCEL_URL, method: "POST", origin: previewOrigin,
+    url: previewOrigin + "/businesses/" + pin.depotId, fetchSite: "same-origin",
+  };
+  return {
+    now: 100_000, operation: "consent",
+    production: { vercelProjectId: "prj_fixtureProduction", supabaseRef: "zzzzzzzzzzzzzzzzzzzz" },
+    authRuntime: { apiOrigin: "https://" + ref + ".supabase.co", databaseProjectRef: ref },
+    platform, pin, workload, user, request, ...overrides,
+  };
+}
+
+test("exact Vercel preview gate holds production, inherited flags, alias, wrong claim and reused Auth", () => {
+  const valid = exactPreview();
+  assert.equal(exactPreviewPermit(valid)?.pilotId, valid.pin.pilotId);
+  for (const changes of [
+    { platform: { ...valid.platform, VERCEL_ENV: "production" } },
+    { platform: { ...valid.platform, VERCEL_PROJECT_ID: undefined } },
+    { platform: { ...valid.platform, VERCEL_URL: "moving-branch-alias.vercel.app" } },
+    { platform: { ...valid.platform, VERCEL_DEPLOYMENT_ID: "dpl_fixtureRedeploy" } },
+    { pin: { ...valid.pin, enabled: "true" } },
+    { production: undefined },
+    { production: { ...valid.production, vercelProjectId: valid.pin.projectId } },
+    { production: { ...valid.production, supabaseRef: valid.pin.supabaseRef } },
+    { authRuntime: { ...valid.authRuntime, databaseProjectRef: valid.production.supabaseRef } },
+    { user: { ...valid.user, issuer: "https://production.example.invalid/auth/v1" } },
+    { workload: { ...valid.workload, projectId: "prj_wrongOfTheSameName" } },
+    { workload: { ...valid.workload, deploymentId: "dpl_wrongDeployment" } },
+    { workload: { ...valid.workload, audience: "https://different-audience.example.invalid" } },
+    { workload: { ...valid.workload, kind: "decoded-header" } },
+    { now: valid.pin.expiresAt },
+  ]) assert.equal(exactPreviewPermit({ ...valid, ...changes }), null);
+});
+
+test("signed owner/depot/device and same-origin POST are required; worker JS is never served unsigned", () => {
+  const valid = exactPreview();
+  for (const changes of [
+    { request: { ...valid.request, method: "GET" } },
+    { request: { ...valid.request, origin: "" } },
+    { request: { ...valid.request, origin: "https://attacker.example.invalid" } },
+    { request: { ...valid.request, url: "https://alias.vercel.app/businesses/" + valid.pin.depotId } },
+    { request: { ...valid.request, host: "alias.vercel.app", forwardedHost: valid.request.host } },
+    { user: { ...valid.user, depotId: randomUUID() } },
+    { user: { ...valid.user, deviceId: randomUUID() } },
+    { user: { ...valid.user, membershipStatus: "disabled" } },
+  ]) assert.equal(exactPreviewPermit({ ...valid, ...changes }), null);
+  const worker = {
+    ...valid, operation: "worker", request: {
+      host: valid.request.host, method: "GET", fetchDestination: "serviceworker",
+      url: valid.pin.previewOrigin + "/_depotflow/phone-alerts/worker-v1.js",
+    },
+  };
+  assert.equal(exactPreviewPermit(worker)?.ownerId, valid.pin.ownerId);
+  assert.equal(exactPreviewPermit({ ...worker, user: undefined }), null);
+  assert.equal(exactPreviewPermit({ ...worker, request: { ...worker.request, fetchDestination: "document" } }), null);
+});
+
+test("delivery claim is private, unrelated database project and replay through HTTP are denied", () => {
+  const valid = exactPreview();
+  const claim = {
+    ...valid, operation: "claim", request: undefined, user: undefined,
+    workload: {
+      ...valid.workload, privatePrincipal: "preview-phone-outbox",
+      privateDatabaseProjectRef: valid.pin.supabaseRef,
+    },
+  };
+  assert.equal(exactPreviewPermit(claim)?.gateRevision, 1);
+  assert.equal(exactPreviewPermit({ ...claim, request: valid.request }), null);
+  assert.equal(exactPreviewPermit({ ...claim, workload: { ...claim.workload, privatePrincipal: "service_role" } }), null);
+  assert.equal(exactPreviewPermit({
+    ...claim, workload: { ...claim.workload, privateDatabaseProjectRef: valid.production.supabaseRef },
+  }), null);
 });
