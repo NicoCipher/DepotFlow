@@ -136,7 +136,7 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
       </fieldset>}
       {!retry&&matchingCrates.length>0&&<fieldset className="space-y-2 rounded-xl bg-[var(--surface-soft)] p-3" aria-label="Apply crates to the balance">
         <legend className="font-bold">Apply crates to what they owe?</legend>
-        <label className="block text-sm">Crate type <select className="min-h-11 w-full" value={crateChoice.crateId} onChange={e=>setCrateChoice({crateId:e.target.value,quantity:""})}>
+        <label className="block text-sm">Crate type <select aria-label="Crate type" className="min-h-11 w-full" value={crateChoice.crateId} onChange={e=>setCrateChoice({crateId:e.target.value,quantity:""})}>
           <option value="">Just record them</option>
           {matchingCrates.map(row=><option key={row.crateId} value={row.crateId}>{crateOptions.find(x=>x.id===row.crateId)?.label} · {row.quantity} owed</option>)}
         </select></label>

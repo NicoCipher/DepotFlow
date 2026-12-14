@@ -352,6 +352,13 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
       on conflict(customer_id,crate_type_id) do update set quantity=excluded.quantity;
       alter table public.crate_obligations enable trigger legacy_scope_business_write; commit;`);
     try {
+      const activeV2=await ownerClient.rpc("can_record_customer_return_v2",{p_business_id:depot});
+      assert.ifError(activeV2.error);
+      assert.equal(activeV2.data,true,"Synthetic depot did not expose the v2 return capability");
+      const visibleDebt=await ownerClient.from("crate_obligations").select("crate_type_id,quantity")
+        .eq("business_id",depot).eq("customer_id",writerCustomer).eq("crate_type_id",writerCrate).maybeSingle();
+      assert.ifError(visibleDebt.error);
+      assert.equal(visibleDebt.data?.quantity,5,"Signed-in owner did not see exactly the synthetic crate balance");
       const stockBefore=Number(sql(`select coalesce((select quantity from public.empty_crate_stock where business_id='${depot}' and crate_type_id='${writerCrate}'),0)`));
       const receiptsBefore=Number(sql(`select count(*) from private.customer_return_v2_stock_receipts where business_id='${depot}'`));
       assert.equal((await customerReturn.goto(`${depotHome}/customers/${writerCustomer}/returns/receive`)).status(),200);
@@ -360,7 +367,8 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
       await customerReturn.getByRole("textbox",{name:/Synthetic regular NB repeat guard.*12 pockets/}).fill("4");
       await customerReturn.getByRole("button",{name:"Review return",exact:true}).click();
       const apply=customerReturn.getByRole("group",{name:"Apply crates to the balance",exact:true});
-      await apply.getByLabel("Crate type",{exact:true}).selectOption(writerCrate);
+      await apply.waitFor();
+      await apply.getByRole("combobox",{name:"Crate type",exact:true}).selectOption(writerCrate);
       await apply.getByLabel(/How many to apply/).fill("2");
       await customerReturn.getByText("Crates: 2 applied · 3 still owed.",{exact:true}).waitFor();
       await customerReturn.getByRole("button",{name:"Record return",exact:true}).click();
