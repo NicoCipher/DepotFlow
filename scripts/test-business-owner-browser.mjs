@@ -596,11 +596,48 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   assert.equal(await page.getByRole("button", { name: "Confirm opening balances" }).isDisabled(), true);
   await page.getByLabel("Customer owes depot").fill("1200");
   await page.getByLabel("Refundable deposit held").fill("300");
+  await page.getByRole("button", { name: "+ Add empty crates", exact: true }).click();
+  await page.getByLabel("Choose empty crates type", { exact: true }).selectOption({ index: 1 });
+  await page.locator("#owed-crate-quantity-0").fill("2");
+  await page.getByRole("button", { name: "+ Add empty bottles", exact: true }).click();
+  await page.getByLabel("Choose empty bottles type", { exact: true }).selectOption({ index: 1 });
+  await page.locator("#owed-bottle-quantity-0").fill("7");
   await page.getByLabel(/I checked these previous balances/).check();
   await page.getByRole("button", { name: "Confirm opening balances" }).click();
   await page.waitForURL(url=>url.pathname===depot+"/customers" && url.searchParams.get("opened")==="1");
   await page.getByRole("status").filter({hasText:"Opening balances saved."}).waitFor();
-  await page.getByRole("link",{name:"Review opening for E2E opening customer",exact:true}).waitFor();
+  const reviewSavedOpening = page.getByRole("link",{name:"Review opening for E2E opening customer",exact:true});
+  const savedCustomerOpeningUrl = await reviewSavedOpening.getAttribute("href");
+  assert.match(savedCustomerOpeningUrl, /\/customers\/[a-f0-9-]{36}\/opening$/);
+  const readExactCustomerOpening = () => sql(`select json_build_object(
+    'day', o.business_date, 'crates', o.crates, 'bottles', o.bottles
+  ) from public.customer_opening_balances o
+  join public.customers c on c.id=o.customer_id and c.business_id=o.business_id
+  where o.business_id='${businessId}' and c.name='E2E opening customer'`);
+  const beforeReview = readExactCustomerOpening();
+  const openingRecord = JSON.parse(beforeReview);
+  assert.equal(openingRecord.crates[0]?.quantity, 2);
+  assert.equal(openingRecord.bottles[0]?.quantity, 7);
+  await reviewSavedOpening.click();
+  for (const pass of [0, 1]) {
+    if (pass) await page.reload();
+    const card = page.getByRole("region", {name:"Saved customer opening", exact:true});
+    await card.getByText("These are the balances recorded at setup, not what the customer owes today.", {exact:true}).waitFor();
+    assert.equal(await card.locator("time").getAttribute("datetime"),openingRecord.day);
+    for (const [label,entry] of [
+      ["Crates owed at opening",openingRecord.crates[0]],
+      ["Bottles owed at opening",openingRecord.bottles[0]],
+    ]) {
+      const group = card.getByRole("region",{name:label,exact:true});
+      const name = group.getByText(entry.name,{exact:true});
+      assert.equal(await name.locator("xpath=following-sibling::dd[1]").innerText(),String(entry.quantity));
+    }
+    assert.equal(await page.getByRole("button",{name:"Confirm opening balances"}).count(),0);
+    assert.equal(readExactCustomerOpening(),beforeReview,"Review must not replace the opening snapshot");
+  }
+  assert.equal((await otherOwnerPage.goto(APP+savedCustomerOpeningUrl)).status(),404);
+  await page.getByRole("link",{name:"Back to customers",exact:true}).click();
+  console.log("PASS: an owner reviews their exact saved opening crate, bottle and date without writing, and another owner is denied.");
 
   const foreignOpening = await otherOwnerPage.goto(APP + depot + "/opening");
   assert.equal(foreignOpening?.status(), 404, "Opening balances must stay private to their depot");
