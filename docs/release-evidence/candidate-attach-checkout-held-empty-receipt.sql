@@ -242,4 +242,22 @@ end;
 $save_extra$;
 revoke all on function private.save_checkout_with_extra_empties(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb,integer,integer,text,bigint,integer,text)
 from public,anon,authenticated,service_role;
+-- Draft status-only entry point for the owner application. No public close
+-- or writer is included. The private checker verifies owner plus actor,
+-- reuses the existing request fence, and refuses an ordinary saved receipt.
+create function public.check_business_extra_empties_sale_request(
+  p_business_id uuid,p_request_id uuid
+) returns jsonb language plpgsql volatile security definer set search_path=''
+as $owner_status$
+declare v_result jsonb;
+begin
+  if p_business_id is null or p_request_id is null or auth.uid() is null
+  then raise exception 'Extra-empty checkout status is unavailable' using errcode='42501'; end if;
+  v_result := private.check_checkout_extra_empty_receipt(p_business_id,p_request_id,false);
+  return v_result||jsonb_build_object('requestKind','extra-empties-v1','businessId',p_business_id,'requestId',p_request_id);
+end;
+$owner_status$;
+revoke all on function public.check_business_extra_empties_sale_request(uuid,uuid)
+from public,anon,authenticated,service_role;
+grant execute on function public.check_business_extra_empties_sale_request(uuid,uuid) to authenticated;
 commit;

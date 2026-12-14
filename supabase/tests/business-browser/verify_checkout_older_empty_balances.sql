@@ -592,6 +592,10 @@ begin
      or has_function_privilege(role_name,'private.save_checkout_with_extra_empties(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb,integer,integer,text,bigint,integer,text)','execute')
      or has_function_privilege(role_name,'private.assert_checkout_extra_empty_receipt(private.checkout_extra_empty_request_inputs,uuid)','execute')
  ) then raise exception 'Staged extra checkout helpers acquired direct API grants'; end if;
+ if has_function_privilege('anon','public.check_business_extra_empties_sale_request(uuid,uuid)','execute')
+    or has_function_privilege('service_role','public.check_business_extra_empties_sale_request(uuid,uuid)','execute')
+    or not has_function_privilege('authenticated','public.check_business_extra_empties_sale_request(uuid,uuid)','execute')
+ then raise exception 'Owner status read ACL is incorrect'; end if;
 end;
 $extra_recovery_acl$;
 
@@ -711,12 +715,28 @@ begin
      or private.check_checkout_extra_empty_receipt(depot,req,true) is distinct from status
      or exists(select from private.business_sale_request_fences where business_id=depot and request_id=req)
   then raise exception 'Paused recovery did not return the exact original checkout: %',status; end if;
+  set local role authenticated;
+  if not public.check_business_extra_empties_sale_request(depot,req) @> (
+        status||jsonb_build_object('requestKind','extra-empties-v1','businessId',depot,'requestId',req))
+     or not public.check_business_extra_empties_sale_request(depot,closed_req) @> '{"status":"closed","requestKind":"extra-empties-v1"}'
+     or not public.check_business_extra_empties_sale_request(depot,'aac00000-0000-4000-8000-000000000077') @> '{"status":"unknown","requestKind":"extra-empties-v1"}'
+  then raise exception 'Owner could not read the exact versioned receipt and pending states'; end if;
+  begin
+    perform public.check_business_extra_empties_sale_request(depot,ordinary_req);
+    raise exception 'Owner status passed an ordinary receipt without held proof' using errcode='PT130';
+  exception when check_violation then
+    if sqlerrm<>'No verified special checkout receipt' then raise; end if;
+  end;
   perform set_config('request.jwt.claim.sub','aac00000-0000-4000-8000-000000000002',true);
   begin
-    perform private.check_checkout_extra_empty_receipt(depot,req,false);
+    perform public.check_business_extra_empties_sale_request(depot,req);
     raise exception 'Other depot could recover this checkout' using errcode='PT130';
   exception when insufficient_privilege then null;
   end;
+  reset role;
+  if exists(select from private.business_sale_request_fences where business_id=depot
+    and request_id='aac00000-0000-4000-8000-000000000077')
+  then raise exception 'Read-only owner status fenced an unknown request'; end if;
   raise notice 'Verified extra-empty checkout with separate previous money and shortage deposit';
 end;
 $combined_extra$;
