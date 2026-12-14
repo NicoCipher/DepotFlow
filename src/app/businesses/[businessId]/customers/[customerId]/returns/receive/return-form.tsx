@@ -126,29 +126,6 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
     }
     catch(err){setError(err instanceof Error?err.message:"Check the counts.");}
   }}>
-    <header className="space-y-1">
-      <h2 className="text-lg font-extrabold">What came back?</h2>
-      <p className="text-sm text-stone-600">Enter only the crates and bottles the customer brought back. Leave the other counts blank.</p>
-    </header>
-    <section className="space-y-2 rounded-2xl border border-[var(--rule)] p-3" aria-labelledby="complete-sets-returned">
-      <h2 id="complete-sets-returned" className="font-extrabold">Complete sets</h2>
-      <p className="text-xs text-stone-600">Count each crate that came back with all its empty bottles.</p>
-      {fullSetGroups.map(x=><Count key={x.id} label={x.name} value={full[x.id]??""}
-        onChange={v=>setFull({...full,[x.id]:v})}/>)}
-    </section>
-    <details className="rounded-2xl border border-[var(--rule)] px-3">
-      <summary className="min-h-11 cursor-pointer py-3 font-extrabold">Bare crates and loose bottles</summary>
-      <p className="pb-2 text-xs text-stone-600">Use this for loose bottles or crates that aren’t full.</p>
-      <div className="space-y-2 pb-2">
-        <AddLeftover label="Add crate type" options={crateOptions.filter(x=>!(x.id in bare))} onAdd={id=>setBare({...bare,[id]:""})}/>
-        {Object.keys(bare).map(id=><Count key={id} label={crateOptions.find(c=>c.id===id)?.label??id} value={bare[id]} onChange={v=>setBare({...bare,[id]:v})}/>)}
-        <AddLeftover label="Add bottle type" options={bottleTypes.filter(id=>!(id in loose)).map(id=>({id,label:id}))} onAdd={id=>setLoose({...loose,[id]:""})}/>
-        {Object.keys(loose).map(id=><Count key={id} label={id} value={loose[id]} onChange={v=>setLoose({...loose,[id]:v})}/>)}
-      </div>
-    </details>
-    {(!!owed.length || agreementBalance) && <section className="space-y-2" aria-labelledby="return-extra-options">
-      <h2 id="return-extra-options" className="text-sm font-semibold text-stone-600">Extra options for what the customer owes</h2>
-      <div className="space-y-2 pb-3">
     {!!owed.length&&<section className="rounded-2xl border border-[var(--rule)] p-3" aria-labelledby="bottles-before-return">
       <h2 id="bottles-before-return" className="font-extrabold">Bottles owed · {owed.reduce((sum,row)=>sum+row.quantity,0)}</h2>
       <div className="mt-2 grid grid-cols-2 gap-1.5 text-xs">
@@ -172,8 +149,21 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
           placeholder="What the depot and customer agreed"/>
       </label>}
     </section>}
+    <section className="space-y-2 rounded-2xl border border-[var(--rule)] p-3" aria-labelledby="complete-sets-returned">
+      <h2 id="complete-sets-returned" className="font-extrabold">Complete sets</h2>
+      <p className="text-xs text-stone-600">A crate with all its empty bottles.</p>
+      {fullSetGroups.map(x=><Count key={x.id} label={x.name} value={full[x.id]??""}
+        onChange={v=>setFull({...full,[x.id]:v})}/>)}
+    </section>
+    <details className="rounded-2xl border border-[var(--rule)] px-3">
+      <summary className="min-h-11 cursor-pointer py-3 font-extrabold">Bare crates and loose bottles</summary>
+      <div className="space-y-2 pb-2">
+        <AddLeftover label="Add crate type" options={crateOptions.filter(x=>!(x.id in bare))} onAdd={id=>setBare({...bare,[id]:""})}/>
+        {Object.keys(bare).map(id=><Count key={id} label={crateOptions.find(c=>c.id===id)?.label??id} value={bare[id]} onChange={v=>setBare({...bare,[id]:v})}/>)}
+        <AddLeftover label="Add bottle type" options={bottleTypes.filter(id=>!(id in loose)).map(id=>({id,label:id}))} onAdd={id=>setLoose({...loose,[id]:""})}/>
+        {Object.keys(loose).map(id=><Count key={id} label={id} value={loose[id]} onChange={v=>setLoose({...loose,[id]:v})}/>)}
       </div>
-    </section>}
+    </details>
     {error&&<p role="alert" className="text-sm font-semibold text-red-800">{error}</p>}
     <button type="submit" disabled={!loaded} className="primary w-full">Review return</button>
   </form>;
