@@ -82,7 +82,11 @@ export async function verifyOrdinaryCountAlongsidePacking({page, otherPage, sql,
   assert.equal(snapshot(),`7|1|${existingFences+1}`);
   sql("update private.business_crate_count_gate set enabled="+(initialGate==="t")+" where singleton");
   assert.equal((await page.goto(APP+PATH)).status(),200);
-  await page.getByRole("heading",{name:"Add surplus empties",exact:true}).waitFor();
+  await page.getByRole("heading",{name:"Empty crates",exact:true}).waitFor();
+  await page.getByRole("region",{name:"Complete sets in stock",exact:true}).waitFor();
+  const intake=page.getByRole("link",{name:"Record returned crates",exact:true});
+  assert.equal(await intake.getAttribute("href"),`/businesses/${DEPOT}/customers?task=receive-empties`);
+  assert.equal(await page.getByRole("heading",{name:"Count empty crates",exact:true}).count(),0);
   assert.equal(reserve(),reservedBefore);
   console.log("PASS: same build recovers and cancels ordinary mobile Counts without touching any packing reserve or the surplus route.");
   } finally {
