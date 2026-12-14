@@ -466,50 +466,18 @@ insert into public.stock(product_id,total_bottles,business_id)
  values('aac00000-0000-4000-8000-000000000043',12,'aac00000-0000-4000-8000-000000000011');
 alter table public.stock enable trigger legacy_scope_business_write;
 -- Fixture-only composition: exercise one transaction through the existing
--- ordinary and split sale writers. No public RPC, flags or grants change.
+-- staged private writer, while keeping a stable native fixture signature.
 create function pg_temp.compose_extra_return_checkout(
  p_depot uuid,p_customer uuid,p_request uuid,p_date date,p_paid numeric,
  p_lines jsonb,p_reviewed jsonb,p_tenders jsonb default null,
  p_opening integer default null,p_revision bigint default null
-) returns jsonb language plpgsql as $compose$
-declare v_out jsonb; v_state text; v_sale uuid;
-begin
-  -- Take the ordinary gate and owner locks before the request fence.
-  perform 1 from private.legacy_write_scope_gate where enabled for share;
-  if not found or not private.lock_full_checkout_pilot(p_depot)
-  then raise exception 'Extra-empty checkout is not enabled' using errcode='42501'; end if;
-  perform 1 from private.business_memberships m
-    join private.businesses b on b.id=m.business_id
-    where m.business_id=p_depot and m.user_id=auth.uid()
-      and m.member_kind='owner' and m.status='active' and b.status='active'
-      and b.legacy_singleton is null
-    for share of m,b;
-  if not found then raise exception 'Owner only' using errcode='42501'; end if;
-  v_state := private.reserve_checkout_extra_empty_input(p_depot,p_customer,p_request,p_reviewed);
-  if v_state='reserved' and jsonb_array_length(p_reviewed->'credits')>0 then
-    perform private.apply_checkout_older_empty_credits(p_depot,p_customer,p_request,p_reviewed->'credits');
-  end if;
-  -- Even a recorded request re-enters the original replay validator.
-  -- Matching extra returns alone is insufficient to recover different drinks or payments.
-  if p_opening is not null then
-    v_out := public.save_business_sale_with_previous_balance(p_depot,p_request,p_customer,p_date,p_paid,'cash',p_lines,
-      p_reviewed#>'{currentReturns,crates}',p_reviewed#>'{currentReturns,bottles}',p_opening,300,'pos',null,p_revision,200,'transfer');
-  elsif p_tenders is null then
-    v_out := private.save_business_sale_v2(p_depot,p_request,p_customer,p_date,p_paid,'cash',p_lines,
-      p_reviewed#>'{currentReturns,crates}',p_reviewed#>'{currentReturns,bottles}');
-  else
-    v_out := public.save_business_split_sale(p_depot,p_request,p_customer,p_date,p_paid,p_lines,
-      p_reviewed#>'{currentReturns,crates}',p_reviewed#>'{currentReturns,bottles}',p_tenders);
-  end if;
-  v_sale := (v_out->>'id')::uuid;
-  if v_state='reserved' then
-    if jsonb_array_length(p_reviewed->'credits')>0 then
-      perform private.attach_checkout_older_empty_credit_receipt(p_depot,p_customer,p_request,v_sale);
-    end if;
-    perform private.attach_checkout_held_empty_receipt(p_depot,p_customer,p_request,v_sale);
-  end if;
-  return v_out;
-end;
+) returns jsonb language sql as $compose$
+  select private.save_checkout_with_extra_empties(p_depot,p_customer,p_request,p_date,p_paid,
+    case when p_tenders is null then 'cash' else 'mixed' end,
+    p_lines,p_reviewed,p_tenders,p_opening,
+    case when p_opening is not null then 300 end,case when p_opening is not null then 'pos' end,
+    p_revision,case when p_revision is not null then 200 end,
+    case when p_revision is not null then 'transfer' end)
 $compose$;
 do $exact_mixed_returns$
 declare
@@ -605,6 +573,7 @@ begin
  if exists (
   select from unnest(array['anon','authenticated','service_role']) role_name
   where has_function_privilege(role_name,'private.check_checkout_extra_empty_receipt(uuid,uuid,boolean)','execute')
+     or has_function_privilege(role_name,'private.save_checkout_with_extra_empties(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb,integer,integer,text,bigint,integer,text)','execute')
      or has_function_privilege(role_name,'private.assert_checkout_extra_empty_receipt(private.checkout_extra_empty_request_inputs,uuid)','execute')
  ) then raise exception 'Staged extra checkout helpers acquired direct API grants'; end if;
 end;
@@ -685,10 +654,29 @@ begin
      or (select count(*) from public.customer_payments where business_id=depot and customer_id=customer)<>1
      or (select count(*) from private.sale_deposit_liabilities where business_id=depot and sale_id=(receipt->>'id')::uuid)<>1
   then raise exception 'Combined checkout lost or duplicated a money or empties compartment: %',receipt; end if;
+  -- Single-tender refundable shortage deposit without an older money payment
+  -- uses the fourth original dispatch path, not a new payment implementation.
+  declare
+    deposit_req constant uuid := 'aac00000-0000-4000-8000-000000000076';
+    deposit_receipt jsonb;
+    deposit_lines jsonb := jsonb_set(lines,'{0,expected,stock}',to_jsonb(stock_before-2));
+    deposit_terms jsonb := jsonb_set(reviewed,'{credits}','[]');
+  begin
+    set constraints private.require_checkout_extra_empty_input_sale deferred;
+    deposit_receipt := private.save_checkout_with_extra_empties(depot,customer,deposit_req,today,2000,'cash',
+      deposit_lines,deposit_terms,null,null,null,null,rev,200,'transfer');
+    set constraints private.require_checkout_extra_empty_input_sale immediate;
+    if not deposit_receipt @> '{"paid":2000,"deposit":{"amount":200,"method":"transfer"},"extraEmptyDisposition":[{"kind":"bottle","type":"Synthetic Goldberg","quantity":2,"disposition":"hold"}]}'
+       or deposit_receipt->'account' is not null and deposit_receipt->'account'<>'null'::jsonb
+       or (select count(*) from public.customer_payments where business_id=depot and customer_id=customer)<>1
+       or private.save_checkout_with_extra_empties(depot,customer,deposit_req,today,2000,'cash',
+            deposit_lines,deposit_terms,null,null,null,null,rev,200,'transfer') is distinct from deposit_receipt
+    then raise exception 'Separate shortage deposit replay changed money or held empties'; end if;
+  end;
   -- An ordinary saved sale must not be accepted as a richer saved checkout.
   update public.customers set empties_deposit_required=false where id=customer and business_id=depot;
   perform private.save_business_sale_v2(depot,ordinary_req,customer,today,2000,'cash',
-    jsonb_set(lines,'{0,expected,stock}',to_jsonb(stock_before-2)),'[]','[]');
+    jsonb_set(lines,'{0,expected,stock}',to_jsonb(stock_before-4)),'[]','[]');
   if not public.check_business_deposit_sale_request(depot,ordinary_req,false) @> '{"status":"saved","paid":2000}'
   then raise exception 'Ordinary saved receipt no longer recoverable'; end if;
   begin

@@ -161,4 +161,69 @@ end;
 $check_extra$;
 revoke all on function private.check_checkout_extra_empty_receipt(uuid,uuid,boolean)
 from public,anon,authenticated,service_role;
+-- An owner-only staged write operation. No application route, API grant
+-- or production switch is added by this candidate.
+create function private.save_checkout_with_extra_empties(
+ p_depot uuid,p_customer uuid,p_request uuid,p_date date,p_paid numeric,p_method text,
+ p_lines jsonb,p_reviewed jsonb,p_tenders jsonb default null,
+ p_opening integer default null,p_old_amount integer default null,p_old_method text default null,
+ p_revision bigint default null,p_deposit_amount integer default null,p_deposit_method text default null
+) returns jsonb language plpgsql volatile security definer set search_path=''
+as $save_extra$
+declare v_out jsonb; v_state text; v_sale uuid; v_proof jsonb;
+begin
+  -- Follow the same scope, gate, and membership lock order as the original writer.
+  perform 1 from private.legacy_write_scope_gate where enabled for share;
+  if not found or not private.lock_full_checkout_pilot(p_depot)
+  then raise exception 'Extra-empty checkout is not enabled' using errcode='42501'; end if;
+  perform 1 from private.business_memberships m
+    join private.businesses b on b.id=m.business_id
+    where m.business_id=p_depot and m.user_id=auth.uid()
+      and m.member_kind='owner' and m.status='active' and b.status='active'
+      and b.legacy_singleton is null
+    for share of m,b;
+  if not found then raise exception 'Owner only' using errcode='42501'; end if;
+  if p_method is null
+    or (p_method='mixed') is distinct from (p_tenders is not null)
+    or num_nonnulls(p_opening,p_old_amount,p_old_method) not in (0,3)
+    or num_nonnulls(p_revision,p_deposit_amount,p_deposit_method) not in (0,3)
+  then raise exception 'Review all requested payment details' using errcode='22023'; end if;
+  v_state := private.reserve_checkout_extra_empty_input(p_depot,p_customer,p_request,p_reviewed);
+  if v_state='reserved' and jsonb_array_length(p_reviewed->'credits')>0 then
+    perform private.apply_checkout_older_empty_credits(p_depot,p_customer,p_request,p_reviewed->'credits');
+  end if;
+
+  -- Pass only current physical returns to all four established code paths.
+  -- On exact retry the existing writer still validates its reviewed payment
+  -- and sale contents; a matching extra envelope by itself is not sufficient.
+  if p_opening is not null then
+    v_out := public.save_business_sale_with_previous_balance(p_depot,p_request,p_customer,p_date,p_paid,p_method,p_lines,
+      p_reviewed#>'{currentReturns,crates}',p_reviewed#>'{currentReturns,bottles}',
+      p_opening,p_old_amount,p_old_method,p_tenders,p_revision,p_deposit_amount,p_deposit_method);
+  elsif p_tenders is not null then
+    v_out := public.save_business_split_sale(p_depot,p_request,p_customer,p_date,p_paid,p_lines,
+      p_reviewed#>'{currentReturns,crates}',p_reviewed#>'{currentReturns,bottles}',
+      p_tenders,p_revision,p_deposit_amount,p_deposit_method);
+  elsif p_revision is not null then
+    v_out := public.save_business_sale_with_deposit(p_depot,p_request,p_customer,p_date,p_paid,p_method,p_lines,
+      p_reviewed#>'{currentReturns,crates}',p_reviewed#>'{currentReturns,bottles}',p_revision,p_deposit_amount,p_deposit_method);
+  else
+    v_out := private.save_business_sale_v2(p_depot,p_request,p_customer,p_date,p_paid,p_method,p_lines,
+      p_reviewed#>'{currentReturns,crates}',p_reviewed#>'{currentReturns,bottles}');
+  end if;
+  v_sale := (v_out->>'id')::uuid;
+  if v_state='reserved' then
+    if jsonb_array_length(p_reviewed->'credits')>0 then
+      perform private.attach_checkout_older_empty_credit_receipt(p_depot,p_customer,p_request,v_sale);
+    end if;
+    perform private.attach_checkout_held_empty_receipt(p_depot,p_customer,p_request,v_sale);
+  end if;
+  v_proof := private.check_checkout_extra_empty_receipt(p_depot,p_request,false);
+  if v_proof->>'status' is distinct from 'saved' or v_proof->>'saleId' is distinct from v_sale::text
+  then raise exception 'Could not prove complete checkout receipt' using errcode='23514'; end if;
+  return v_out||jsonb_build_object('extraEmptyDisposition',v_proof->'extraEmptyDisposition');
+end;
+$save_extra$;
+revoke all on function private.save_checkout_with_extra_empties(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb,integer,integer,text,bigint,integer,text)
+from public,anon,authenticated,service_role;
 commit;
