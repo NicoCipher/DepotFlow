@@ -917,7 +917,38 @@ try{
  await p.goto(app+route+"/"+info.id+"/receipt");
  await p.getByRole("region",{name:"Payment breakdown"}).getByText("₦14500",{exact:true}).waitFor();
 
- await assertVerifiedTenderRows(p,"Verified payment methods",[["Cash",3500],["POS",1500],["Bank transfer",2500]]);
+ const recoveredTenders=[["Cash",3500],["POS",1500],["Bank transfer",2500]];
+ await assertVerifiedTenderRows(p,"Verified payment methods",recoveredTenders);
+ const assertCombinedBreakdown=async page=>{
+   const payments=page.getByRole("region",{name:"Payment breakdown"});
+   for(const [label,amount] of [["Drinks payment",7500],["Previous balance payment",1000],["Refundable deposit",6000]]) {
+     const value=payments.getByText(label,{exact:true}).locator("xpath=following-sibling::dd[1]");
+     assert.equal(await value.innerText(),"₦"+amount);
+   }
+   const savedAccount=page.getByRole("region",{name:"Customer account at this sale"});
+   await savedAccount.getByText("How payment was applied",{exact:true}).click();
+   await savedAccount.getByText("Previous balance paid by POS.",{exact:true}).waitFor();
+ };
+ await assertCombinedBreakdown(p);
+ await p.evaluate(()=>{
+   window.recoveredReceiptPng=[];
+   const original=CanvasRenderingContext2D.prototype.fillText;
+   CanvasRenderingContext2D.prototype.fillText=function(value,x,y,...rest) {
+     window.recoveredReceiptPng.push({value,y});
+     return original.call(this,value,x,y,...rest);
+   };
+ });
+ const recoveredPng=p.waitForEvent("download");
+ await p.getByRole("button",{name:"Save PNG",exact:true}).click();
+ assert.match((await recoveredPng).suggestedFilename(),/\.png$/);
+ const recoveredDrawing=await p.evaluate(()=>window.recoveredReceiptPng);
+ for(const [label,value] of [
+   ...recoveredTenders.map(([method,amount])=>[method,"₦"+amount]),
+   ["Previous balance paid by","POS · ₦1000"],["Deposit paid by","Bank transfer · ₦6000"],
+ ]) {
+   assert.ok(recoveredDrawing.some(item=>item.value===label && recoveredDrawing.some(amount=>
+     amount.y===item.y && amount.value===value)),`Recovered PNG did not preserve ${label}: ${value}`);
+ }
 
  // The owner can reconcile the combined checkout from their own workspace.
  // Derive the exact payment from the immutable scoped receipt, not time or amount alone.
@@ -1006,6 +1037,9 @@ try{
  const signedOut=await b.newPage();
  await signedOut.goto(app+"/verify/"+info.verification_token);
  await signedOut.getByRole("region",{name:"Payment breakdown"}).getByText("₦14500",{exact:true}).waitFor();
+ await assertVerifiedTenderRows(signedOut,"Split payment for drinks",recoveredTenders);
+ await assertCombinedBreakdown(signedOut);
+ console.log("PASS: after interrupted save, the same three drink tenders, previous-balance payment and deposit agree in both receipts and the downloaded PNG.");
  console.log("PASS: original Android-size checkout, full collection, one write after response loss, original receipt recovery and read after pause.");
 
  // A fresh, signed-in walk-in sale uses the same checkout without a customer row.
