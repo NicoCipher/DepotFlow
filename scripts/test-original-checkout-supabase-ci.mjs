@@ -700,8 +700,12 @@ try{
  assert.equal(await quick.getByRole("link",{name:/^Record payment/}).getAttribute("href"),homeBase+"/customers");
  await quick.getByRole("link",{name:/^Record payment/}).click();
  await p.waitForURL(app+homeBase+"/customers");
- await p.getByRole("link",{name:/^View account for /})
-   .and(p.locator(`a[href="${homeBase}/customers/${customer}/pay"]`)).waitFor();
+ const customerAccount=p.getByRole("link",{name:/^View account for /})
+   .and(p.locator(`a[href="${homeBase}/customers/${customer}/pay"]`));
+ await customerAccount.waitFor();
+ assert.equal((await p.goto(app+homeBase+"/customers?task=payment")).status(),200);
+ await customerAccount.waitFor();
+ assert.equal(await p.getByText("Choose a customer to record a debt payment.",{exact:true}).count(),0);
  assert.equal((await p.goto(appHome)).status(),200);
  const counts=quick.getByRole("link",{name:/^Count stock/});
  assert.equal(await counts.getAttribute("href"),homeBase+"/stock#stock-drinks");
