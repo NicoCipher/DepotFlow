@@ -1,3 +1,4 @@
+import { customerEmptiesRpc } from "@/lib/depot/customer-empties-access";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { DepotEmptyStockHeader } from "@/components/depot-empty-stock-header";
@@ -16,13 +17,18 @@ export default async function StockEmptiesPage({ params, searchParams }: {
   if (!isUuid(businessId)) notFound();
   const { supabase, user, authError } = await getDepotPageSession();
   if (!user || authError) notFound();
-  const { data, error } = await brewerySurplusRpc(supabase)("owner_brewery_surplus_empty_stock", {
-    p_business_id: businessId, p_include_returns: true, p_offset: (page - 1) * 20,
-  });
+  const [{ data, error }, intakeAccess] = await Promise.all([
+    brewerySurplusRpc(supabase)("owner_brewery_surplus_empty_stock", {
+      p_business_id: businessId, p_include_returns: true, p_offset: (page - 1) * 20,
+    }),
+    customerEmptiesRpc(supabase)("can_record_customer_empty_intake", { p_business_id: businessId }),
+  ]);
   const snapshot = error ? null : parseBrewerySurplusRead(data);
   if (!snapshot) notFound();
 
-  return <DepotEmptyStockHeader stockHref={`/businesses/${businessId}/stock`} totals={snapshot.totals}>
+  return <DepotEmptyStockHeader stockHref={`/businesses/${businessId}/stock`} totals={snapshot.totals}
+    customerReturnsHref={!intakeAccess.error && intakeAccess.data === true
+      ? `/businesses/${businessId}/customers?task=receive-empties` : undefined} hasSavedReturns={snapshot.returns.length>0}>
     <section className="space-y-2" aria-labelledby="add-leftover-sets">
       <header>
         <h2 id="add-leftover-sets" className="text-lg font-extrabold">Add leftover sets</h2>
