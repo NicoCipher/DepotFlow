@@ -5,6 +5,7 @@ import { DepotEmptyStockHeader } from "@/components/depot-empty-stock-header";
 import { parseBrewerySurplusRead } from "@/domain/brewery-surplus-empty-stock";
 import { isUuid } from "@/domain/ids";
 import { getDepotPageSession } from "@/lib/businesses/depot-page-session";
+import { readBreweryEmptyDetails } from "@/lib/depot/on-hand-empties";
 import { brewerySurplusRpc } from "@/lib/depot/brewery-surplus-empty-stock";
 import { BrewerySurplusForm } from "./surplus-form";
 
@@ -26,7 +27,8 @@ export default async function StockEmptiesPage({ params, searchParams }: {
   const snapshot = error ? null : parseBrewerySurplusRead(data);
   if (!snapshot) notFound();
 
-  return <DepotEmptyStockHeader stockHref={`/businesses/${businessId}/stock`} totals={snapshot.totals}
+  const details = await readBreweryEmptyDetails(supabase, businessId);
+  return <DepotEmptyStockHeader details={details} stockHref={`/businesses/${businessId}/stock`} totals={snapshot.totals}
     customerReturnsHref={!intakeAccess.error && intakeAccess.data === true
       ? `/businesses/${businessId}/customers?task=receive-empties` : undefined} hasSavedReturns={snapshot.returns.length>0} openSavedReturns={page > 1}>
     <section className="space-y-2" aria-labelledby="add-leftover-sets">
