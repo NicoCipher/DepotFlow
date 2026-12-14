@@ -133,6 +133,8 @@ def has_blocked(name):
 
 
 def run_proof():
+    # The foundation migration assumes this namespace from older migrations.
+    checked("create schema private; revoke all on schema private from public")
     for path in (
         ROOT / "supabase/tests/bootstrap.sql",
         ROOT / "supabase/migrations/20261016020000_private_business_membership_foundation.sql",
