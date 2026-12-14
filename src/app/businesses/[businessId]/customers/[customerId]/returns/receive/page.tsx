@@ -34,13 +34,29 @@ export default async function ReceiveCustomerEmpties({params,searchParams}:{para
   if(shops.error||!membership)notFound();
   const scope=`/businesses/${businessId}`;
   const path=`${scope}/customers/${customerId}/returns/receive`;
-  const customerResult=await client.from("customers").select("id,name").eq("business_id",businessId).eq("id",customerId).is("archived_at",null).maybeSingle();
-  if(customerResult.error||!customerResult.data)notFound();
-  const customer=customerResult.data;
   const rpc=customerEmptiesRpc(client);
   const access=await rpc("can_record_customer_empty_intake",{p_business_id:businessId});
   if(access.error||access.data!==true)notFound();
-  const v2Access=await rpc("can_record_customer_return_v2",{p_business_id:businessId});
+  const loadIntake=()=>Promise.all([
+    client.from("bottle_obligations").select("bottle_type,quantity").filter("business_id","eq",businessId)
+      .eq("customer_id",customerId).gt("quantity",0).order("bottle_type").limit(201),
+    client.from("crate_types").select("id,name,pocket_count").eq("business_id",businessId).eq("is_legacy",false).order("name").order("pocket_count").limit(501),
+    client.from("products").select("bottle_type,empty_family").eq("business_id",businessId).eq("bottles_returnable",true)
+      .not("bottle_type","is",null).order("bottle_type").limit(501),
+    rpc("owner_customer_empty_intakes",{p_business_id:businessId,p_customer_id:customerId}),
+    rpc("preview_customer_empty_agreement",{p_business_id:businessId,p_customer_id:customerId}),
+    (client.rpc.bind(client) as unknown as (name:string,args:Record<string,string>)=>Promise<{data:LinkedPreview|null;error:unknown}>)("preview_linked_bottle_settlement",{p_business_id:businessId,p_customer_id:customerId}),
+  ]);
+  // Restore the old authorization boundary, then read the tenant-scoped
+  // customer, feature capability and ordinary form data in the same wave.
+  const [customerResult,v2Access,intake]=await Promise.all([
+    client.from("customers").select("id,business_id,name").eq("business_id",businessId)
+      .eq("id",customerId).is("archived_at",null).maybeSingle(),
+    rpc("can_record_customer_return_v2",{p_business_id:businessId}),
+    rawMode==="deposit"?null:loadIntake(),
+  ]);
+  if(customerResult.error||!customerResult.data||customerResult.data.business_id!==businessId||customerResult.data.id!==customerId)notFound();
+  const customer=customerResult.data;
   // Missing RPCs on the current production schema, failures and unenrolled
   // depots all keep the existing screen and receipt contract.
   const pilotEnabled=!v2Access.error&&v2Access.data===true;
@@ -69,16 +85,7 @@ export default async function ReceiveCustomerEmpties({params,searchParams}:{para
       {due&&<CustomerRefunds refunds={due} businessId={businessId} customerId={customerId} actorId={session.data.user.id}/>}
     </DepotReturnLayout>;
   }
-  const [debt,crates,products,history,agreement,linked]=await Promise.all([
-    client.from("bottle_obligations").select("bottle_type,quantity").filter("business_id","eq",businessId)
-      .eq("customer_id",customerId).gt("quantity",0).order("bottle_type").limit(201),
-    client.from("crate_types").select("id,name,pocket_count").eq("business_id",businessId).eq("is_legacy",false).order("name").order("pocket_count").limit(501),
-    client.from("products").select("bottle_type,empty_family").eq("business_id",businessId).eq("bottles_returnable",true)
-      .not("bottle_type","is",null).order("bottle_type").limit(501),
-    rpc("owner_customer_empty_intakes",{p_business_id:businessId,p_customer_id:customerId}),
-    rpc("preview_customer_empty_agreement",{p_business_id:businessId,p_customer_id:customerId}),
-    (client.rpc.bind(client) as unknown as (name:string,args:Record<string,string>)=>Promise<{data:LinkedPreview|null;error:unknown}>)("preview_linked_bottle_settlement",{p_business_id:businessId,p_customer_id:customerId}),
-  ]);
+  const [debt,crates,products,history,agreement,linked]=intake??await loadIntake();
   const base=`/businesses/${businessId}/customers/${customerId}/pay`;
   if(debt.error||crates.error||products.error||debt.data.length>200||crates.data.length>500||products.data.length>500) {
     return <p role="alert" className="p-4">Couldn’t load the complete balance or container list. Reload before recording a return.</p>;
