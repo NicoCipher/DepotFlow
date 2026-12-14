@@ -25,7 +25,7 @@ import { isSaleReviewProgressMessage, saleReviewCheckingMessage, saleReviewOpeni
 import { shouldFocusSaleStep } from "@/domain/sale-step-focus";
 import { saleSaveBlocker, visibleSaleStep } from "@/domain/sale-save-action";
 import { useSaleDrafts } from "./sale-draft-session";
-import { hasSaleWork } from "@/domain/sale-drafts";
+import { hasSaleWork, pendingSaleRoute, unsupportedSaleRecoveryMessage } from "@/domain/sale-drafts";
 import { PausedSales } from "./paused-sales";
 import { PausedSalesLink } from "./paused-sales-link";
 import { SaleEmptiesStep } from "./sale-empties-step";
@@ -190,6 +190,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const [checkAttempt, setCheckAttempt] = useState(0);
   const ready = activeId === null || verifiedId === activeId;
   const saveUncertain = sales.state.active?.saveUncertain === true;
+  const pendingRoute = pendingSaleRoute(sales.state.active);
   const saleHasWork = Boolean(sales.state.active && hasSaleWork(draft));
   const confirmCancel = Boolean(cancelDraftId && cancelDraftId === sales.state.active?.id);
   useEffect(() => {
@@ -2471,6 +2472,12 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 startTransition(async () => {
                   const activeDraftId = sales.state.active?.id;
                   if (runtime.readOnly || !activeDraftId || reviewSaveBlocked) return;
+                  // Until this build has the matching verifier, never send a
+                  // versioned attempt through a plain receipt/status endpoint.
+                  if (saveUncertain && pendingRoute?.kind !== "ordinary") {
+                    setMessage(unsupportedSaleRecoveryMessage);
+                    return;
+                  }
 
                   const requestId =
                     await sales.ensureRequestId(activeDraftId);
@@ -2611,7 +2618,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                     : "Confirm sale details"}
               </button>
               )}
-              {saveUncertain && runtime.closeMissingSale && missingReceiptFor &&
+              {saveUncertain && pendingRoute?.kind === "ordinary" && runtime.closeMissingSale && missingReceiptFor &&
                 sales.state.active?.id === missingReceiptFor && (
                 confirmCloseFor === missingReceiptFor ? <div className="mt-2 space-y-1" role="group" aria-label="Close unsaved attempt">
                   <p className="text-sm">If this sale already saved, you’ll get its receipt. Otherwise the old attempt will close and you can try again.</p>
@@ -2620,6 +2627,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                       const close = runtime.closeMissingSale;
                       const id = missingReceiptFor;
                       if (!close || closingReceipt.current || pending ||
+                          pendingRoute?.kind !== "ordinary" || pendingRoute.requestId !== id ||
                           !sales.state.active?.saveUncertain || sales.state.active.id !== id) return;
                       closingReceipt.current = true;
                       setConfirmCloseFor(null);

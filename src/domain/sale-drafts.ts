@@ -9,6 +9,8 @@ import {
 } from "./sale-builder.ts";
 const extraEmptiesRequestVersion = "extra-empties-v1" as const;
 type SaveRequestKind = "ordinary" | typeof extraEmptiesRequestVersion;
+export const unsupportedSaleRecoveryMessage =
+  "This screen can’t verify the original sale yet. Leave the sale open and don’t record it again.";
 export type PendingSaleRoute = { kind: SaveRequestKind; requestId: string } | { kind: "blocked" };
 
 export type StoredSaleDraft = {

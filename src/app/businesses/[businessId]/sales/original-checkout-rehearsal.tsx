@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useMemo,useState,useTransition } from "react";
 import { useSaleDrafts } from "@/components/sale-draft-session";
 import { WALK_IN } from "@/domain/walk-in-sale";
-import { isUuid } from "@/domain/ids";
+import { pendingSaleRoute, unsupportedSaleRecoveryMessage } from "@/domain/sale-drafts";
 import { CheckoutScreen } from "@/components/sale-builder";
 import type { ExactCheckoutPriceVersion } from "@/domain/exact-checkout-review";
 import type { CheckoutRuntime } from "@/components/checkout-runtime";
@@ -79,7 +79,7 @@ export function PausedOriginalCheckoutRehearsal({businessId,sessionOwnerId,pilot
   const [busy,start]=useTransition();
   const [message,setMessage]=useState("");
   const [receiptId,setReceiptId]=useState<string|null>(null);
-  const resumeId=sales.state.active?.saveUncertain===true?sales.state.active.id:null;
+  const pendingRoute=pendingSaleRoute(sales.state.active);
 
   return <section aria-label="Paused original checkout" className="mx-auto max-w-xl space-y-3 rounded-xl border p-4">
     <h1 className="text-xl font-bold">Original checkout paused</h1>
@@ -87,8 +87,9 @@ export function PausedOriginalCheckoutRehearsal({businessId,sessionOwnerId,pilot
     {receiptId ? <>
       <p role="status">Sale already recorded. No second sale was recorded.</p>
       <Link className="primary inline-flex min-h-11 items-center" href={`/businesses/${businessId}/sales/${receiptId}/receipt`}>View original receipt</Link>
-    </> : resumeId && isUuid(resumeId) &&
+    </> : pendingRoute?.kind === "ordinary" ?
       <button type="button" className="secondary min-h-11" disabled={busy} onClick={()=>start(async()=>{
+        const resumeId=pendingRoute.requestId;
         setMessage("");
         try {
           const recover=pilot?recoverOriginalDepotPilotSale:recoverOriginalCheckoutRehearsal;
@@ -99,7 +100,8 @@ export function PausedOriginalCheckoutRehearsal({businessId,sessionOwnerId,pilot
             if(!await sales.complete(resumeId)) setMessage("The receipt was found, but this device could not clear the draft.");
           } else setMessage(result.error);
         } catch { setMessage("Could not check the sale yet. Do not record it again."); }
-      })}>{busy?"Checking…":"Check Sale"}</button>}
+      })}>{busy?"Checking…":"Check Sale"}</button> :
+      pendingRoute && <p role="alert">{unsupportedSaleRecoveryMessage}</p>}
     {message&&<p role="status">{message}</p>}
   </section>;
 }
