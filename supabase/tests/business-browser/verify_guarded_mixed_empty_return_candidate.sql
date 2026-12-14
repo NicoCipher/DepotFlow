@@ -122,7 +122,7 @@ declare
   who uuid; kind text; today date:=(now() at time zone 'Africa/Lagos')::date;
   sets constant jsonb:='[{"brewery":"NB","quantity":3}]';
   bare jsonb:=jsonb_build_array(jsonb_build_object('crateId',crate,'quantity',1));
-  loose jsonb; saved jsonb; setbase bigint; cratebase integer; bottlebase integer;
+  loose jsonb; saved jsonb; setbase bigint; cratebase integer; bottlebase integer; touched bigint;
 begin
   select user_id into strict who from private.business_memberships where business_id=d and member_kind='owner' and status='active';
   select bottle_type into strict kind from public.products
@@ -145,10 +145,17 @@ begin
     or (select quantity from public.empty_bottle_stock where business_id=d and bottle_type=kind) is distinct from bottlebase+4
     then raise exception 'Mixed posting did not apply the three exact amounts once'; end if;
   if exists(select 1 from private.fixture_leftover_return_context) then raise exception 'Stock permission context was not cleared'; end if;
+  if has_function_privilege('authenticated','private.fixture_stock_only_mixed_return(uuid,uuid,uuid,date,jsonb,jsonb,jsonb)','EXECUTE') then
+    raise exception 'Proof-only writer is executable by the web role';
+  end if;
+  -- Test the real web role, not the privileged database owner running psql.
+  execute 'set local role authenticated';
   begin
     update public.empty_bottle_stock set quantity=quantity+4 where business_id=d and bottle_type=kind;
-    raise exception 'Direct count write escaped the active guard';
+    get diagnostics touched=row_count;
+    if touched<>0 then raise exception 'Authenticated direct count write escaped the active protections'; end if;
   exception when insufficient_privilege then null; end;
+  execute 'reset role';
   -- Fail the last write after receipt, sets, and crate. Verify atomic rollback.
   execute format('alter table public.empty_bottle_stock add constraint fixture_late_failure check (business_id is distinct from %L::uuid or bottle_type<>%L or quantity<=%s)',
     d,kind,bottlebase+4);
