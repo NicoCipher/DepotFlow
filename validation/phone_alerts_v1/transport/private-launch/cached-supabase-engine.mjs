@@ -1,7 +1,7 @@
 // A sealed, Unix-only Docker capability for the pinned disposable Supabase
 // bootstrap. No TCP listener, upgrade/exec transport, Docker authentication
 // forwarding, registry, image creation/build, or generic daemon pass-through.
-import { chmod, lstat, rm } from "node:fs/promises";
+import { chmod, lstat, realpath, rm } from "node:fs/promises";
 import { createServer, request } from "node:http";
 import { dirname, isAbsolute, resolve } from "node:path";
 
@@ -98,29 +98,41 @@ function checkBind(value,work){
   if(extra!==undefined||!dst?.startsWith("/")||/^\/(?:var\/run|run|proc|sys|dev)(?:\/|$)/.test(dst)||dst.includes(".."))return false;
   return candidateVolume(src)?mode===undefined||["ro","rw"].includes(mode):inside(work,src)&&mode==="ro";
 }
-function verifiedCreate(value,work,network,images){
+async function verifiedCreate(value,work,network,images,note){
+  const refuse=name=>{note(name);return null;};
   if(!value||value.Labels?.[label]!==cachedProject||
     typeof value.Image!=="string"||!images.has(value.Image)||
-    value.Tty===true||value.OpenStdin===true)return null;
+    value.Tty===true||value.OpenStdin===true)return refuse("create_scope");
   const cfg=value.HostConfig;
-  if(!cfg||cfg.NetworkMode!==cachedNetwork||cfg.Privileged||cfg.PublishAllPorts||cfg.CapAdd?.length||
-    cfg.Devices?.length||cfg.DeviceRequests?.length||cfg.DeviceCgroupRules?.length||cfg.SecurityOpt?.length||
-    cfg.PidMode||cfg.IpcMode||cfg.UTSMode||cfg.UsernsMode||cfg.CgroupParent||cfg.Links?.length||
-    cfg.VolumesFrom?.length||cfg.Runtime&&cfg.Runtime!=="runc"||
-    !Array.isArray(cfg.Binds??[])||!(cfg.Binds??[]).every(x=>checkBind(x,work))||
-    !Array.isArray(cfg.Mounts??[])||!(cfg.Mounts??[]).every(m=>mountAllowed(m,work)))return null;
+  if(!cfg||cfg.NetworkMode!==cachedNetwork)return refuse("create_network");
+  if(cfg.Privileged||cfg.PublishAllPorts||cfg.CapAdd?.length||
+    cfg.Devices?.length||cfg.DeviceRequests?.length||cfg.DeviceCgroupRules?.length||
+    (cfg.SecurityOpt??[]).some(x=>!/^no-new-privileges(?:[:=]true)?$/.test(x))||
+    cfg.PidMode||cfg.IpcMode||cfg.UTSMode||cfg.UsernsMode||cfg.CgroupParent||cfg.CgroupnsMode==="host"||cfg.Links?.length||
+    cfg.VolumesFrom?.length||cfg.Runtime&&cfg.Runtime!=="runc")return refuse("create_privilege");
+  if(!Array.isArray(cfg.Binds??[])||!(cfg.Binds??[]).every(x=>checkBind(x,work))||
+    !Array.isArray(cfg.Mounts??[])||!(cfg.Mounts??[]).every(m=>mountAllowed(m,work)))return refuse("create_mount");
+  const bindSources=[...(cfg.Mounts??[]).filter(m=>m.Type==="bind").map(m=>m.Source),
+    ...(cfg.Binds??[]).map(x=>x.split(":")[0]).filter(x=>x.startsWith("/"))];
+  for(const source of bindSources){
+    const actual=await realpath(source).catch(()=>null);
+    if(actual!==source||!inside(work,actual))return refuse("create_bind_source");
+    const entry=await lstat(actual);
+    if(!entry.isFile()&&!entry.isDirectory())return refuse("create_bind_source");
+  }
   const endpoints=value.NetworkingConfig?.EndpointsConfig??{};
   if(Object.keys(endpoints).some(net=>net!==cachedNetwork)||
-    Object.values(endpoints).some(x=>x?.NetworkID&&x.NetworkID!==network))return null;
+    Object.values(endpoints).some(x=>x?.NetworkID&&x.NetworkID!==network))return refuse("create_network_endpoint");
   const ports={};
   for(const [port,entries] of Object.entries(cfg.PortBindings??{})){
     if(!/^\d{1,5}\/tcp$/.test(port)||!Array.isArray(entries)||
-      entries.some(x=>!["","127.0.0.1"].includes(x?.HostIp??"")||!offeredPorts.has("127.0.0.1:"+x?.HostPort)))return null;
+      entries.some(x=>!["","127.0.0.1"].includes(x?.HostIp??"")||!offeredPorts.has("127.0.0.1:"+x?.HostPort)))return refuse("create_ports");
     ports[port]=entries.map(x=>({HostIp:"127.0.0.1",HostPort:x.HostPort}));
   }
   // Never ask the daemon to resolve a registry tag at container creation.
   // Its already-vetted immutable local image ID is the only image input.
-  return {...value,Image:images.get(value.Image),HostConfig:{...cfg,PortBindings:ports}};
+  return {...value,Image:images.get(value.Image),HostConfig:{...cfg,PortBindings:ports,
+    LogConfig:{Type:"json-file",Config:{"max-size":"1m","max-file":"1"}}}};
 }
 
 function safePath(raw){
@@ -187,12 +199,18 @@ export async function startCachedSupabaseEngine({socket,work,admitted}){
     if(method==="GET"&&path==="/containers/json")return call(path+listFilter()+"&all=1");
     if(method==="GET"&&path==="/volumes")return call(path+listFilter());
     if(method==="POST"&&path==="/containers/create"){
-      const name=query.get("name");
-      if(!ownedName.test(name??"")||query.size!==1)return null;
+      const declared=query.get("name");
+      if([...query.keys()].some(k=>k!=="name"&&k!=="platform")||query.getAll("name").length>1||
+        query.getAll("platform").length>1||(query.has("platform")&&query.get("platform")!=="linux/amd64")){
+        note("create_query");return null;
+      }
       const buffer=await collect(req,256*1024);
-      const vetted=verifiedCreate(JSON.parse(buffer),work,chosen.Id,images);
+      const body=JSON.parse(buffer);
+      const name=declared||(body?.Image===cachedImages[0].tag?"supabase_db_probe_"+cachedProject:null);
+      if(!ownedName.test(name??"")){note("create_name");return null;}
+      const vetted=await verifiedCreate(body,work,chosen.Id,images,note);
       if(!vetted){note("container_parameters");return null;}
-      return call(path+"?name="+name,Buffer.from(JSON.stringify(vetted)));
+      return call(path+"?name="+name+(query.has("platform")?"&platform=linux%2Famd64":""),Buffer.from(JSON.stringify(vetted)));
     }
     if(method==="POST"&&path==="/volumes/create"){
       const body=JSON.parse(await collect(req,4096));
