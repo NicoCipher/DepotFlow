@@ -131,7 +131,9 @@ export async function verifySignedPhoneEnrollment({owner,foreign,depotId,token,s
     if((await first.textContent()).includes("Tap Enable again"))await enable.click();
     await control.getByText("Phone alerts are on for this device.",{exact:true}).waitFor({timeout:7000});
     const acceptedResponse=await accepted;
-    assert.equal(await acceptedResponse.text(),"");
+    // Chromium does not retain a body buffer for an actual HTTP 204.
+    assert.equal(acceptedResponse.status(),204);
+    assert.ok([undefined,"0"].includes(acceptedResponse.headers()["content-length"]));
     assert.equal(acceptedResponse.headers()["set-cookie"],undefined);
     assert.equal(store.state(),"2|on|sealed|reserved");
     store.rejectStaleOff();
