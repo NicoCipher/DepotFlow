@@ -246,6 +246,18 @@ export async function startCachedSupabaseEngine({socket,work,admitted}){
     return null;
   }
   const server=createServer({maxHeaderSize:8192},async(req,res)=>{
+    const routePath=safePath(req.url)?.path??"";
+    const method=["GET","POST","PUT","DELETE","HEAD"].includes(req.method)?req.method:"other";
+    const ctrl=routePath==="/containers/create"?"create":
+      routePath==="/containers/json"?"list":
+      routePath.endsWith("/archive")?"archive":
+      routePath.endsWith("/start")?"start":
+      routePath.endsWith("/attach")?"attach":
+      routePath.endsWith("/wait")?"wait":
+      routePath.endsWith("/json")?"inspect":
+      routePath.endsWith("/exec")?"exec":
+      routePath.endsWith("/logs")?"logs":"other";
+    if(routePath.startsWith("/containers/"))see("container_"+method+"_"+ctrl);
     try{
       const route=await allow(req);
       if(!route||gone||!admitted()){
