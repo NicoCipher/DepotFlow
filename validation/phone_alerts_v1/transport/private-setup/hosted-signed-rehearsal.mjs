@@ -1,8 +1,12 @@
-// Playwright + real local GoTrue/PostgREST only. Intercept the synthetic HTTPS
-// origin in Chromium; no actual app forwarding, deployment, mail or push.
+// Chromium and real local GoTrue/PostgREST behind a loopback-only TLS fixture.
+// No actual app forwarding, deployment, mail or push.
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { createServer } from "node:https";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { once } from "node:events";
 import * as sdk from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
@@ -35,7 +39,7 @@ const createSynthetic=async()=>{
   assert.match(id,/^[0-9a-f-]{36}$/);
   return {id,email,password};
 };
-let owner, outsider, browser;
+let owner, outsider, browser, server, certificateDir;
 const depotId=randomUUID();
 try {
   sql("update private.business_auth_signup_gate set enabled=true where singleton");
@@ -59,28 +63,58 @@ try {
   let active=true;
   const createSession=createRehearsalSessionFactory({sdk,publishableKey:process.env.PUBLISHABLE_KEY,
     cookiePrefix:"__Host-df-preview-"+randomBytes(10).toString("hex"),cookieLifetime:90});
-  browser=await chromium.launch({headless:true});
-  async function phone(account) {
-    const session=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,serviceWorkers:"block"});
-    await session.route("**/*",async route=>{
-      const request=route.request(), url=new URL(request.url());
-      if(url.origin!==origin){await route.abort();return;}
-      // Exercise only the synthetic HTTPS UI route; all authentications bind
-      // to the real local Supabase service, never Playwright mock Auth data.
-      const cookies=(await session.cookies(origin)).map(x=>x.name+"="+x.value).join("; ");
-      const requestHeaders=await request.allHeaders();
+  // Real socket and HTTPS cookie/redirect delivery. Browser DNS mapping is
+  // fixture-only, isolated to loopback. No cloud forwarding or external URL.
+  assert.ok(process.env.RUNNER_TEMP?.startsWith("/home/runner/"), "Expected an isolated hosted runner");
+  certificateDir=mkdtempSync(join(process.env.RUNNER_TEMP,"depotflow-setup-tls-"));
+  const keyPath=join(certificateDir,"key.pem"), certPath=join(certificateDir,"cert.pem");
+  execFileSync("openssl",["req","-x509","-newkey","rsa:2048","-nodes","-keyout",keyPath,
+    "-out",certPath,"-days","1","-subj","/CN="+host,"-addext","subjectAltName=DNS:"+host],
+    {stdio:"ignore",timeout:10_000});
+  let account=owner;
+  server=createServer({key:readFileSync(keyPath),cert:readFileSync(certPath)},async (request,response)=>{
+    try {
+      if(request.socket.remoteAddress!=="127.0.0.1"||request.headers.host!==host){
+        response.writeHead(404).end();return;
+      }
+      let body;
+      if(request.method==="POST"){
+        let seen=0;
+        const chunks=[];
+        for await(const chunk of request){
+          seen+=chunk.length;
+          if(seen>2048){response.writeHead(413).end();return;}
+          chunks.push(chunk);
+        }
+        body=Buffer.concat(chunks).toString("utf8");
+      }
       const result=await setupResponse({
-        req:{requestTarget:url.pathname+url.search,host:url.host,method:request.method(),
-          origin:requestHeaders.origin,contentType:requestHeaders["content-type"],
-          body:request.postData(),cookie:cookies},
+        req:{requestTarget:request.url,host:request.headers.host,method:request.method,
+          origin:request.headers.origin,contentType:request.headers["content-type"],
+          body,cookie:request.headers.cookie},
         runtime,createSession,testEmail:account.email,verifyLease:async()=>active,loadPin:async()=>active?pin:null,
       });
-      // Ordinary login returns one cookie on this fixture; fail rather than
-      // joining several Set-Cookie headers into a non-equivalent test.
-      const {["set-cookie"]:cookiesToSet,...headers}=result.headers;
-      assert.ok((cookiesToSet?.length??0)<=1,"Unexpected cookie chunking in the browser fixture");
-      if(cookiesToSet?.length===1)headers["set-cookie"]=cookiesToSet[0];
-      await route.fulfill({status:result.status,headers,body:result.body});
+      response.writeHead(result.status,result.headers).end(result.body);
+    }catch{
+      if(!response.headersSent)response.writeHead(404);
+      response.end();
+    }
+  });
+  server.requestTimeout=5000;
+  server.headersTimeout=5000;
+  server.listen(0,"127.0.0.1");
+  await once(server,"listening");
+  assert.equal(server.address().address,"127.0.0.1");
+  browser=await chromium.launch({headless:true, args:[
+    "--no-proxy-server","--host-resolver-rules=MAP "+host+" 127.0.0.1:"+server.address().port+", MAP * ^NOTFOUND",
+  ]});
+  async function phone(fixtureAccount) {
+    account=fixtureAccount; // The fixture uses these two browsers serially.
+    const session=await browser.newContext({viewport:{width:390,height:844},isMobile:true,
+      hasTouch:true,serviceWorkers:"block",ignoreHTTPSErrors:true});
+    await session.route("**/*",async route=>{
+      if(new URL(route.request().url()).origin===origin)await route.continue();
+      else await route.abort();
     });
     return session;
   }
@@ -117,6 +151,8 @@ try {
   console.log("PASS: real local GoTrue/PostgREST, authenticated Android-sized setup, no public route, foreign/revoked denied");
 } finally {
   await browser?.close();
+  if(server){server.closeAllConnections(); await new Promise(resolve=>server.close(resolve));}
+  if(certificateDir)rmSync(certificateDir,{recursive:true,force:true});
   sql("update private.business_selection_gate set enabled="+flag(selection)+" where singleton");
   // The enclosing CI workflow destroys this isolated test DB as a unit.
 }
