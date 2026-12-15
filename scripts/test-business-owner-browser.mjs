@@ -814,6 +814,9 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await originalScreen.getByRole("heading",{name:"Pick drinks",exact:true}).waitFor();
   const pickGoldberg=originalScreen.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Goldberg/});
   await pickGoldberg.waitFor();
+  assert.equal(await pickGoldberg.isDisabled(),true,"Pricing has to be chosen before drinks are actionable");
+  await originalScreen.getByRole("group",{name:"Pricing for the next drink"})
+    .getByRole("button",{name:/^Wholesale\b/}).click();
   await pickGoldberg.click();
   await originalScreen.getByRole("heading",{name:"Quantity",exact:true}).waitFor();
   assert.equal(await originalScreen.getByRole("button",{name:/Confirm & save sale|Continue to save|Record sale/i}).count(),0);

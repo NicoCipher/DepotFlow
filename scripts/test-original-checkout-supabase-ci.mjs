@@ -1558,7 +1558,7 @@ try{
    sql(`begin;
      alter table public.products disable trigger legacy_scope_business_write;
      alter table public.products disable trigger record_product_selling_price;
-     update public.products set full_crate_price=case when bottles_per_crate=12 then 1250 else 2050 end, bottle_price=null
+     update public.products set full_crate_price=case when bottles_per_crate=12 then 1250 else 2050 end, bottle_price=170
        where business_id='${depot}' and id in ('${product}','${star}');
      alter table public.products enable trigger legacy_scope_business_write;
      alter table public.products enable trigger record_product_selling_price;
@@ -1568,7 +1568,11 @@ try{
      commit;`);
    const getStock=()=>fixtureDrinks.map(drink=>Number(sql(`select total_bottles from public.stock where product_id='${drink.id}' and business_id='${depot}'`)));
    assert.deepEqual(getStock(),[40,40]);
-   for (const [quantities, lineCharges, total] of [[[1,1],[110,110],220],[[2],[210],210]]) {
+   for (const [mode, quantities, lineCharges, total] of [
+     ["Wholesale",[1,1],[110,110],220],
+     ["Wholesale",[2],[210],210],
+     ["Retail",[1],[170],170],
+   ]) {
      const phone=await signIn("rehearsal-owner-a@example.test");
      const receiptContext=await b.newContext({viewport:{width:393,height:852},isMobile:true,hasTouch:true});
      try {
@@ -1576,12 +1580,17 @@ try{
        assert.equal((await phone.goto(app+route)).status(),200);
        const checkout=phone.getByRole("region",{name:"Original depot checkout"});
        await checkout.getByRole("button",{name:/No Opening Balance/}).click();
-       await pickPrice(checkout,"Wholesale");
+       await pickPrice(checkout,mode);
        const picker=checkout.getByRole("list",{name:"Available drinks to choose"});
        for(const [index,qty] of quantities.entries()) {
          const choice=picker.getByRole("button",{name:fixtureDrinks[index].name});
          await choice.click();
-         for(let unit=0;unit<qty;unit++) await checkout.getByRole("button",{name:"Add one wholesale bottle",exact:true}).click();
+         if(mode==="Retail"){
+           await checkout.locator("#sale-bottles").fill(String(qty));
+           await checkout.getByRole("status",{name:"Selected quantity"}).getByText("1 bottle at retail price",{exact:true}).waitFor();
+         }else{
+           for(let unit=0;unit<qty;unit++) await checkout.getByRole("button",{name:"Add one wholesale bottle",exact:true}).click();
+         }
          const charge="₦"+lineCharges[index];
          await checkout.getByRole("status",{name:"Selected quantity"}).getByText(charge,{exact:true}).waitFor();
          await checkout.getByRole("button",{name:"Add to sale",exact:true}).click();
@@ -1642,7 +1651,7 @@ try{
          assert.ok(values.filter(value=>value==="₦"+charge).length>=lineCharges.filter(value=>value===charge).length,
            "PNG is missing one or more of the charged line amounts");
        }
-       console.log(`PASS: wholesale ${quantities.join("+")} bottle quantities collect ₦${total}, agreeing across Review, storage, both receipts and the PNG.`);
+       console.log(`PASS: selected ${mode} ${quantities.join("+")} bottle quantities collect ₦${total}, agreeing across Review, storage, both receipts and the PNG.`);
      } finally {
        await receiptContext.close();
        await phone.context().close();

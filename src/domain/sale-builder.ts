@@ -511,9 +511,14 @@ export function readSaleDraft(raw: string | null): SaleDraft {
     const legacyNeedsReentry = !hasV2Empties && d.allEmpties === false;
     const unconfirmedExact = !legacyNeedsReentry && rawEmpties.mode !== "actual" &&
       (typeof rawEmpties.confirmedAllReturned !== "string" || !rawEmpties.confirmedAllReturned);
+    const {salePricingChoice: rawSalePricing, editingPricingChoice: rawEditingPricing, ...storedDraft} = d;
+    const salePricingChoice = acceptedSaleSellingMode(rawSalePricing);
+    const editingPricingChoice = acceptedSaleSellingMode(rawEditingPricing);
     return {
       ...emptySaleDraft,
-      ...d,
+      ...storedDraft,
+      ...(salePricingChoice ? {salePricingChoice} : {}),
+      ...(editingPricingChoice ? {editingPricingChoice} : {}),
       step:
         (legacyNeedsReentry || unconfirmedExact) && (d.step === "payment" || d.step === "review")
           ? "empties"
@@ -535,8 +540,6 @@ export function readSaleDraft(raw: string | null): SaleDraft {
       splitTransfer: typeof d.splitTransfer === "string" ? d.splitTransfer : "0",
       splitCashToSale: typeof d.splitCashToSale === "string" ? d.splitCashToSale : "",
       oldDebtPaid: typeof d.oldDebtPaid === "string" ? d.oldDebtPaid : "0",
-      salePricingChoice: acceptedSaleSellingMode(d.salePricingChoice),
-      editingPricingChoice: acceptedSaleSellingMode(d.editingPricingChoice),
       sellingMode: d.sellingMode === "retail" ? "retail" : "wholesale",
       preferredSellingMode: d.preferredSellingMode === "retail" ? "retail" : "wholesale",
       allEmpties: typeof d.allEmpties === "boolean" ? d.allEmpties : true,
