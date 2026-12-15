@@ -11,11 +11,19 @@ umask 077
 case "${1:-}" in
   "") mode=stack ;;
   --pg17-fit-only) mode=pg17-fixture ;;
+  --kong-material-only) mode=kong-material ;;
+  --kong-material-with-reviewed-prewarm) mode=kong-material-prewarm ;;
   *) exit 1 ;;
 esac
 private_root=$(mktemp -d "$RUNNER_TEMP/depotflow-launch-proof-XXXXXXXX")
 trap 'rm -rf -- "$private_root"' EXIT
 mkdir "$private_root/home"
+if [[ "$mode" == kong-material || "$mode" == kong-material-prewarm ]]; then
+  kong_mode=cache-only
+  [[ "$mode" != kong-material-prewarm ]] || kong_mode=reviewed-single-prewarm
+  node validation/phone_alerts_v1/transport/private-launch/hosted-kong-material-fit.mjs "$private_root" "$kong_mode"
+  exit 0
+fi
 if [[ "$mode" == stack ]]; then
   curl --fail --silent --show-error --location --max-time 100 \
     https://github.com/supabase/cli/releases/download/v2.119.0/supabase_2.119.0_linux_amd64.tar.gz \

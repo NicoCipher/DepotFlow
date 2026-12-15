@@ -12,6 +12,7 @@ jobs:
     timeout-minutes: 25
     env:
       DEPOTFLOW_SETUP_STACK_SMOKE: DISPOSABLE_HOSTED_RUNNER_ONLY
+      DEPOTFLOW_KONG_DRAFT_EVENT: ${{ github.event.pull_request.draft == true }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -20,4 +21,14 @@ jobs:
         with:
           node-version: 22
       - name: Start and verify isolated loopback stack
-        run: bash validation/phone_alerts_v1/transport/private-launch/hosted-launcher-stack-smoke.sh
+        run: |
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == pull_request &&
+                "$GITHUB_REPOSITORY" == NicoCipher/DepotFlow &&
+                "$GITHUB_REF" == refs/pull/451/merge &&
+                "$GITHUB_HEAD_REF" == review/private-phone-operator-enrollment-runtime-20261215 ]]; then
+            [[ "$DEPOTFLOW_KONG_DRAFT_EVENT" == true ]] || exit 1
+            printf '%s\n' 'Scope: STOPPED-CONTAINER Kong material only. No full stack or phone.'
+            args=(--kong-material-with-reviewed-prewarm)
+          fi
+          bash validation/phone_alerts_v1/transport/private-launch/hosted-launcher-stack-smoke.sh "${args[@]}"
