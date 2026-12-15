@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile,writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
+import { createInterface } from "node:readline";
+import { stageDisposableEnrollmentStore } from "./phone-enrollment-store-pg.mjs";
 
 const url="http://127.0.0.1:3000";
 const helper=new URL("../../src/lib/phone-alerts/private-enrollment-adapter.ts",import.meta.url);
@@ -12,6 +14,21 @@ const sessionCookie="__Host-df-phone-device";
 // Only the private authority/persistence adapter is replaced in disposable
 // CI. The checked-in controls, route, worker, scope checks and action are real.
 // This fixtures no endpoint delivery and stores no keys or endpoint data.
+export function guardEnrollmentTrace(child,token){
+  const forbidden=[endpoint,p256dh,auth,token];
+  let leaked=false;
+  for(const [input,output] of [[child.stdout,process.stdout],[child.stderr,process.stderr]]){
+    const lines=createInterface({input,crlfDelay:Infinity});
+    lines.on("line",line=>{
+      if(forbidden.some(marker=>line.includes(marker))){leaked=true;return;}
+      output.write(line+"\n");
+    });
+  }
+  return ()=>{
+    assert.equal(leaked,false,"Application trace contained a synthetic subscription/device credential canary");
+  };
+}
+
 export async function installEnrollmentAuthorityFixture(ownerId,depotId){
   assert.equal(process.env.GITHUB_ACTIONS,"true");
   assert.equal(process.env.RUNNER_ENVIRONMENT,"github-hosted");
@@ -25,34 +42,17 @@ export async function installEnrollmentAuthorityFixture(ownerId,depotId){
   const original=await readFile(helper,"utf8");
   const anchor="  return null;\n}";
   assert.equal(original.split(anchor).length,2,"Inactive adapter anchor moved");
-  const token=randomBytes(32).toString("base64url"), id="a7310000-0000-4000-8000-000000000099";
-  const source=original.replace(anchor,()=>{
-    return "  if(process.env.GITHUB_ACTIONS!==\"true\"||process.env.RUNNER_ENVIRONMENT!==\"github-hosted\"||"+
-      "process.env.NODE_ENV!==\"development\"||process.env.NEXT_PUBLIC_SUPABASE_URL!==\"http://127.0.0.1:54321\"||"+
-      "process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY!==\"I_VERIFY_DISPOSABLE_LOOPBACK_ONLY\")return null;\n"+
-      "  const store=globalThis as typeof globalThis & {__dfDisposableAlertConsent?:{revision:number;state:\"on\"|\"off\"}};\n"+
-      "  const binding=store.__dfDisposableAlertConsent??(store.__dfDisposableAlertConsent={revision:1,state:\"off\"});\n"+
-      "  const token="+JSON.stringify(token)+", ownerId="+JSON.stringify(ownerId)+", depotId="+JSON.stringify(depotId)+
-      ", deviceId="+JSON.stringify(id)+", key="+JSON.stringify(p256dh)+", endpoint="+JSON.stringify(endpoint)+";\n"+
-      "  return {\n"+
-      "    async resolve(input){\n"+
-      "      if(input.deviceProof!==token||input.ownerId!==ownerId||(input.depotId&&input.depotId!==depotId))return null;\n"+
-      "      return {kind:\"private-phone-preview-v1\",ownerId,depotId,deviceId,origin:\"http://127.0.0.1:3000\","+
-      "revision:binding.revision,expiresAt:Date.now()+120000,applicationServerKey:key,state:binding.state};\n"+
-      "    },\n"+
-      "    async mutate({scope,deviceProof,subscription}){\n"+
-      "      if(deviceProof!==token||scope.ownerId!==ownerId||scope.depotId!==depotId||scope.deviceId!==deviceId||"+
-      "scope.revision!==binding.revision||scope.expiresAt<=Date.now()||(subscription&&subscription.endpoint!==endpoint))return \"held\";\n"+
-      "      binding.revision++;binding.state=subscription?\"on\":\"off\";\n"+
-      "      return binding.state;\n"+
-      "    },\n"+
-      "  };\n}";
-  });
-  await writeFile(helper,source);
-  return {token,restore:()=>writeFile(helper,original)};
+  const token=randomBytes(32).toString("base64url");
+  const store=await stageDisposableEnrollmentStore(ownerId,depotId,token);
+  const source='import { disposablePostgresEnrollment } from "../../../scripts/fixtures/phone-enrollment-store-pg.mjs";\n'+
+    original.replace(anchor,"  return disposablePostgresEnrollment();\n}");
+  try{
+    await writeFile(helper,source);
+    return {token,store,env:store.env,async restore(){try{await writeFile(helper,original);}finally{store.restore();}}};
+  }catch(error){store.restore();throw error;}
 }
 
-export async function verifySignedPhoneEnrollment({owner,foreign,depotId,token}){
+export async function verifySignedPhoneEnrollment({owner,foreign,depotId,token,store}){
   const route=url+"/businesses/"+depotId;
   const worker=url+path+"worker-v1.js";
   const fake={endpoint,expirationTime:null,keys:{p256dh,auth}};
@@ -95,6 +95,7 @@ export async function verifySignedPhoneEnrollment({owner,foreign,depotId,token})
     await owner.getByRole("heading",{name:"Your shop today",exact:true}).waitFor();
     assert.equal(await owner.getByRole("region",{name:"Phone alerts",exact:true}).count(),0);
     await expectOff(owner);
+    assert.equal(store.state(),"1|off|empty|none");
     await bind(foreign);
     await expectOff(foreign);
     await bind(owner);
@@ -105,12 +106,39 @@ export async function verifySignedPhoneEnrollment({owner,foreign,depotId,token})
     assert.deepEqual(await owner.evaluate(()=>window.diagnosticEnrollmentCounts),{permission:0,subscriptions:0,unsubscribes:0});
     assert.equal(await owner.evaluate(async ()=>(await navigator.serviceWorker.getRegistrations()).length),0);
     assert.equal((await owner.request.get(worker)).status(),404,"Ordinary worker script GET must remain private");
+    const wrongOrigin=await owner.request.post(url+path+"enrollment",{
+      headers:{"Origin":"https://outside.invalid","Sec-Fetch-Site":"cross-site","X-DepotFlow-Depot":depotId},
+      data:fake,
+    });
+    assert.equal(wrongOrigin.status(),404);
+    assert.equal(await wrongOrigin.text(),"");
+    assert.equal(wrongOrigin.headers()["set-cookie"],undefined);
+    const validHeaders={"Origin":url,"Sec-Fetch-Site":"same-origin","X-DepotFlow-Depot":depotId,"Content-Type":"application/json"};
+    for(const data of ["{"," ".repeat(1025)]){
+      const malformed=await owner.request.post(url+path+"enrollment",{headers:validHeaders,data});
+      assert.equal(malformed.status(),404);
+      assert.equal(await malformed.text(),"");
+      assert.equal(malformed.headers()["set-cookie"],undefined);
+    }
+    assert.equal(store.state(),"1|off|empty|none");
+    const accepted=owner.waitForResponse(response=>response.url()===url+path+"enrollment"&&
+      response.request().method()==="POST"&&response.status()===204);
+    accepted.catch(()=>{});
     await enable.click();
     // An activation or permission prompt may have consumed the first tap.
     const first=control.getByRole("status");
     await first.waitFor();
     if((await first.textContent()).includes("Tap Enable again"))await enable.click();
-    await control.getByText("Phone alerts are on for this device.",{exact:true}).waitFor();
+    await control.getByText("Phone alerts are on for this device.",{exact:true}).waitFor({timeout:7000});
+    const acceptedResponse=await accepted;
+    // Chromium does not retain a body buffer for an actual HTTP 204.
+    assert.equal(acceptedResponse.status(),204);
+    const acceptedHeaders=await acceptedResponse.allHeaders();
+    assert.ok([undefined,"0"].includes(acceptedHeaders["content-length"]));
+    assert.equal(acceptedHeaders["set-cookie"],undefined);
+    assert.equal(store.state(),"2|on|sealed|reserved");
+    store.rejectStaleOff();
+    assert.equal(store.state(),"2|on|sealed|reserved");
     assert.deepEqual(await owner.evaluate(()=>window.diagnosticEnrollmentCounts),{permission:1,subscriptions:1,unsubscribes:0});
     const registration=await owner.evaluate(async scope=>{
       const reg=await navigator.serviceWorker.getRegistration(scope);
@@ -122,11 +150,17 @@ export async function verifySignedPhoneEnrollment({owner,foreign,depotId,token})
     await owner.reload();
     await control.getByRole("button",{name:"Turn off phone alerts",exact:true}).click();
     await control.getByText("Phone alerts are off for this device.",{exact:true}).waitFor();
+    assert.equal(store.state(),"3|off|empty|reserved");
     assert.equal((await owner.evaluate(()=>window.diagnosticEnrollmentCounts)).unsubscribes,0);
     await owner.reload();
     await enable.waitFor();
     assert.equal(providerCalls,0);
-    console.log("PASS: actual signed enrollment is absent without device proof, denies foreign worker access, registers the scoped loopback worker only on tap, and confirms simulated opt-in/off with no provider request or browser unsubscribe.");
+    store.revokePin();
+    await owner.reload();
+    await owner.getByRole("heading",{name:"Your shop today",exact:true}).waitFor();
+    assert.equal(await control.count(),0);
+    await expectOff(owner);
+    console.log("PASS: real signed opt-in/off persisted ciphertext under the pinned disposable PostgreSQL login, stale/foreign calls were inert, opt-out erased the blob, and revoked pin hid controls/worker; no provider request.");
   }finally{
     owner.context().off("request",countProvider);
   }

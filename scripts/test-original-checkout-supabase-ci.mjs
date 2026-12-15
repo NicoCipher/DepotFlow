@@ -9,7 +9,7 @@ import { chromium } from "playwright";
 import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
 import { verifySavedPurchaseReceiptBrowser } from "./test-saved-purchase-receipt-browser.mjs";
 import { installPausedReturnUiOverlay } from "../docs/release-evidence/paused-return-recovery/phone-overlay.mjs";
-import { installEnrollmentAuthorityFixture, verifySignedPhoneEnrollment } from "./fixtures/verify-private-phone-enrollment.mjs";
+import { guardEnrollmentTrace, installEnrollmentAuthorityFixture, verifySignedPhoneEnrollment } from "./fixtures/verify-private-phone-enrollment.mjs";
 const api="http://127.0.0.1:54321",app="http://127.0.0.1:3000",db="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 assert.equal(process.env.GITHUB_ACTIONS,"true");
 assert.equal(process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,"I_VERIFY_SYNTHETIC_WRITES_ONLY");
@@ -64,7 +64,8 @@ const phoneEnrollmentFixture=await installEnrollmentAuthorityFixture(syntheticOw
 assert.match(process.env.RUNNER_TEMP,/^\/home\/runner\/.+/);
 const homeTotalsControl=mkdtempSync(join(process.env.RUNNER_TEMP,"depotflow-home-"));
 const child=spawn(process.execPath,["--import","./scripts/fixtures/home-totals-delay.mjs","node_modules/next/dist/bin/next","dev","--hostname","127.0.0.1","--port","3000"],
- {stdio:"inherit",env:{...process.env,DEPOTFLOW_HOME_TOTALS_BROWSER_CONTROL:homeTotalsControl}});
+ {stdio:["ignore","pipe","pipe"],env:{...process.env,DEPOTFLOW_HOME_TOTALS_BROWSER_CONTROL:homeTotalsControl,...phoneEnrollmentFixture.env}});
+const assertNoEnrollmentTrace=guardEnrollmentTrace(child,phoneEnrollmentFixture.token);
 let b;
 try{
  let ready=false;
@@ -93,7 +94,8 @@ try{
  const phone=await signIn("rehearsal-owner-a@example.test");
  const outsidePhone=await signIn("rehearsal-owner-b@example.test");
  try {
-  await verifySignedPhoneEnrollment({owner:phone,foreign:outsidePhone,depotId:depot,token:phoneEnrollmentFixture.token});
+  await verifySignedPhoneEnrollment({owner:phone,foreign:outsidePhone,depotId:depot,token:phoneEnrollmentFixture.token,store:phoneEnrollmentFixture.store});
+  assertNoEnrollmentTrace();
  } finally {await Promise.all([phone.context().close(),outsidePhone.context().close()]);}
  const openHomeForReport=async url=>{
    for(let attempt=0;attempt<2;attempt++){
@@ -1671,5 +1673,5 @@ try{
 }finally{
  try{if(b) await b.close();}
  finally{child.kill();rmSync(homeTotalsControl,{recursive:true,force:true});
-   await Promise.all([restorePausedReturnUi(),phoneEnrollmentFixture.restore()]);}
+   await Promise.all([restorePausedReturnUi(),phoneEnrollmentFixture.restore()]);assertNoEnrollmentTrace();}
 }

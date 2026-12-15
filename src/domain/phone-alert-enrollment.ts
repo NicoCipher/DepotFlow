@@ -1,5 +1,6 @@
 export const PHONE_ALERT_SCOPE="/_depotflow/phone-alerts/";
 export const PHONE_ALERT_WORKER=PHONE_ALERT_SCOPE+"worker-v1.js";
+export const PHONE_ALERT_ENROLL=PHONE_ALERT_SCOPE+"enrollment";
 
 export type EnrollmentSubscription={
   endpoint:string;

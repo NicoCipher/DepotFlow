@@ -1,6 +1,9 @@
 import "server-only";
 import { cookies, headers } from "next/headers";
+import { createServerClient } from "@supabase/ssr";
 import { getDepotPageSession, readDepotPageMemberships } from "@/lib/businesses/depot-page-session";
+import { supabaseConfig } from "@/lib/supabase/config";
+import type { Database } from "@/types/database";
 import { isUuid } from "@/domain/ids";
 import { privatePhoneEnrollmentAdapter } from "./private-enrollment-adapter";
 
@@ -14,7 +17,16 @@ export async function resolvePhoneEnrollment(surface:Surface,depotId?:string){
     if(surface==="change"&&(request.get("sec-fetch-site")!=="same-origin"||!request.get("origin")))return null;
     const proof=jar.get("__Host-df-phone-device")?.value;
     if(!proof||!/^[A-Za-z0-9_-]{32,256}$/.test(proof))return null;
-    const {supabase,user,authError}=await getDepotPageSession();
+    // Verify fresh Auth without ever writing response cookies or using an
+    // RSC cached session as authority for an enrollment mutation.
+    const {supabase,user,authError}=surface==="change"?await (async()=>{
+      const {url,key}=supabaseConfig();
+      const supabase=createServerClient<Database>(url,key,{
+        cookies:{getAll:()=>jar.getAll(),setAll:()=>{}},
+      });
+      const {data,error}=await supabase.auth.getUser();
+      return {supabase,user:data.user,authError:error};
+    })():await getDepotPageSession();
     if(authError||!user)return null;
     const scope=await adapter.resolve({ownerId:user.id,depotId,deviceProof:proof});
     if(!scope||scope.kind!=="private-phone-preview-v1"||scope.ownerId!==user.id||
@@ -31,7 +43,9 @@ export async function resolvePhoneEnrollment(surface:Surface,depotId?:string){
     if((site.protocol!=="https:"&&!disposableLoopback)||site.origin!==scope.origin||
       request.get("host")!==site.host||
       (surface==="change"&&request.get("origin")!==scope.origin))return null;
-    const memberships=await readDepotPageMemberships(supabase);
+    const memberships=surface==="change"
+      ?await supabase.rpc("list_my_businesses_for_setup")
+      :await readDepotPageMemberships(supabase);
     if(memberships.error||!memberships.data?.some(row=>row.business_id===scope.depotId&&
       row.member_kind==="owner"&&row.business_status==="active"))return null;
     return {adapter,scope,proof};
