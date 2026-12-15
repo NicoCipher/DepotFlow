@@ -139,18 +139,24 @@ function localApp(message,depot){
   });
 }
 
-function serve(){
-  let initialized=false, usable=false, count=0, until=0;
+export function servePrivatePhoneRelay(beforeHello){
+  let initialized=false, preparing=false, usable=false, count=0, until=0;
   const fail=()=>process.exit(1);
   process.stdout.on("error",fail);
   process.stdin.once("end",()=>process.exit(0));
   receive(process.stdin,requestCap,message=>{
     if(!initialized){
-      if(message?.kind!=="hello"||typeof message.nonce!=="string"||!(/^[0-9a-f]{64}$/.test(message.nonce))||
+      if(preparing||message?.kind!=="hello"||typeof message.nonce!=="string"||!(/^[0-9a-f]{64}$/.test(message.nonce))||
         message.depot!==depotID||!Number.isSafeInteger(message.until)||message.until<=Date.now()||
         message.until-Date.now()>15*60_000)return fail();
-      initialized=true;usable=true;until=message.until;
-      frame(process.stdout,{kind:"hello",pid:process.pid,challenge:digest(message.nonce)},replyCap);
+      preparing=true;until=message.until;
+      // Only the exact live child sends ready after its own private App has
+      // started. The boot material and app output are never frame responses.
+      void Promise.resolve().then(()=>beforeHello?.(message.boot)).then(()=>{
+        if(Date.now()>=until)return fail();
+        initialized=true;usable=true;
+        frame(process.stdout,{kind:"hello",pid:process.pid,challenge:digest(message.nonce)},replyCap);
+      }).catch(fail);
       return;
     }
     if(!usable||message?.kind!=="request"||typeof message.id!=="string"||
@@ -169,7 +175,7 @@ function serve(){
   },fail);
 }
 
-export async function startDisposablePrivatePhoneRelay({depot,until}){
+export async function startDisposablePrivatePhoneRelay({depot,until,peer,boot}){
   assert.equal(process.env.GITHUB_ACTIONS,"true");
   assert.equal(process.env.RUNNER_ENVIRONMENT,"github-hosted");
   assert.equal(process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,"I_VERIFY_SYNTHETIC_WRITES_ONLY");
@@ -180,9 +186,10 @@ export async function startDisposablePrivatePhoneRelay({depot,until}){
   assert.equal(depot,depotID);
   assert.ok(Number.isSafeInteger(until)&&until>Date.now()&&until-Date.now()<15*60_000);
   const nonce=randomBytes(32).toString("hex");
-  const child=spawn(process.execPath,[fileURLToPath(import.meta.url),childFlag],{
+  const child=peer??spawn(process.execPath,[fileURLToPath(import.meta.url),childFlag],{
     env:{PATH:process.env.PATH},stdio:["pipe","pipe","ignore"],
   });
+  const expectedPID=peer?1:child.pid;
   const pending=new Map();
   let handshake=false, closed=false, readyResolve, timer, leaseTimer;
   const ready=new Promise(resolve=>{readyResolve=resolve;});
@@ -199,7 +206,7 @@ export async function startDisposablePrivatePhoneRelay({depot,until}){
   child.on("error",close);child.once("close",close);child.stdin.on("error",close);
   receive(child.stdout,replyCap,message=>{
     if(!handshake){
-      if(message?.kind!=="hello"||message.pid!==child.pid||message.challenge!==digest(nonce))return close();
+      if(message?.kind!=="hello"||message.pid!==expectedPID||message.challenge!==digest(nonce))return close();
       handshake=true;clearTimeout(timer);readyResolve(true);return;
     }
     const record=pending.get(message?.id);
@@ -208,9 +215,9 @@ export async function startDisposablePrivatePhoneRelay({depot,until}){
     pending.delete(message.id);clearTimeout(record.timer);
     record.resolve({...message.result,data:Buffer.from(message.result.data,"base64")});
   },close);
-  timer=setTimeout(close,4000);
+  timer=setTimeout(close,peer?30_000:4000);
   leaseTimer=setTimeout(close,until-Date.now());
-  try{frame(child.stdin,{kind:"hello",nonce,depot,until},requestCap);}catch{close();}
+  try{frame(child.stdin,{kind:"hello",nonce,depot,until,boot},requestCap);}catch{close();}
   if(!await ready){await reaped;throw Error("Disposable private app relay did not answer the pinned challenge");}
   return {
     fetch(path,method,headers,body){
@@ -228,4 +235,4 @@ export async function startDisposablePrivatePhoneRelay({depot,until}){
     async stop(){close();await reaped;},
   };
 }
-if(process.argv[2]===childFlag)serve();
+if(process.argv[2]===childFlag)servePrivatePhoneRelay();
