@@ -107,8 +107,12 @@ async function rehearseLegacyRetailPrice(browser, email, password, userId, custo
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   try {
     const page = await context.newPage();
-    await login(page, email, password);
     const route = APP + "/record-sale";
+    await page.goto(APP + "/sign-in?next=%2Frecord-sale");
+    await page.getByLabel("Email").fill(email);
+    await page.getByLabel("Password").fill(password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.waitForURL(route, { timeout: 15000 });
     assert.equal((await page.goto(route))?.status(), 200);
     assert.equal(page.url(), route, "The legacy shop route must not fall through to a tenant sale");
     const reviewApi = APP + "/api/sales/review";
