@@ -1,10 +1,10 @@
 // Disposable signed pilot composition. No real Codespaces/GitHub identity,
 // non-loopback bind, production API, provider SDK, sender or general proxy.
 import assert from "node:assert/strict";
-import { createServer, request } from "node:http";
+import { createServer } from "node:http";
 import { createServerClient } from "@supabase/ssr";
 
-const origin="http://127.0.0.1:3167", upstream="127.0.0.1";
+const origin="http://127.0.0.1:3167";
 const authURL="http://127.0.0.1:54321";
 const cookieNS="__Host-df-pilot-auth", appCookieNS="sb-127-auth-token";
 const proofName="__Host-df-phone-device";
@@ -78,18 +78,7 @@ async function readLimited(stream,max){
   }
   return Buffer.concat(chunks);
 }
-function appFetch(path,method,headers,body){
-  return new Promise((resolve,reject)=>{
-    const outgoing=request({host:upstream,port:3101,path,method,headers,timeout:5000},response=>{
-      readLimited(response,path.startsWith("/_next/static/")?8*1024*1024:2*1024*1024).then(data=>resolve({code:response.statusCode,headers:response.headers,data}),reject);
-    });
-    outgoing.on("timeout",()=>outgoing.destroy(Error("fixture app timeout")));
-    outgoing.on("error",reject);
-    outgoing.end(body);
-  });
-}
-
-export async function startDisposablePrivatePhoneIngress({email,owner,depot,until}){
+export async function startDisposablePrivatePhoneIngress({email,owner,depot,until,relay}){
   assert.equal(process.env.GITHUB_ACTIONS,"true");
   assert.equal(process.env.RUNNER_ENVIRONMENT,"github-hosted");
   assert.equal(process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,"I_VERIFY_SYNTHETIC_WRITES_ONLY");
@@ -97,6 +86,7 @@ export async function startDisposablePrivatePhoneIngress({email,owner,depot,unti
   assert.equal(process.env.API_URL,authURL);
   assert.equal(process.env.NEXT_PUBLIC_SUPABASE_URL,authURL);
   assert.equal(process.env.DB_URL,"postgresql://postgres:postgres@127.0.0.1:54322/postgres");
+  assert.equal(typeof relay?.fetch,"function");
   assert.equal(email,"rehearsal-owner-a@example.test");
   assert.equal(depot,"a7300000-0000-4000-9000-000000000001");
   assert.match(owner,/^[0-9a-f-]{36}$/);
@@ -168,7 +158,7 @@ export async function startDisposablePrivatePhoneIngress({email,owner,depot,unti
       }
       if(!usable())return reply(res,404);
       let next;
-      try{next=await appFetch(path,method,safe,body);}
+      try{next=await relay.fetch(path,method,safe,body);}
       catch{if(staticAsset)diagnostics.staticError++;return reply(res,404);}
       if(!usable())return reply(res,404);
       if(write){
