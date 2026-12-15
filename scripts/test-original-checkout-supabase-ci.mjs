@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
+import { startDisposablePrivatePhoneRelay } from "./fixtures/private-phone-app-relay.mjs";
 import { startBuiltDisposablePhoneApp } from "./fixtures/private-phone-pilot-app.mjs";
 import { startDisposablePrivatePhoneIngress } from "./fixtures/private-phone-pilot-ingress.mjs";
 import { verifyIsolatedPhoneWorkload } from "./fixtures/verify-isolated-phone-pilot-workload.mjs";
@@ -101,9 +102,15 @@ try{
  const p=await signIn("rehearsal-owner-a@example.test");
  const browserFailures={hydration:0,chunk:0,worker:0,socket:0,otherPageError:0};
  const builtPilot=await startBuiltDisposablePhoneApp(phoneEnrollmentFixture.env,guardEnrollmentTrace,phoneEnrollmentFixture.ticket);
- let pilot;
- try{pilot=await startDisposablePrivatePhoneIngress({email:"rehearsal-owner-a@example.test",owner:syntheticOwner.data.user.id,
-   depot,until:phoneEnrollmentFixture.store.bindingExpiry()});
+ let pilot, relay;
+ try{
+  const until=phoneEnrollmentFixture.store.bindingExpiry();
+  relay=await startDisposablePrivatePhoneRelay({depot,until});
+  // Incorrect local paths fail even if a caller bypasses the public-shaped gateway.
+  assert.equal((await relay.fetch("/sign-in","POST",{Host:"127.0.0.1:3167"},Buffer.from("refused"))).code,404);
+  assert.equal((await relay.fetch("/stock","GET",{Host:"127.0.0.1:3167"})).code,404);
+  pilot=await startDisposablePrivatePhoneIngress({email:"rehearsal-owner-a@example.test",owner:syntheticOwner.data.user.id,
+    depot,until,relay});
  try{
   const phoneContext=await b.newContext({viewport:{width:393,height:852},isMobile:true,hasTouch:true,timezoneId:depotTimezone});
   const phone=await phoneContext.newPage();
@@ -149,7 +156,13 @@ try{
   console.error("Private pilot browser proof counters:",JSON.stringify({static:pilot.diagnostics(),browser:browserFailures}));
   throw error;
  }finally{await pilot.stop();}
- }finally{await builtPilot.stop();}
+ }finally{try{
+  if(relay){
+   await relay.stop();
+   assert.equal((await relay.fetch("/businesses/"+depot,"GET",{Host:"127.0.0.1:3167"})).code,404);
+  }
+ }finally{await builtPilot.stop();}}
+ console.log("PASS: exact private app ingress used the pinned child pipe, rejected out-of-scope direct relay calls, then closed without reopening.");
  let portClosed=false;
  try{await fetch(pilotOrigin+"/pilot-sign-in",{signal:AbortSignal.timeout(1000)});}
  catch(error){portClosed=error.cause?.code==="ECONNREFUSED";}
