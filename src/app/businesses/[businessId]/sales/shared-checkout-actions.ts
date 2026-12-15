@@ -5,6 +5,7 @@ import { prepareSharedDepotSale, sharedDepotReceiptPath, type ConfirmedDepotPaym
 import { canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
 import { sharedCheckoutRecovery } from "@/domain/shared-depot-recovery";
 import type { SaleDraft } from "@/domain/sale-builder";
+import { checkoutPricingIssue } from "@/domain/sale-pricing-choice";
 import { checkBusinessSale, saveBusinessSale } from "./actions";
 import { createClient } from "@/lib/supabase/server";
 import { readDepotOriginalPilotAccess } from "@/lib/businesses/sales-availability";
@@ -56,6 +57,8 @@ export async function saveOriginalCheckoutRehearsal(scope:SharedScope,requestId:
 }
 
 async function runOriginalSale(scope:SharedScope,requestId:string,draft:SaleDraft,confirmed:ConfirmedDepotPayment,exactPricing=false) {
+  const issue=checkoutPricingIssue(draft,exactPricing?"exact":"legacy");
+  if(issue)return {error:issue,code:"pricing_required"} as const;
   const result=await submitSharedDepotSale(scope,requestId,draft,confirmed,exactPricing);
   if(result.kind==="saved") return {recovered:{saleId:result.sale.id,newlySaved:true}} as const;
   // Only the existing writer's database-fenced refusal may release the

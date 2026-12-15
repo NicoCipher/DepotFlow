@@ -3,6 +3,7 @@ import { normalizePhone } from "./customers.ts";
 import { formatNaira } from "./products.ts";
 import { emptyMultiAmounts, paymentMethods, type MultiMethodAmounts } from "./multi-tenders.ts";
 import type { SaleTenderMethod } from "./sale-tenders.ts";
+import { acceptedSaleSellingMode, type SaleSellingMode } from "./sale-pricing-choice.ts";
 export type SaleProduct = {
   id: string;
   name: string;
@@ -81,6 +82,7 @@ export type DraftLine = {
   productId: string;
   quantity: SaleQuantity;
   priceMode?: "wholesale" | "retail";
+  confirmedPriceMode?: "wholesale" | "retail";
   priceSnapshot?: string;
   crateSizeSnapshot?: number;
   reviewExpected?: {
@@ -323,6 +325,9 @@ export type SaleDraft = {
   sellingMode?: "wholesale" | "retail";
   /** Default for the next drink, not a rewrite of items already in this sale. */
   preferredSellingMode?: "wholesale" | "retail";
+  /** Explicit confirmation; never inferred from old wholesale defaults. */
+  salePricingChoice?: SaleSellingMode;
+  editingPricingChoice?: SaleSellingMode;
   crates: string;
   fraction: 0 | 1 | 2 | 3;
   eighths?: 0 | 1 | 3 | 5 | 7;
@@ -507,9 +512,14 @@ export function readSaleDraft(raw: string | null): SaleDraft {
     const legacyNeedsReentry = !hasV2Empties && d.allEmpties === false;
     const unconfirmedExact = !legacyNeedsReentry && rawEmpties.mode !== "actual" &&
       (typeof rawEmpties.confirmedAllReturned !== "string" || !rawEmpties.confirmedAllReturned);
+    const {salePricingChoice: rawSalePricing, editingPricingChoice: rawEditingPricing, ...storedDraft} = d;
+    const salePricingChoice = acceptedSaleSellingMode(rawSalePricing);
+    const editingPricingChoice = acceptedSaleSellingMode(rawEditingPricing);
     return {
       ...emptySaleDraft,
-      ...d,
+      ...storedDraft,
+      ...(salePricingChoice ? {salePricingChoice} : {}),
+      ...(editingPricingChoice ? {editingPricingChoice} : {}),
       step:
         (legacyNeedsReentry || unconfirmedExact) && (d.step === "payment" || d.step === "review")
           ? "empties"
