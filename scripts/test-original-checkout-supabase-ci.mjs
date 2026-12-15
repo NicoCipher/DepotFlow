@@ -9,7 +9,7 @@ import { chromium } from "playwright";
 import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
 import { verifySavedPurchaseReceiptBrowser } from "./test-saved-purchase-receipt-browser.mjs";
 import { installPausedReturnUiOverlay } from "../docs/release-evidence/paused-return-recovery/phone-overlay.mjs";
-import { guardEnrollmentTrace, installEnrollmentAuthorityFixture, verifySignedPhoneDeviceAndEnrollment } from "./fixtures/verify-private-phone-enrollment.mjs";
+import { guardEnrollmentTrace, installEnrollmentAuthorityFixture, verifySignedPhonePilotPrivateMethods } from "./fixtures/verify-private-phone-enrollment.mjs";
 const api="http://127.0.0.1:54321",app="http://127.0.0.1:3000",db="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 assert.equal(process.env.GITHUB_ACTIONS,"true");
 assert.equal(process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,"I_VERIFY_SYNTHETIC_WRITES_ONLY");
@@ -94,7 +94,7 @@ try{
  const phone=await signIn("rehearsal-owner-a@example.test");
  const outsidePhone=await signIn("rehearsal-owner-b@example.test");
  try {
-  await verifySignedPhoneDeviceAndEnrollment({owner:phone,foreign:outsidePhone,depotId:depot,ticket:phoneEnrollmentFixture.ticket,store:phoneEnrollmentFixture.store});
+  await verifySignedPhonePilotPrivateMethods({owner:phone,foreign:outsidePhone,depotId:depot,ticket:phoneEnrollmentFixture.ticket,store:phoneEnrollmentFixture.store});
   assertNoEnrollmentTrace();
  } finally {await Promise.all([phone.context().close(),outsidePhone.context().close()]);}
  const openHomeForReport=async url=>{

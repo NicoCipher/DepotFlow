@@ -21,3 +21,31 @@ export async function POST(request:Request){
     return reply(result==="on"?204:409);
   }catch{return reply(409);}
 }
+
+// A dedicated method keeps off behind the same exact private ingress;
+// the pilot never needs to allow general depot Home Server Action POSTs.
+export async function DELETE(request:Request){
+  const url=new URL(request.url);
+  const length=request.headers.get("content-length");
+  if(url.pathname!==PHONE_ALERT_ENROLL||url.search||request.headers.has("transfer-encoding")||
+    (length!==null&&length!=="0"))return reply(404);
+  const depotId=request.headers.get("x-depotflow-depot");
+  if(!depotId||!isUuid(depotId))return reply(404);
+  const ready=await resolvePhoneEnrollment("change",depotId);
+  if(!ready)return reply(404);
+  try{
+    // Some adapters supply an empty stream for a bodyless DELETE. Do not
+    // parse, log or accept a nonempty stream even when there is no length.
+    const reader=request.body?.getReader();
+    if(reader){
+      let expired=false;
+      const timer=setTimeout(()=>{expired=true;void reader.cancel().catch(()=>{});},1000);
+      try{
+        if(!(await reader.read()).done||expired){void reader.cancel().catch(()=>{});return reply(404);}
+      }finally{clearTimeout(timer);reader.releaseLock();}
+    }
+    if(ready.scope.state==="off")return reply(204);
+    const result=await ready.adapter.mutate({scope:ready.scope,deviceProof:ready.proof,subscription:null});
+    return reply(result==="off"?204:409);
+  }catch{return reply(409);}
+}

@@ -8,7 +8,6 @@ export type EnrollmentSubscription={
   p256dh:string;
   auth:string;
 };
-export type EnrollmentResult={status:"on"|"off"|"held"};
 
 function record(value:unknown):Record<string,unknown>|null{
   return value!==null&&typeof value==="object"&&!Array.isArray(value)
