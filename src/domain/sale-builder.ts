@@ -3,6 +3,7 @@ import { normalizePhone } from "./customers.ts";
 import { formatNaira } from "./products.ts";
 import { emptyMultiAmounts, paymentMethods, type MultiMethodAmounts } from "./multi-tenders.ts";
 import type { SaleTenderMethod } from "./sale-tenders.ts";
+import { acceptedSaleSellingMode, type SaleSellingMode } from "./sale-pricing-choice.ts";
 export type SaleProduct = {
   id: string;
   name: string;
@@ -323,6 +324,9 @@ export type SaleDraft = {
   sellingMode?: "wholesale" | "retail";
   /** Default for the next drink, not a rewrite of items already in this sale. */
   preferredSellingMode?: "wholesale" | "retail";
+  /** Explicit confirmation; never inferred from old wholesale defaults. */
+  salePricingChoice?: SaleSellingMode;
+  editingPricingChoice?: SaleSellingMode;
   crates: string;
   fraction: 0 | 1 | 2 | 3;
   eighths?: 0 | 1 | 3 | 5 | 7;
@@ -531,6 +535,8 @@ export function readSaleDraft(raw: string | null): SaleDraft {
       splitTransfer: typeof d.splitTransfer === "string" ? d.splitTransfer : "0",
       splitCashToSale: typeof d.splitCashToSale === "string" ? d.splitCashToSale : "",
       oldDebtPaid: typeof d.oldDebtPaid === "string" ? d.oldDebtPaid : "0",
+      salePricingChoice: acceptedSaleSellingMode(d.salePricingChoice),
+      editingPricingChoice: acceptedSaleSellingMode(d.editingPricingChoice),
       sellingMode: d.sellingMode === "retail" ? "retail" : "wholesale",
       preferredSellingMode: d.preferredSellingMode === "retail" ? "retail" : "wholesale",
       allEmpties: typeof d.allEmpties === "boolean" ? d.allEmpties : true,

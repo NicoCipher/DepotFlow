@@ -3,6 +3,7 @@ import {
   refreshSaleCatalog,
   saveSale,
   recoverSplitSale,
+  recoverSingleSale,
 } from "@/app/(shop)/record-sale/actions";
 import { requestSaleReview, type SaleReviewResult } from "@/domain/sale-review-http";
 import type { ExactCheckoutPriceVersion } from "@/domain/exact-checkout-review";
@@ -58,7 +59,7 @@ export const originalCheckout: CheckoutRuntime = {
   recoverSale: (id,draft) =>
     draft.paymentMode==="split"||draft.paymentMode==="multi"
       ? recoverSplitSale(id,draft)
-      : saveSale(id,draft),
+      : recoverSingleSale(id,draft),
   splitEnabled: process.env.NEXT_PUBLIC_SPLIT_TENDER_ENABLED==="true",
   multiEnabled: process.env.NEXT_PUBLIC_MULTI_TENDER_ENABLED==="true",
   links: {

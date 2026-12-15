@@ -497,6 +497,8 @@ try{
    commit;`);
  const openingRows=()=>sql("select count(*) from public.money_owed where business_id='"+depot+"' and customer_id='"+noOpeningCustomer+"'");
  assert.equal(openingRows(),"0");
+ const pickPrice=(surface,price)=>surface.getByRole("group",{name:"Pricing for the next drink"})
+   .getByRole("button",{name:price==="Retail"?/^Retail\b/:/^Wholesale\b/}).click();
  const ordinaryCustomer=screen.getByRole("button",{name:/No Opening Balance/});
  const ordinaryProduct="a7300000-0000-4000-9000-000000000042";
  await p.reload();
@@ -518,9 +520,15 @@ try{
    await retailLayout.goto(rehearsal);
    const retailForm=retailLayout.getByRole("region",{name:"Original depot checkout"});
    await retailForm.getByRole("button",{name:/No Opening Balance/}).click();
-   await retailForm.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Goldberg 60 cl/}).click();
-   await retailForm.getByText("Change pricing",{exact:true}).click();
-   await retailForm.getByRole("group",{name:"Pricing for this drink"}).getByRole("button",{name:"Retail",exact:true}).click();
+   const beforeChoice=retailForm.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Goldberg 60 cl/});
+   await beforeChoice.waitFor();
+   assert.equal(await beforeChoice.isDisabled(),true,"No drink or price should be actionable before choosing a pricing mode");
+   assert.equal(await retailForm.getByRole("group",{name:"Pricing for the next drink"}).locator('[aria-pressed="true"]').count(),0);
+   assert.equal(await retailForm.getByRole("status",{name:"Selected quantity"}).count(),0);
+   assert.equal(ordinaryStock(),ordinaryBefore);
+   await pickPrice(retailForm,"Retail");
+   await beforeChoice.click();
+   await retailForm.getByText("Retail · Bottles",{exact:true}).waitFor();
    const presets=retailForm.getByRole("group",{name:"Quick quantities",exact:true});
    const bottleInput=retailForm.locator("#sale-bottles");
    await presets.getByRole("button",{name:"12 bottles",exact:true}).click();
@@ -536,6 +544,7 @@ try{
    console.log("PASS: retail total sits above presets; the counter stays below and updates the total.");
  } finally { await retailLayout.context().close(); }
  await ordinaryCustomer.click();
+ await pickPrice(screen,"Wholesale");
  const pickerSearch=screen.getByRole("searchbox",{name:"Find a drink"});
  const drinkList=screen.getByRole("list",{name:"Available drinks to choose"});
  const nextDrink=drinkList.getByRole("button",{name:/Star Radler/});
@@ -823,6 +832,7 @@ try{
  await mobileMasthead.getByText("Disposable checkout depot",{exact:true}).waitFor();
  await screen.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
  await screen.getByRole("button",{name:/Demo Customer/}).click();
+ await pickPrice(screen,"Wholesale");
  await screen.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Star Radler/}).click();
  await screen.getByLabel(/Whole crates/).fill("1");
  await screen.getByRole("button",{name:"Add to sale",exact:true}).click();
@@ -1104,6 +1114,7 @@ try{
  assert.ok(guestStock>=pack);
  assert.equal(await guest.getByRole("list",{name:"Choose a customer"}).getByRole("button",{name:/walk.in/i}).count(),0);
  await guest.getByRole("button",{name:/Continue as walk-in/}).click();
+ await pickPrice(guest,"Wholesale");
  await guest.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:ordinaryName}).click();
  await guest.getByLabel(/Whole crates/).fill("1");
  await guest.getByRole("button",{name:"Add to sale",exact:true}).click();
@@ -1173,16 +1184,14 @@ try{
  const saleCount=Number(sql("select count(*) from public.sales where business_id='"+depot+"'"));
  assert.ok(Number.isInteger(halfBottles)&&halfBottles>0&&halfStock>=halfBottles&&halfPrice>0);
  await halfScreen.getByRole("button",{name:/No Opening Balance/}).click();
+ await pickPrice(halfScreen,"Wholesale");
  await halfScreen.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:ordinaryName}).click();
  const halfOption=halfScreen.getByRole("group",{name:"Part of a crate"}).getByRole("button",{name:`1/2 crate, ${halfBottles} bottles, ${halfAmount}`,exact:true});
  assert.equal((await halfOption.innerText()).trim(),"½");
  await halfOption.click();
  const bottleTotal=halfScreen.getByRole("status",{name:"Selected quantity",exact:true}).getByText(halfBottles+" bottles",{exact:true});
  await bottleTotal.waitFor();
- assert.ok(await bottleTotal.evaluate((el) => {
-   const loose=el.ownerDocument.getElementById("sale-bottles");
-   return Boolean(loose && (el.compareDocumentPosition(loose) & Node.DOCUMENT_POSITION_FOLLOWING));
- }));
+ assert.equal(await halfScreen.locator("#sale-bottles").count(),0,"Legacy wholesale cannot silently bill loose bottles at retail");
  await halfScreen.getByRole("button",{name:"Add to sale",exact:true}).click();
  const thisSale=halfScreen.locator("summary").filter({hasText:"This sale"});
  await thisSale.waitFor();
@@ -1328,6 +1337,7 @@ try{
    await stale.goto(app+route);
    const oldForm=stale.getByRole("region",{name:"Original depot checkout"});
    await oldForm.getByRole("button",{name:/Demo Customer/}).click();
+   await pickPrice(oldForm,"Wholesale");
    await oldForm.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Goldberg 60 cl/}).click();
    await oldForm.getByLabel(/Whole crates/).fill("1");
    await oldForm.getByRole("button",{name:"Add to sale",exact:true}).click();
@@ -1374,6 +1384,7 @@ try{
    assert.equal((await basket.goto(app+route)).status(),200);
    const basketForm=basket.getByRole("region",{name:"Original depot checkout"});
    await basketForm.getByRole("button",{name:/Demo Customer/}).click();
+   await pickPrice(basketForm,"Wholesale");
    await basketForm.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Goldberg 60 cl/}).click();
    await basketForm.getByLabel(/Whole crates/).fill("1");
    await basketForm.getByRole("status",{name:"Selected quantity"}).getByText("₦10,300",{exact:true}).waitFor();
@@ -1418,6 +1429,7 @@ try{
      throw new Error("Exact mobile checkout did not open: "+[...headings,...alerts].join(" | "),{cause});
    }
    await form.getByRole("button",{name:/Demo Customer/}).click();
+   await pickPrice(form,"Wholesale");
    const drinks=form.getByRole("list",{name:"Available drinks to choose"});
    let goldberg=drinks.getByRole("button",{name:/Goldberg 60 cl/});
    await goldberg.click();
@@ -1564,6 +1576,7 @@ try{
        assert.equal((await phone.goto(app+route)).status(),200);
        const checkout=phone.getByRole("region",{name:"Original depot checkout"});
        await checkout.getByRole("button",{name:/No Opening Balance/}).click();
+       await pickPrice(checkout,"Wholesale");
        const picker=checkout.getByRole("list",{name:"Available drinks to choose"});
        for(const [index,qty] of quantities.entries()) {
          const choice=picker.getByRole("button",{name:fixtureDrinks[index].name});
