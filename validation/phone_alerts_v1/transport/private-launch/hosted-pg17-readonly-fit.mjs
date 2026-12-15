@@ -110,7 +110,8 @@ export async function verifyHostedPg17ReadonlyFit({dir,image,call}){
     const syntheticPassword=randomBytes(24).toString("base64url");
     await writeFile(authFile,[
       "POSTGRES_PASSWORD="+syntheticPassword,"PGPASSWORD="+syntheticPassword,
-      "POSTGRES_USER=postgres","POSTGRES_DB=postgres","JWT_SECRET="+randomBytes(36).toString("base64url"),
+      // Preserve the inspected image default; its init hook creates the postgres login.
+      "POSTGRES_DB=postgres","JWT_SECRET="+randomBytes(36).toString("base64url"),
       "JWT_EXP=3600","POSTGRES_HOST=/var/run/postgresql","",
     ].join("\n"),{flag:"wx",mode:0o600});
     createRequested=true;

@@ -5,6 +5,7 @@ import { preparePg17ReadonlyPlan } from "./pg17-readonly-mount-plan.mjs";
 
 const uid=1000, work="/tmp/depotflow-phone-operator-AA001b/supabase-stage";
 const Id="sha256:"+"a".repeat(64), img={Id,Os:"linux",Architecture:"amd64",
+  Config:{Env:["POSTGRES_DB=postgres","POSTGRES_USER=supabase_admin"]},
   RepoTags:["public.ecr.aws/supabase/postgres:17.11.0.002"],
   RepoDigests:["public.ecr.aws/supabase/postgres@sha256:0450166354dc9c1d25f0322ac8b580774d4fb0184d2b087f6e4fe9499c66cf53"]};
 const src=work+"/pg17-sodium-fixture.key";
@@ -51,5 +52,13 @@ test("never replaces an occupied file; rejects substituted inode, hard links, an
   for(const options of [{occupied:true},{swap:true},{links:2},{replaceParent:true}]){
     const io=stub(options);await assert.rejects(plan(io));assert.equal(io.trace[0][0],"open");
     if(!options.occupied)assert.equal(io.trace.at(-1)[0],"close");
+  }
+});
+
+test("refuses a missing, wrong, or ambiguous image bootstrap role before writing",async()=>{
+  for(const Config of [undefined,{Env:[]},{Env:["POSTGRES_USER=postgres"]},
+    {Env:["POSTGRES_USER=supabase_admin","POSTGRES_USER=postgres"]},
+    {Env:["POSTGRES_USER","POSTGRES_USER=supabase_admin"]}]){
+    const io=stub();await assert.rejects(plan(io,{...img,Config}));assert.equal(io.trace.length,0);
   }
 });

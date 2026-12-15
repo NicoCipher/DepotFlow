@@ -16,9 +16,15 @@ const syntheticKey=Buffer.from("b9421f3e2719dcec6f3423942406a24173ee4c89f1dac818
 const keyChecksum=()=>createHash("sha256").update(syntheticKey).digest("hex");
 const refuse=()=>new Error("Unverified private PG17 read-only mount fixture");
 const isPrivateDir=(x,uid)=>Boolean(x?.isDirectory()&&x.uid===uid&&(x.mode&0o077)===0);
+const expectedBootstrapUser=x=>{
+  const env=x?.Config?.Env;
+  if(!Array.isArray(env))return false;
+  const declared=env.filter(value=>typeof value==="string"&&/^POSTGRES_USER(?:=|$)/u.test(value));
+  return declared.length===1&&declared[0]==="POSTGRES_USER=supabase_admin";
+};
 const isPinnedImage=x=>Boolean(x&&sha256Id.test(x.Id)&&x.Os==="linux"&&x.Architecture==="amd64"&&
   Array.isArray(x.RepoTags)&&x.RepoTags.includes(postgresTag)&&
-  Array.isArray(x.RepoDigests)&&x.RepoDigests.includes(postgresRef));
+  Array.isArray(x.RepoDigests)&&x.RepoDigests.includes(postgresRef)&&expectedBootstrapUser(x));
 
 export async function preparePg17ReadonlyPlan({work, image, sys=nativeFs, uid=process.getuid()}){
   if(!workDir.test(work)||!isPinnedImage(image)||!Number.isSafeInteger(uid)||uid<0)throw refuse();
