@@ -133,8 +133,9 @@ export async function verifySignedPhoneEnrollment({owner,foreign,depotId,token,s
     const acceptedResponse=await accepted;
     // Chromium does not retain a body buffer for an actual HTTP 204.
     assert.equal(acceptedResponse.status(),204);
-    assert.ok([undefined,"0"].includes(acceptedResponse.headers()["content-length"]));
-    assert.equal(acceptedResponse.headers()["set-cookie"],undefined);
+    const acceptedHeaders=await acceptedResponse.allHeaders();
+    assert.ok([undefined,"0"].includes(acceptedHeaders["content-length"]));
+    assert.equal(acceptedHeaders["set-cookie"],undefined);
     assert.equal(store.state(),"2|on|sealed|reserved");
     store.rejectStaleOff();
     assert.equal(store.state(),"2|on|sealed|reserved");
