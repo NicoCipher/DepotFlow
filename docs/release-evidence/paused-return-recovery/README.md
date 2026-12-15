@@ -108,3 +108,23 @@ This is an isolated candidate wiring proof, not an app release. The deployed
 form is unchanged. Selecting an audited runtime integration, checking
 production schema/ACL prerequisites, and approval to stage or activate remain
 separate.
+
+## Staged held-return routing contract (disposable only)
+
+No app runtime caller is checked in. The protected fixture overlay uses the
+original signed V2 capability as a positive **open** signal for a held retry.
+A capability error, non-boolean result, or unexpected session keeps the same
+request pending without a writer call. A false result is not proof of pause;
+it can try only the exact signed reader. The staged reader now requires an
+actual disabled row as well as current scope, original actor and exact committed
+receipt. Missing enrollment, revoked scope and mismatched input all stay held.
+A race after positive open is still checked by the real writer gate.
+
+The browser reuses byte-identical held input with its original UUID, under
+Web Locks; this staged check refuses if the lock is missing. A delayed result
+cannot clear a changed marker or a changed claim epoch. The disposable synthetic
+owner test deliberately makes the signed capability fail while the writer is
+available, verifies no write, then restores it and loses the real successful
+response. It checks absent configuration, paused mismatch and delayed epoch,
+followed by one exact signed receipt and no further ledger change. All runtime
+files are restored; no SQL migration, active capability, or production caller.

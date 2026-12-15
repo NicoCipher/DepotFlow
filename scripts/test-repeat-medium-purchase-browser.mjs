@@ -528,7 +528,7 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient, foreig
       const stockBefore=Number(sql(`select coalesce((select quantity from public.empty_crate_stock where business_id='${depot}' and crate_type_id='${writerCrate}'),0)`));
       const receiptsBefore=Number(sql(`select count(*) from private.customer_return_v2_stock_receipts where business_id='${depot}'`));
       const identity=await verifyPausedReturnPhone({
-        page:customerReturn,sql,writerPage,depot,customer:writerCustomer,actorId:draftOwner,crate:writerCrate,
+        page:customerReturn,sql,writerPage,depot,customer:writerCustomer,actorId:draftOwner,crate:writerCrate,ownerClient,
       });
       const savedHeading=customerReturn.getByRole("heading",{name:"Return recorded",exact:true});
       await savedHeading.waitFor();

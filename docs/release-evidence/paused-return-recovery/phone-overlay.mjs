@@ -18,16 +18,41 @@ export async function installPausedReturnUiOverlay(){
     return source.replace(before,()=>after);
   };
   const imported=replace(form,'import {saveCustomerActualReturn} from "./actions";',
-    'import {saveCustomerActualReturn,checkPausedReturnFixture} from "./actions";');
-  const wired=replace(imported,
+    'import {saveCustomerActualReturn,checkHeldV2ReturnFixture} from "./actions";');
+  const policy=replace(imported,
+    "    const locks=navigator.locks;",
+    `    const locks=navigator.locks;
+    const checkingHeldV2=Boolean(retry && pending.version===2);
+    if(checkingHeldV2 && !locks){
+      setError("Could not confirm which return is pending. Check it again.");
+      busy.current=false;setSending(false);return;
+    }
+    let checkedEpoch:string|null=null;`);
+  const claim=replace(policy,
+    "          window.localStorage.setItem(key,serialized);",
+    `          if(checkingHeldV2){
+            // The held entry is read in place: never normalize/rewrite its bytes.
+            if(current!==serialized){
+              setError("Could not confirm which return is pending. Check it again.");
+              return;
+            }
+            checkedEpoch=window.localStorage.getItem(epochKey);
+            claimed=true;
+            return;
+          }
+          window.localStorage.setItem(key,serialized);`);
+  const wired=replace(claim,
     "      const result=await saveCustomerActualReturn({actorId,businessId,customerId,...pending});",
-    `      const checkingPausedV2=Boolean(retry && pending.version===2 && !canUseV2);
-      const result=await (checkingPausedV2?checkPausedReturnFixture:saveCustomerActualReturn)({actorId,businessId,customerId,...pending});
-      if(result.ok && checkingPausedV2){
+    `      const result=await (checkingHeldV2?checkHeldV2ReturnFixture:saveCustomerActualReturn)({actorId,businessId,customerId,...pending});
+      if(checkingHeldV2 && !result.ok){
+        setError(result.message);
+        return;
+      }
+      if(result.ok && checkingHeldV2){
         let accepted=false;
         const accept=()=>{
           const current=window.localStorage.getItem(key);
-          if(current!==serialized){
+          if(current!==serialized || window.localStorage.getItem(epochKey)!==checkedEpoch){
             setRetry(current?JSON.parse(current):null);setReview(null);
             setError("This pending return changed while checking. Check it again.");
             return;
@@ -37,8 +62,8 @@ export async function installPausedReturnUiOverlay(){
           accepted=true;
         };
         try {
-          if(locks)await withBoundedSaleDraftLock(locks,key,accept);
-          else accept();
+          if(!locks)throw new Error("Cannot check held return without its browser lock.");
+          await withBoundedSaleDraftLock(locks,key,accept);
         } catch {
           setError("Could not confirm which return is pending. Check it again.");
           return;
@@ -47,17 +72,27 @@ export async function installPausedReturnUiOverlay(){
         return;
       }`);
   const reader=`
-export async function checkPausedReturnFixture(input: Parameters<typeof saveCustomerActualReturn>[0]):
+export async function checkHeldV2ReturnFixture(input: Parameters<typeof saveCustomerActualReturn>[0]):
   Promise<{ok:true;stockPosted:boolean}|{ok:false;retry:true;message:string}> {
   const unresolved={ok:false,retry:true,message:"Return not confirmed yet. Keep checking this same return."} as const;
   const {actorId,businessId,customerId,requestId,date,plan,version,agreement,crateCredit}=input;
   if(version!==2 || agreement || !plan || ![actorId,businessId,customerId,requestId].every(isUuid)
-    || !/^\\d{4}-\\d{2}-\\d{2}$/.test(date))return unresolved;
+    || !/^\\d{4}-\\d{2}-\\d{2}$/.test(date)
+    || ![plan.complete,plan.bare,plan.loose,plan.credits].every(Array.isArray))return unresolved;
   const client=await createClient();
   const session=await client.auth.getUser();
   if(session.error||session.data.user?.id!==actorId)return unresolved;
   const call=client.rpc.bind(client) as unknown as (name:string,args:Record<string,unknown>)=>
     Promise<{data:unknown;error:unknown}>;
+  // Scoped positive open evidence is required before calling the writer.
+  // False is not a paused assertion; only the exact scoped reader can prove it.
+  const capability=await call("can_record_customer_return_v2",{p_business_id:businessId});
+  if(capability.error || typeof capability.data!=="boolean")return unresolved;
+  if(capability.data===true){
+    const saved=await saveCustomerActualReturn(input);
+    // No outcome from a held writer check may discard the pending input.
+    return saved.ok && saved.stockPosted ? saved : unresolved;
+  }
   const result=await call("find_paused_customer_return_v2",{
     p_business_id:businessId,p_customer_id:customerId,p_request_id:requestId,p_business_date:date,
     p_complete:plan.complete,p_bare:plan.bare,p_loose:plan.loose,
