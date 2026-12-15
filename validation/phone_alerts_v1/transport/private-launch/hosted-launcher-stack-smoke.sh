@@ -39,7 +39,22 @@ const call=async(program,args,{cwd=dir,timeout=6000,engineHost}={})=>{
     return result.stdout.trim();
   }catch(error){
     // Fixed test operation labels only: raw CLI errors may have local credentials.
-    if(program===cli)throw Error("Exact Supabase runtime refused command "+(["start","status","--version"].includes(args[0])?args[0]:"other"));
+    if(program===cli){
+      const stderr=String(error?.stderr??"");
+      const fixed=[
+        ["cli_flags",/unknown (?:command|flag)|unrecognized option/i],
+        ["engine_connect",/cannot connect|dial unix|docker daemon|client version|server API version/i],
+        ["image_cache",/inspect docker image|pull docker image|image.+not found/i],
+        ["bridge_configuration",/failed to create docker network/i],
+        ["container_create",/failed to create docker container|docker container.+mount|invalid mount/i],
+        ["container_start",/failed to start docker container|driver failed programming external connectivity/i],
+        ["database_connection",/connecting to local database|failed to connect to (?:postgres|database)|connection refused/i],
+        ["health_check",/container is not ready|not healthy|error checking container health|does not have a healthcheck/i],
+        ["missing_config",/failed to open|invalid (?:config|settings)|configuration file|error parsing config/i],
+        ["docker_response",/error response from daemon|invalid character|failed to display json stream/i],
+      ].find(([,pattern])=>pattern.test(stderr))?.[0]??(error?.killed?"deadline":"unknown");
+      throw Error("Supabase cached command failed ["+fixed+"]");
+    }
     throw Error("Disposable native-stage command refused ("+(program==="docker"||program==="psql"||program==="ss"?program:"other")+")");
   }
 };
@@ -63,7 +78,7 @@ const proof=await proveHostedCachedPilotStack({
       const q=request({socketPath:socket,method,path,timeout:3000},r=>{r.resume();r.once("end",()=>yes(r.statusCode));});
       q.on("error",no);q.on("timeout",()=>q.destroy());q.end();
     });
-    assert.equal(await ask("POST","/v1.48/images/create?fromImage=never-forward-this"),403);
+    assert.equal(await ask("POST","/v1.48/images/create?fromImage=127.0.0.1:1/never-forward-this"),403);
     assert.equal(await ask("POST","/v1.48/build"),403);
     assert.equal(await ask("GET","/v1.48/containers/unrelated-private-container/json"),404);
     assert.equal(broker.refusals().registry_pull_denied,1);

@@ -28,7 +28,7 @@ const ownedName=new RegExp("^supabase_[a-z0-9_-]+_"+cachedProject+"$");
 const offeredPorts=new Set(["127.0.0.1:54321","127.0.0.1:54322"]);
 const label="com.supabase.cli.project";
 const netLabel="org.depotflow.scope";
-const bound=Object.freeze({error:"Disposable Docker request refused"});
+const bound=Object.freeze({message:"Disposable Docker request refused"});
 const noBody=new Set(["GET","HEAD","DELETE"]);
 
 async function collect(stream,limit){
@@ -149,8 +149,9 @@ export async function startCachedSupabaseEngine({socket,work,admitted}){
     chosen.Labels?.[netLabel]!=="private-phone-one-device"||
     chosen.Options?.["com.docker.network.bridge.host_binding_ipv4"]!=="127.0.0.1")throw Error("Unverified stack bridge");
   let gone=false,closing;
-  const refused=new Map();
+  const refused=new Map(), observed=new Map();
   const note=name=>refused.set(name,(refused.get(name)??0)+1);
+  const see=name=>observed.set(name,(observed.get(name)??0)+1);
   async function ownsContainer(api,ref){
     if(!ownedName.test(ref)&&!id.test(ref))return null;
     const record=await object(api+"/containers/"+ref+"/json");
@@ -162,6 +163,8 @@ export async function startCachedSupabaseEngine({socket,work,admitted}){
     const parsed=safePath(req.url), method=req.method;
     if(!parsed||!["GET","HEAD","POST","DELETE"].includes(method)||gone||!admitted())return null;
     const {api,path,query}=parsed;
+    see(path==="/_ping"?"ping":path.startsWith("/images/")?"image":path.startsWith("/networks/")?"network":
+      path.startsWith("/containers/")?"container":path.startsWith("/volumes")?"volume":"other");
     if(noBody.has(method)&&(req.headers["transfer-encoding"]||
       req.headers["content-length"]&&req.headers["content-length"]!=="0"))return null;
     const call=(name=path,body)=>({path:api+name,body});
@@ -234,8 +237,9 @@ export async function startCachedSupabaseEngine({socket,work,admitted}){
         else note("daemon_route_denied");
         return reply(res,403);
       }
-      if(route.status)return reply(res,route.status);
+      if(route.status)return reply(res,route.status,route.status===409?{message:"Exact local network already exists"}:bound);
       const result=await daemon(req.method,route.path,route.body);
+      if(result.status>=400)see(result.status===404?"daemon_not_found":"daemon_refusal");
       if(gone||!admitted())return reply(res,403);
       reply(res,result.status,result.body,result.headers);
     }catch{note("daemon_request_invalid");return reply(res,403);}
@@ -245,7 +249,7 @@ export async function startCachedSupabaseEngine({socket,work,admitted}){
   server.on("connect",(_req,conn)=>conn.destroy());
   await new Promise((ok,no)=>{server.once("error",no);server.listen(socket,ok);});
   await chmod(socket,0o600).catch(async()=>{server.close();await rm(socket,{force:true});throw Error("Could not make engine socket private");});
-  return {host:"unix://"+socket,refusals:()=>Object.fromEntries(refused),close(){
+  return {host:"unix://"+socket,refusals:()=>Object.fromEntries(refused),activity:()=>Object.fromEntries(observed),close(){
     if(closing)return closing;
     gone=true;
     closing=new Promise(ok=>{server.close(ok);server.closeAllConnections();}).then(()=>rm(socket,{force:true}));

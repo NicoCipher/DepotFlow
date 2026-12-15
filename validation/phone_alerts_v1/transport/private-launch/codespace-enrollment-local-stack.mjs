@@ -77,8 +77,8 @@ async function prepare({state,localDb,call,cli,admitted,probe}){
     if(probe)await probe(broker);
     const stackCli=(argv,timeout)=>call(cli,args(argv),{cwd:work,timeout,engineHost:broker.host});
     try{await stackCli(["start","-x",excluded],105_000);}
-    catch{
-      if(probe)process.stderr.write("Cached engine refused operations: "+JSON.stringify(broker.refusals())+"\n");
+    catch(error){
+      if(probe)process.stderr.write("Cached engine observation: "+JSON.stringify({refused:broker.refusals(),activity:broker.activity(),phase:/^Supabase cached command failed \[[a-z_]+\]$/.test(error?.message??"")?error.message:"unknown"})+"\n");
       throw Error("Pinned cached Supabase startup refused");
     }
     const containers=(await call("docker",["ps","--filter","network="+network,"--format","{{.Names}}"])).split("\n");
