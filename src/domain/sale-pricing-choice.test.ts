@@ -4,7 +4,7 @@ import { acceptedSaleSellingMode, checkoutPricingIssue, saleLinePricingIssue } f
 const bottle = { crates:0, fraction:0, bottles:3 };
 const crate = { crates:1, fraction:2, bottles:0 };
 const mixed = { ...crate, bottles:3 };
-const chosen=(choice: unknown, priceMode: unknown, quantity: unknown) => ({salePricingChoice:choice,lines:[{priceMode,quantity}]});
+const chosen=(choice: unknown, priceMode: unknown, quantity: unknown) => ({salePricingChoice:choice,lines:[{priceMode,confirmedPriceMode:priceMode,quantity}]});
 
 test("old defaults and zero-value/malformed selections cannot prove explicit pricing",()=>{
   assert.equal(acceptedSaleSellingMode("Wholesale"),undefined);
@@ -21,6 +21,16 @@ test("legacy writer only authorizes compatible quantities, so a selected label i
 });
 test("exact writer keeps explicitly selected wholesale loose pricing and a basket can mix valid line modes",()=>{
   assert.equal(checkoutPricingIssue(chosen("retail","wholesale",mixed),"exact"),null);
-  assert.equal(checkoutPricingIssue({salePricingChoice:"wholesale",lines:[{priceMode:"retail",quantity:bottle},{priceMode:"wholesale",quantity:mixed}]},"exact"),null);
+  assert.equal(checkoutPricingIssue({salePricingChoice:"wholesale",lines:[{priceMode:"retail",confirmedPriceMode:"retail",quantity:bottle},{priceMode:"wholesale",confirmedPriceMode:"wholesale",quantity:mixed}]},"exact"),null);
   assert.match(checkoutPricingIssue(chosen("retail","retail",mixed),"exact")!,/Retail uses bottles only/);
+});
+
+test("choosing Retail for the next drink does not confirm an old Wholesale line",()=>{
+  const old = {priceMode:"wholesale",quantity:bottle,priceSnapshot:"old quote"};
+  const confirmed = {priceMode:"retail",confirmedPriceMode:"retail",quantity:bottle};
+  for (const salePricingChoice of ["retail","wholesale"]) {
+    assert.equal(checkoutPricingIssue({salePricingChoice,lines:[old,confirmed]},"exact"),"Open the drinks already in this sale and confirm their pricing before continuing.");
+    assert.match(checkoutPricingIssue({salePricingChoice,lines:[{...old,confirmedPriceMode:"retail"}]},"exact")!,/confirm their pricing/);
+    assert.equal(checkoutPricingIssue({salePricingChoice,lines:[{...old,confirmedPriceMode:"wholesale"},confirmed]},"exact"),null);
+  }
 });

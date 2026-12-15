@@ -10,6 +10,12 @@ export function acceptedSaleSellingMode(value: unknown): SaleSellingMode | undef
   return value === "retail" || value === "wholesale" ? value : undefined;
 }
 
+/** The old exact checkout persisted priceMode even when an operator never chose it. */
+export function confirmedSaleLineMode(line: {priceMode?:unknown;confirmedPriceMode?:unknown} | undefined): SaleSellingMode | undefined {
+  const previous = acceptedSaleSellingMode(line?.priceMode);
+  return previous && previous === line?.confirmedPriceMode ? previous : undefined;
+}
+
 export function saleLinePricingIssue(contract: SalePricingContract, mode: unknown, quantity: unknown): string | null {
   const selected = acceptedSaleSellingMode(mode);
   if (!selected) return confirmLinePricingMessage;
@@ -30,7 +36,7 @@ export function checkoutPricingIssue(draft: unknown, contract: SalePricingContra
   if (!Array.isArray(lines) || !lines.length) return "Add a drink to the sale.";
   for (const line of lines) {
     if (!line || typeof line !== "object") return confirmLinePricingMessage;
-    const issue = saleLinePricingIssue(contract, line.priceMode, line.quantity);
+    const issue = saleLinePricingIssue(contract, confirmedSaleLineMode(line), line.quantity);
     if (issue) return issue;
   }
   return null;

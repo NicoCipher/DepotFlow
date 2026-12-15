@@ -7,7 +7,7 @@ import { originalCheckout, type CheckoutRuntime } from "./checkout-runtime";
 import { EXACT_CHECKOUT_PRICE_VERSION, LEGACY_BASKET_PRICE_VERSION } from "@/domain/exact-checkout-review";
 import { exactDraftQuote, exactQuantityPreview } from "@/domain/exact-checkout-draft";
 import { WholesaleBottleCounter } from "@/components/wholesale-bottle-counter";
-import { acceptedSaleSellingMode, checkoutPricingIssue, chooseSalePricingMessage, legacyWholesaleLooseMessage, saleLinePricingIssue } from "@/domain/sale-pricing-choice";
+import { acceptedSaleSellingMode, checkoutPricingIssue, confirmedSaleLineMode, chooseSalePricingMessage, legacyWholesaleLooseMessage, saleLinePricingIssue } from "@/domain/sale-pricing-choice";
 import { checkoutDeposit, type CheckoutDepositRates } from "@/domain/checkout-deposit";
 import { isDrinkMethod, type DrinkMethod } from "@/domain/tenant-split-payment";
 import { sharedCheckoutCollectTotal } from "@/domain/shared-depot-recovery";
@@ -123,7 +123,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const [confirmNewCustomer, setConfirmNewCustomer] = useState(false);
   const [confirmedSaveKey, setConfirmedSaveKey] = useState<string | null>(null);
   const savedEditingLine = draft.lines.find((line) => line.productId === draft.editingId);
-  const pricingMode = acceptedSaleSellingMode(draft.editingPricingChoice ?? savedEditingLine?.priceMode);
+  const pricingMode = acceptedSaleSellingMode(draft.editingPricingChoice) ?? confirmedSaleLineMode(savedEditingLine);
   const browsingMode = acceptedSaleSellingMode(draft.salePricingChoice);
   const exactPricing = runtime.exactPricing === true;
   const priceContract = exactPricing ? "exact" : "legacy";
@@ -413,7 +413,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
       return;
     }
     const q = existing?.quantity;
-    const mode = existing ? acceptedSaleSellingMode(existing.priceMode) : browsingMode;
+    const mode = existing ? confirmedSaleLineMode(existing) : browsingMode;
     if (!existing && mode === "retail" && p.bottle_price === null) {
       setMessage("This drink has no retail bottle price. Retail is unavailable.");
       return;
@@ -1579,7 +1579,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                           <span className="mt-0.5 block text-xs leading-tight text-stone-600">{saleQuantityLabel(line.quantity)}</span>
                         </span>
                         <strong className="max-w-[38%] shrink-0 break-words text-right text-sm leading-tight tabular-nums text-stone-950">
-                          {item ? linePriceLabel(item, line.quantity, line.priceMode) : "Check drink"}
+                          {item ? linePriceLabel(item, line.quantity, confirmedSaleLineMode(line)) : "Check drink"}
                         </strong>
                       </>
                     );
@@ -1587,7 +1587,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                       <li key={line.productId} className="min-w-0 py-1">
                         <div className="flex min-w-0 items-center gap-1">
                           {item ? (
-                            <button type="button" aria-label={`Change quantity for ${[item.name, item.size].filter(Boolean).join(" ")}: ${saleQuantityLabel(line.quantity)}, ${linePriceLabel(item, line.quantity, line.priceMode)}`}
+                            <button type="button" aria-label={`Change quantity for ${[item.name, item.size].filter(Boolean).join(" ")}: ${saleQuantityLabel(line.quantity)}, ${linePriceLabel(item, line.quantity, confirmedSaleLineMode(line))}`}
                               className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-left hover:bg-[var(--surface-soft)]"
                               onClick={() => edit(item)}>
                               {drinkDetails}
@@ -1680,11 +1680,11 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 {visibleProducts.map((p) => {
                   const line = draft.lines.find((item) => item.productId === p.id);
                   const setupIssue = saleProductSetupIssue(p);
-                  const cardMode = line ? acceptedSaleSellingMode(line.priceMode) : browsingMode;
+                  const cardMode = line ? confirmedSaleLineMode(line) : browsingMode;
                   const shownPrice = cardMode ? saleCardPrice(p, cardMode) : null;
                   const selectable = Boolean(p.available) && !setupIssue && (Boolean(line) || shownPrice?.available === true);
                   const [unitPrice, unit] = shownPrice?.available ? shownPrice.primary.split(" / ") : [];
-                  const amount = line ? linePriceLabel(p, line.quantity, line.priceMode) : unitPrice;
+                  const amount = line ? linePriceLabel(p, line.quantity, confirmedSaleLineMode(line)) : unitPrice;
                   const qtyInSale = line ? saleQuantityLabel(line.quantity) : null;
                   return (
                     <li key={p.id} className="min-w-0">
@@ -1784,8 +1784,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                   const keepSnapshot = sameQuantity && (!savedEditingLine?.priceMode || savedEditingLine.priceMode === pricingMode);
                   const selectedPrice = priceSelection(product, selected);
                   const lines = keepSnapshot
-                    ? draft.lines.map((line) => line.productId === product.id ? { ...line, priceMode:pricingMode } : line)
-                    : putSaleLine(draft.lines, { productId:product.id, quantity:selected, priceMode:pricingMode }, product, priceSelection);
+                    ? draft.lines.map((line) => line.productId === product.id ? { ...line, priceMode:pricingMode, confirmedPriceMode:pricingMode } : line)
+                    : putSaleLine(draft.lines, { productId:product.id, quantity:selected, priceMode:pricingMode, confirmedPriceMode:pricingMode }, product, priceSelection);
                   const editing = draft.lines.some((line) => line.productId === product.id);
                   const amount = (roundPerLine ? formatWholeNaira : formatNaira)(selectedPrice.lineTotal);
                   startTransition(async () => {
@@ -1826,6 +1826,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                     </div>
                   </div>
                 )}
+                {!pricingMode && savedEditingLine && <p className="pb-2 text-xs font-medium text-amber-900">Confirm pricing for this drink. Its quantity stays the same.</p>}
                 {product.bottle_price === null && <p className="pb-2 text-xs font-medium text-amber-900">Bottle price not set. Retail is unavailable.</p>}
               </details>
               {quantitySummary}

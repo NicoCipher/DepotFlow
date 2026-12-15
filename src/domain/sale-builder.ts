@@ -82,6 +82,7 @@ export type DraftLine = {
   productId: string;
   quantity: SaleQuantity;
   priceMode?: "wholesale" | "retail";
+  confirmedPriceMode?: "wholesale" | "retail";
   priceSnapshot?: string;
   crateSizeSnapshot?: number;
   reviewExpected?: {
