@@ -1,4 +1,4 @@
-import { parseEnrollmentSubscription } from "@/domain/phone-alert-enrollment";
+import { PHONE_ALERT_ENROLL, parseEnrollmentSubscription } from "@/domain/phone-alert-enrollment";
 import { isUuid } from "@/domain/ids";
 import { resolvePhoneEnrollment } from "@/lib/phone-alerts/enrollment-authority";
 
@@ -32,6 +32,7 @@ async function privateBody(request:Request):Promise<unknown>{
 // A private Route Handler, not a Server Action: the latter traces incoming
 // argument values in Next dev. Never return or log this credential body.
 export async function POST(request:Request){
+  if(new URL(request.url).pathname!==PHONE_ALERT_ENROLL)return reply(404);
   const depotId=request.headers.get("x-depotflow-depot");
   if(!depotId||!isUuid(depotId))return reply(404);
   const ready=await resolvePhoneEnrollment("change",depotId);

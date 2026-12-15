@@ -4,6 +4,13 @@ import type { Database } from "@/types/database";
 import { supabaseConfig } from "@/lib/supabase/config";
 
 export async function proxy(request: NextRequest) {
+  // A private credential-ingress response must not refresh/write cookies.
+  // This exact handler independently verifies signed Auth and active scope.
+  if (request.nextUrl.pathname === "/_depotflow/phone-alerts/enrollment") {
+    const response = NextResponse.next({ request });
+    response.headers.set("Cache-Control", "private, no-store");
+    return response;
+  }
   let response = NextResponse.next({ request });
   const { url, key } = supabaseConfig();
   const supabase = createServerClient<Database>(url, key, {

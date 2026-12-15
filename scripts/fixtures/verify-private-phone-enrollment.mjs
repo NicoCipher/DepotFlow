@@ -112,19 +112,27 @@ export async function verifySignedPhoneEnrollment({owner,foreign,depotId,token,s
     });
     assert.equal(wrongOrigin.status(),404);
     assert.equal(await wrongOrigin.text(),"");
+    assert.equal(wrongOrigin.headers()["set-cookie"],undefined);
     const validHeaders={"Origin":url,"Sec-Fetch-Site":"same-origin","X-DepotFlow-Depot":depotId,"Content-Type":"application/json"};
     for(const data of ["{"," ".repeat(1025)]){
       const malformed=await owner.request.post(url+path+"enrollment",{headers:validHeaders,data});
       assert.equal(malformed.status(),404);
       assert.equal(await malformed.text(),"");
+      assert.equal(malformed.headers()["set-cookie"],undefined);
     }
     assert.equal(store.state(),"1|off|empty|none");
+    const accepted=owner.waitForResponse(response=>response.url()===url+path+"enrollment"&&
+      response.request().method()==="POST"&&response.status()===204);
+    accepted.catch(()=>{});
     await enable.click();
     // An activation or permission prompt may have consumed the first tap.
     const first=control.getByRole("status");
     await first.waitFor();
     if((await first.textContent()).includes("Tap Enable again"))await enable.click();
     await control.getByText("Phone alerts are on for this device.",{exact:true}).waitFor({timeout:7000});
+    const acceptedResponse=await accepted;
+    assert.equal(await acceptedResponse.text(),"");
+    assert.equal(acceptedResponse.headers()["set-cookie"],undefined);
     assert.equal(store.state(),"2|on|sealed|reserved");
     store.rejectStaleOff();
     assert.equal(store.state(),"2|on|sealed|reserved");
