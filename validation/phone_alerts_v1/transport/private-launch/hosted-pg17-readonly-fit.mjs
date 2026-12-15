@@ -45,8 +45,38 @@ const diagnosticExit = new Set(["0","1","2","126","127","137","143"]);
 const diagnosticProbe = new Set(["accepting","rejecting","no_response","unavailable"]);
 const diagnosticTimeout = 1500;
 
+const finalMarkerScript = [
+  'lock=/var/lib/postgresql/data/postmaster.pid',
+  'if [ ! -f "$lock" ] || [ -L "$lock" ]; then echo invalid_pidfile; exit; fi',
+  'entry=$(head -c 512 "$lock" 2>/dev/null | head -n 2)',
+  'case "$entry" in "$(printf "1\\n%s" /var/lib/postgresql/data)") ;; *) echo not_pid1; exit;; esac',
+  'launcher=$(command -v postgres) || { echo unavailable; exit; }',
+  'bin=$(readlink -f "$launcher" 2>/dev/null) || { echo unavailable; exit; }',
+  'case "$bin" in /nix/store/*/bin/postgres) ;; *) echo unexpected_exe; exit;; esac',
+  'exe=$(readlink -f /proc/1/exe 2>/dev/null) || { echo unavailable; exit; }',
+  'case "$exe" in "$bin") echo final_direct;; "${bin%/*}/.postgres-wrapped") echo final_wrapped;; *) echo unexpected_exe;; esac',
+].join("\n");
+
+const finalDatabaseQuery = `begin read only;
+select case when current_setting('server_version_num') = '170011'
+  and current_database() = 'postgres' and session_user = 'postgres'
+  and current_setting('listen_addresses') <> '' and not pg_is_in_recovery()
+  and exists(select from pg_roles where rolname = 'postgres' and not rolsuper)
+  and exists(select from pg_roles where rolname = 'supabase_admin' and rolsuper)
+  then 'match' else 'mismatch' end;
+rollback`;
+
+export async function probePg17FinalMarker(exec){
+  const raw=await exec(["/bin/sh","-c",finalMarkerScript]);
+  const marker=["final_direct","final_wrapped","invalid_pidfile","not_pid1","unexpected_exe"].includes(raw)?raw:"unavailable";
+  if(marker!=="final_direct"&&marker!=="final_wrapped")return {master:marker,db:"not_run"};
+  const db=await exec(["psql","-XAtqw","-v","ON_ERROR_STOP=1","-h","/var/run/postgresql","-p","5432",
+    "-U","postgres","-d","postgres","-c",finalDatabaseQuery]);
+  return {master:marker,db:db==="match"||db==="mismatch"?db:"unavailable"};
+}
+
 export async function diagnosePg17ReadinessFailure({created,owned,docker}){
-  const report={state:"blocked",exit:"unreadable",oom:"unreadable",pid:"not_run",socket:"not_run",tcp:"not_run"};
+  const report={state:"blocked",exit:"unreadable",oom:"unreadable",pid:"not_run",socket:"not_run",tcp:"not_run",master:"not_run",db:"not_run"};
   if(typeof created!=="string"||!id.test(created))return report;
 
   let fields;
@@ -81,6 +111,7 @@ export async function diagnosePg17ReadinessFailure({created,owned,docker}){
     typeof pid==="string"&&/^[a-zA-Z0-9_.-]{1,15}$/u.test(pid)?"other":"unreadable";
   report.socket=socket;
   report.tcp=tcp;
+  if(socket==="accepting"&&tcp==="accepting")Object.assign(report,await probePg17FinalMarker(exec));
   return report;
 }
 

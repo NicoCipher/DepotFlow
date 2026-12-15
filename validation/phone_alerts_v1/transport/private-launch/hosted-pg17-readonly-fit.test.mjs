@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { diagnosePg17ReadinessFailure,isolatedPg17Args,verifyPg17BeforeStart,verifyHostedPg17ReadonlyFit } from "./hosted-pg17-readonly-fit.mjs";
+import { probePg17FinalMarker,diagnosePg17ReadinessFailure,isolatedPg17Args,verifyPg17BeforeStart,verifyHostedPg17ReadonlyFit } from "./hosted-pg17-readonly-fit.mjs";
 
 const id="sha256:"+"a".repeat(64), work="/home/runner/work/_temp/depotflow-launch-proof-a1234567/supabase-stage";
 const dest="/etc/postgresql-custom/pgsodium_root.key", source=work+"/pg17-sodium-fixture.key";
@@ -49,6 +49,8 @@ function fakeDiagnostic({own=container,inspect=container+" none none 0 running 0
       }
       assert.deepEqual(args.slice(0,4),["exec","--user","postgres",container]);
       const arg=args.at(-1);
+      if(args[4]==="psql")return plan.database;
+      if(args[4]==="/bin/sh"&&args.length===7)return plan.master;
       if(arg==="/proc/1/comm")return plan.pid;
       if(arg==="/var/run/postgresql")return plan.socket;
       assert.equal(arg,"127.0.0.1");
@@ -61,20 +63,20 @@ function fakeDiagnostic({own=container,inspect=container+" none none 0 running 0
 
 test("exited diagnostic shows only a bounded exit category and OOM, without any exec",async()=>{
   const item=fakeDiagnostic({inspect:container+" none none 0 exited 137 true"});
-  assert.deepEqual(await item.report,{state:"exited",exit:"137",oom:"true",pid:"not_run",socket:"not_run",tcp:"not_run"});
+  assert.deepEqual(await item.report,{state:"exited",exit:"137",oom:"true",pid:"not_run",socket:"not_run",tcp:"not_run",master:"not_run",db:"not_run"});
   assert.deepEqual(item.ownerChecks,[1500]);
   assert.deepEqual(item.calls.map(x=>x[0]),["inspect"]);
 });
 
 test("wrapper diagnostic classifies probes separately and discards failures and untrusted text",async()=>{
   const item=fakeDiagnostic({plan:{pid:"bash",socket:"PRIVATE_OUTPUT",tcp:Error("PRIVATE_EXCEPTION")}});
-  assert.deepEqual(await item.report,{state:"running",exit:"0",oom:"false",pid:"wrapper",socket:"unavailable",tcp:"unavailable"});
+  assert.deepEqual(await item.report,{state:"running",exit:"0",oom:"false",pid:"wrapper",socket:"unavailable",tcp:"unavailable",master:"not_run",db:"not_run"});
   assert.deepEqual(item.calls.slice(1).map(x=>x.at(-1)),["/proc/1/comm","/var/run/postgresql","127.0.0.1"]);
 });
 
 test("TCP-only readiness is distinct from Unix readiness, even with postgres as PID 1",async()=>{
-  const item=fakeDiagnostic({plan:{pid:"postgres",socket:"no_response",tcp:"accepting"}});
-  assert.deepEqual(await item.report,{state:"running",exit:"0",oom:"false",pid:"postgres",socket:"no_response",tcp:"accepting"});
+  const item=fakeDiagnostic({plan:{pid:"postgres",socket:"no_response",tcp:"accepting",master:"not_run",db:"not_run"}});
+  assert.deepEqual(await item.report,{state:"running",exit:"0",oom:"false",pid:"postgres",socket:"no_response",tcp:"accepting",master:"not_run",db:"not_run"});
 });
 
 test("foreign ownership, changed network or opened host port blocks before diagnostic exec",async()=>{
@@ -84,13 +86,35 @@ test("foreign ownership, changed network or opened host port blocks before diagn
     [{inspect:container+" none none 1 running 0 false"},1],
     [{inspect:container+" none json-file 0 running 0 false"},1]]){
     const item=fakeDiagnostic(caseInput);
-    assert.deepEqual(await item.report,{state:"blocked",exit:"unreadable",oom:"unreadable",pid:"not_run",socket:"not_run",tcp:"not_run"});
+    assert.deepEqual(await item.report,{state:"blocked",exit:"unreadable",oom:"unreadable",pid:"not_run",socket:"not_run",tcp:"not_run",master:"not_run",db:"not_run"});
     assert.equal(item.calls.length,numCalls);
   }
 });
 
 test("unknown inspection fields are never passed through; conventional unlisted exit collapses to other",async()=>{
   const item=fakeDiagnostic({inspect:container+" none none 0 PRIVATE_STATUS 43 PRIVATE_OOM"});
-  assert.deepEqual(await item.report,{state:"unreadable",exit:"other",oom:"unreadable",pid:"not_run",socket:"not_run",tcp:"not_run"});
+  assert.deepEqual(await item.report,{state:"unreadable",exit:"other",oom:"unreadable",pid:"not_run",socket:"not_run",tcp:"not_run",master:"not_run",db:"not_run"});
   assert.equal(item.calls.length,1);
+});
+
+test("accepting sockets measure exact final identity; SQL only follows a matched PID1 executable",async()=>{
+  const init=fakeDiagnostic({plan:{pid:"sh",socket:"accepting",tcp:"accepting",master:"not_pid1"}});
+  assert.deepEqual(await init.report,{state:"running",exit:"0",oom:"false",pid:"wrapper",socket:"accepting",tcp:"accepting",master:"not_pid1",db:"not_run"});
+  assert.equal(init.calls.some(x=>x[4]==="psql"),false);
+  const final=fakeDiagnostic({plan:{pid:".postgres-wrapp",socket:"accepting",tcp:"accepting",master:"final_wrapped",database:"match"}});
+  assert.deepEqual(await final.report,{state:"running",exit:"0",oom:"false",pid:"other",socket:"accepting",tcp:"accepting",master:"final_wrapped",db:"match"});
+  assert.equal(final.calls.filter(x=>x[4]==="psql").length,1);
+});
+
+test("final identity and SQL map arbitrary output to fixed labels and use only the synthetic socket",async()=>{
+  assert.deepEqual(await probePg17FinalMarker(async()=>"/untrusted/path SECRET"),{master:"unavailable",db:"not_run"});
+  const calls=[];
+  const result=await probePg17FinalMarker(async(args)=>{calls.push(args);return calls.length===1?"final_direct":"SECRET";});
+  assert.deepEqual(result,{master:"final_direct",db:"unavailable"});
+  assert.match(calls[0][2],/postmaster\.pid/u);
+  assert.match(calls[0][2],/readlink -f \/proc\/1\/exe/u);
+  assert.deepEqual(calls[1].slice(0,-1),["psql","-XAtqw","-v","ON_ERROR_STOP=1","-h","/var/run/postgresql","-p","5432","-U","postgres","-d","postgres","-c"]);
+  assert.match(calls[1].at(-1),/^begin read only;/u);
+  assert.match(calls[1].at(-1),/not rolsuper/u);
+  assert.match(calls[1].at(-1),/not pg_is_in_recovery/u);
 });
