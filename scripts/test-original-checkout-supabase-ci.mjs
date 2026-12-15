@@ -392,9 +392,14 @@ try{
  assert.equal(await screen.getByRole("button",{name:"Save as a different customer"}).isEnabled(),false);
  assert.equal(sql("select count(*) from public.customers where business_id='"+depot+"' and lower(name)=lower('"+enteredName+"')"),"1");
  await matches.getByRole("button",{name:new RegExp(enteredName + ".*Select this customer")}).click();
- await screen.getByRole("heading",{name:"Pick drinks",exact:true}).waitFor();
  const drinksList=screen.getByRole("list",{name:"Available drinks to choose"});
+ await screen.getByRole("heading",{name:"Choose sale type",exact:true}).waitFor();
+ assert.equal(await drinksList.count(),0);
+ const firstPricing=screen.getByRole("group",{name:"Pricing for the next drink"});
+ const wholesaleCard=firstPricing.getByRole("button",{name:/^Wholesale\b/});
+ await wholesaleCard.click();
  await drinksList.getByRole("listitem").first().waitFor();
+ assert.equal(await wholesaleCard.getAttribute("aria-pressed"),"true");
  const firstDrink=await drinksList.getByRole("listitem").first().boundingBox();
  const phoneNav=await p.getByRole("navigation",{name:"Mobile shop",exact:true}).boundingBox();
  assert.ok(firstDrink && phoneNav && firstDrink.y + firstDrink.height <= phoneNav.y, "first drink should fit above the phone tabs");
@@ -521,12 +526,67 @@ try{
    const retailForm=retailLayout.getByRole("region",{name:"Original depot checkout"});
    await retailForm.getByRole("button",{name:/No Opening Balance/}).click();
    const beforeChoice=retailForm.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Goldberg 60 cl/});
-   await beforeChoice.waitFor();
-   assert.equal(await beforeChoice.isDisabled(),true,"No drink or price should be actionable before choosing a pricing mode");
+   await retailForm.getByRole("heading",{name:"Choose sale type",exact:true}).waitFor();
+   assert.equal(await retailForm.getByRole("list",{name:"Available drinks to choose"}).count(),0,"Do not mount unpriced drink cards");
+   assert.equal(await retailForm.getByRole("searchbox",{name:"Find a drink",exact:true}).count(),0,"Do not mount search before a price type");
+   const locationBeforeChoice=retailLayout.url();
+   const previousViewport=retailLayout.viewportSize();
+   assert.ok(previousViewport,"The signed mobile fixture must have an explicit viewport");
+   await retailLayout.setViewportSize({width:320,height:640});
+   const cards=await retailForm.getByRole("group",{name:"Pricing for the next drink"}).getByRole("button").all();
+   assert.equal(cards.length,2);
+   const mobileNav=retailLayout.getByRole("navigation",{name:"Mobile shop",exact:true});
+   const themeBefore=await retailLayout.evaluate(()=>document.documentElement.dataset.theme??null);
+   for (const theme of ["light","dark"]) {
+     const origin=await retailLayout.evaluate(theme=>{
+       document.documentElement.dataset.theme=theme;
+       window.scrollTo({top:0,left:0,behavior:"instant"});
+       return {top:window.scrollY,height:window.visualViewport?.height??window.innerHeight};
+     },theme);
+     assert.equal(origin.top,0,"Measure the fresh chooser before focus or auto-scroll");
+     const navBox=await mobileNav.count() ? await mobileNav.boundingBox() : null;
+     const visibleBottom=navBox ? Math.min(origin.height,navBox.y) : origin.height;
+     const boxes=await Promise.all(cards.map(card=>card.boundingBox()));
+     const labelBoxes=await Promise.all(cards.map((card,i)=>Promise.all([
+       card.getByText(i===0?"Wholesale":"Retail",{exact:true}).boundingBox(),
+       card.getByText(i===0?"Crates":"Bottles",{exact:true}).boundingBox(),
+     ])));
+     const rect=box=>box ? [box.x,box.y,box.width,box.height].map(value=>Number(value.toFixed(3))) : null;
+     const checks=boxes.map((box,i)=>{
+       const [label,unit]=labelBoxes[i];
+       return {
+         card:rect(box),label:rect(label),unit:rect(unit),
+         minimumHeight:!!box && box.height>=44,
+         viewportWidth:!!box && box.x>=0 && box.x+box.width<=320,
+         aboveNavigation:!!box && box.y>=0 && box.y+box.height<=visibleBottom,
+         textOrder:!!label && !!unit && label.y+label.height<=unit.y+0.5,
+         textWidth:!!box && !!label && !!unit && [label,unit].every(text=>text.x>=box.x && text.x+text.width<=box.x+box.width),
+       };
+     });
+     assert.ok(checks.every(check=>check.minimumHeight && check.viewportWidth && check.aboveNavigation && check.textOrder && check.textWidth),
+       "At scrollY=0 both sale types and their labels must fit fully above mobile navigation on a 320×640 phone: "+
+       JSON.stringify({theme,viewportHeight:origin.height,visibleBottom,checks}));
+     assert.ok(Math.abs(boxes[0].width-boxes[1].width)<=1 && Math.abs(boxes[0].height-boxes[1].height)<=1,"Neither sale type should be visually secondary");
+   }
+   const wholesaleChoice=retailForm.getByRole("group",{name:"Pricing for the next drink"}).getByRole("button",{name:/^Wholesale\b/});
+   const retailChoice=retailForm.getByRole("group",{name:"Pricing for the next drink"}).getByRole("button",{name:/^Retail\b/});
+   await wholesaleChoice.focus();
+   await retailLayout.keyboard.press("Tab");
+   assert.equal(await retailChoice.evaluate(button=>button===document.activeElement),true);
+   await retailLayout.evaluate(theme=>{
+     if(theme===null)delete document.documentElement.dataset.theme;
+     else document.documentElement.dataset.theme=theme;
+   },themeBefore);
+   await retailLayout.setViewportSize(previousViewport);
    assert.equal(await retailForm.getByRole("group",{name:"Pricing for the next drink"}).locator('[aria-pressed="true"]').count(),0);
    assert.equal(await retailForm.getByRole("status",{name:"Selected quantity"}).count(),0);
    assert.equal(ordinaryStock(),ordinaryBefore);
-   await pickPrice(retailForm,"Retail");
+   await retailLayout.keyboard.press("Enter");
+   await retailForm.getByRole("heading",{name:"Pick drinks",exact:true}).waitFor();
+   await retailForm.getByRole("searchbox",{name:"Find a drink",exact:true}).waitFor();
+   await beforeChoice.waitFor();
+   assert.equal(retailLayout.url(),locationBeforeChoice);
+   assert.equal(await retailForm.getByRole("group",{name:"Pricing for the next drink"}).getByRole("button",{name:/^Retail\b/}).getAttribute("aria-pressed"),"true");
    await beforeChoice.click();
    await retailForm.getByText("Retail · Bottles",{exact:true}).waitFor();
    const presets=retailForm.getByRole("group",{name:"Quick quantities",exact:true});
@@ -1598,6 +1658,10 @@ try{
      await pausedPrice.reload();
      await checkout.getByRole("button",{name:/^Paused sales/}).click();
      await pausedPrice.getByRole("button",{name:"Resume sale",exact:true}).click();
+     await checkout.getByRole("heading",{name:"Choose sale type",exact:true}).waitFor();
+     const openLine=checkout.getByRole("button",{name:/^Change quantity for Goldberg/});
+     await openLine.waitFor();
+     assert.equal(await openLine.isEnabled(),true,"The old basket stays reachable before choosing a price for the next drink");
      await pickPrice(checkout,"Retail");
      await drink.getByText("Confirm selling mode",{exact:true}).waitFor();
      assert.equal(await checkout.getByRole("button",{name:"Next: Empty returns",exact:true}).isDisabled(),true);

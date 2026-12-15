@@ -1202,6 +1202,19 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
               )
   );
 
+  const pausedSaleShortcut = scope.kind === "depot" && !runtime.readOnly && sales.state.paused.length > 0 && (
+    <button type="button"
+      className="secondary flex w-full !justify-between gap-2 text-sm"
+      disabled={navigationBusy || saveUncertain || customerEditorOpen}
+      onClick={() => { setNotice(""); setShowPausedSales(true); }}>
+      <span className="flex items-center gap-2">
+        <SaleIcon name="pause" className="size-4 text-emerald-800"/>
+        Paused sales <span className="rounded-md bg-[var(--surface-soft)] px-1.5 tabular-nums">{sales.state.paused.length}</span>
+      </span>
+      <SaleIcon name="arrow" className="size-4 text-emerald-800"/>
+    </button>
+  );
+
   return (
     <>
       {!ready && !sessionExpired && (
@@ -1222,7 +1235,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
         aria-busy={reviewBusy || pending}
         aria-label="Sale draft"
         data-sale-draft
-        className="space-y-3 pb-[calc(1rem_+_var(--customer-keyboard-space,0px))]"
+        className={(step === "drinks" ? "w-full min-w-0 " : "") + "space-y-3 pb-[calc(1rem_+_var(--customer-keyboard-space,0px))]"}
       >
         <header className={compactSaleStep ? "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 border-b border-[var(--rule)] pb-2 sm:block sm:space-y-2" : "space-y-3 border-b border-stone-200 pb-3"}>
           <div className={"flex min-w-0 items-center justify-between gap-2 " + (compactSaleStep ? "col-start-2 row-start-1" : "")}>
@@ -1270,7 +1283,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
               <SalePriceCheck products={catalog.products} />
             </div>
           ) : <h1 ref={stepHeading} tabIndex={-1} className="col-start-1 row-start-1 text-3xl! font-bold tracking-tight text-emerald-950 outline-none">
-            {step === "drinks" ? "Pick drinks" : step === "quantity" ? "Quantity" : step === "empties" ? "Empties" : step === "payment" ? "Payment" : "Review"}
+            {step === "drinks" ? (browsingMode ? "Pick drinks" : "Choose sale type") : step === "quantity" ? "Quantity" : step === "empties" ? "Empties" : step === "payment" ? "Payment" : "Review"}
           </h1>}
           {step === "customer" && (
             <p className={scope.kind === "depot" ? "hidden text-sm leading-5 text-stone-600 sm:block" : "text-sm leading-5 text-stone-600"}>
@@ -1358,18 +1371,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
               </div>
             )}
         {scope.kind==="shop" && step === "customer" && <PausedSalesLink ownerId={ownerId} prominent />}
-        {scope.kind === "depot" && !runtime.readOnly && sales.state.paused.length > 0 && (
-          <button type="button"
-            className="secondary flex w-full !justify-between gap-2 text-sm"
-            disabled={navigationBusy || saveUncertain || customerEditorOpen}
-            onClick={() => { setNotice(""); setShowPausedSales(true); }}>
-            <span className="flex items-center gap-2">
-              <SaleIcon name="pause" className="size-4 text-emerald-800"/>
-              Paused sales <span className="rounded-md bg-[var(--surface-soft)] px-1.5 tabular-nums">{sales.state.paused.length}</span>
-            </span>
-            <SaleIcon name="arrow" className="size-4 text-emerald-800"/>
-          </button>
-        )}
+        {(step !== "drinks" || browsingMode) && pausedSaleShortcut}
         {notice && (
           <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-3 top-3 z-50 mx-auto flex max-w-lg items-start gap-3 rounded-xl bg-emerald-950 px-4 py-3 text-sm font-semibold text-white shadow-xl sm:top-5">
             <SaleIcon name="check" className="h-5 w-5 shrink-0" />
@@ -1545,7 +1547,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
         {step === "drinks" && (
           <div className="space-y-2">
               {latestSaleLine && (
-                <details className="group overflow-hidden rounded-xl border border-emerald-700/35 bg-[var(--surface)]">
+                <details open={!browsingMode ? true : undefined} className="group overflow-hidden rounded-xl border border-emerald-700/35 bg-[var(--surface)]">
                   <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-2.5 py-1.5 marker:hidden [&::-webkit-details-marker]:hidden">
                     <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-emerald-100 text-emerald-900">
                       <SaleIcon name="receipt" className="size-4" />
@@ -1619,19 +1621,25 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 </details>
               )}
             <section aria-label="Pricing for the next drink">
-              {!browsingMode && <p className="mb-1 text-sm font-bold">Choose Retail or Wholesale to add drinks.</p>}
               {browsingMode && pricingIssue && draft.lines.length > 0 &&
                 <p className="mb-1 text-sm font-medium text-amber-900">{pricingIssue}</p>}
-              <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--surface-soft)] p-1" role="group" aria-label="Pricing for the next drink">
+              <div className={browsingMode
+                ? "grid grid-cols-2 gap-1 rounded-xl bg-[var(--surface-soft)] p-1"
+                : "grid grid-cols-2 gap-2"} role="group" aria-label="Pricing for the next drink">
                 {(["wholesale", "retail"] as const).map((mode) => (
                   <button key={mode} type="button"
                     aria-pressed={browsingMode === mode}
-                    className={(browsingMode === mode
-                      ? "border-emerald-700 bg-emerald-50 text-emerald-950"
-                      : "border-transparent text-stone-700") + " flex min-h-11 min-w-0 flex-wrap items-center justify-center gap-x-1.5 rounded-lg border px-1.5 py-1.5 text-sm"}
+                    className={browsingMode
+                      ? "flex min-h-11 min-w-0 flex-wrap items-center justify-center gap-x-1.5 rounded-lg border px-1.5 py-1.5 text-sm " + (browsingMode === mode
+                        ? "border-emerald-700 bg-emerald-50 text-emerald-950 dark:border-emerald-400 dark:bg-emerald-950 dark:text-emerald-100"
+                        : "border-transparent text-foreground")
+                      : "flex min-h-[4.75rem] min-w-0 items-center justify-between gap-1 rounded-xl border-2 border-[var(--rule)] bg-[var(--surface)] px-2.5 py-2 text-left text-foreground hover:border-emerald-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 dark:hover:border-emerald-400 dark:focus-visible:outline-emerald-400"}
                     onClick={() => update({ salePricingChoice: mode })}>
-                    <span className="block font-bold">{mode === "retail" ? "Retail" : "Wholesale"}</span>
-                    <span className="text-xs text-stone-600">{mode === "retail" ? "Bottles" : "Crates"}</span>
+                    <span className={browsingMode ? "contents" : "min-w-0"}>
+                      <span className="block font-bold">{mode === "retail" ? "Retail" : "Wholesale"}</span>
+                      <span className="block text-xs opacity-80">{mode === "retail" ? "Bottles" : "Crates"}</span>
+                    </span>
+                    {!browsingMode && <SaleIcon name="arrow" className="size-4 shrink-0 text-emerald-700 dark:text-emerald-300" />}
                   </button>
                 ))}
               </div>
@@ -1639,7 +1647,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 {browsingMode ? `Showing ${browsingMode === "retail" ? "retail bottle" : "wholesale crate"} prices. Drinks already added keep their prices.` : "No pricing chosen."}
               </p>
             </section>
-            <section aria-labelledby="sale-choose-drink">
+            {!browsingMode && pausedSaleShortcut}
+            {browsingMode && <section aria-labelledby="sale-choose-drink">
               <div className="mb-2.5">
                 <label id="sale-choose-drink" className="sr-only" htmlFor="sale-drink-search">
                   Find a drink
@@ -1732,7 +1741,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                   <p className="mt-1 text-sm text-stone-600">Try a different name or size.</p>
                 </div>
               )}
-            </section>
+            </section>}
             {draft.lines.length > 0 && <div className="sale-sticky-actions sticky z-10 flex min-w-0 items-center gap-3 border-t border-stone-300 bg-background py-2">
               <div className="min-w-0 flex-1">
                 <p className="truncate text-xs font-semibold text-stone-600">
