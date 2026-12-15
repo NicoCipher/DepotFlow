@@ -1,0 +1,131 @@
+// Hosted disposable #451 checkout test only. No registry access or daemon broker.
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { mkdir, rm, rmdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { preparePg17ReadonlyPlan } from "./pg17-readonly-mount-plan.mjs";
+
+const label="org.depotflow.pg17-fit";
+const target="/etc/postgresql-custom/pgsodium_root.key";
+const name=/^depotflow-pg17-ro-[a-f0-9]{16}$/;
+const boot="exec docker-entrypoint.sh postgres -D /etc/postgresql";
+const id=/^[a-f0-9]{64}$/;
+const workRoot=/^\/home\/runner\/work\/_temp\/depotflow-launch-proof-[a-zA-Z0-9]{8}$/;
+
+export function isolatedPg17Args(plan, work, nonce){
+  assert.match(nonce,/^[a-f0-9]{16}$/);
+  const resource="depotflow-pg17-ro-"+nonce, env=join(work,"pg17-fixture.env");
+  const source=join(work,"pg17-sodium-fixture.key");
+  assert.deepEqual(plan.args,["create","--pull","never","--network","none","--name",
+    "depotflow-pg17-ro-mount-proof","--label","org.depotflow.scope=private-phone-pg17-ro-fixture",
+    "--mount","type=bind,src="+source+",dst="+target+",readonly",plan.expectedImageId]);
+  return {
+    resource, env, source,
+    args:["create","--pull","never","--network","none","--name",resource,
+      "--label",label+"="+nonce,"--log-driver","none",
+      "--env-file",env,"--mount","type=bind,src="+source+",dst="+target+",readonly",
+      "--entrypoint","/bin/sh",plan.expectedImageId,"-ec",boot],
+  };
+}
+
+export function verifyPg17BeforeStart(observed,{plan,source}){
+  assert.deepEqual([observed.image,observed.network,observed.state,observed.logDriver],
+    [plan.expectedImageId,"none","created","none"]);
+  assert.equal(Object.keys(observed.ports??{}).length,0,"No published host port may exist");
+  const binds=observed.mounts.filter(m=>m.Type==="bind");
+  assert.equal(binds.length,1,"Only the synthetic key mount is allowed");
+  const mounted=binds[0];
+  assert.deepEqual([mounted.Source,mounted.Destination,mounted.RW],
+    [source,target,false],"The actual staged synthetic bind must be read-only");
+}
+
+export async function verifyHostedPg17ReadonlyFit({dir,image,call}){
+  if(process.env.GITHUB_ACTIONS!=="true"||process.env.RUNNER_ENVIRONMENT!=="github-hosted"||
+    process.env.CODESPACES==="true"||process.env.DEPOTFLOW_SETUP_STACK_SMOKE!=="DISPOSABLE_HOSTED_RUNNER_ONLY"||
+    !workRoot.test(dir)||typeof call!=="function")
+    throw Error("Disposable cached PG17 fit test refused");
+  const work=join(dir,"supabase-stage");
+  const nonce=randomBytes(8).toString("hex");
+  const resource="depotflow-pg17-ro-"+nonce, selector="label="+label+"="+nonce;
+  let created, createRequested=false, dirMade=false, authFile, material;
+  const docker=(args,timeout)=>call("docker",args,{timeout});
+  const owned=async()=>{
+    const values=(await docker(["ps","-aq","--no-trunc","--filter",selector])).split("\n").filter(Boolean);
+    if(values.length>1||values.some(x=>!id.test(x)))throw Error("Disposable fit resource changed identity");
+    return values[0];
+  };
+  try{
+    assert.match(resource,name);
+    assert.equal(await docker(["ps","-aq","--filter","name=^/"+resource+"$"]),"");
+    assert.equal(await owned(),undefined);
+    await mkdir(work,{mode:0o700});dirMade=true;
+    const plan=await preparePg17ReadonlyPlan({work,image});
+    const params=isolatedPg17Args(plan,work,nonce);
+    authFile=params.env;material=params.source;
+    const syntheticPassword=randomBytes(24).toString("base64url");
+    await writeFile(authFile,[
+      "POSTGRES_PASSWORD="+syntheticPassword,"PGPASSWORD="+syntheticPassword,
+      "POSTGRES_USER=postgres","POSTGRES_DB=postgres","JWT_SECRET="+randomBytes(36).toString("base64url"),
+      "JWT_EXP=3600","POSTGRES_HOST=/var/run/postgresql","",
+    ].join("\n"),{flag:"wx",mode:0o600});
+    createRequested=true;
+    created=await docker(params.args,15_000);
+    assert.match(created,id);
+    assert.equal(await owned(),created);
+    const fields=await docker(["inspect","--format",
+      '{{.Image}} {{.HostConfig.NetworkMode}} {{.State.Status}} {{.HostConfig.LogConfig.Type}}',created]);
+    const [actualImage,network,state,logDriver,extra]=fields.split(" ");
+    assert.equal(extra,undefined);
+    const [mounts,ports]=await Promise.all([
+      docker(["inspect","--format","{{json .Mounts}}",created]),
+      docker(["inspect","--format","{{json .HostConfig.PortBindings}}",created]),
+    ]);
+    verifyPg17BeforeStart({image:actualImage,network,state,logDriver,mounts:JSON.parse(mounts),ports:JSON.parse(ports)},
+      {plan,source:material});
+    assert.equal(await docker(["port",created]),"");
+    await docker(["start",created],12_000);
+    const exec=(args)=>docker(["exec","--user","postgres",created,...args],5_000);
+    const tryUntil=Date.now()+35_000;
+    let ready=false;
+    while(Date.now()<tryUntil&&!ready){
+      try{
+        // Do not mistake the image's temporary initialization server for
+        // the final postmaster. Its entrypoint execs postgres as PID 1.
+        if(await exec(["cat","/proc/1/comm"])!=="postgres")throw Error("Postgres still initializing");
+        await exec(["pg_isready","-q","-h","/var/run/postgresql","-U","postgres","-d","postgres"]);
+        ready=true;
+      }
+      catch{await delay(400);}
+    }
+    assert.equal(ready,true,"The disposable PG17 process did not become ready");
+    const uid=await exec(["id","-u"]);
+    assert.match(uid,/^[1-9][0-9]{0,8}$/);
+    const digest=await exec(["sha256sum",target]);
+    // Never print checksum material or a failed-match value in assertions.
+    if(digest.split(/\s+/,1)[0]!==plan.expectedKeySha256)throw Error("Synthetic mounted key differs");
+    const row=await exec(["psql","-XAtq","-v","ON_ERROR_STOP=1","-h","/var/run/postgresql","-U","postgres","-d","postgres",
+      "-c","begin read only; select current_setting('server_version_num')::int/10000; rollback"]);
+    assert.equal(row,"17");
+    assert.equal(await docker(["port",created]),"");
+    console.log("PASS: exact cached PG17 used the synthetic read-only mount; local SQL and the non-root file check worked.");
+  }finally{
+    if(createRequested){
+      let found=await owned();
+      if(!created&&!found){
+        for(let check=0;check<3&&!found;check++){await delay(300);found=await owned();}
+      }
+      if(found){
+        if(created&&id.test(created)&&found!==created)throw Error("Disposable fit cleanup refused different resource");
+        await docker(["rm","--force","--volumes",found],15_000);
+      }
+      assert.equal(await owned(),undefined,"Disposable fit resource was not removed");
+    }
+    if(dirMade){
+      // Only the known files in this test-owned directory; never sweep the workspace.
+      await rm(join(work,"pg17-sodium-fixture.key"),{force:true});
+      await rm(join(work,"pg17-fixture.env"),{force:true});
+      await rmdir(work);
+    }
+  }
+}

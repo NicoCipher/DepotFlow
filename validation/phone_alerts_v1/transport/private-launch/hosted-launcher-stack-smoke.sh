@@ -7,18 +7,26 @@ umask 077
 [[ ${DEPOTFLOW_SETUP_STACK_SMOKE:-} == DISPOSABLE_HOSTED_RUNNER_ONLY ]]
 [[ ${RUNNER_TEMP:-} =~ ^/home/runner/work/_temp$ ]]
 [[ $(git rev-parse HEAD) == "$GITHUB_SHA" && "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+[[ $# -le 1 ]]
+case "${1:-}" in
+  "") mode=stack ;;
+  --pg17-fit-only) mode=pg17-fixture ;;
+  *) exit 1 ;;
+esac
 private_root=$(mktemp -d "$RUNNER_TEMP/depotflow-launch-proof-XXXXXXXX")
 trap 'rm -rf -- "$private_root"' EXIT
 mkdir "$private_root/home"
-curl --fail --silent --show-error --location --max-time 100 \
-  https://github.com/supabase/cli/releases/download/v2.119.0/supabase_2.119.0_linux_amd64.tar.gz \
-  --output "$private_root/official-supabase.tar.gz"
-printf '%s  %s\n' bf1c3ae93be98533eb8a3105dbf4564bd0b2d9dc24690d8a920f980ef975c1b4 \
-  "$private_root/official-supabase.tar.gz" | sha256sum --check --status
-tar -xzf "$private_root/official-supabase.tar.gz" --no-same-owner -C "$private_root" supabase supabase-go
-chmod 700 "$private_root/supabase" "$private_root/supabase-go"
+if [[ "$mode" == stack ]]; then
+  curl --fail --silent --show-error --location --max-time 100 \
+    https://github.com/supabase/cli/releases/download/v2.119.0/supabase_2.119.0_linux_amd64.tar.gz \
+    --output "$private_root/official-supabase.tar.gz"
+  printf '%s  %s\n' bf1c3ae93be98533eb8a3105dbf4564bd0b2d9dc24690d8a920f980ef975c1b4 \
+    "$private_root/official-supabase.tar.gz" | sha256sum --check --status
+  tar -xzf "$private_root/official-supabase.tar.gz" --no-same-owner -C "$private_root" supabase supabase-go
+  chmod 700 "$private_root/supabase" "$private_root/supabase-go"
+fi
 # Material bootstrap only: no enrollment process, app, phone or sender runs.
-node --input-type=module - "$private_root" <<'NODE'
+node --input-type=module - "$private_root" "$mode" <<'NODE'
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { request } from "node:http";
@@ -27,6 +35,7 @@ import { join } from "node:path";
 import { stat } from "node:fs/promises";
 import { cachedImages,cachedNetwork } from "./validation/phone_alerts_v1/transport/private-launch/cached-supabase-engine.mjs";
 import { proveHostedCachedPilotStack } from "./validation/phone_alerts_v1/transport/private-launch/codespace-enrollment-local-stack.mjs";
+import { verifyHostedPg17ReadonlyFit } from "./validation/phone_alerts_v1/transport/private-launch/hosted-pg17-readonly-fit.mjs";
 const dir=process.argv[2], home=join(dir,"home"), source=process.cwd();
 const cli=join(dir,"supabase");
 const localDb="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
@@ -60,45 +69,60 @@ const call=async(program,args,{cwd=dir,timeout=6000,engineHost,goBinary}={})=>{
     throw Error("Disposable native-stage command refused ("+(program==="docker"||program==="psql"||program==="ss"?program:"other")+")");
   }
 };
-for(const {tag,ref} of cachedImages){
-  // Explicit digest fetch occurs only on this disposable CI runner, before
-  // the boundary. Reuse a matching local content address when present.
-  if(!(await call("docker",["image","inspect","--format","{{.Id}}",ref]).catch(()=>null)))
-    await call("docker",["pull","--platform","linux/amd64",ref],{timeout:100_000});
-  const pinned=JSON.parse(await call("docker",["image","inspect","--format","{{json .}}",ref]));
-  assert.ok(pinned.Os==="linux"&&pinned.Architecture==="amd64"&&pinned.RepoDigests.includes(ref));
-  await call("docker",["image","tag",pinned.Id,tag]);
+const pg=cachedImages.find(({tag})=>tag==="public.ecr.aws/supabase/postgres:17.11.0.002");
+assert.ok(pg,"Expected exact PG17 cache pin");
+async function proveCachedPg(){
+  let image;
+  try{image=JSON.parse(await call("docker",["image","inspect","--format","{{json .}}",pg.tag]));}
+  catch{throw Error("Exact PG17 local image missing; fit-only mode never pulls");}
+  await verifyHostedPg17ReadonlyFit({dir,image,call});
 }
-const till=Date.now()+8*60_000;
-const admitted=()=>Date.now()<till;
-const proof=await proveHostedCachedPilotStack({
-  state:{source,dir},localDb,call,cli,admitted,
-  async probe(broker){
-    const socket=broker.host.slice("unix://".length);
-    assert.equal((await stat(socket)).mode&0o777,0o600);
-    const ask=(method,path)=>new Promise((yes,no)=>{
-      const q=request({socketPath:socket,method,path,timeout:3000},r=>{r.resume();r.once("end",()=>yes(r.statusCode));});
-      q.on("error",no);q.on("timeout",()=>q.destroy());q.end();
-    });
-    assert.equal(await ask("POST","/v1.48/images/create?fromImage=127.0.0.1:1/never-forward-this"),403);
-    assert.equal(await ask("POST","/v1.48/build"),403);
-    assert.equal(await ask("GET","/v1.48/containers/unrelated-private-container/json"),404);
-    assert.equal(broker.refusals().registry_pull_denied,1);
-    assert.equal(broker.refusals().image_build_denied,1);
-  },
-});
-try{
-  const value=await proof.status();
-  assert.match(value,/^API_URL="http:\/\/127[.]0[.]0[.]1:54321"$/m);
-  assert.match(value,/^DB_URL="postgresql:\/\/postgres:postgres@127[.]0[.]0[.]1:54322\/postgres"$/m);
-  assert.equal(await call("psql",[localDb,"-XAt","-c",
-    "select (to_regclass('private.business_memberships') is not null)::text"]),"true");
-  assert.equal(proof.refusals().registry_pull_denied,1,"Only the deliberate negative control may attempt a pull");
-  assert.equal(proof.refusals().image_build_denied,1);
-  console.log("PASS: one actual pinned Supabase stack started with six exact cached images while image pull/build and unrelated container access were refused.");
-}finally{
-  await proof.stop();
+if(process.argv[3]==="pg17-fixture"){
+  await proveCachedPg();
+  console.log("PG17 mount fit only; the full Supabase bootstrap and phone were not run.");
+}else{
+  assert.equal(process.argv[3],"stack");
+  for(const {tag,ref} of cachedImages){
+    // Explicit digest fetch occurs only on this disposable CI runner, before
+    // the boundary. Reuse a matching local content address when present.
+    if(!(await call("docker",["image","inspect","--format","{{.Id}}",ref]).catch(()=>null)))
+      await call("docker",["pull","--platform","linux/amd64",ref],{timeout:100_000});
+    const pinned=JSON.parse(await call("docker",["image","inspect","--format","{{json .}}",ref]));
+    assert.ok(pinned.Os==="linux"&&pinned.Architecture==="amd64"&&pinned.RepoDigests.includes(ref));
+    await call("docker",["image","tag",pinned.Id,tag]);
+    if(tag===pg.tag)await proveCachedPg();
+  }
+  const till=Date.now()+8*60_000;
+  const admitted=()=>Date.now()<till;
+  const proof=await proveHostedCachedPilotStack({
+    state:{source,dir},localDb,call,cli,admitted,
+    async probe(broker){
+      const socket=broker.host.slice("unix://".length);
+      assert.equal((await stat(socket)).mode&0o777,0o600);
+      const ask=(method,path)=>new Promise((yes,no)=>{
+        const q=request({socketPath:socket,method,path,timeout:3000},r=>{r.resume();r.once("end",()=>yes(r.statusCode));});
+        q.on("error",no);q.on("timeout",()=>q.destroy());q.end();
+      });
+      assert.equal(await ask("POST","/v1.48/images/create?fromImage=127.0.0.1:1/never-forward-this"),403);
+      assert.equal(await ask("POST","/v1.48/build"),403);
+      assert.equal(await ask("GET","/v1.48/containers/unrelated-private-container/json"),404);
+      assert.equal(broker.refusals().registry_pull_denied,1);
+      assert.equal(broker.refusals().image_build_denied,1);
+    },
+  });
+  try{
+    const value=await proof.status();
+    assert.match(value,/^API_URL="http:\/\/127[.]0[.]0[.]1:54321"$/m);
+    assert.match(value,/^DB_URL="postgresql:\/\/postgres:postgres@127[.]0[.]0[.]1:54322\/postgres"$/m);
+    assert.equal(await call("psql",[localDb,"-XAt","-c",
+      "select (to_regclass('private.business_memberships') is not null)::text"]),"true");
+    assert.equal(proof.refusals().registry_pull_denied,1,"Only the deliberate negative control may attempt a pull");
+    assert.equal(proof.refusals().image_build_denied,1);
+    console.log("PASS: one actual pinned Supabase stack started with six exact cached images while image pull/build and unrelated container access were refused.");
+  }finally{
+    await proof.stop();
+  }
+  assert.equal((await call("docker",["network","ls","--format","{{.Name}}"])).split("\n").includes(cachedNetwork),false);
+  console.log("PASS: bounded private Docker socket and its isolated local stack were removed.");
 }
-assert.equal((await call("docker",["network","ls","--format","{{.Name}}"])).split("\n").includes(cachedNetwork),false);
-console.log("PASS: bounded private Docker socket and its isolated local stack were removed.");
 NODE
