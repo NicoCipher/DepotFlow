@@ -14,8 +14,8 @@ const sessionCookie="__Host-df-phone-device";
 // Only the private authority/persistence adapter is replaced in disposable
 // CI. The checked-in controls, route, worker, scope checks and action are real.
 // This fixtures no endpoint delivery and stores no keys or endpoint data.
-export function guardEnrollmentTrace(child,token){
-  const forbidden=[endpoint,p256dh,auth,token];
+export function guardEnrollmentTrace(child,ticket){
+  const forbidden=[endpoint,p256dh,auth,ticket];
   let leaked=false;
   for(const [input,output] of [[child.stdout,process.stdout],[child.stderr,process.stderr]]){
     const lines=createInterface({input,crlfDelay:Infinity});
@@ -42,17 +42,17 @@ export async function installEnrollmentAuthorityFixture(ownerId,depotId){
   const original=await readFile(helper,"utf8");
   const anchor="  return null;\n}";
   assert.equal(original.split(anchor).length,2,"Inactive adapter anchor moved");
-  const token=randomBytes(32).toString("base64url");
-  const store=await stageDisposableEnrollmentStore(ownerId,depotId,token);
+  const ticket=randomBytes(32).toString("base64url");
+  const store=await stageDisposableEnrollmentStore(ownerId,depotId,ticket);
   const source='import { disposablePostgresEnrollment } from "../../../scripts/fixtures/phone-enrollment-store-pg.mjs";\n'+
     original.replace(anchor,"  return disposablePostgresEnrollment();\n}");
   try{
     await writeFile(helper,source);
-    return {token,store,env:store.env,async restore(){try{await writeFile(helper,original);}finally{store.restore();}}};
+    return {ticket,store,env:store.env,async restore(){try{await writeFile(helper,original);}finally{store.restore();}}};
   }catch(error){store.restore();throw error;}
 }
 
-export async function verifySignedPhoneEnrollment({owner,foreign,depotId,token,store}){
+export async function verifySignedPhoneDeviceAndEnrollment({owner,foreign,depotId,ticket,store}){
   const route=url+"/businesses/"+depotId;
   const worker=url+path+"worker-v1.js";
   const fake={endpoint,expirationTime:null,keys:{p256dh,auth}};
@@ -69,7 +69,7 @@ export async function verifySignedPhoneEnrollment({owner,foreign,depotId,token,s
       return retained;
     }});
   },fake);
-  async function bind(target,claim=token){
+  async function bind(target,claim=ticket){
     return target.evaluate(async ({path,depotId,ticket})=>{
       const res=await fetch(path,{method:"POST",credentials:"same-origin",redirect:"error",
         headers:{"Content-Type":"application/json","X-DepotFlow-Depot":depotId},
@@ -101,7 +101,7 @@ export async function verifySignedPhoneEnrollment({owner,foreign,depotId,token,s
     assert.equal((await bind(owner,"A".repeat(43))).status,404);
     const wrong=await owner.request.post(url+path+"device",{
       headers:{"Origin":"https://outside.invalid","Sec-Fetch-Site":"cross-site","X-DepotFlow-Depot":depotId},
-      data:{ticket:token},
+      data:{ticket},
     });
     assert.equal(wrong.status(),404);
     assert.equal(wrong.headers()["set-cookie"],undefined);
@@ -115,7 +115,7 @@ export async function verifySignedPhoneEnrollment({owner,foreign,depotId,token,s
     const cookie=observed[0];
     const proof=cookie.value;
     assert.match(proof,/^[A-Za-z0-9_-]{43}$/);
-    assert.ok(proof!==token);
+    assert.ok(proof!==ticket);
     assert.deepEqual([cookie.domain,cookie.path,cookie.secure,cookie.httpOnly,cookie.sameSite],
       ["127.0.0.1","/",true,true,"Strict"]);
     assert.ok(cookie.expires*1000>Date.now());
