@@ -25,8 +25,13 @@ for (const scenario of [
   { phase: "scope_preflight", code: 1 },
   { phase: "dependency_install", code: 7 },
   { phase: "local_stack_start", code: 9 },
+  { phase: "private_listener", code: 17, receipt: "listener login_write_failed\n", accepted: true },
+  { phase: "private_listener", code: 18, receipt: "listener login_write_failed\n" + canary + "\n", accepted: false },
 ]) {
   test("phase-only " + scenario.phase + " error preserves refusal and cleanup", (t) => {
+    const stagedListener = scenario.phase === "private_listener";
+    const basicLine = "DEPOTFLOW_SETUP_FAILED phase=" + scenario.phase;
+    const nodeLine = "DEPOTFLOW_SETUP_NODE_FAILED phase=listener reason=login_write_failed";
     const root = mkdtempSync(join(tmpdir(), "depotflow-launch-test-"));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const dir = join(root, "validation/phone_alerts_v1/transport/private-launch");
@@ -70,14 +75,16 @@ for (const scenario of [
       'case "$1:$2" in', "remote:*) echo https://github.com/NicoCipher/DepotFlow ;;",
       "rev-parse:HEAD) echo " + sha + " ;;",
       "rev-parse:--show-toplevel) echo " + quote(root) + " ;;",
-      "cat-file:*|diff:*) exit 0 ;;", "archive:*) " + archive + " ;;",
+      "cat-file:*|diff:*) exit 0 ;;", "show:*) echo fixture ;;", "archive:*) " + archive + " ;;",
       "*) exit 87 ;;", "esac",
     ].join("\n"));
     bin("gh", "echo NicoCipher");
     bin("node", [
       'case "$2" in',
       "verify) " + (scenario.phase === "scope_preflight" ? leakAndExit(5) : "echo " + sha) + " ;;",
-      "ports) exit 0 ;;", "*) exit 88 ;;", "esac",
+      "ports) exit 0 ;;",
+      "serve) " + (stagedListener ? "printf %s " + quote(scenario.receipt) + " >&4; " + leakAndExit(scenario.code) : "exit 88") + " ;;",
+      "*) exit 88 ;;", "esac",
     ].join("\n"));
     bin("jq", 'if [[ "$2" == .pin.sha ]]; then echo ' + sha + '; else echo 4102444800000; fi');
     bin("npm", scenario.phase === "dependency_install" ? leakAndExit(7) : "exit 0");
@@ -86,14 +93,21 @@ for (const scenario of [
       'printf "%s\\n" "$dir" >' + quote(observedPath),
       'printf "%s\\n" "$dir"',
     ].join("\n"));
-    for (const command of ["psql", "ss"]) bin(command, "exit 0");
+    const db = "supabase_db_depotflow-private-android-setup";
+    const kong = "supabase_kong_depotflow-private-android-setup";
+    bin("ss","exit 0");
+    bin("psql", 'if [[ "$*" == *server_version_num* ]]; then echo 17; fi');
     bin("docker", [
       'case "$1:$2" in', "network:inspect) exit 1 ;;",
+      "ps:--filter) printf '%s\\n' " + db + " " + kong + " ;;",
+      "port:" + db + ") echo '5432/tcp -> 127.0.0.1:54322' ;;",
+      "port:" + kong + ") echo '8000/tcp -> 127.0.0.1:54321' ;;",
       "network:create|network:rm|info:*|ps:*|volume:*) exit 0 ;;", "*) exit 89 ;;", "esac",
     ].join("\n"));
     bin("npx", [
-      'case "$3" in', "start) " + leakAndExit(9) + " ;;",
-      "stop) grep -qx " + quote("DEPOTFLOW_SETUP_FAILED phase=local_stack_start")
+      'case "$3" in', "start) " + (stagedListener ? "exit 0" : leakAndExit(9)) + " ;;",
+      "status) echo fixture ;;",
+      "stop) grep -qx " + quote(scenario.accepted ? nodeLine : basicLine)
         + " " + quote(reported) + " && echo ok >" + quote(stopSawReport) + " ;;",
       "*) exit 90 ;;", "esac",
     ].join("\n"));
@@ -113,13 +127,14 @@ for (const scenario of [
     }
     assert.ifError(r.error);
     assert.equal(r.status, scenario.code);
-    assert.equal(r.stdout, "");
-    assert.equal(readFileSync(reported, "utf8"), "DEPOTFLOW_SETUP_FAILED phase=" + scenario.phase + "\n");
+    if(stagedListener)assert.match(r.stdout,/^Ephemeral operator folder: \/tmp\/depotflow-android-private-[A-Za-z0-9]{8}\n$/);
+    else assert.equal(r.stdout, "");
+    assert.equal(readFileSync(reported, "utf8"), basicLine + "\n" + (scenario.accepted ? nodeLine + "\n" : ""));
     if (scenario.phase === "scope_preflight") {
       assert.equal(existsSync(observedPath), false);
     } else {
       assert.equal(existsSync(readFileSync(observedPath, "utf8").trim()), false);
     }
-    if (scenario.phase === "local_stack_start") assert.equal(readFileSync(stopSawReport, "utf8"), "ok\n");
+    if (scenario.phase === "local_stack_start" || stagedListener) assert.equal(readFileSync(stopSawReport, "utf8"), "ok\n");
   });
 }
