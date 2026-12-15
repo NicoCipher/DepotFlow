@@ -254,10 +254,13 @@ export async function startCachedSupabaseEngine({socket,work,admitted}){
       if(scoped.absent)return {status:404,message:"No such container: "+scoped.absent};
       if(method==="HEAD"&&endpoint==="/archive"){
         const probe=query.get("path")??"";
-        if(query.size!==1||!/^\/(?:var\/lib\/postgresql|etc\/postgresql|docker-entrypoint-initdb[.]d|tmp)(?:\/[a-zA-Z0-9_./-]+)?$/.test(probe)||
-          probe.length>250||resolve(probe)!==probe){
+        if(query.size!==1||!/^\/(?:[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*)?\/?$/.test(probe)||
+          probe.length>250||resolve(probe)!==probe.replace(/\/$/,"")&&probe!=="/"||
+          /^\/(?:run|var\/run|proc|sys|dev)(?:\/|$)/.test(probe)){
           note("archive_stat_path");return null;
         }
+        // Only metadata on this already authenticated disposable container;
+        // no archive content, exec or writes are available through this path.
         return call("/containers/"+scoped+"/archive?path="+encodeURIComponent(probe));
       }
       const suffix=endpoint==="/logs"?"?stdout=1&stderr=1&tail=50":
