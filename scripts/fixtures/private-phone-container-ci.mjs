@@ -9,6 +9,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { buildDisposablePhoneArtifact } from "./private-phone-pilot-app.mjs";
+import { exactOperatorProgram,exactOperatorBinary,localOperatorDockerEnv } from "../../validation/phone_alerts_v1/transport/private-launch/trusted-private-program.mjs";
 import { startDisposablePrivatePhoneRelay,startOperatorPrivatePhoneRelay } from "./private-phone-app-relay.mjs";
 
 const project="depotflow-business-browser-ci", api="http://127.0.0.1:54321";
@@ -17,20 +18,19 @@ const hash=/^[a-f0-9]{64}$/;
 const imageRef=/^sha256:[a-f0-9]{64}$/;
 const hostLib=/^\/(?:lib(?:64)?|usr\/lib(?:64)?)\//;
 
-function command(program,args,timeout=8000){
-  try{return execFileSync(program,args,{encoding:"utf8",stdio:["ignore","pipe","pipe"],timeout,maxBuffer:65536}).trim();}
+function command(program,args,timeout=8000,env=process.env){
+  try{return execFileSync(program,args,{encoding:"utf8",stdio:["ignore","pipe","pipe"],timeout,maxBuffer:65536,env}).trim();}
   catch{throw Error("Disposable launcher command refused");}
 }
-const docker=(args,timeout)=>command("docker",args,timeout);
 const exec=promisify(execFile);
-async function slow(program,args,ms,lease){
+async function slow(program,args,ms,lease,env){
   if(!lease)return command(program,args,ms);
   const cutoff=lease.admit()?.cutoff??0;
   if(cutoff<=Date.now())throw Error("Private operator lease closed");
-  try{return (await exec(program,args,{encoding:"utf8",timeout:Math.min(ms,cutoff-Date.now()),maxBuffer:65536})).stdout.trim();}
+  try{return (await exec(program,args,{encoding:"utf8",timeout:Math.min(ms,cutoff-Date.now()),maxBuffer:65536,env})).stdout.trim();}
   catch{throw Error("Disposable launcher command refused");}
 }
-function projectContainer(kind,project){
+function projectContainer(kind,project,docker){
   const [id,label]=docker(["inspect","--type","container","--format",
     '{{.Id}} {{index .Config.Labels "com.supabase.cli.project"}}',"supabase_"+kind+"_"+project]).split(" ");
   assert.ok(hash.test(id)&&label===project);
@@ -48,7 +48,7 @@ function pgBinary(){
   }
   throw Error("Pinned fixture runner native psql executable unavailable");
 }
-function pack(root,operator){
+function pack(root,operator,env){
   const artifact=join(process.cwd(),".next","standalone");
   assert.ok(existsSync(join(artifact,"server.js")));
   const app=join(root,"app");
@@ -59,7 +59,7 @@ function pack(root,operator){
   const libs=new Set();
   function trace(path){
     assert.ok(elf(path));
-    const text=command("/usr/bin/ldd",[path]);
+    const text=command("/usr/bin/ldd",[path],8000,env);
     assert.ok(!/not found/.test(text));
     for(const line of text.split("\n")){
       const linked=line.match(/(?:=>\s+|^\s*)(\/[^()\s]+)\s+\(/)?.[1];
@@ -81,7 +81,8 @@ function pack(root,operator){
     }
   }
   check(app);
-  const node=realpathSync(process.execPath), psql=pgBinary();
+  const node=operator?exactOperatorBinary(process.execPath):realpathSync(process.execPath),
+    psql=operator?exactOperatorProgram("psql"):pgBinary();
   if(operator){
     const binary=lstatSync(node);
     assert.ok(binary.uid===0&&(binary.mode&0o022)===0&&node.startsWith("/usr/"),"Untrusted operator Node");
@@ -132,10 +133,14 @@ export async function startPackagedOperatorPhoneApp({scopeEnv,depot,key,parent,l
 }
 
 async function startPackagedPhoneApp({scopeEnv,depot,until,key,parent,stack,lease}){
+  const dockerPath=lease?exactOperatorProgram("docker"):"docker";
+  const tarPath=lease?exactOperatorProgram("tar"):"tar";
+  const cmdEnv=lease?localOperatorDockerEnv(join(parent,"home")):process.env;
+  const docker=(args,timeout)=>command(dockerPath,args,timeout,cmdEnv);
+  const database=projectContainer("db",stack,docker), auth=projectContainer("kong",stack,docker);
   const temp=mkdtempSync(join(parent,"private-pilot-image-"));
   const root=join(temp,"root"), bundle=join(temp,"runtime.tar");
   const suffix=randomBytes(8).toString("hex"), network="df-private-phone-app-"+suffix;
-  const database=projectContainer("db",stack), auth=projectContainer("kong",stack);
   let image,net,container,relay,dbLinked=false,authLinked=false,stopped=false;
   const stop=async()=>{
     if(stopped)return;stopped=true;
@@ -156,10 +161,10 @@ async function startPackagedPhoneApp({scopeEnv,depot,until,key,parent,stack,leas
     if(!lease)await buildDisposablePhoneArtifact();
     else if(!lease.admit())throw Error("Phone operator lease closed");
     phase="artifact";
-    mkdirSync(root,{mode:0o755});pack(root,Boolean(lease));
-    await slow("tar",["-C",root,"-cf",bundle,"."],90000,lease);
+    mkdirSync(root,{mode:0o755});pack(root,Boolean(lease),cmdEnv);
+    await slow(tarPath,["-C",root,"-cf",bundle,"."],90000,lease,cmdEnv);
     phase="import";
-    image=await slow("docker",["import","--change","LABEL org.depotflow.scope=disposable-private-phone-app",bundle],90000,lease);
+    image=await slow(dockerPath,["import","--change","LABEL org.depotflow.scope=disposable-private-phone-app",bundle],90000,lease,cmdEnv);
     assert.match(image,imageRef);
     phase="isolated-network";
     net=docker(["network","create","--internal","--driver","bridge","--opt",
@@ -175,16 +180,16 @@ async function startPackagedPhoneApp({scopeEnv,depot,until,key,parent,stack,leas
     assert.ok(/^(\d{1,3}[.]){3}\d{1,3}$/.test(dbIP)&&/^(\d{1,3}[.]){3}\d{1,3}$/.test(authIP));
     phase="container-check";
     container=docker(["create","--pull","never","-i","--network",net,"--name",network+"-child",
-      "--user","65534:65534","--read-only","--cap-drop","ALL","--security-opt","no-new-privileges:true",
+      "--user","65534:65534","--log-driver","none","--read-only","--cap-drop","ALL","--security-opt","no-new-privileges:true",
       "--pids-limit","96","--no-healthcheck","--dns","127.0.0.1","--tmpfs","/tmp:rw,noexec,nosuid,nodev,size=16777216",
       "--entrypoint","/runtime/node",image,"/connector/private-phone-container-entry.mjs"]);
     assert.match(container,hash);
     assert.equal(docker(["inspect","--format",
-      "{{.Config.User}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.Privileged}} {{len .HostConfig.PortBindings}} {{len .HostConfig.Binds}} {{.Config.Tty}} {{.Image}}",
-      container]),"65534:65534 true false 0 0 false "+image);
+      "{{.Config.User}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.Privileged}} {{len .HostConfig.PortBindings}} {{len .HostConfig.Binds}} {{.Config.Tty}} {{.HostConfig.LogConfig.Type}} {{.Image}}",
+      container]),"65534:65534 true false 0 0 false none "+image);
     phase="bound-app-start";
     if(lease&&!lease.admit())throw Error("Phone operator lease closed");
-    const peer=spawn("docker",["start","--attach","--interactive",container],{stdio:["pipe","pipe","ignore"]});
+    const peer=spawn(dockerPath,["start","--attach","--interactive",container],{env:cmdEnv,stdio:["pipe","pipe","ignore"]});
     relay=await (lease?startOperatorPrivatePhoneRelay:startDisposablePrivatePhoneRelay)({lease,depot,until,peer,boot:{
       auth:authIP,db:dbIP,publicKey:key,
       role:scopeEnv.DEPOTFLOW_TEST_PHONE_DB_LOGIN,password:scopeEnv.DEPOTFLOW_TEST_PHONE_DB_PASSWORD,
@@ -192,7 +197,7 @@ async function startPackagedPhoneApp({scopeEnv,depot,until,key,parent,stack,leas
     }});
     assert.equal(docker(["inspect","--format","{{.State.Running}}",container]),"true");
     if(!lease)console.log("PASS: exact packaged production App is ready in the supervised non-root child with isolated Auth/PG and no published ports.");
-    return {relay,stop};
+    return {relay,stop,relayLogDriver:"none"};
   }catch{
     await stop();
     throw Error("Disposable packaged Phone App refused at "+phase);

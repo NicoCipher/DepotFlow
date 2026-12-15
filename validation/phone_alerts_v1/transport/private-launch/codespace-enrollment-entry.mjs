@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { exactOperatorProgram,exactOperatorBinary,localOperatorDockerEnv } from "./trusted-private-program.mjs";
 import { openReviewedOperatorEnrollmentGate } from "./codespace-enrollment-operator-gate.mjs";
 
 const repoPath=fileURLToPath(new URL("../../../../",import.meta.url));
@@ -41,7 +42,9 @@ function makeCall(state){
   return async(program,args,{cwd=state.dir,independent=false,timeout=6000}={})=>{
     const max=independent?timeout:Math.min(timeout,(state.gate?.admit()?.cutoff??0)-Date.now());
     if(max<1)throw Error("lease");
-    return (await run(program,args,{cwd,env:{...systemEnv,HOME:state.home},timeout:max,encoding:"utf8",
+    const bin=program.startsWith("/")?exactOperatorBinary(program):exactOperatorProgram(program);
+    const env=program==="docker"?localOperatorDockerEnv(state.home):{...systemEnv,HOME:state.home};
+    return (await run(bin,args,{cwd,env,timeout:max,encoding:"utf8",
       maxBuffer:256*1024,killSignal:"SIGTERM"})).stdout.trim();
   };
 }
@@ -98,6 +101,7 @@ async function runPilot(receipt){
     state.gate=await openReviewedOperatorEnrollmentGate({receiptPath:receipt,cwd:repoPath,revoke:closeIngress});
     const exact=state.gate.admit();
     if(!exact)throw Error("admission");
+    exactOperatorBinary(process.execPath);
     deadline=setTimeout(handle,exact.cutoff-Date.now());
     state.phase="isolated_source";
     state.dir=await mkdtemp("/tmp/depotflow-phone-operator-");

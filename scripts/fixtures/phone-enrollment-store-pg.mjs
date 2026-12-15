@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createCipheriv, createECDH, createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { exactOperatorProgram } from "../../validation/phone_alerts_v1/transport/private-launch/trusted-private-program.mjs";
 
 const api="http://127.0.0.1:54321", db="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 const schema="phone_enrollment_stage";
@@ -20,11 +21,11 @@ function guard(runtime=false){
     (runtime?process.env.DEPOTFLOW_TEST_PHONE_PRIVATE_DB==="127.0.0.1:54322"||process.env.DB_URL===db:
       process.env.DB_URL===db);
 }
-function psql(sql,role,pass,assertScoped=guard){
+function psql(sql,role,pass,assertScoped=guard,bin="psql"){
   if(!assertScoped(Boolean(role)))throw Error("Disposable store scope refused");
   const target=role?["-h","127.0.0.1","-p","54322","-d","postgres","-U",role]:[db];
   try{
-    return execFileSync("psql",[...target,"-XAtq","-v","ON_ERROR_STOP=1"],{
+    return execFileSync(bin,[...target,"-XAtq","-v","ON_ERROR_STOP=1"],{
       input:"\\set VERBOSITY sqlstate\n"+(sql.endsWith(";")?sql+"\n":sql+";\n"),
       encoding:"utf8",timeout:6000,stdio:["pipe","pipe","pipe"],
       env:{PATH:process.env.PATH,PGCONNECT_TIMEOUT:"3",...(role?{PGPASSWORD:pass}:{})},
@@ -76,7 +77,7 @@ function enrollmentAdapter(assertScoped,operatorOrigin){
     DEPOTFLOW_TEST_PHONE_PIN:deployment,DEPOTFLOW_TEST_PHONE_SEAL_KEY:sealKey }=process.env;
   if(!/^df_enroll_[0-9a-f]{12}$/.test(login??"")||!/^[A-Za-z0-9_-]{43}$/.test(password??"")||
     !/^fixture_[0-9a-f]{24}$/.test(deployment??"")||!/^[A-Za-z0-9_-]{43}$/.test(sealKey??""))return null;
-  const call=sql=>psql(sql,login,password,assertScoped);
+  const call=sql=>psql(sql,login,password,assertScoped,operatorOrigin?"/runtime/psql":"psql");
   const resolveExact=result=>{
     const scope=result?JSON.parse(result):null;
     return scope&&(!operatorOrigin||scope.origin===operatorOrigin)?scope:null;
@@ -129,9 +130,10 @@ async function stageStore({ownerId,depotId,ticket,origin,until,checkScope,operat
   assert.match(ownerId,uuid);
   assert.match(depotId,uuid);
   assert.match(ticket,/^[A-Za-z0-9_-]{43}$/);
-  const sql=(text,role,pass)=>psql(text,role,pass,checkScope);
+  const bin=operator?exactOperatorProgram("psql"):"psql";
+  const sql=(text,role,pass)=>psql(text,role,pass,checkScope,bin);
   // Rollback uses the already established administrator endpoint, never a caller-selected target.
-  const clean=(text)=>psql(text,undefined,undefined,()=>true);
+  const clean=(text)=>psql(text,undefined,undefined,()=>true,bin);
   const expiry=quote(new Date(until).toISOString())+"::timestamptz";
   const suffix=randomBytes(6).toString("hex");
   const login="df_enroll_"+suffix, deniedLogin="df_other_"+suffix;

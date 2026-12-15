@@ -77,3 +77,10 @@ test("operator CLI authenticates before it creates any private local project",as
   assert.equal(missing.stdout,"");
   assert.equal(missing.stderr,"DEPOTFLOW_PRIVATE_ENROLLMENT_FAILED phase=admission\n");
 });
+
+test("operator program resolution is independent of mutable PATH, and rejects arbitrary commands",async()=>{
+  const {exactOperatorProgram,exactOperatorBinary}=await import("./trusted-private-program.mjs");
+  assert.throws(()=>exactOperatorProgram("sh"),/Unknown private operator executable/);
+  assert.throws(()=>exactOperatorBinary("/tmp/not-a-reviewed-system-tool"));
+  assert.match(exactOperatorProgram("git"),/^\/usr\/(?:local\/)?bin\/git$/);
+});
