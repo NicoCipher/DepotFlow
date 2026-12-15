@@ -1,0 +1,39 @@
+import "server-only";
+import { cookies, headers } from "next/headers";
+import { getDepotPageSession, readDepotPageMemberships } from "@/lib/businesses/depot-page-session";
+import { isUuid } from "@/domain/ids";
+import { privatePhoneEnrollmentAdapter } from "./private-enrollment-adapter";
+
+type Surface="home"|"worker"|"change";
+export async function resolvePhoneEnrollment(surface:Surface,depotId?:string){
+  const adapter=privatePhoneEnrollmentAdapter();
+  if(!adapter||(depotId!==undefined&&!isUuid(depotId)))return null;
+  try{
+    const [request,jar]=await Promise.all([headers(),cookies()]);
+    if(surface==="worker"&&(request.get("service-worker")!=="script"||request.get("sec-fetch-site")!=="same-origin"))return null;
+    if(surface==="change"&&(request.get("sec-fetch-site")!=="same-origin"||!request.get("origin")))return null;
+    const proof=jar.get("__Host-df-phone-device")?.value;
+    if(!proof||!/^[A-Za-z0-9_-]{32,256}$/.test(proof))return null;
+    const {supabase,user,authError}=await getDepotPageSession();
+    if(authError||!user)return null;
+    const scope=await adapter.resolve({ownerId:user.id,depotId,deviceProof:proof});
+    if(!scope||scope.kind!=="private-phone-preview-v1"||scope.ownerId!==user.id||
+      !isUuid(scope.depotId)||!isUuid(scope.deviceId)||(depotId&&scope.depotId!==depotId)||
+      (scope.state!=="on"&&scope.state!=="off")||
+      !Number.isSafeInteger(scope.revision)||scope.revision<1||
+      !Number.isSafeInteger(scope.expiresAt)||scope.expiresAt<=Date.now()||
+      scope.expiresAt-Date.now()>30*60_000||!/^B[A-Za-z0-9_-]{86}$/.test(scope.applicationServerKey))return null;
+    const site=new URL(scope.origin);
+    const disposableLoopback=process.env.NODE_ENV==="development"&&process.env.GITHUB_ACTIONS==="true"&&
+      process.env.RUNNER_ENVIRONMENT==="github-hosted"&&
+      process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY==="I_VERIFY_DISPOSABLE_LOOPBACK_ONLY"&&
+      process.env.NEXT_PUBLIC_SUPABASE_URL==="http://127.0.0.1:54321"&&scope.origin==="http://127.0.0.1:3000";
+    if((site.protocol!=="https:"&&!disposableLoopback)||site.origin!==scope.origin||
+      request.get("host")!==site.host||
+      (surface==="change"&&request.get("origin")!==scope.origin))return null;
+    const memberships=await readDepotPageMemberships(supabase);
+    if(memberships.error||!memberships.data?.some(row=>row.business_id===scope.depotId&&
+      row.member_kind==="owner"&&row.business_status==="active"))return null;
+    return {adapter,scope,proof};
+  }catch{return null;}
+}
