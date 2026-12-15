@@ -2,7 +2,7 @@ import { CustomerIcon } from "@/components/customer-icon";
 import { depotHomeActionTargets, depotStockLinks } from "@/domain/depot-stock-links";
 import { DepotMasthead } from "@/components/depot-masthead";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { HomeAttention, type HomeAttentionTask } from "@/components/home-attention";
 import { formatNaira } from "@/domain/products";
 import { SalePriceCheck } from "@/components/sale-price-check";
@@ -129,10 +129,10 @@ function SaleHero({ href, priceBusinessId }: { href: string | null; priceBusines
 type TodaySales = { paid: number; value: number; count: number };
 
 function MoneyHighlights({ recordsHref, snapshot, recordsLabel = "View sales", title = "Today’s money",
-  paidLabel = "Money received", paidDescription = "Payments collected today, including old debts", compact = false,
+  paidLabel = "Money received", paidDescription = "Payments collected today, including old debts", compact = false, loading = false,
 }: {
   recordsHref: string; snapshot: TodaySales | null; recordsLabel?: string; title?: string;
-  paidLabel?: string; paidDescription?: string; compact?: boolean;
+  paidLabel?: string; paidDescription?: string; compact?: boolean; loading?: boolean;
 }) {
   const metrics = snapshot && [
     { label: compact ? "Total sales" : "Sales value", detail: "Includes unpaid sales", value: snapshot.value, icon: "sales" },
@@ -152,7 +152,7 @@ function MoneyHighlights({ recordsHref, snapshot, recordsLabel = "View sales", t
       </Link>
     </div>
     {metrics === null ? <p role="status" className="rounded-2xl border border-stone-200 bg-white p-4 text-sm text-stone-700">
-      Couldn’t load today’s totals. You can still open Records.
+      {loading ? "Loading today’s totals." : "Couldn’t load today’s totals. You can still open Records."}
     </p> : <dl className="grid grid-cols-2 gap-2.5">
       {metrics.map(({ label, detail, value, icon }) => <div key={icon}
         className={`flex min-w-0 flex-col rounded-2xl border px-3 pb-3.5 pt-3 sm:p-3.5 ${icon === "wallet" ? "border-emerald-200 bg-emerald-50" : "border-stone-200 bg-white"}`}>
@@ -176,7 +176,7 @@ function ShopHomeLayout({ dayLabel, shopName, headerAction, sale, money,
   targets, navigation, footer,
 }: {
   dayLabel: string; shopName?: string; headerAction?: ReactNode;
-  sale: ReactNode; money: Parameters<typeof MoneyHighlights>[0]; targets: HomeTargets; navigation: HomeLinks;
+  sale: ReactNode; money: ReactNode; targets: HomeTargets; navigation: HomeLinks;
   footer?: ReactNode;
 }) {
   return (
@@ -201,7 +201,7 @@ function ShopHomeLayout({ dayLabel, shopName, headerAction, sale, money,
             {homeActions.map(action => <QuickAction key={action.id} action={action} target={targets[action.id]}/>)}
           </div>
         </section>
-        <div className="min-w-0 md:col-start-2 md:row-start-1"><MoneyHighlights {...money}/></div>
+        <div className="min-w-0 md:col-start-2 md:row-start-1">{money}</div>
       </div>
       <nav aria-label="Shop pages" className="flex flex-wrap gap-2">
         {homeLinks.map(label => <Link key={label} href={navigation[label]} className="depot-flow-control no-underline">{label}</Link>)}
@@ -211,21 +211,30 @@ function ShopHomeLayout({ dayLabel, shopName, headerAction, sale, money,
   );
 }
 
+async function DepotTodayMoney({ today, ...props }: Omit<Parameters<typeof MoneyHighlights>[0], "snapshot"> & {
+  today: Promise<TodaySales | null>;
+}) {
+  return <MoneyHighlights {...props} snapshot={await today}/>;
+}
+
 export function DepotDashboard({ businessId, businessName, ownerId, canResume, dayLabel, canSell, canSwitch, today, canReceive, canPay, canIntake, firstPriceCount = 0 }: {
-  businessId: string; businessName: string; ownerId: string; canResume: boolean; dayLabel: string; canSell: boolean; canSwitch: boolean; today: TodaySales | null;
+  businessId: string; businessName: string; ownerId: string; canResume: boolean; dayLabel: string; canSell: boolean; canSwitch: boolean; today: Promise<TodaySales | null>;
   canReceive: boolean; canPay: boolean; canIntake: boolean; firstPriceCount?: number;
 }) {
   const base = `/businesses/${businessId}`;
   const targets: HomeTargets = depotHomeActionTargets(base,{ canReceive, canPay, canIntake, firstPriceCount });
+  const money = { recordsHref: `${base}/records?range=today`, recordsLabel: "View sales",
+    title: "Today’s sales", paidLabel: "Paid for drinks", compact: true,
+    paidDescription: "Drink payments only. Excludes deposits and old debt." };
   return <ShopHomeLayout dayLabel={dayLabel} shopName={businessName}
     headerAction={canSwitch && <Link href="/businesses" className="depot-flow-control">Switch depot <HomeIcon name="arrow" size={17}/></Link>}
     sale={<><SaleHero href={canSell ? `${base}/sales` : null} priceBusinessId={businessId}/>
       <HomeAttention ownerId={ownerId} businessId={businessId} canResume={canResume}
         tasks={firstPriceCount>0 ? [{ id:"prices", icon:"tag", title:"Set selling prices", action:"Set prices", amount:firstPriceCount,
           note:`${firstPriceCount} ${firstPriceCount===1?"drink":"drinks"} to price`, href:depotStockLinks(base).pendingPrices }] : []}/></>}
-    money={{ recordsHref: `${base}/records?range=today`, recordsLabel: "View sales",
-      title: "Today’s sales", paidLabel: "Paid for drinks", compact: true,
-      paidDescription: "Drink payments only. Excludes deposits and old debt.", snapshot: today }}
+    money={<Suspense fallback={<MoneyHighlights {...money} snapshot={null} loading/>}>
+      <DepotTodayMoney {...money} today={today}/>
+    </Suspense>}
     targets={targets} navigation={{ Customers: `${base}/customers`, Stock: `${base}/stock`,
       Records: `${base}/records`, "Deposit prices": `${base}/deposit-prices` }}/>;
 }
@@ -259,7 +268,7 @@ export function HomeDashboard({
 
   return <ShopHomeLayout dayLabel={dayLabel}
     sale={<><SaleHero href="/record-sale"/><HomeAttention ownerId={ownerId} canResume tasks={tasks}/></>}
-    money={{ recordsHref: "/sales", snapshot: { paid: snapshot.received, value: snapshot.sales_value, count: snapshot.sales_count } }}
+    money={<MoneyHighlights recordsHref="/sales" snapshot={{ paid: snapshot.received, value: snapshot.sales_value, count: snapshot.sales_count }}/>}
     targets={originalTargets} navigation={{ Customers: "/customers", Stock: "/stock", Records: "/sales", "Deposit prices": "/empties-rules" }}
     footer={
       <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-200 pt-5 text-sm text-stone-600">
