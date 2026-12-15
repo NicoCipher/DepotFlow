@@ -87,6 +87,85 @@ async function login(page, email, password) {
   await page.waitForURL("**/businesses", { timeout: 15000 });
   await page.getByRole("heading", { name: "Choose your depot" }).waitFor();
 }
+async function rehearseLegacyRetailPrice(browser, email, password, userId, customerId, crateId) {
+  // The already-signed synthetic legacy owner and scoped triggers seed only this product.
+  const productId = randomUUID();
+  const productName = "Legacy Retail Test Drink";
+  const businessId = sql("select business_id from private.legacy_write_scope_gate where enabled is true");
+  assert.match(businessId, /^[0-9a-f-]{36}$/);
+  sql(`begin;
+    select set_config('request.jwt.claim.sub','${userId}',true);
+    insert into public.products(id,business_id,name,bottles_per_crate,full_crate_price,bottle_price,bottles_returnable,crate_type_id)
+      values ('${productId}','${businessId}','${productName}',20,2050,150,false,'${crateId}');
+    insert into public.stock(product_id,business_id,total_bottles) values ('${productId}','${businessId}',40);
+    commit;`);
+  const stock = () => Number(sql(`select total_bottles from public.stock where product_id='${productId}' and business_id='${businessId}'`));
+  const saleCount = () => Number(sql(`select count(*) from public.sales where customer_id='${customerId}' and business_id='${businessId}'`));
+  const stockBefore = stock();
+  const salesBefore = saleCount();
+  assert.equal(stockBefore, 40);
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  try {
+    const page = await context.newPage();
+    await login(page, email, password);
+    const route = APP + "/record-sale";
+    assert.equal((await page.goto(route))?.status(), 200);
+    assert.equal(page.url(), route, "The legacy shop route must not fall through to a tenant sale");
+    const reviewApi = APP + "/api/sales/review";
+    let reviewRequests = 0;
+    page.on("request", request => { if (request.url() === reviewApi && request.method() === "POST") reviewRequests++; });
+    await page.getByRole("button", { name: /^Legacy E2E fixture\b/ }).click();
+    const pricing = page.getByRole("group", { name: "Pricing for the next drink" });
+    const retail = pricing.getByRole("button", { name: /^Retail\b/ });
+    const wholesale = pricing.getByRole("button", { name: /^Wholesale\b/ });
+    const drink = page.getByRole("list", { name: "Available drinks to choose" }).getByRole("button", { name: new RegExp(productName) });
+    await drink.waitFor();
+    assert.equal(await retail.getAttribute("aria-pressed"), "false");
+    assert.equal(await wholesale.getAttribute("aria-pressed"), "false");
+    assert.equal(await drink.isDisabled(), true);
+    await drink.evaluate(button => button.click());
+    assert.equal(await page.getByRole("button", { name: /Review|Confirm & save sale/ }).count(), 0);
+    assert.equal(reviewRequests, 0);
+    assert.equal(stock(), stockBefore);
+    assert.equal(saleCount(), salesBefore);
+
+    await retail.click();
+    await drink.click();
+    await page.locator("#sale-bottles").fill("1");
+    await page.getByRole("status", { name: "Selected quantity" }).getByText("₦150", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Add to sale", exact: true }).click();
+    await page.getByRole("button", { name: "Next: Empty returns", exact: true }).click();
+    // The fixture is a non-returnable single bottle, so no empties are expected.
+    await page.getByRole("group", { name: "How the customer paid" }).getByRole("button", { name: "Transfer", exact: true }).click();
+    await page.getByRole("button", { name: "Full", exact: true }).click();
+    const reviewResponse = page.waitForResponse(response => response.url() === reviewApi && response.request().method() === "POST");
+    await page.getByRole("button", { name: "Review · Collect ₦150", exact: true }).click();
+    const review = await reviewResponse;
+    assert.equal(review.status(), 200);
+    const quoted = (await review.json()).catalog.products.find(product => product.id === productId);
+    assert.ok(quoted);
+    assert.deepEqual([quoted.bottle_price, quoted.full_crate_price, quoted.bottles_per_crate, quoted.available], [150, 2050, 20, stockBefore]);
+    await page.getByRole("region", { name: "Sale overview" }).getByText("₦150", { exact: true }).waitFor();
+    assert.equal(stock(), stockBefore);
+    assert.equal(saleCount(), salesBefore);
+    await page.getByRole("button", { name: "Continue to save", exact: true }).click();
+    await page.getByRole("button", { name: "Confirm & save sale", exact: true }).click();
+    await page.getByRole("heading", { name: "Sale recorded", exact: true }).waitFor();
+    const receipt = page.getByRole("link", { name: "View & share customer receipt", exact: true });
+    const receiptPath = await receipt.getAttribute("href");
+    const saleId = receiptPath?.match(/^\/receipts\/sale\/([0-9a-f-]{36})$/)?.[1];
+    assert.ok(saleId);
+    assert.equal(sql(`select total_amount||'|'||paid_amount from public.sales where id='${saleId}' and customer_id='${customerId}' and business_id='${businessId}'`), "150|150");
+    assert.equal(sql(`select total_bottles||'|'||line_total from public.sale_items where sale_id='${saleId}' and product_id='${productId}'`), "1|150");
+    assert.equal(stock(), stockBefore - 1);
+    assert.equal(saleCount(), salesBefore + 1);
+    assert.equal((await page.goto(APP + receiptPath))?.status(), 200);
+    await page.getByRole("table", { name: "Drinks purchased" }).getByRole("row", { name: new RegExp(productName) }).getByText("₦150", { exact: true }).waitFor();
+    console.log("PASS: legacy /record-sale blocks unchosen pricing and saves one explicit Retail bottle at ₦150, matching review, stock and receipt.");
+  } finally {
+    await context.close();
+  }
+}
 async function rehearseLegacyEmptyCrateRecovery(browser, email, password, crateId, nonLegacyEmail) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   try {
@@ -2279,6 +2358,7 @@ try {
   }
   assert.equal((await ownerBPage.goto(historyPath))?.status(), 404);
   console.log("PASS: recent linked customer sales follow business dates without showing another customer's sales.");
+  await rehearseLegacyRetailPrice(browser, legacyEmail, password, legacyUser.data.user.id, legacyCustomerId, legacyCountCrateId);
   await openingContext.close();
   await ownerBContext.close();
 } finally {
