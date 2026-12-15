@@ -40,6 +40,50 @@ export function verifyPg17BeforeStart(observed,{plan,source}){
     [source,target,false],"The actual staged synthetic bind must be read-only");
 }
 
+const diagnosticStatus = new Set(["created","running","exited","dead","restarting","removing","paused"]);
+const diagnosticExit = new Set(["0","1","2","126","127","137","143"]);
+const diagnosticProbe = new Set(["accepting","rejecting","no_response","unavailable"]);
+const diagnosticTimeout = 1500;
+
+export async function diagnosePg17ReadinessFailure({created,owned,docker}){
+  const report={state:"blocked",exit:"unreadable",oom:"unreadable",pid:"not_run",socket:"not_run",tcp:"not_run"};
+  if(typeof created!=="string"||!id.test(created))return report;
+
+  let fields;
+  try{
+    if(await owned(diagnosticTimeout)!==created)return report;
+    fields=(await docker(["inspect","--format",
+      "{{.Id}} {{.HostConfig.NetworkMode}} {{.HostConfig.LogConfig.Type}} {{len .HostConfig.PortBindings}} {{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}",
+      created],diagnosticTimeout)).split(" ");
+  }catch{return report;}
+  const [actualId,network,logDriver,portCount,status,exit,oom]=fields;
+  if(fields.length!==7||actualId!==created||network!=="none"||logDriver!=="none"||portCount!=="0")return report;
+  report.state=diagnosticStatus.has(status)?status:"unreadable";
+  report.exit=diagnosticExit.has(exit)?exit:/^(?:0|[1-9][0-9]{0,2})$/u.test(exit)&&Number(exit)<=255?"other":"unreadable";
+  report.oom=oom==="true"||oom==="false"?oom:"unreadable";
+  if(status!=="running")return report;
+
+  const exec=async(args)=>{
+    try{return await docker(["exec","--user","postgres",created,...args],diagnosticTimeout);}
+    catch{return undefined;}
+  };
+  const check=async(host)=>{
+    // Discard in-container output; convert libpq's result to fixed words.
+    const status=await exec(["/bin/sh","-c",
+      'pg_isready -q -t 1 -h "$1" -p 5432 -U postgres -d postgres >/dev/null 2>&1; case $? in 0) echo accepting;; 1) echo rejecting;; 2) echo no_response;; *) echo unavailable;; esac',
+      "depotflow-pg17-fit",host]);
+    return diagnosticProbe.has(status)?status:"unavailable";
+  };
+  const [pid,socket,tcp]=await Promise.all([
+    exec(["cat","/proc/1/comm"]),check("/var/run/postgresql"),check("127.0.0.1"),
+  ]);
+  report.pid=pid==="postgres"?"postgres":pid==="sh"||pid==="bash"||pid==="dash"||pid==="docker-entrypoi"?"wrapper":
+    typeof pid==="string"&&/^[a-zA-Z0-9_.-]{1,15}$/u.test(pid)?"other":"unreadable";
+  report.socket=socket;
+  report.tcp=tcp;
+  return report;
+}
+
 export async function verifyHostedPg17ReadonlyFit({dir,image,call}){
   if(process.env.GITHUB_ACTIONS!=="true"||process.env.RUNNER_ENVIRONMENT!=="github-hosted"||
     process.env.CODESPACES==="true"||process.env.DEPOTFLOW_SETUP_STACK_SMOKE!=="DISPOSABLE_HOSTED_RUNNER_ONLY"||
@@ -50,8 +94,8 @@ export async function verifyHostedPg17ReadonlyFit({dir,image,call}){
   const resource="depotflow-pg17-ro-"+nonce, selector="label="+label+"="+nonce;
   let created, createRequested=false, dirMade=false, authFile, material;
   const docker=(args,timeout)=>call("docker",args,{timeout});
-  const owned=async()=>{
-    const values=(await docker(["ps","-aq","--no-trunc","--filter",selector])).split("\n").filter(Boolean);
+  const owned=async(timeout)=>{
+    const values=(await docker(["ps","-aq","--no-trunc","--filter",selector],timeout)).split("\n").filter(Boolean);
     if(values.length>1||values.some(x=>!id.test(x)))throw Error("Disposable fit resource changed identity");
     return values[0];
   };
@@ -97,6 +141,11 @@ export async function verifyHostedPg17ReadonlyFit({dir,image,call}){
         ready=true;
       }
       catch{await delay(400);}
+    }
+    if(!ready){
+      const report=await diagnosePg17ReadinessFailure({created,owned,docker});
+      const summary=Object.entries(report).map(([key,value])=>key+"="+value).join(" ");
+      console.error("PG17_FIT_READINESS_DIAGNOSTIC "+summary);
     }
     assert.equal(ready,true,"The disposable PG17 process did not become ready");
     const uid=await exec(["id","-u"]);
