@@ -51,7 +51,7 @@ export async function installEnrollmentAuthorityFixture(ownerId,depotId,origin){
   }catch(error){store.restore();throw error;}
 }
 
-export async function verifySignedPhonePilotPrivateMethods({owner,foreign,depotId,ticket,store,url="http://127.0.0.1:3000"}){
+export async function verifySignedPhonePilotOperatorHandoff({owner,foreign,depotId,ticket,store,url="http://127.0.0.1:3000",visibleHandoff=false}){
   const route=url+"/businesses/"+depotId;
   const worker=url+path+"worker-v1.js";
   const fake={endpoint,expirationTime:null,keys:{p256dh,auth}};
@@ -105,9 +105,24 @@ export async function verifySignedPhonePilotPrivateMethods({owner,foreign,depotI
     assert.equal(wrong.status(),404);
     assert.equal(wrong.headers()["set-cookie"],undefined);
     assert.equal(store.hasPendingBinding(),true);
-    const pair=await Promise.all([bind(owner),bind(owner)]);
-    assert.deepEqual(pair.map(r=>r.status).sort(),[204,404]);
-    assert.ok(pair.every(r=>r.body===""&&r.cache==="private, no-store"));
+    if(visibleHandoff){
+      await owner.goto(url+"/pilot-device");
+      await owner.getByLabel("Private device code").fill(ticket);
+      const claim=owner.waitForResponse(r=>r.url()===url+"/pilot-device"&&r.request().method()==="POST");
+      await owner.getByRole("button",{name:"Link device",exact:true}).click();
+      const accepted=await claim;
+      assert.equal(accepted.status(),303);
+      assert.equal((await accepted.allHeaders()).location,"/businesses/"+depotId);
+      await owner.waitForURL(url+"/businesses/"+depotId);
+      assert.equal((await owner.getByLabel("Private device code").count()),0);
+      const replay=await bind(owner);
+      assert.equal(replay.status,404);
+      console.log("PASS: visible private one-device code was redeemed by the signed browser without a secret in any URL.");
+    }else{
+      const pair=await Promise.all([bind(owner),bind(owner)]);
+      assert.deepEqual(pair.map(r=>r.status).sort(),[204,404]);
+      assert.ok(pair.every(r=>r.body===""&&r.cache==="private, no-store"));
+    }
     assert.equal(store.hasPendingBinding(),false);
     const observed=(await owner.context().cookies()).filter(c=>c.name===sessionCookie);
     assert.equal(observed.length,1);
