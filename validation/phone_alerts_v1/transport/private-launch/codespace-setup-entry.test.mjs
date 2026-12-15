@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -54,11 +54,12 @@ function fixture(t,{visibility="private",badKey=false}={}){
   return {bin,scope,status,login,signupRestored,selectionRestored};
 }
 
-async function launch(f){
-  const child=spawn(process.execPath,[entry,"serve",f.scope,name,f.status,f.login],{
-    env:{PATH:f.bin+":/usr/bin:/bin"},stdio:["ignore","pipe","pipe","ignore","pipe"],
+async function launch(f,{mode="serve",input}={}){
+  const child=spawn(process.execPath,[entry,mode,f.scope,name,f.status,f.login],{
+    env:{PATH:f.bin+":/usr/bin:/bin"},stdio:[input===undefined?"ignore":"pipe","pipe","pipe","ignore","pipe"],
     timeout:7000,
   });
+  if(input!==undefined){child.stdin.on("error",()=>{});child.stdin.end(input);}
   const streams={out:"",error:"",receipt:""};
   for(const [i,key] of [[1,"out"],[2,"error"],[4,"receipt"]]){
     child.stdio[i].setEncoding("utf8");
@@ -77,6 +78,51 @@ test("real setup entry rejects local key shape without echoing its value",async 
   const p=fixture(t,{badKey:true});
   assert.deepEqual(await launch(p),{code:1,signal:null,out:"",error:"",receipt:"local_status key_shape_invalid\n"});
 });
+
+
+test("real capture writes only canonical credentials in an exclusive owner-only record",async t=>{
+  const p=fixture(t);
+  const source=readFileSync(p.status,"utf8")+"\n";
+  rmSync(p.status);
+  const input="JWT_SECRET="+fieldCanary+"\n"+source+"ANON_KEY="+fieldCanary+"\n";
+  assert.deepEqual(await launch(p,{mode:"capture-status",input}),{code:0,signal:null,out:"",error:"",receipt:""});
+  assert.equal(statSync(p.status).mode&0o777,0o600);
+  assert.equal(statSync(p.status).uid,process.getuid());
+  assert.equal(statSync(p.status).nlink,1);
+  assert.equal(readFileSync(p.status,"utf8"),source);
+  assert.equal(existsSync(p.status+".pending"),false);
+  // Exact publication refuses replacement and never forwards bytes.
+  assert.deepEqual(await launch(p,{mode:"capture-status",input}),
+    {code:1,signal:null,out:"",error:"",receipt:"local_status record_publish_failed\n"});
+  assert.equal(readFileSync(p.status,"utf8"),source);
+  assert.equal(existsSync(p.status+".pending"),false);
+});
+
+test("real capture rejects over-cap input before publishing anything",async t=>{
+  const p=fixture(t);
+  const input=readFileSync(p.status,"utf8")+"\n"+fieldCanary.repeat(1024);
+  rmSync(p.status);
+  assert.deepEqual(await launch(p,{mode:"capture-status",input}),
+    {code:1,signal:null,out:"",error:"",receipt:"local_status record_size_invalid\n"});
+  assert.equal(existsSync(p.status),false);
+  assert.equal(existsSync(p.status+".pending"),false);
+});
+
+for(const [label,reason,prepare] of [
+  ["missing","record_open_failed",p=>rmSync(p.status)],
+  ["symlink","record_open_failed",p=>{rmSync(p.status);symlinkSync(p.scope,p.status);}],
+  ["directory","record_type_invalid",p=>{rmSync(p.status);mkdirSync(p.status);}],
+  ["fifo","record_type_invalid",p=>{rmSync(p.status);assert.equal(spawnSync("/usr/bin/mkfifo",[p.status]).status,0);}],
+  ["wide mode","record_access_invalid",p=>chmodSync(p.status,0o640)],
+  ["oversize file","record_size_invalid",p=>writeFileSync(p.status,fieldCanary.repeat(1024))],
+]){
+  test("real serving rejects "+label+" status with only the fixed reason",async t=>{
+    const p=fixture(t);
+    prepare(p);
+    assert.deepEqual(await launch(p),{code:1,signal:null,out:"",error:"",receipt:"local_status "+reason+"\n"});
+    assert.equal(existsSync(p.login),false);
+  });
+}
 
 test("the real bound listener stops before gate restore if login writing fails",{skip:!hosted},async t=>{
   const p=fixture(t);

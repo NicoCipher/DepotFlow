@@ -26,12 +26,16 @@ for (const scenario of [
   { phase: "dependency_install", code: 7 },
   { phase: "local_stack_start", code: 9 },
   { phase: "private_listener", code: 17, receipt: "listener login_write_failed\n", accepted: true },
+  { phase: "local_status", code: 19, receipt: "local_status record_publish_failed\n", accepted: true },
   { phase: "private_listener", code: 18, receipt: "listener login_write_failed\n" + canary + "\n", accepted: false },
 ]) {
   test("phase-only " + scenario.phase + " error preserves refusal and cleanup", (t) => {
     const stagedListener = scenario.phase === "private_listener";
+    const captureFailure = scenario.phase === "local_status";
+    const needsStack = stagedListener || captureFailure;
     const basicLine = "DEPOTFLOW_SETUP_FAILED phase=" + scenario.phase;
-    const nodeLine = "DEPOTFLOW_SETUP_NODE_FAILED phase=listener reason=login_write_failed";
+    const nodeLine = captureFailure?"DEPOTFLOW_SETUP_NODE_FAILED phase=local_status reason=record_publish_failed":
+      "DEPOTFLOW_SETUP_NODE_FAILED phase=listener reason=login_write_failed";
     const root = mkdtempSync(join(tmpdir(), "depotflow-launch-test-"));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const dir = join(root, "validation/phone_alerts_v1/transport/private-launch");
@@ -83,6 +87,7 @@ for (const scenario of [
       'case "$2" in',
       "verify) " + (scenario.phase === "scope_preflight" ? leakAndExit(5) : "echo " + sha) + " ;;",
       "ports) exit 0 ;;",
+      "capture-status) cat >/dev/null; " + (captureFailure ? "printf %s " + quote(scenario.receipt) + " >&4; " + leakAndExit(scenario.code) : "exit 0") + " ;;",
       "serve) " + (stagedListener ? "printf %s " + quote(scenario.receipt) + " >&4; " + leakAndExit(scenario.code) : "exit 88") + " ;;",
       "*) exit 88 ;;", "esac",
     ].join("\n"));
@@ -105,7 +110,7 @@ for (const scenario of [
       "network:create|network:rm|info:*|ps:*|volume:*) exit 0 ;;", "*) exit 89 ;;", "esac",
     ].join("\n"));
     bin("npx", [
-      'case "$3" in', "start) " + (stagedListener ? "exit 0" : leakAndExit(9)) + " ;;",
+      'case "$3" in', "start) " + (needsStack ? "exit 0" : leakAndExit(9)) + " ;;",
       "status) echo fixture ;;",
       "stop) grep -qx " + quote(scenario.accepted ? nodeLine : basicLine)
         + " " + quote(reported) + " && echo ok >" + quote(stopSawReport) + " ;;",
@@ -135,6 +140,6 @@ for (const scenario of [
     } else {
       assert.equal(existsSync(readFileSync(observedPath, "utf8").trim()), false);
     }
-    if (scenario.phase === "local_stack_start" || stagedListener) assert.equal(readFileSync(stopSawReport, "utf8"), "ok\n");
+    if (scenario.phase === "local_stack_start" || needsStack) assert.equal(readFileSync(stopSawReport, "utf8"), "ok\n");
   });
 }

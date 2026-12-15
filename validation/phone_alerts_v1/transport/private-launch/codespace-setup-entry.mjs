@@ -1,7 +1,7 @@
 // Staging-only entry point. The launcher owns the independent signed-scope
 // record and starts a disposable local stack; never trust a request-side pin.
 import { execFileSync } from "node:child_process";
-import { constants, closeSync, fstatSync, openSync, readFileSync, writeFileSync, writeSync } from "node:fs";
+import { constants, closeSync, fstatSync, linkSync, openSync, readSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { randomBytes, randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { privateAppOrigin } from "./private-app-origin.mjs";
@@ -13,15 +13,7 @@ const [, ,mode,scopeFile,name,localStatusFile,loginFile]=process.argv;
 const apiOrigin="http://127.0.0.1:54321";
 const db="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 const sh=(bin,args)=>execFileSync(bin,args,{encoding:"utf8",timeout:8_000,stdio:["ignore","pipe","ignore"]}).trim();
-const privateRead=(path)=>{
-  const fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW);
-  try{
-    const info=fstatSync(fd);
-    if(!info.isFile()||(info.mode&0o077)!==0||info.uid!==process.getuid()||info.size>16_384)throw Error("Invalid private setup record");
-    return readFileSync(fd,"utf8");
-  }finally{closeSync(fd);}
-};
-const scope=()=>JSON.parse(privateRead(scopeFile));
+
 const ports=()=>sh("gh",["codespace","ports","--codespace",name,"--json","browseUrl,sourcePort,visibility"]);
 const checkedOrigin=()=>{
   const p=scope();
@@ -45,11 +37,85 @@ const checkedAsync=async (phase,reason,fn)=>{
   try{return await fn();}catch{throw new SetupFailure(phase,reason);}
 };
 
+const MAX_RECORD_BYTES=16_384;
+const readBounded=(fd)=>{
+  const buffer=Buffer.alloc(MAX_RECORD_BYTES+1);
+  let bytes=0;
+  while(bytes<buffer.length){
+    const n=checked("local_status","record_read_failed",()=>readSync(fd,buffer,bytes,buffer.length-bytes,null));
+    if(n===0)break;
+    bytes+=n;
+  }
+  if(bytes===0||bytes>MAX_RECORD_BYTES)throw new SetupFailure("local_status","record_size_invalid");
+  return {bytes,text:buffer.subarray(0,bytes).toString("utf8")};
+};
+const privateRead=(path)=>{
+  // Nonblocking open allows fstat to reject even a FIFO before any read.
+  const fd=checked("local_status","record_open_failed",()=>openSync(path,
+    constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK));
+  try{
+    const info=checked("local_status","record_read_failed",()=>fstatSync(fd));
+    if(!info.isFile())throw new SetupFailure("local_status","record_type_invalid");
+    if((info.mode&0o077)!==0||info.uid!==process.getuid())throw new SetupFailure("local_status","record_access_invalid");
+    if(info.size===0||info.size>MAX_RECORD_BYTES)throw new SetupFailure("local_status","record_size_invalid");
+    const result=readBounded(fd);
+    if(result.bytes!==info.size)throw new SetupFailure("local_status","record_read_failed");
+    return result.text;
+  }finally{checked("local_status","record_read_failed",()=>closeSync(fd));}
+};
+const scope=()=>JSON.parse(privateRead(scopeFile));
+const readStatus=envFile=>{
+  const exact=(key,pattern)=>{
+    const lines=envFile.split("\n").filter(v=>v.startsWith(key+"="));
+    assert.equal(lines.length,1,"Local setup status incomplete");
+    const value=lines[0].slice(key.length+1).replace(/^"([^"]*)"$/,"$1");
+    assert.ok(pattern.test(value),"Local setup status violates scope");
+    return value;
+  };
+  checked("local_status","api_origin_invalid",()=>
+    assert.equal(exact("API_URL",/^http:\/\/127[.]0[.]0[.]1:54321$/),apiOrigin));
+  checked("local_status","db_origin_invalid",()=>
+    assert.equal(exact("DB_URL",/^postgresql:\/\/postgres:postgres@127[.]0[.]0[.]1:54322\/postgres$/),db));
+  return checked("local_status","key_shape_invalid",()=>[
+    exact("PUBLISHABLE_KEY",/^sb_publishable_[a-zA-Z0-9_-]{1,1024}$/),
+    exact("SECRET_KEY",/^sb_secret_[a-zA-Z0-9_-]{1,1024}$/),
+  ]);
+};
+const captureStatus=()=>{
+  // Raw stdout stays in a bounded pipe. Never evaluate the CLI text or
+  // persist unrelated credentials. Publish only the four verified fields.
+  const [key,secret]=readStatus(readBounded(0).text);
+  const body=Object.entries({API_URL:apiOrigin,DB_URL:db,PUBLISHABLE_KEY:key,SECRET_KEY:secret})
+    .map(([field,value])=>field+'="'+value+'"').join("\n")+"\n";
+  const pending=localStatusFile+".pending";
+  checked("local_status","record_publish_failed",()=>{
+    const fd=openSync(pending,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);
+    try{
+      try{
+        const info=fstatSync(fd);
+        if(!info.isFile()||info.uid!==process.getuid()||(info.mode&0o777)!==0o600)throw Error("Unsafe status staging");
+        writeFileSync(fd,body);
+      }finally{closeSync(fd);}
+      // Atomic and no replace: never read/write a pre-existing destination.
+      linkSync(pending,localStatusFile);
+    }finally{unlinkSync(pending);}
+  });
+};
+
 async function main(){
   const p=checked("scope","receipt_invalid",()=>{
     assert.match(name??"",/^[a-z0-9-]+$/);
     return scope();
   });
+  if(mode==="capture-status"){
+    checked("scope","receipt_invalid",()=>{
+      assert.equal(p.pin?.name,name);
+      assert.equal(p.pin?.kind,"setup-only");
+      assert.ok(Date.now()<p.pin.until);
+    });
+    captureStatus();
+    return;
+  }
   if(mode==="ports"){console.log(checkedOrigin());return;}
   if(mode==="verify"){
     const runtime={...p.runtime,name,repo:process.env.GITHUB_REPOSITORY,forwardingDomain:process.env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN};
@@ -65,22 +131,7 @@ async function main(){
     Promise.all([import("@supabase/ssr"),import("@supabase/supabase-js")]));
   const origin=checked("origin","private_port_unverified",checkedOrigin);
   checked("origin","lease_too_short",()=>assert.ok(p.pin.until-Date.now()>=60_000));
-  const envFile=checked("local_status","record_invalid",()=>privateRead(localStatusFile));
-  const exact=(key,pattern)=>{
-    const lines=envFile.split("\n").filter(v=>v.startsWith(key+"="));
-    assert.equal(lines.length,1,"Local setup status incomplete");
-    const value=lines[0].slice(key.length+1).replace(/^"([^"]*)"$/,"$1");
-    assert.ok(pattern.test(value),"Local setup status violates scope");
-    return value;
-  };
-  checked("local_status","api_origin_invalid",()=>
-    assert.equal(exact("API_URL",/^http:\/\/127[.]0[.]0[.]1:54321$/),apiOrigin));
-  checked("local_status","db_origin_invalid",()=>
-    assert.equal(exact("DB_URL",/^postgresql:\/\/postgres:postgres@127[.]0[.]0[.]1:54322\/postgres$/),db));
-  const [key,secret]=checked("local_status","key_shape_invalid",()=>[
-    exact("PUBLISHABLE_KEY",/^sb_publishable_[a-zA-Z0-9_-]+$/),
-    exact("SECRET_KEY",/^sb_secret_[a-zA-Z0-9_-]+$/),
-  ]);
+  const [key,secret]=readStatus(privateRead(localStatusFile));
   const rootClient=checked("fixtures","local_client_unavailable",()=>
     createClient(apiOrigin,secret,{auth:{persistSession:false,autoRefreshToken:false}}));
   const [signup,selection]=checked("fixtures","gate_read_failed",()=>{
@@ -156,7 +207,7 @@ async function main(){
   }
 }
 main().catch(error=>{
-  if(mode==="serve"){
+  if(mode==="serve"||mode==="capture-status"){
     const pair=error instanceof SetupFailure ? error : new SetupFailure("entry","unclassified");
     // Dedicated diagnostic FD supplied only by the exact-pinned shell.
     // Do not stringify, print or attach the caught exception.
