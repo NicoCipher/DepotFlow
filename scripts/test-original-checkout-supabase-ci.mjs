@@ -1558,7 +1558,7 @@ try{
    sql(`begin;
      alter table public.products disable trigger legacy_scope_business_write;
      alter table public.products disable trigger record_product_selling_price;
-     update public.products set full_crate_price=case when bottles_per_crate=12 then 1250 else 2050 end, bottle_price=170
+     update public.products set full_crate_price=case when bottles_per_crate=12 then 1250 else 2050 end, bottle_price=150
        where business_id='${depot}' and id in ('${product}','${star}');
      alter table public.products enable trigger legacy_scope_business_write;
      alter table public.products enable trigger record_product_selling_price;
@@ -1571,7 +1571,7 @@ try{
    for (const [mode, quantities, lineCharges, total] of [
      ["Wholesale",[1,1],[110,110],220],
      ["Wholesale",[2],[210],210],
-     ["Retail",[1],[170],170],
+     ["Retail",[1],[150],150],
    ]) {
      const phone=await signIn("rehearsal-owner-a@example.test");
      const receiptContext=await b.newContext({viewport:{width:393,height:852},isMobile:true,hasTouch:true});
