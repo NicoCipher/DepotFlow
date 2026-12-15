@@ -1235,7 +1235,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
         aria-busy={reviewBusy || pending}
         aria-label="Sale draft"
         data-sale-draft
-        className="space-y-3 pb-[calc(1rem_+_var(--customer-keyboard-space,0px))]"
+        className={(step === "drinks" ? "w-full min-w-0 " : "") + "space-y-3 pb-[calc(1rem_+_var(--customer-keyboard-space,0px))]"}
       >
         <header className={compactSaleStep ? "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 border-b border-[var(--rule)] pb-2 sm:block sm:space-y-2" : "space-y-3 border-b border-stone-200 pb-3"}>
           <div className={"flex min-w-0 items-center justify-between gap-2 " + (compactSaleStep ? "col-start-2 row-start-1" : "")}>
