@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { constants as F } from "node:fs";
 import { test } from "node:test";
-import { kongMaterialMountPlan,stageKongReadonlyMaterial,verifyCreatedKongReadonly } from "./kong-readonly-material-plan.mjs";
+import { kongImageMetaFailures,kongMaterialMountPlan,stageKongReadonlyMaterial,verifyCreatedKongReadonly } from "./kong-readonly-material-plan.mjs";
 
 const dir="/home/runner/work/_temp/depotflow-launch-proof-A1b2C3d4", uid=1001, created="c".repeat(64);
 const env={GITHUB_ACTIONS:"true",RUNNER_ENVIRONMENT:"github-hosted",DEPOTFLOW_SETUP_STACK_SMOKE:"DISPOSABLE_HOSTED_RUNNER_ONLY"};
@@ -87,3 +87,18 @@ export async function provePinnedKongMaterialWithMocks(source){
     assert.deepEqual([...a.entries.keys()],[dir]);assert.equal(a.handles.size,0);
   }
 }
+
+test("digest-only image does not require a convenience tag but refuses a conflicting or malformed tag state",()=>{
+  for(const RepoTags of [undefined,null,[],[image.RepoTags[0]]]){
+    assert.deepEqual(kongImageMetaFailures({...image,RepoTags}),[]);
+    assert.equal(kongMaterialMountPlan({dir,image:{...image,RepoTags},nonce:"d".repeat(16)}).image,image.Id);
+  }
+  for(const RepoTags of [["foreign:tag"],[image.RepoTags[0],"foreign:tag"],"private-canary"]){
+    assert.deepEqual(kongImageMetaFailures({...image,RepoTags}),["tag"]);
+    assert.throws(()=>kongMaterialMountPlan({dir,image:{...image,RepoTags},nonce:"d".repeat(16)}),/^Error: KONG_MATERIAL_image$/u);
+  }
+});
+test("all failed metadata dimensions are fixed even with arbitrary observed values",()=>{
+  assert.deepEqual(kongImageMetaFailures({Id:[image.Id],RepoTags:["canary"],RepoDigests:[image.RepoTags[0]],
+    Os:"foreign",Architecture:"foreign",Config:{User:"root"}}),["id","digest","os","arch","user","tag"]);
+});

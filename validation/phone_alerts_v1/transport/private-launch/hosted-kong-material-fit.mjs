@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { cachedImages } from "./cached-supabase-engine.mjs";
-import { stageKongReadonlyMaterial,verifyCreatedKongReadonly,verifyKongImageMeta } from "./kong-readonly-material-plan.mjs";
+import { stageKongReadonlyMaterial,verifyCreatedKongReadonly,kongImageMetaFailures } from "./kong-readonly-material-plan.mjs";
 
 const pin=cachedImages.find(({tag})=>tag==="public.ecr.aws/supabase/kong:2.8.1");
 const id=/^[a-f0-9]{64}$/u;
@@ -45,8 +45,10 @@ export async function proveHostedKongReadonlyFit({dir,env,docker,stage,loadSourc
     try{image=await inspect();}
     catch(error){throw cacheFailure(error);}
   }
+  const rejected=kongImageMetaFailures(image);
+  if(rejected.length)throw Error("KONG_FIT image=kong stage=material reason=image rejected="+rejected.join(","));
   let material;
-  try{verifyKongImageMeta(image);material=await stage({dir,image,source:await loadSource()});}
+  try{material=await stage({dir,image,source:await loadSource()});}
   catch(error){throw fail("material",/^KONG_MATERIAL_(?:image|scope|material|staging|cleanup|source)$/u.test(error?.message??"")
     ?error.message.slice("KONG_MATERIAL_".length):"other");}
   const {plan}=material;
@@ -109,7 +111,9 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   }catch(error){
     const report=typeof error?.message==="string"&&
       /^KONG_FIT image=kong stage=(?:scope|inspect|pull|material|identity|create|inspection|cleanup) reason=(?:other|timeout|absent|image|scope|material|staging|cleanup|source)$/u.test(error.message)
-      ?error.message:"KONG_FIT image=kong stage=scope reason=other";
+      ?error.message:
+        typeof error?.message==="string"&&/^KONG_FIT image=kong stage=material reason=image rejected=(?:id|digest|os|arch|user|tag)(?:,(?:id|digest|os|arch|user|tag)){0,5}$/u.test(error.message)
+          ?error.message:"KONG_FIT image=kong stage=scope reason=other";
     console.error(report);
     process.exitCode=1;
   }

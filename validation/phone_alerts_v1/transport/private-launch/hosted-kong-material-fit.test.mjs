@@ -17,12 +17,12 @@ const label="org.depotflow.kong-material";
 const observed={Id:id,Image:image.Id,Config:{Labels:{[label]:plan.scope}},Path:"/bin/false",State:{Status:"created"},
   HostConfig:{NetworkMode:"none",LogConfig:{Type:"none"},PortBindings:{},Privileged:false},Mounts:plan.mounts};
 
-function fake({missing=false,mutant=false,brokenCreate=false,pullFailure=false,stillMissing=false,inspectError,wrongImage=false}={}){
+function fake({missing=false,mutant=false,brokenCreate=false,pullFailure=false,stillMissing=false,inspectError,wrongImage=false,imageOverride={}}={}){
   let container=false, materials=false, sourceReads=0, warmed=false;
   const trace=[];
   const loadSource=async()=>{sourceReads++;return Buffer.from("offline fixture source marker");};
   const stage=async x=>{
-    assert.equal(x.dir,dir);assert.deepEqual(x.image,image);assert.equal(sourceReads,1);materials=true;
+    assert.equal(x.dir,dir);assert.deepEqual(x.image,{...image,...imageOverride});assert.equal(sourceReads,1);materials=true;
     return {plan,close:async()=>{materials=false;trace.push(["close"]);}};
   };
   const docker=async(args,timeout)=>{
@@ -39,7 +39,7 @@ function fake({missing=false,mutant=false,brokenCreate=false,pullFailure=false,s
       if(inspectError)throw Object.assign(Error("secret-canary"),{stderr:inspectError});
       if(missing&&(!warmed||stillMissing))
         throw Object.assign(Error("secret-canary"),{stderr:"Error response from daemon: No such image: "+pin.ref});
-      return JSON.stringify(wrongImage?{...image,Config:{User:"root"}}:image);
+      return JSON.stringify(wrongImage?{...image,Config:{User:"root"}}:{...image,...imageOverride});
     }
     if(op==="ps")return container?id:"";
     if(op==="create"){
@@ -108,7 +108,18 @@ test("reviewed mode does not pull on unknown inspect or wrong draft, retry after
 
 test("digest pull does not admit wrong inspected local role or material",async()=>{
   const a=fake({missing:true,wrongImage:true});
-  await assert.rejects(a.run(env,true),/stage=material reason=image/u);
+  await assert.rejects(a.run(env,true),/stage=material reason=image rejected=user$/u);
   assert.deepEqual(a.trace.map(x=>x[1]),["inspect","pull","inspect"]);
   assert.equal(a.state().sourceReads,0);
+});
+
+test("digest-only image is created by verified immutable ID with no tag call, or rejects fixed bad dimensions",async()=>{
+  const a=fake({missing:true,imageOverride:{RepoTags:[]}});
+  await a.run(env,true);
+  assert.deepEqual(a.trace.filter(x=>x[0]==="image").map(x=>x[1]),["inspect","pull","inspect"]);
+  assert.equal(a.trace.find(x=>x[0]==="create").at(-1),image.Id);
+  assert.deepEqual(a.state(),{container:false,materials:false,sourceReads:1});
+  const b=fake({imageOverride:{RepoDigests:["foreign-canary"],Architecture:"arm64",RepoTags:["foreign-canary"]}});
+  await assert.rejects(b.run(),/^Error: KONG_FIT image=kong stage=material reason=image rejected=digest,arch,tag$/u);
+  assert.deepEqual(b.trace.map(x=>x[1]),["inspect"]);assert.equal(b.state().sourceReads,0);
 });

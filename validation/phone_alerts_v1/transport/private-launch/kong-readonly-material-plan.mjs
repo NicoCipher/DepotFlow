@@ -18,10 +18,21 @@ const error=(reason)=>Error("KONG_MATERIAL_"+reason);
 const privateDirectory=(stat,uid)=>stat.isDirectory()&&stat.uid===uid&&(stat.mode&0o777)===0o700;
 const same=(x,y)=>x.ino===y.ino&&x.dev===y.dev;
 
+export function kongImageMetaFailures(image){
+  const failures=[];
+  if(typeof image?.Id!=="string"||!imageId.test(image.Id))failures.push("id");
+  if(!Array.isArray(image?.RepoDigests)||!image.RepoDigests.includes(ref))failures.push("digest");
+  if(image?.Os!=="linux")failures.push("os");
+  if(image?.Architecture!=="amd64")failures.push("arch");
+  if(image?.Config?.User!=="kong")failures.push("user");
+  // Digest-only pulls may have no convenience tag. A present tag must agree;
+  // the create operation always uses the immutable local ID, never a tag.
+  const tags=image?.RepoTags;
+  if(tags!=null&&(!Array.isArray(tags)||tags.length>1||(tags.length===1&&tags[0]!==tag)))failures.push("tag");
+  return failures;
+}
 export function verifyKongImageMeta(image){
-  if(!image||!imageId.test(image.Id)||image.Os!=="linux"||image.Architecture!=="amd64"||
-    image.Config?.User!=="kong"||!Array.isArray(image.RepoTags)||!image.RepoTags.includes(tag)||
-    !Array.isArray(image.RepoDigests)||!image.RepoDigests.includes(ref))throw error("image");
+  if(kongImageMetaFailures(image).length)throw error("image");
   return image.Id;
 }
 export function kongMaterialMountPlan({dir,image,nonce}){
