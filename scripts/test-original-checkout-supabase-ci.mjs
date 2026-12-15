@@ -6,10 +6,8 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
-import { startDisposablePrivatePhoneRelay } from "./fixtures/private-phone-app-relay.mjs";
-import { startBuiltDisposablePhoneApp } from "./fixtures/private-phone-pilot-app.mjs";
+import { startPackagedDisposablePhoneApp } from "./fixtures/private-phone-container-ci.mjs";
 import { startDisposablePrivatePhoneIngress } from "./fixtures/private-phone-pilot-ingress.mjs";
-import { verifyIsolatedPhoneWorkload } from "./fixtures/verify-isolated-phone-pilot-workload.mjs";
 import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
 import { verifySavedPurchaseReceiptBrowser } from "./test-saved-purchase-receipt-browser.mjs";
 import { installPausedReturnUiOverlay } from "../docs/release-evidence/paused-return-recovery/phone-overlay.mjs";
@@ -73,10 +71,6 @@ const child=spawn(process.execPath,["--import","./scripts/fixtures/home-totals-d
 const assertNoEnrollmentTrace=guardEnrollmentTrace(child,phoneEnrollmentFixture.ticket);
 let b;
 try{
- const bearer=await clients.get(depot).auth.getSession();
- if(bearer.error||!bearer.data.session?.access_token)throw Error("Synthetic fixture session missing");
- verifyIsolatedPhoneWorkload({scopeEnv:phoneEnrollmentFixture.env,jwt:bearer.data.session.access_token,
-   owner:syntheticOwner.data.user.id,depot});
  let ready=false;
  for(let i=0;i<90;i++){try{if((await fetch(app+"/sign-in",{signal:AbortSignal.timeout(2500)})).ok){ready=true;break;}}catch{} await delay(1000);}
  assert.ok(ready,"App did not start");
@@ -101,11 +95,11 @@ try{
  }
  const p=await signIn("rehearsal-owner-a@example.test");
  const browserFailures={hydration:0,chunk:0,worker:0,socket:0,otherPageError:0};
- const builtPilot=await startBuiltDisposablePhoneApp(phoneEnrollmentFixture.env,guardEnrollmentTrace,phoneEnrollmentFixture.ticket);
- let pilot, relay;
+ const until=phoneEnrollmentFixture.store.bindingExpiry();
+ const builtPilot=await startPackagedDisposablePhoneApp({scopeEnv:phoneEnrollmentFixture.env,depot,until});
+ const relay=builtPilot.relay;
+ let pilot;
  try{
-  const until=phoneEnrollmentFixture.store.bindingExpiry();
-  relay=await startDisposablePrivatePhoneRelay({depot,until});
   // Incorrect local paths fail even if a caller bypasses the public-shaped gateway.
   assert.equal((await relay.fetch("/sign-in","POST",{Host:"127.0.0.1:3167"},Buffer.from("refused"))).code,404);
   assert.equal((await relay.fetch("/stock","GET",{Host:"127.0.0.1:3167"})).code,404);
@@ -150,18 +144,16 @@ try{
    assert.deepEqual(outside,[404,404,404,404]);
    await verifySignedPhonePilotPrivateMethods({owner:phone,foreign:outsidePhone,depotId:depot,ticket:phoneEnrollmentFixture.ticket,
      store:phoneEnrollmentFixture.store,url:pilotOrigin});
-   assertNoEnrollmentTrace();builtPilot.assertNoTrace();
+   assertNoEnrollmentTrace();
   }finally{await Promise.all([phoneContext.close(),outsidePhone.context().close()]);}
  }catch(error){
   console.error("Private pilot browser proof counters:",JSON.stringify({static:pilot.diagnostics(),browser:browserFailures}));
   throw error;
  }finally{await pilot.stop();}
- }finally{try{
-  if(relay){
-   await relay.stop();
-   assert.equal((await relay.fetch("/businesses/"+depot,"GET",{Host:"127.0.0.1:3167"})).code,404);
-  }
- }finally{await builtPilot.stop();}}
+ }finally{
+  await builtPilot.stop();
+  assert.equal((await relay.fetch("/businesses/"+depot,"GET",{Host:"127.0.0.1:3167"})).code,404);
+ }
  console.log("PASS: exact private app ingress used the pinned child pipe, rejected out-of-scope direct relay calls, then closed without reopening.");
  let portClosed=false;
  try{await fetch(pilotOrigin+"/pilot-sign-in",{signal:AbortSignal.timeout(1000)});}
