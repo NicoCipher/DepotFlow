@@ -50,10 +50,13 @@ start_disposable_db() {
     return 1
   fi
   prove_port >/dev/null
+  launch_phase=local_bridge_create
   scrubbed docker network create --driver bridge --opt com.docker.network.bridge.host_binding_ipv4=127.0.0.1     --label org.depotflow.scope=private-android-setup "$network_name" >/dev/null
   network_created=true
   stack_started=true
+  launch_phase=local_stack_start
   stack_cli start -x storage-api,realtime,imgproxy,edge-runtime,logflare,vector,studio,postgres-meta,mailpit     >"$private_root/services.log" 2>&1
+  launch_phase=local_bindings
   prove_port >/dev/null
   # Never proceed with a non-loopback local service binding.
   local container bind count=0 containers
@@ -68,6 +71,7 @@ start_disposable_db() {
   scrubbed docker port supabase_db_depotflow-private-android-setup | grep -q ' -> 127.0.0.1:54322$'
   scrubbed docker port supabase_kong_depotflow-private-android-setup | grep -q ' -> 127.0.0.1:54321$'
   test "$(psql_local -c "select current_setting('server_version_num')::int/10000")" = 17
+  launch_phase=local_migrations
   for f in "$private_root/stack/supabase/migrations/"*.sql; do
     if [[ "$f" == *20261018124000_finalize_legacy_creation_api_cutover.sql ]]; then
       psql_local -f "$private_root/source/supabase/tests/legacy_creation_pre_cutover_compat.sql"
