@@ -11,7 +11,7 @@ import { startDisposablePrivatePhoneIngress } from "./fixtures/private-phone-pil
 import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
 import { verifySavedPurchaseReceiptBrowser } from "./test-saved-purchase-receipt-browser.mjs";
 import { installPausedReturnUiOverlay } from "../docs/release-evidence/paused-return-recovery/phone-overlay.mjs";
-import { guardEnrollmentTrace, installEnrollmentAuthorityFixture, verifySignedPhonePilotPrivateMethods } from "./fixtures/verify-private-phone-enrollment.mjs";
+import { guardEnrollmentTrace, installEnrollmentAuthorityFixture, verifySignedPhonePilotOperatorHandoff } from "./fixtures/verify-private-phone-enrollment.mjs";
 const api="http://127.0.0.1:54321",app="http://127.0.0.1:3000",db="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 assert.equal(process.env.GITHUB_ACTIONS,"true");
 assert.equal(process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,"I_VERIFY_SYNTHETIC_WRITES_ONLY");
@@ -131,7 +131,7 @@ try{
    await phone.getByLabel("Email").fill("rehearsal-owner-a@example.test");
    await phone.getByLabel("Password").fill(password);
    await phone.getByRole("button",{name:"Sign in",exact:true}).click();
-   await phone.waitForURL(pilotOrigin+"/businesses/"+depot,{timeout:10_000});
+   await phone.waitForURL(pilotOrigin+"/pilot-device",{timeout:10_000});
    const scoped=(await phoneContext.cookies()).filter(cookie=>cookie.name.startsWith("__Host-df-pilot-auth"));
    assert.ok(scoped.length&&scoped.every(cookie=>cookie.secure&&cookie.httpOnly&&cookie.sameSite==="Strict"&&
      cookie.domain==="127.0.0.1"&&cookie.path==="/"));
@@ -142,8 +142,8 @@ try{
       fetch("/businesses/"+depot,{method:"POST",body:"not a private method",redirect:"manual"}).then(r=>r.status)]);
    },depot);
    assert.deepEqual(outside,[404,404,404,404]);
-   await verifySignedPhonePilotPrivateMethods({owner:phone,foreign:outsidePhone,depotId:depot,ticket:phoneEnrollmentFixture.ticket,
-     store:phoneEnrollmentFixture.store,url:pilotOrigin});
+   await verifySignedPhonePilotOperatorHandoff({owner:phone,foreign:outsidePhone,depotId:depot,ticket:phoneEnrollmentFixture.ticket,
+     store:phoneEnrollmentFixture.store,url:pilotOrigin,visibleHandoff:true});
    assertNoEnrollmentTrace();
   }finally{await Promise.all([phoneContext.close(),outsidePhone.context().close()]);}
  }catch(error){

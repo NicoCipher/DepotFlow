@@ -1,7 +1,7 @@
 // Disposable PostgreSQL only. This is not a production workload verifier.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createCipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
+import { createCipheriv, createECDH, createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
 const api="http://127.0.0.1:54321", db="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
@@ -99,6 +99,13 @@ export async function stageDisposableEnrollmentStore(ownerId,depotId,ticket,orig
   const password=randomBytes(32).toString("base64url"), deniedPassword=randomBytes(32).toString("base64url");
   const deployment="fixture_"+randomBytes(12).toString("hex");
   const sealKey=randomBytes(32).toString("base64url");
+  const publicKey=(()=>{
+    const curve=createECDH("prime256v1");
+    curve.generateKeys();
+    const point=curve.getPublicKey();
+    assert.equal(point.length,65);
+    return point.toString("base64url");
+  })();
   const pin=randomUUID(), deviceId=randomUUID(), token=randomBytes(32).toString("base64url");
   const dropped=()=>psql("drop schema if exists "+schema+" cascade; drop role if exists "+login+","+deniedLogin);
   assert.equal(psql("select to_regnamespace("+quote(schema)+") is null"),"t");
@@ -111,7 +118,7 @@ export async function stageDisposableEnrollmentStore(ownerId,depotId,ticket,orig
       "grant usage on schema "+schema+" to "+login+","+deniedLogin+"; "+
        "grant execute on function "+[resolveSig,changeSig,bindingSig,bindSig].join(",")+" to "+login+","+deniedLogin+"; "+
       "insert into "+schema+".preview_pin(id,deployment,execution_login,origin,application_server_key,revision,enabled,expires_at) values ("+
-      [pin,deployment,login,origin,"B"+"A".repeat(86),1,true].map(quote).join(",")+
+      [pin,deployment,login,origin,publicKey,1,true].map(quote).join(",")+
       ",clock_timestamp()+interval '12 minutes'); "+
       "insert into "+schema+".device_consent(pin_id,owner_id,depot_id,device_id,ticket_hash,ticket_expires_at) values ("+
       [pin,ownerId,depotId,deviceId,digest(ticket)].map(quote).join(",")+",clock_timestamp()+interval '12 minutes'); commit");

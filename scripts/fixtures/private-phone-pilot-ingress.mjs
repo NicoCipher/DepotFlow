@@ -11,7 +11,7 @@ const proofName="__Host-df-phone-device";
 const browserAuth=RegExp("^"+cookieNS+"(?:[.][0-9]{1,2})?$");
 const authValue=/^[A-Za-z0-9._%=-]{1,4096}$/;
 const deviceValue=/^[A-Za-z0-9_-]{43}$/;
-const paths={signIn:"/pilot-sign-in",device:"/_depotflow/phone-alerts/device",
+const paths={signIn:"/pilot-sign-in",handoff:"/pilot-device",device:"/_depotflow/phone-alerts/device",
   enroll:"/_depotflow/phone-alerts/enrollment",worker:"/_depotflow/phone-alerts/worker-v1.js"};
 // Canonicalize only known static suffixes. Cache-buster variants cannot
 // grant a new path, and slash/backslash escapes or dot segments stay denied.
@@ -42,6 +42,10 @@ const signInForm='<!doctype html><html lang="en"><meta charset="utf-8"><title>Te
   '<h1>Test depot sign-in</h1><form action="/pilot-sign-in" method="post">'+
   '<label>Email <input name="email" type="email" required></label>'+
   '<label>Password <input name="password" type="password" required></label><button>Sign in</button></form>';
+const codeForm='<!doctype html><html lang="en"><meta charset="utf-8"><title>Link this device</title>'+
+  '<h1>Link this device</h1><p>Enter the one-time private code given to you.</p>'+
+  '<form action="/pilot-device" method="post"><label>Private device code <input name="ticket" autocomplete="off" '+
+  'autocapitalize="none" spellcheck="false" required maxlength="43"></label><button>Link device</button></form>';
 const html={"Content-Type":"text/html; charset=utf-8"};
 const base={"Cache-Control":"private, no-store","Referrer-Policy":"same-origin",
   "X-Content-Type-Options":"nosniff","X-Frame-Options":"DENY"};
@@ -125,27 +129,39 @@ export async function startDisposablePrivatePhoneIngress({email,owner,depot,unti
         const lifetime=Math.floor((until-Date.now())/1000);
         if(lifetime<1||!written.length||written.some(x=>!browserAuth.test(x.name)||!authValue.test(x.value)))return reply(res,404);
         const cookies=written.map(x=>x.name+"="+x.value+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age="+lifetime);
-        return reply(res,303,{Location:depotPath,"Set-Cookie":cookies});
+        return reply(res,303,{Location:paths.handoff,"Set-Cookie":cookies});
       }
       const assetKey=knownAsset(path);
+      const handoff=(method==="GET"||method==="POST"&&same())&&path===paths.handoff;
       const home=method==="GET"&&path===depotPath, staticAsset=method==="GET"&&assetKey!==null&&assets.has(assetKey);
       if(method==="GET"&&assetKey&&!staticAsset)diagnostics.staticUnknown++;
       const worker=method==="GET"&&path===paths.worker&&req.headers["service-worker"]==="script"&&
         req.headers["sec-fetch-site"]==="same-origin";
       const write=(method==="POST"&&(path===paths.device||path===paths.enroll)||
         method==="DELETE"&&path===paths.enroll)&&same()&&req.headers["x-depotflow-depot"]===depot;
-      if(!home&&!staticAsset&&!worker&&!write)return reply(res,404);
+      if(!home&&!staticAsset&&!worker&&!write&&!handoff)return reply(res,404);
       const received=credentialFields(req), session=received.filter(x=>browserAuth.test(x.name));
       if(!session.length){if(staticAsset)diagnostics.staticUnauthorized++;return reply(res,404);}
       const signed=createServerClient(authURL,key,{
         cookieOptions:{name:cookieNS},cookies:{getAll:()=>session,setAll:()=>{}},
       });
       if(!await owned(signed)||!usable()){if(staticAsset)diagnostics.staticUnauthorized++;return reply(res,404);}
+      if(handoff&&method==="GET")return reply(res,200,{...html,
+        "Content-Security-Policy":"default-src 'none'; form-action 'self'; frame-ancestors 'none'"},codeForm);
+      if(handoff&&(!boundedLength(req,256)||req.headers["content-type"]!=="application/x-www-form-urlencoded"))
+        return reply(res,404);
       const safe={Host:new URL(origin).host,Cookie:received.map(x=>
         (x.name===proofName?x.name:appCookieNS+x.name.slice(cookieNS.length))+"="+x.value).join("; ")};
       let body;
       if(worker){
         safe["Service-Worker"]="script";safe["Sec-Fetch-Site"]="same-origin";
+      }
+      if(handoff){
+        const field=[...new URLSearchParams((await readLimited(req,256)).toString("utf8"))];
+        if(field.length!==1||field[0][0]!=="ticket"||!deviceValue.test(field[0][1]))return reply(res,404);
+        body=Buffer.from(JSON.stringify({ticket:field[0][1]}));
+        safe.Origin=origin;safe["Sec-Fetch-Site"]="same-origin";safe["X-DepotFlow-Depot"]=depot;
+        safe["Content-Type"]="application/json";safe["Content-Length"]=body.length;
       }
       if(write){
         safe.Origin=origin;safe["Sec-Fetch-Site"]="same-origin";safe["X-DepotFlow-Depot"]=depot;
@@ -158,17 +174,17 @@ export async function startDisposablePrivatePhoneIngress({email,owner,depot,unti
       }
       if(!usable())return reply(res,404);
       let next;
-      try{next=await relay.fetch(path,method,safe,body);}
+      try{next=await relay.fetch(handoff?paths.device:path,method,safe,body);}
       catch{if(staticAsset)diagnostics.staticError++;return reply(res,404);}
       if(!usable())return reply(res,404);
-      if(write){
-        if(next.code===409)return reply(res,409);
+      if(write||handoff){
+        if(next.code===409&&!handoff)return reply(res,409);
         if(next.code!==204)return reply(res,404);
-        if(path===paths.device){
+        if(path===paths.device||handoff){
           const candidate=next.headers["set-cookie"];
           if(!Array.isArray(candidate)||candidate.length!==1||
             !/^__Host-df-phone-device=[A-Za-z0-9_-]{43}; Max-Age=[1-9][0-9]{0,3}; Path=\/; Secure; HttpOnly; SameSite=Strict$/.test(candidate[0]))return reply(res,404);
-          return reply(res,204,{"Set-Cookie":candidate});
+          return handoff?reply(res,303,{Location:depotPath,"Set-Cookie":candidate}):reply(res,204,{"Set-Cookie":candidate});
         }
         return reply(res,204);
       }
