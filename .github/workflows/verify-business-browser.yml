@@ -5,6 +5,7 @@ on:
     paths:
       - ".github/workflows/verify-business-browser.yml"
       - "scripts/install-ci-chromium.sh"
+      - "validation/phone_alerts_v1/transport/private-setup/**"
       - "supabase/migrations/**"
       - "docs/release-evidence/candidate-owner-depot-crate-selling-prices.sql"
       - "docs/release-evidence/candidate-confirm-saved-opening-crates.sql"
@@ -124,6 +125,16 @@ jobs:
           export NEXT_PUBLIC_SUPABASE_URL="${API_URL}"
           export NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="${PUBLISHABLE_KEY}"
           node scripts/test-business-owner-browser.mjs
+      - name: Exercise signed Android setup with isolated Auth and DB
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          set -a
+          source "$RUNNER_TEMP/depotflow-business-status.env"
+          set +a
+          node --test validation/phone_alerts_v1/transport/private-setup/*.test.mjs
+          node validation/phone_alerts_v1/transport/private-setup/hosted-signed-rehearsal.mjs
       - name: Replay two invited owner stock handoffs in isolated PostgreSQL
         if: always()
         timeout-minutes: 5
