@@ -122,11 +122,13 @@ export async function stageDisposableEnrollmentStore(ownerId,depotId,ticket){
     assert.equal(check(bindSql(deployment,{...scope,depotId:randomUUID()},ticket,token)),"f");
     assert.equal(check(bindSql(deployment,{...scope,ownerId:randomUUID()},ticket,token)),"f");
     assert.equal(check(bindSql(deployment,scope,randomBytes(32).toString("base64url"),token)),"f");
-    // Expiry negative test and real write roll back without consuming the
-    // independent fixture ticket before the actual signed browser test.
-    const elapsed=psql("begin; update "+schema+".device_consent set ticket_expires_at=clock_timestamp()-interval '1 second'; "+
-      "set session authorization "+login+"; "+bindSql(deployment,scope,ticket,token)+"; rollback");
-    assert.equal(elapsed,"f");
+    // Independent fixture operator moves only this ticket's deadline; the
+    // restricted, separately logged-in writer must refuse the expired ticket.
+    psql("update "+schema+".device_consent set ticket_expires_at=clock_timestamp()-interval '1 second' where pin_id="+quote(pin));
+    assert.equal(check(bindingSql(deployment,scope)),"");
+    assert.equal(check(bindSql(deployment,scope,ticket,token)),"f");
+    psql("update "+schema+".device_consent c set ticket_expires_at=p.expires_at from "+
+      schema+".preview_pin p where c.pin_id=p.id and p.id="+quote(pin));
     assert.equal(check(identify),"");
     assert.throws(()=>psql("select 'A' ~ '^[A-Za-z0-9_-]{44,4096}$'"),/\[2201B\]/);
     const rolledBack=check("begin; "+bindSql(deployment,scope,ticket,token)+"; "+
