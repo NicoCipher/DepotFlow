@@ -47,7 +47,10 @@ async function daemon(method,path,body){
       headers:body===undefined?{}:{"content-type":"application/json","content-length":body.length}},res=>{
       collect(res,4*1024*1024).then(data=>accept({status:res.statusCode,body:data,
         headers:{"content-type":res.headers["content-type"]??"application/json",
-          ...(res.headers["api-version"]?{"api-version":res.headers["api-version"]}:{})}}),reject);
+          ...(res.headers["api-version"]?{"api-version":res.headers["api-version"]}:{}),
+          ...(method==="HEAD"&&path.includes("/archive?")&&
+            /^[A-Za-z0-9+/=]{1,4096}$/.test(res.headers["x-docker-container-path-stat"]??"")?
+            {"x-docker-container-path-stat":res.headers["x-docker-container-path-stat"]}:{})}}),reject);
     });
     upstream.on("error",reject);
     upstream.on("timeout",()=>upstream.destroy(Error("local engine timeout")));
@@ -197,6 +200,17 @@ export async function startCachedSupabaseEngine({socket,work,admitted}){
       return null;
     }
     if(method==="GET"&&path==="/containers/json")return call(path+listFilter()+"&all=1");
+    if(method==="POST"&&path==="/containers/prune"){
+      const requested=query.get("filters");
+      const owned=label+"="+cachedProject;
+      try{
+        const filters=JSON.parse(requested), values=filters?.label;
+        if(Object.keys(filters).length===1&&((Array.isArray(values)&&values.length===1&&values[0]===owned)||
+          (!Array.isArray(values)&&Object.keys(values).length===1&&values[owned]===true)))
+          return {status:200,body:{ContainersDeleted:[],SpaceReclaimed:0}};
+      }catch{}
+      return null;
+    }
     if(method==="GET"&&path==="/volumes")return call(path+listFilter());
     if(method==="POST"&&path==="/containers/create"){
       const declared=query.get("name");
@@ -231,12 +245,21 @@ export async function startCachedSupabaseEngine({socket,work,admitted}){
     if(match){
       const [,ref,endpoint=""]=match;
       const permitted=method==="GET"&&["/json","/logs"].includes(endpoint)||
+        method==="HEAD"&&endpoint==="/archive"||
         method==="POST"&&["/start","/stop","/kill"].includes(endpoint)||
         method==="DELETE"&&endpoint==="";
       if(!permitted)return null;
       const scoped=await ownsContainer(api,ref);
       if(!scoped)return {status:404};
       if(scoped.absent)return {status:404,message:"No such container: "+scoped.absent};
+      if(method==="HEAD"&&endpoint==="/archive"){
+        const probe=query.get("path")??"";
+        if(query.size!==1||!/^\/(?:var\/lib\/postgresql|etc\/postgresql|docker-entrypoint-initdb[.]d|tmp)(?:\/[a-zA-Z0-9_./-]+)?$/.test(probe)||
+          probe.length>250||resolve(probe)!==probe){
+          note("archive_stat_path");return null;
+        }
+        return call("/containers/"+scoped+"/archive?path="+encodeURIComponent(probe));
+      }
       const suffix=endpoint==="/logs"?"?stdout=1&stderr=1&tail=50":
         endpoint==="/stop"?"?t=8":method==="DELETE"?"?force=1&v=1":"";
       return call("/containers/"+scoped+endpoint+suffix);
@@ -263,14 +286,14 @@ export async function startCachedSupabaseEngine({socket,work,admitted}){
       if(!route||gone||!admitted()){
         if(req.url?.includes("/images/create"))note("registry_pull_denied");
         else if(req.url?.includes("/build"))note("image_build_denied");
-        else if(req.url?.includes("/containers/"))note("container_denied");
+        else if(req.url?.includes("/containers/"))note("container_denied_"+method+"_"+ctrl);
         else if(req.url?.includes("/networks/"))note("network_denied");
         else if(req.url?.includes("/volumes/"))note("volume_denied");
         else note("daemon_route_denied");
         return reply(res,403);
       }
-      if(route.status)return reply(res,route.status,route.message?{message:route.message}:
-        route.status===409?{message:"Exact local network already exists"}:bound);
+      if(route.status)return reply(res,route.status,route.body??(route.message?{message:route.message}:
+        route.status===409?{message:"Exact local network already exists"}:bound));
       const result=await daemon(req.method,route.path,route.body);
       if(result.status>=400)see(result.status===404?"daemon_not_found":"daemon_refusal");
       if(gone||!admitted())return reply(res,403);
