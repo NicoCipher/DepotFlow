@@ -178,8 +178,13 @@ export async function verifySignedPhonePilotPrivateMethods({owner,foreign,depotI
     const deleteHeaders={"Origin":url,"Sec-Fetch-Site":"same-origin","X-DepotFlow-Depot":depotId};
     const crossOff=owner.request.delete(disablePath,{headers:{...deleteHeaders,"Origin":"https://outside.invalid"}});
     const foreignOff=foreign.request.delete(disablePath,{headers:deleteHeaders});
-    const payloadOff=owner.request.delete(disablePath,{headers:deleteHeaders,data:{notAllowed:true}});
-    for(const denied of await Promise.all([crossOff,foreignOff,payloadOff])){
+    const deleteFromSignedBrowser=body=>owner.evaluate(async ({url,depotId,body})=>{
+      const res=await fetch(url,{method:"DELETE",credentials:"same-origin",
+        headers:{"X-DepotFlow-Depot":depotId,...(body?{"Content-Type":"application/json"}:{})},body});
+      return {status:res.status,body:await res.text()};
+    },{url:disablePath,depotId,body});
+    assert.deepEqual(await deleteFromSignedBrowser(JSON.stringify({notAllowed:true})),{status:404,body:""});
+    for(const denied of await Promise.all([crossOff,foreignOff])){
       assert.equal(denied.status(),404);
       assert.equal(await denied.text(),"");
       assert.equal(denied.headers()["set-cookie"],undefined);
@@ -194,9 +199,11 @@ export async function verifySignedPhonePilotPrivateMethods({owner,foreign,depotI
     assert.equal(offHeaders["set-cookie"],undefined);
     assert.ok([undefined,"0"].includes(offHeaders["content-length"]));
     assert.equal(store.state(),"3|off|empty|reserved");
-    const retryOff=await owner.request.delete(disablePath,{headers:deleteHeaders});
-    assert.equal(retryOff.status(),204);
-    assert.equal(retryOff.headers()["set-cookie"],undefined);
+    // Chromium treats loopback as secure; Playwright's separate API client
+    // does not replay this actual host-only Secure cookie on HTTP loopback.
+    const replayResponse=owner.waitForResponse(r=>r.url()===disablePath&&r.request().method()==="DELETE");
+    assert.deepEqual(await deleteFromSignedBrowser(undefined),{status:204,body:""});
+    assert.equal((await (await replayResponse).allHeaders())["set-cookie"],undefined);
     assert.equal(store.state(),"3|off|empty|reserved");
     console.log("PASS: exact signed bodyless DELETE disabled the scoped device, invalid requests were inert, and replay made no write.");
     assert.equal((await owner.evaluate(()=>window.diagnosticEnrollmentCounts)).unsubscribes,0);
