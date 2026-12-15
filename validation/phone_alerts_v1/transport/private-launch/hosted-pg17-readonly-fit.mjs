@@ -115,6 +115,19 @@ export async function diagnosePg17ReadinessFailure({created,owned,docker}){
   return report;
 }
 
+export async function checkPg17FitReadiness({exec,diagnose}){
+  if(await exec(["cat","/proc/1/comm"])==="postgres"){
+    await exec(["pg_isready","-q","-h","/var/run/postgresql","-U","postgres","-d","postgres"]);
+    return true;
+  }
+  // A Nix wrapper may change Linux comm. Never accept another process based
+  // on that name (or readiness alone); verify final PID1 on the exact owned
+  // pinned container and its initialized local database instead.
+  const report=await diagnose();
+  return report.state==="running"&&report.socket==="accepting"&&report.tcp==="accepting"&&
+    report.master==="final_wrapped"&&report.db==="match";
+}
+
 export async function verifyHostedPg17ReadonlyFit({dir,image,call}){
   if(process.env.GITHUB_ACTIONS!=="true"||process.env.RUNNER_ENVIRONMENT!=="github-hosted"||
     process.env.CODESPACES==="true"||process.env.DEPOTFLOW_SETUP_STACK_SMOKE!=="DISPOSABLE_HOSTED_RUNNER_ONLY"||
@@ -162,20 +175,18 @@ export async function verifyHostedPg17ReadonlyFit({dir,image,call}){
     assert.equal(await docker(["port",created]),"");
     await docker(["start",created],12_000);
     const exec=(args)=>docker(["exec","--user","postgres",created,...args],5_000);
+    const diagnose=()=>diagnosePg17ReadinessFailure({created,owned,docker});
     const tryUntil=Date.now()+35_000;
     let ready=false;
     while(Date.now()<tryUntil&&!ready){
       try{
-        // Do not mistake the image's temporary initialization server for
-        // the final postmaster. Its entrypoint execs postgres as PID 1.
-        if(await exec(["cat","/proc/1/comm"])!=="postgres")throw Error("Postgres still initializing");
-        await exec(["pg_isready","-q","-h","/var/run/postgresql","-U","postgres","-d","postgres"]);
-        ready=true;
+        ready=await checkPg17FitReadiness({exec,diagnose});
+        if(!ready)throw Error("Postgres still initializing");
       }
       catch{await delay(400);}
     }
     if(!ready){
-      const report=await diagnosePg17ReadinessFailure({created,owned,docker});
+      const report=await diagnose();
       const summary=Object.entries(report).map(([key,value])=>key+"="+value).join(" ");
       console.error("PG17_FIT_READINESS_DIAGNOSTIC "+summary);
     }

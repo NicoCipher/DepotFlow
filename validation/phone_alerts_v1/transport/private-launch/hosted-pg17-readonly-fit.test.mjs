@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { probePg17FinalMarker,diagnosePg17ReadinessFailure,isolatedPg17Args,verifyPg17BeforeStart,verifyHostedPg17ReadonlyFit } from "./hosted-pg17-readonly-fit.mjs";
+import { checkPg17FitReadiness,probePg17FinalMarker,diagnosePg17ReadinessFailure,isolatedPg17Args,verifyPg17BeforeStart,verifyHostedPg17ReadonlyFit } from "./hosted-pg17-readonly-fit.mjs";
 
 const id="sha256:"+"a".repeat(64), work="/home/runner/work/_temp/depotflow-launch-proof-a1234567/supabase-stage";
 const dest="/etc/postgresql-custom/pgsodium_root.key", source=work+"/pg17-sodium-fixture.key";
@@ -117,4 +117,34 @@ test("final identity and SQL map arbitrary output to fixed labels and use only t
   assert.match(calls[1].at(-1),/^begin read only;/u);
   assert.match(calls[1].at(-1),/not rolsuper/u);
   assert.match(calls[1].at(-1),/not pg_is_in_recovery/u);
+});
+
+test("literal postgres retains the existing PID1 + Unix path without invoking wrapped checks",async()=>{
+  const trace=[];
+  const check=fail=>checkPg17FitReadiness({
+    exec:async(args)=>{
+      trace.push(args);
+      if(args[0]==="cat")return "postgres";
+      if(fail)throw Error("Unix socket not accepting");
+    },
+    diagnose:async()=>assert.fail("literal process must not invoke wrapped diagnostic"),
+  });
+  assert.equal(await check(false),true);
+  assert.deepEqual(trace,[["cat","/proc/1/comm"],["pg_isready","-q","-h","/var/run/postgresql","-U","postgres","-d","postgres"]]);
+  await assert.rejects(check(true),/Unix socket not accepting/u);
+});
+
+test("verified wrapped readiness requires owned final PID1, both probes, and initialized SQL match",async()=>{
+  const check=({inspect,own,master,socket="accepting",tcp="accepting",database="match"})=>{
+    const item=fakeDiagnostic({inspect,own,plan:{pid:".postgres-wrapp",socket,tcp,master,database}});
+    return checkPg17FitReadiness({exec:async()=>".postgres-wrapp",diagnose:()=>item.report});
+  };
+  assert.equal(await check({master:"final_wrapped"}),true);
+  for(const sample of [
+    {master:"unexpected_exe"}, {master:"final_direct"}, {master:"not_pid1"},
+    {master:"invalid_pidfile"}, {master:"final_wrapped",tcp:"no_response"},
+    {master:"final_wrapped",socket:"rejecting"}, {master:"final_wrapped",database:"mismatch"},
+    {master:"final_wrapped",database:"unavailable"}, {master:"final_wrapped",own:"f".repeat(64)},
+    {master:"final_wrapped",inspect:container+" host none 0 running 0 false"},
+  ])assert.equal(await check(sample),false);
 });
