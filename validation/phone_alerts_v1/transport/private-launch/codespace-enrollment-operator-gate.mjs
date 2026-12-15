@@ -3,8 +3,8 @@
 // real revocation/shutdown callback before allowing any workload.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { constants, closeSync, fstatSync, openSync, readSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { constants, closeSync, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute } from "node:path";
 import { privateAppOrigin } from "./private-app-origin.mjs";
 
 const invoke=promisify(execFile);
@@ -96,6 +96,25 @@ function privateReceipt(path){
   }finally{closeSync(fd);}
 }
 
+// Management evidence is not obtained via mutable app/worktree PATH.
+function fixedSystemProgram(name){
+  for(const parent of ["/usr/bin","/usr/local/bin"]){
+    try{
+      const path=realpathSync(parent+"/"+name), file=statSync(path);
+      if(file.uid!==0||!file.isFile()||(file.mode&0o022)!==0||(file.mode&0o111)===0)continue;
+      if(!/^\/usr\/(?:local\/)?bin\/[A-Za-z0-9._-]+$/.test(path))continue;
+      let safe=true;
+      for(let dir=dirname(path);;dir=dirname(dir)){
+        const info=statSync(dir);
+        if(info.uid!==0||!info.isDirectory()||(info.mode&0o022)!==0){safe=false;break;}
+        if(dir==="/")break;
+      }
+      if(safe)return path;
+    }catch{}
+  }
+  throw Error("Untrusted operator management executable");
+}
+
 // Only the privileged local supervisor may call this. Neither an app nor
 // browser can control receiptPath or cwd. The existing supervisor's GitHub
 // credentials are never passed to the enrollment process.
@@ -105,10 +124,11 @@ export async function openReviewedOperatorEnrollmentGate({receiptPath,cwd,revoke
     process.env.CODESPACE_NAME!==pin.workspace||process.env.GITHUB_REPOSITORY!==repo||
     process.env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN!=="app.github.dev"||
     process.env.GITHUB_ACTIONS==="true")throw Error("Operator enrollment preflight refused");
+  const bins={gh:fixedSystemProgram("gh"),git:fixedSystemProgram("git")};
   const lease=createMonotonicEnrollmentLease(pin,{revoke});
   const read=async(tool,args)=>{
-    const env={...process.env,GH_HOST:"github.com",GH_PROMPT_DISABLED:"1",GH_DEBUG:"",GIT_OPTIONAL_LOCKS:"0"};
-    const {stdout}=await invoke(tool,args,{cwd,env,timeout:5_000,encoding:"utf8",maxBuffer:128*1024});
+    const env={...process.env,GH_HOST:"github.com",GH_PROMPT_DISABLED:"1",GH_DEBUG:"",GIT_OPTIONAL_LOCKS:"0",GIT_CONFIG_NOSYSTEM:"1",GIT_CONFIG_GLOBAL:"/dev/null"};
+    const {stdout}=await invoke(bins[tool],args,{cwd,env,timeout:5_000,encoding:"utf8",maxBuffer:128*1024});
     return stdout.trim();
   };
   const observe=async()=>{
