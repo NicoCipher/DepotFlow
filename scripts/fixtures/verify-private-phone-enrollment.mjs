@@ -69,7 +69,18 @@ export async function verifySignedPhoneEnrollment({owner,foreign,depotId,token})
       return retained;
     }});
   },fake);
-  const bind=ctx=>ctx.addCookies([{name:sessionCookie,value:token,url,secure:true,httpOnly:true,sameSite:"Strict"}]);
+  async function bind(target){
+    // Playwright's URL-form cookie helper rewrites Secure from HTTP. Use
+    // Chromium directly so the real host-only cookie keeps Secure on its
+    // potentially trustworthy loopback URL, with no Domain attribute.
+    const cdp=await target.context().newCDPSession(target);
+    try {
+      const result=await cdp.send("Network.setCookie",{
+        name:sessionCookie,value:token,url:url+"/",path:"/",secure:true,httpOnly:true,sameSite:"Strict",
+      });
+      assert.equal(result.success,true,"Disposable secure device cookie was not accepted");
+    }finally{await cdp.detach();}
+  }
   const expectOff=async page=>{
     const r=await page.request.get(worker,{headers:{"Service-Worker":"script","Sec-Fetch-Site":"same-origin"}});
     assert.equal(r.status(),404);
@@ -84,9 +95,9 @@ export async function verifySignedPhoneEnrollment({owner,foreign,depotId,token})
     await owner.getByRole("heading",{name:"Your shop today",exact:true}).waitFor();
     assert.equal(await owner.getByRole("region",{name:"Phone alerts",exact:true}).count(),0);
     await expectOff(owner);
-    await bind(foreign.context());
+    await bind(foreign);
     await expectOff(foreign);
-    await bind(owner.context());
+    await bind(owner);
     await owner.reload();
     const control=owner.getByRole("region",{name:"Phone alerts",exact:true});
     const enable=control.getByRole("button",{name:"Enable phone alerts",exact:true});
