@@ -14,7 +14,7 @@ const localApi="http://127.0.0.1:54321";
 const localDb="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 const run=promisify(execFile);
 const handoffModes=new Set(["--prepare-private-phone-device"]);
-const systemEnv={PATH:"/usr/local/bin:/usr/bin:/bin:/usr/lib/postgresql/16/bin:/usr/lib/postgresql/17/bin",
+const systemEnv={SUPABASE_NO_UPDATE_NOTIFIER:"1",DO_NOT_TRACK:"1",PATH:"/usr/local/bin:/usr/bin:/bin:/usr/lib/postgresql/16/bin:/usr/lib/postgresql/17/bin",
   PGCONNECT_TIMEOUT:"3",GIT_OPTIONAL_LOCKS:"0",GIT_CONFIG_NOSYSTEM:"1",GIT_CONFIG_GLOBAL:"/dev/null"};
 const sourceArgs=["archive","--format=tar"];
 function boundedArgs(){
@@ -39,11 +39,12 @@ function cleanStatus(output){
   return {key:env.get("PUBLISHABLE_KEY"),admin:env.get("SECRET_KEY")};
 }
 function makeCall(state){
-  return async(program,args,{cwd=state.dir,independent=false,timeout=6000}={})=>{
+  return async(program,args,{cwd=state.dir,independent=false,timeout=6000,engineHost}={})=>{
     const max=independent?timeout:Math.min(timeout,(state.gate?.admit()?.cutoff??0)-Date.now());
     if(max<1)throw Error("lease");
     const bin=program.startsWith("/")?exactOperatorBinary(program):exactOperatorProgram(program);
-    const env=program==="docker"?localOperatorDockerEnv(state.home):{...systemEnv,HOME:state.home};
+    const env=program==="docker"?localOperatorDockerEnv(state.home):{...systemEnv,HOME:state.home,
+      ...(engineHost?{DOCKER_HOST:engineHost,DOCKER_CONFIG:join(state.home,".docker")}:{})};
     return (await run(bin,args,{cwd,env,timeout:max,encoding:"utf8",
       maxBuffer:256*1024,killSignal:"SIGTERM"})).stdout.trim();
   };

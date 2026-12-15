@@ -2,17 +2,30 @@
 // Reuses the reviewed loopback project config and original migrations.
 import { mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { startCachedSupabaseEngine,inspectExactCachedImages } from "./cached-supabase-engine.mjs";
 
 const project="depotflow-private-android-setup", network="depotflow-private-android-setup-network";
 const apiPort="127.0.0.1:54321",dbPort="127.0.0.1:54322";
 const named=/^supabase_[a-z0-9_-]+_depotflow-private-android-setup$/;
 const excluded="storage-api,realtime,imgproxy,edge-runtime,logflare,vector,studio,postgres-meta,mailpit";
 export async function preparePilotLocalStack({state,localDb,call}){
+  return prepare({state,localDb,call,cli:await realpath("/usr/local/bin/supabase"),admitted:()=>Boolean(state.gate.admit())});
+}
+// Exact production bootstrap through the disposable runner; no alternate
+// Docker routes, hosted credentials, second stack or workspace.
+export async function proveHostedCachedPilotStack({state,localDb,call,cli,admitted,probe}){
+  if(process.env.GITHUB_ACTIONS!=="true"||process.env.RUNNER_ENVIRONMENT!=="github-hosted"||
+    process.env.DEPOTFLOW_SETUP_STACK_SMOKE!=="DISPOSABLE_HOSTED_RUNNER_ONLY"||
+    typeof probe!=="function"||!/^\/home\/runner\/work\/_temp\/.+\/supabase$/.test(cli))
+    throw Error("No disposable cached stack authority");
+  return prepare({state,localDb,call,cli,admitted,probe});
+}
+async function prepare({state,localDb,call,cli,admitted,probe}){
   const work=join(state.dir,"supabase-stage"), conf=join(work,"supabase");
-  const cli=await realpath("/usr/local/bin/supabase");
   const owner=await stat(cli);
-  if(!/^(?:\/usr\/bin|\/usr\/local\/bin)\/supabase(?:-[0-9.]+)?$/.test(cli)||
-    !owner.isFile()||owner.uid!==0||(owner.mode&0o022)!==0||
+  if((!probe&&(!/^(?:\/usr\/bin|\/usr\/local\/bin)\/supabase(?:-[0-9.]+)?$/.test(cli)||owner.uid!==0))||
+    (probe&&owner.uid!==process.getuid())||
+    !owner.isFile()||(owner.mode&0o022)!==0||
     await call(cli,["--version"])!=="2.119.0")throw Error("Approved offline Supabase CLI unavailable");
   const socket=await call("ss",["-ltnH"]);
   if(/:(?:3167|5432[0-9])(?:\s|$)/m.test(socket))throw Error("Local preview listener already exists");
@@ -29,33 +42,45 @@ export async function preparePilotLocalStack({state,localDb,call}){
   const version=(await call("docker",["version","--format","{{.Server.Version}}"]));
   if(!/^(?:2[8-9]|[3-9][0-9])[.]/.test(version))throw Error("Docker isolated bridge unavailable");
   const args=action=>[...action,"--network-id",network];
+  const localDocker=(argv)=>call("docker",argv,{independent:true});
+  let broker;
   const cleanup=async()=>{
+    await broker?.close();
+    broker=null;
     // Stop only the exact project if this invocation created its labelled network.
     const found=await call("docker",["network","inspect","--format",'{{index .Labels "org.depotflow.scope"}}',network],
       {independent:true}).catch(()=>null);
     if(found!=="private-phone-one-device")return;
-    await call(cli,args(["stop","--no-backup"]),{cwd:work,independent:true,timeout:35_000}).catch(()=>{});
-    await call("docker",["network","rm",network],{independent:true}).catch(()=>{});
-    if((await call("docker",["ps","-a","--format","{{.Names}}"],{independent:true})).split("\n").some(x=>named.test(x)))
+    const scoped="label=com.supabase.cli.project="+project;
+    const containers=(await localDocker(["ps","-a","--no-trunc","--filter",scoped,"--format","{{.ID}} {{.Names}}"])).split("\n").filter(Boolean);
+    for(const item of containers){
+      const [id,name,...extra]=item.split(" ");
+      if(extra.length||!(/^[a-f0-9]{64}$/).test(id)||!named.test(name))throw Error("Disposable project identity changed");
+      await localDocker(["rm","--force","--volumes",id]);
+    }
+    const volumes=(await localDocker(["volume","ls","--filter",scoped,"--format","{{.Name}}"])).split("\n").filter(Boolean);
+    for(const name of volumes){
+      if(!named.test(name))throw Error("Disposable volume identity changed");
+      await localDocker(["volume","rm",name]);
+    }
+    await localDocker(["network","rm",network]);
+    if(await localDocker(["ps","-a","--filter",scoped,"--format","{{.Names}}"]))
       throw Error("Disposable project stop could not be verified");
   };
-  // Explicitly require and verify the pre-staged image list independently
-  // before CLI can run. Supabase CLI does not expose a supported no-pull flag.
-  // Refuse rather than fall through into a mutable registry or missing dependency.
-  const images=await readFile("/usr/local/share/depotflow-phone-pilot/offline-images.txt","utf8");
-  const tags=images.trim().split("\n");
-  if(tags.length<4||tags.length>16||new Set(tags).size!==tags.length||
-    tags.some(line=>!/^public[.]ecr[.]aws\/supabase\/(?:postgres|gotrue|postgrest|kong|supavisor):[A-Za-z0-9.-]+ sha256:[a-f0-9]{64}$/.test(line)))
-    throw Error("Exact offline Supabase images not staged");
-  for(const line of tags){
-    const [tag,id]=line.split(" ");
-    if(await call("docker",["image","inspect","--format","{{.Id}}",tag])!==id)
-      throw Error("Exact offline Supabase images not staged");
-  }
+  // Missing/moved digests stop before the first resource. No command in
+  // this entry point populates the cache, even if GitHub dropped an image.
+  await inspectExactCachedImages();
   try{
     await call("docker",["network","create","--driver","bridge","--opt","com.docker.network.bridge.host_binding_ipv4=127.0.0.1",
       "--label","org.depotflow.scope=private-phone-one-device",network]);
-    await call(cli,args(["start","-x",excluded]),{cwd:work,timeout:105_000});
+    broker=await startCachedSupabaseEngine({socket:join(state.dir,"stack-docker.sock"),work,admitted});
+    if(probe)await probe(broker);
+    const stackCli=(argv,timeout)=>call(cli,args(argv),{cwd:work,timeout,engineHost:broker.host});
+    try{await stackCli(["start","-x",excluded],105_000);}
+    catch{
+      if(probe)process.stderr.write("Cached engine refused operations: "+JSON.stringify(broker.refusals())+"\n");
+      throw Error("Pinned cached Supabase startup refused");
+    }
     const containers=(await call("docker",["ps","--filter","network="+network,"--format","{{.Names}}"])).split("\n");
     if(containers.length<4||containers.some(x=>!named.test(x)))throw Error("Separate test stack identity mismatch");
     for(const name of containers){
@@ -96,6 +121,6 @@ export async function preparePilotLocalStack({state,localDb,call}){
       }else await psql(["-f",filename]);
     }
     await psql(["-c","notify pgrst, 'reload schema'"]);
-    return {stop:cleanup,status:()=>call(cli,args(["status","-o","env"]),{cwd:work})};
+    return {stop:cleanup,status:()=>stackCli(["status","-o","env"],5_000),refusals:broker.refusals};
   }catch(error){await cleanup();throw error;}
 }

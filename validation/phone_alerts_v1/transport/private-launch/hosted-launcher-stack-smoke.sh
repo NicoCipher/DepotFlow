@@ -1,41 +1,87 @@
 #!/usr/bin/env bash
-# Exercises the real local isolation stack on a throwaway GitHub runner.
-# Never run outside hosted CI. Does not start the app, a Codespace or a sender.
+# One real disposable stack. Official content is warmed before the single
+# bootstrap, then the same private daemon route table denies every pull.
 set -Eeuo pipefail
 umask 077
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
 [[ ${DEPOTFLOW_SETUP_STACK_SMOKE:-} == DISPOSABLE_HOSTED_RUNNER_ONLY ]]
-[[ ${RUNNER_TEMP:-} =~ ^/home/runner/.+ ]]
-approved_sha=$(git rev-parse HEAD)
-[[ "$approved_sha" =~ ^[a-f0-9]{40}$ && "$approved_sha" == "$GITHUB_SHA" ]]
-workspace="$(cd -- "$(dirname -- "$0")" && pwd)"
+[[ ${RUNNER_TEMP:-} =~ ^/home/runner/work/_temp$ ]]
+[[ $(git rev-parse HEAD) == "$GITHUB_SHA" && "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
 private_root=$(mktemp -d "$RUNNER_TEMP/depotflow-launch-proof-XXXXXXXX")
-network_name=depotflow-private-android-setup-network
-network_created=false
-stack_started=false
-scope="$private_root/lease.json"
-jq -n --argjson until "$(( ($(date +%s)+1200)*1000 ))" '{pin:{until:$until}}' > "$scope"
-cleanup() {
-  if $stack_started; then timeout 60s bash -c '
-    cd "$1/stack" && env -i PATH="$2" HOME="$1/home" CI=1 \
-      npx --yes supabase@2.119.0 stop --no-backup --network-id "$3"
-  ' _ "$private_root" "$PATH" "$network_name" >/dev/null 2>&1 || true; fi
-  if $network_created; then env -i PATH="$PATH" HOME="$private_root/home" docker network rm "$network_name" >/dev/null 2>&1 || true; fi
-  rm -rf -- "$private_root"
+trap 'rm -rf -- "$private_root"' EXIT
+mkdir "$private_root/home"
+curl --fail --silent --show-error --location --max-time 100 \
+  https://github.com/supabase/cli/releases/download/v2.119.0/supabase_2.119.0_linux_amd64.tar.gz \
+  --output "$private_root/official-supabase.tar.gz"
+printf '%s  %s\n' bf1c3ae93be98533eb8a3105dbf4564bd0b2d9dc24690d8a920f980ef975c1b4 \
+  "$private_root/official-supabase.tar.gz" | sha256sum --check --status
+tar -xzf "$private_root/official-supabase.tar.gz" -C "$private_root" supabase
+chmod 700 "$private_root/supabase"
+# Material bootstrap only: no enrollment process, app, phone or sender runs.
+node --input-type=module - "$private_root" <<'NODE'
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { request } from "node:http";
+import { promisify } from "node:util";
+import { join } from "node:path";
+import { stat } from "node:fs/promises";
+import { cachedImages,cachedNetwork } from "./validation/phone_alerts_v1/transport/private-launch/cached-supabase-engine.mjs";
+import { proveHostedCachedPilotStack } from "./validation/phone_alerts_v1/transport/private-launch/codespace-enrollment-local-stack.mjs";
+const dir=process.argv[2], home=join(dir,"home"), source=process.cwd();
+const cli=join(dir,"supabase");
+const localDb="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
+const run=promisify(execFile);
+const common={PATH:"/usr/local/bin:/usr/bin:/bin",HOME:home,CI:"1",DO_NOT_TRACK:"1",SUPABASE_NO_UPDATE_NOTIFIER:"1"};
+const call=async(program,args,{cwd=dir,timeout=6000,engineHost}={})=>{
+  try{
+    const result=await run(program,args,{cwd,timeout,encoding:"utf8",maxBuffer:500*1024,
+      env:{...common,...(engineHost?{DOCKER_HOST:engineHost,DOCKER_CONFIG:join(home,".docker")}:{})}});
+    return result.stdout.trim();
+  }catch(error){
+    // Fixed test operation labels only: raw CLI errors may have local credentials.
+    if(program===cli)throw Error("Exact Supabase runtime refused command "+(["start","status","--version"].includes(args[0])?args[0]:"other"));
+    throw Error("Disposable native-stage command refused ("+(program==="docker"||program==="psql"||program==="ss"?program:"other")+")");
+  }
+};
+for(const {tag,ref} of cachedImages){
+  // Explicit digest fetch occurs only on this disposable CI runner, before
+  // the boundary. Reuse a matching local content address when present.
+  if(!(await call("docker",["image","inspect","--format","{{.Id}}",ref]).catch(()=>null)))
+    await call("docker",["pull","--platform","linux/amd64",ref],{timeout:100_000});
+  const pinned=JSON.parse(await call("docker",["image","inspect","--format","{{json .}}",ref]));
+  assert.ok(pinned.Os==="linux"&&pinned.Architecture==="amd64"&&pinned.RepoDigests.includes(ref));
+  await call("docker",["image","tag",pinned.Id,tag]);
 }
-trap cleanup EXIT
-# Load exactly the proposed isolated local-stack implementation. Replace
-# only the private Codespaces identity check with the existing CI guard;
-# no port is open to a public GitHub proxy on this runner.
-source "$workspace/prepare-isolated-preview-db.sh"
-prove_port() {
-  [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted &&
-     "$DEPOTFLOW_SETUP_STACK_SMOKE" == DISPOSABLE_HOSTED_RUNNER_ONLY ]]
+const till=Date.now()+8*60_000;
+const admitted=()=>Date.now()<till;
+const proof=await proveHostedCachedPilotStack({
+  state:{source,dir},localDb,call,cli,admitted,
+  async probe(broker){
+    const socket=broker.host.slice("unix://".length);
+    assert.equal((await stat(socket)).mode&0o777,0o600);
+    const ask=(method,path)=>new Promise((yes,no)=>{
+      const q=request({socketPath:socket,method,path,timeout:3000},r=>{r.resume();r.once("end",()=>yes(r.statusCode));});
+      q.on("error",no);q.on("timeout",()=>q.destroy());q.end();
+    });
+    assert.equal(await ask("POST","/v1.48/images/create?fromImage=never-forward-this"),403);
+    assert.equal(await ask("POST","/v1.48/build"),403);
+    assert.equal(await ask("GET","/v1.48/containers/unrelated-private-container/json"),404);
+    assert.equal(broker.refusals().registry_pull_denied,1);
+    assert.equal(broker.refusals().image_build_denied,1);
+  },
+});
+try{
+  const value=await proof.status();
+  assert.match(value,/^API_URL="http:\/\/127[.]0[.]0[.]1:54321"$/m);
+  assert.match(value,/^DB_URL="postgresql:\/\/postgres:postgres@127[.]0[.]0[.]1:54322\/postgres"$/m);
+  assert.equal(await call("psql",[localDb,"-XAt","-c",
+    "select (to_regclass('private.business_memberships') is not null)::text"]),"true");
+  assert.equal(proof.refusals().registry_pull_denied,1,"Only the deliberate negative control may attempt a pull");
+  assert.equal(proof.refusals().image_build_denied,1);
+  console.log("PASS: one actual pinned Supabase stack started with six exact cached images while image pull/build and unrelated container access were refused.");
+}finally{
+  await proof.stop();
 }
-disposable_preset
-start_disposable_db
-stack_cli status -o env > "$private_root/observed-status.env"
-grep -qx 'API_URL="http://127.0.0.1:54321"' "$private_root/observed-status.env"
-grep -qx 'DB_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres"' "$private_root/observed-status.env"
-test "$(psql_local -c "select (to_regclass('private.business_memberships') is not null)::text")" = true
-echo 'PASS: disposable launcher stack booted; every published service binds only to loopback; no hosted connection.'
+assert.equal((await call("docker",["network","ls","--format","{{.Name}}"])).split("\n").includes(cachedNetwork),false);
+console.log("PASS: bounded private Docker socket and its isolated local stack were removed.");
+NODE

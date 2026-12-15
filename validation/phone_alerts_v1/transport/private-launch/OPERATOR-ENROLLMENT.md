@@ -60,3 +60,9 @@ credential-like frame is suitable for the daemon's persistent log driver.
 The operator runtime uses root-owned absolute system tools, the local Unix
 Docker socket and a private Docker CLI home; the child uses its exact packaged
 native psql. An alternate executable selected by shell PATH is not trusted.
+
+### Cache-only Supabase engine boundary (draft)
+
+The v2.119.0 legacy Go client checks its Docker images first and pulls on misses. Earlier native startup also prefetched Storage and Realtime despite excluding their service containers. The checked-in cache policy therefore verifies six exact upstream OCI digests, Linux/amd64, registry tags, and local image IDs before starting any resource. For startup/status the pinned CLI sees only a temporary 0600 Unix socket with a deny-by-default Docker method/path and project-scope allowlist, no registry/download/build/load/import or general proxy. The real daemon receives container creation only by verified local image ID on the precreated loopback bridge. Existing direct Docker remains limited to the supervisor's strictly scoped network/cleanup and packaged application, not to Supabase CLI. In CI alone the same one stack is proved after digest-only cache warming; a deliberate pull/build and foreign-container request must be refused.
+
+Missing cache or an unfamiliar engine operation means refuse, not automatic downloads. The actual operator still has to verify low-cost bounds and provision previously authorized cache inputs independently; no host cache presence, actual boot time or Android consent is implied by CI.
