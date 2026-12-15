@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
@@ -55,7 +57,10 @@ for(const [expected,email] of [[depot,"rehearsal-owner-a@example.test"],[second,
 let before=Number(sql("select count(*) from public.sales where business_id='"+depot+"'"));
 const route="/businesses/"+depot+"/sales";
 const restorePausedReturnUi=await installPausedReturnUiOverlay();
-const child=spawn(process.execPath,["node_modules/next/dist/bin/next","dev","--hostname","127.0.0.1","--port","3000"],{stdio:"inherit",env:process.env});
+assert.match(process.env.RUNNER_TEMP,/^\/home\/runner\/.+/);
+const homeTotalsControl=mkdtempSync(join(process.env.RUNNER_TEMP,"depotflow-home-"));
+const child=spawn(process.execPath,["--import","./scripts/fixtures/home-totals-delay.mjs","node_modules/next/dist/bin/next","dev","--hostname","127.0.0.1","--port","3000"],
+ {stdio:"inherit",env:{...process.env,DEPOTFLOW_HOME_TOTALS_BROWSER_CONTROL:homeTotalsControl}});
 let b;
 try{
  let ready=false;
@@ -1641,7 +1646,7 @@ try{
  const medium = await signIn("rehearsal-owner-a@example.test");
  try {
    await verifyRepeatMediumBrowser({
-    page:medium,sql,ownerClient:clients.get(depot),foreignClient:clients.get(second),otherDepot:second,
+    page:medium,sql,ownerClient:clients.get(depot),foreignClient:clients.get(second),otherDepot:second,homeTotalsControl,
     anonymousClient:createClient(api,process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
       {auth:{persistSession:false,autoRefreshToken:false}}),
    });
@@ -1656,5 +1661,5 @@ try{
  }
 }finally{
  try{if(b) await b.close();}
- finally{child.kill();await restorePausedReturnUi();}
+ finally{child.kill();rmSync(homeTotalsControl,{recursive:true,force:true});await restorePausedReturnUi();}
 }

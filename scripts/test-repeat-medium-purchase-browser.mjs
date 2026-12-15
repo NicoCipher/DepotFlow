@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { verifyPausedReturnReceiptPostgrest } from "../docs/release-evidence/paused-return-recovery/verify-postgrest.mjs";
 import { verifyPausedReturnPhone } from "../docs/release-evidence/paused-return-recovery/verify-phone.mjs";
+import { verifySignedHomeTotalsLoading } from "./fixtures/verify-home-totals-loading.mjs";
 
 const base = "http://127.0.0.1:3000";
 const api = "http://127.0.0.1:54321";
@@ -13,7 +14,7 @@ const where = `p.business_id='${depot}' AND p.catalogue_product_id='${mediumSku}
 const route = `${base}/businesses/${depot}/stock/receive`;
 const readStock = sql => Number(sql(`select s.total_bottles from public.stock s join public.products p on (p.id,p.business_id)=(s.product_id,s.business_id) where ${where}`));
 
-export async function verifyRepeatMediumBrowser({ page, sql, ownerClient, foreignClient, anonymousClient, otherDepot }) {
+export async function verifyRepeatMediumBrowser({ page, sql, ownerClient, foreignClient, anonymousClient, otherDepot, homeTotalsControl }) {
   assert.equal(process.env.GITHUB_ACTIONS, "true");
   assert.equal(process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE, "I_VERIFY_SYNTHETIC_WRITES_ONLY");
   assert.equal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY, "I_VERIFY_DISPOSABLE_LOOPBACK_ONLY");
@@ -327,6 +328,7 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient, foreig
   assert.equal(sql(`select quantity from public.empty_crate_stock where crate_type_id='${gn}'`),"2");
   console.log("PASS: one Android purchase adds Big Ice, sealed Amstel and a stocked returnable; one declared complete Guinness return leaves once, and retry after a lost response recovers the same receipt.");
   const depotHome = `${base}/businesses/${depot}`;
+  await verifySignedHomeTotalsLoading(page,depotHome,homeTotalsControl);
   assert.equal((await page.goto(`${depotHome}/stock`)).status(),200);
   const stockItem=page.getByRole("list",{name:"Drinks on hand",exact:true})
     .getByRole("listitem").filter({has:page.getByRole("heading",{name:"Medium Heineken",exact:true})});
