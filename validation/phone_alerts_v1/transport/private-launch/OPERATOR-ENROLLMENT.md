@@ -39,3 +39,17 @@ App, directly observe host/Docker isolation, issue local synthetic
 owner credentials and one private code, and revoke/stop on deadline or
 port/child loss. No actual runtime activation, token creation, provider,
 device permission, alert or workspace start is part of this draft.
+
+
+## Staged runner-independent entry (hold: physical runtime not verified)
+
+The exact invocation for offline review is:
+
+```sh
+node validation/phone_alerts_v1/transport/private-launch/codespace-enrollment-entry.mjs \
+  --prepare-private-phone-device /absolute/private/operator-receipt.json
+```
+
+Do not run this on the hosted workspace until the full assembled candidate is reviewed and the offline prerequisites below are independently staged and verified. An invalid/missing receipt exits at admission before any network read, temporary directory or Docker action. No GitHub Actions flags are set on the new path. The approved operator supplies the root of trust and independently schedules a stop for the exact existing Codespace **before start**. No in-host timeout substitutes for that. Startup obtains exact creator, repository and sole private HTTPS 3167 observations before any pilot-local process. The exact root-reviewed checkout is archived into a disposable directory; only that snapshot receives the production-mode adapter overlay and standalone config. Production's checked-in adapter remains absent.
+
+Prerequisites not proved by the CI fixture: existing validated Docker with isolated IPv4 bridge mode; an independently staged root-owned pinned Supabase executable and exact cache/images sufficient to launch the separate stack without pulls; a populated reviewed offline npm cache; system psql; exact creator-private HTTPS forwarded Host behavior. In-host authenticated GitHub Codespaces metadata must be independently available. Neither the supported private-port observation nor the outside spend/stop receipt substitutes for the exact creator/workspace repository identity. No token should be created to fit the draft. A real enrollment subscription may contact the Android browser's push service after user consent; there is no sender or push-delivery confirmation in scope. Any failed stage, expired lease, missing sensitive local dependency or closed ingress invalidates this one attempt rather than extending the deadline.

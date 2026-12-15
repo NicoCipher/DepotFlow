@@ -26,7 +26,7 @@ function connectPeer(port,peer,target){
     server.listen(port,"127.0.0.1",()=>resolve(server));
   });
 }
-servePrivatePhoneRelay(async boot=>{
+servePrivatePhoneRelay(async (boot,scope)=>{
   assert.equal(process.pid,1);
   assert.equal(process.getuid(),65534);
   const cap=readFileSync("/proc/self/status","utf8");
@@ -39,13 +39,16 @@ servePrivatePhoneRelay(async boot=>{
   assert.ok(/^df_enroll_[a-f0-9]{12}$/.test(boot.role??"")&&/^[A-Za-z0-9_-]{43}$/.test(boot.password??"")&&
     /^fixture_[a-f0-9]{24}$/.test(boot.pin??"")&&/^[A-Za-z0-9_-]{43}$/.test(boot.sealKey??""));
   await Promise.all([connectPeer(54321,boot.auth,8000),connectPeer(54322,boot.db,5432)]);
+  const fixture=scope.origin==="http://127.0.0.1:3167";
   const child=spawn(process.execPath,["/app/server.js"],{cwd:"/app",stdio:["ignore","pipe","pipe"],env:{
     PATH:"/runtime",HOME:"/tmp",NODE_ENV:"production",HOSTNAME:"127.0.0.1",PORT:"3101",
-    NEXT_TELEMETRY_DISABLED:"1", GITHUB_ACTIONS:"true", RUNNER_ENVIRONMENT:"github-hosted",
+    NEXT_TELEMETRY_DISABLED:"1",
     API_URL:api,NEXT_PUBLIC_SUPABASE_URL:api,NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:boot.publicKey,
-    DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE:"I_VERIFY_SYNTHETIC_WRITES_ONLY",
-    DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY:"I_VERIFY_DISPOSABLE_LOOPBACK_ONLY",
-    DEPOTFLOW_PHONE_INGRESS_PROOF:"I_VERIFY_DISPOSABLE_3167_GATE",
+    ...(fixture?{GITHUB_ACTIONS:"true",RUNNER_ENVIRONMENT:"github-hosted",
+      DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE:"I_VERIFY_SYNTHETIC_WRITES_ONLY",
+      DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY:"I_VERIFY_DISPOSABLE_LOOPBACK_ONLY",
+      DEPOTFLOW_PHONE_INGRESS_PROOF:"I_VERIFY_DISPOSABLE_3167_GATE",
+    }:{DEPOTFLOW_OPERATOR_PHONE_ORIGIN:scope.origin}),
     DEPOTFLOW_TEST_PHONE_PRIVATE_DB:"127.0.0.1:54322",
     DEPOTFLOW_TEST_PHONE_DB_LOGIN:boot.role,DEPOTFLOW_TEST_PHONE_DB_PASSWORD:boot.password,
     DEPOTFLOW_TEST_PHONE_PIN:boot.pin,DEPOTFLOW_TEST_PHONE_SEAL_KEY:boot.sealKey,

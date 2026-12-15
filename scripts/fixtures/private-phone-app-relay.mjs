@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { request } from "node:http";
 import { fileURLToPath } from "node:url";
 
-const origin="http://127.0.0.1:3167", host="127.0.0.1:3167";
+const fixtureOrigin="http://127.0.0.1:3167";
 const api="http://127.0.0.1:54321";
 const depotID="a7300000-0000-4000-9000-000000000001";
 const folder="/_depotflow/phone-alerts/";
@@ -70,7 +70,8 @@ function classify(method,path,depot){
   if((method==="POST"&&(path===device||path===enroll))||(method==="DELETE"&&path===enroll))return "mutation";
   return null;
 }
-function safeHeaders(raw,kind,depot,method,body){
+function safeHeaders(raw,kind,depot,method,body,origin){
+  const host=new URL(origin).host;
   if(!raw||raw.Host!==host||typeof raw.Cookie!=="string"||raw.Cookie.length>10_000)return null;
   const names=new Set();
   const tokens=raw.Cookie.split("; ");
@@ -100,13 +101,13 @@ function safeHeaders(raw,kind,depot,method,body){
   return out;
 }
 
-function localApp(message,depot){
+function localApp(message,depot,origin){
   const {path,method,headers,data}=message;
   const kind=classify(method,path,depot);
   if(!kind||typeof data!=="string"||data.length>1370)return Promise.resolve(deny);
   const body=Buffer.from(data,"base64");
   if(body.toString("base64")!==data||body.length>1024)return Promise.resolve(deny);
-  const vetted=safeHeaders(headers,kind,depot,method,body);
+  const vetted=safeHeaders(headers,kind,depot,method,body,origin);
   if(!vetted)return Promise.resolve(deny);
   return new Promise(resolve=>{
     const client=request({host:"127.0.0.1",port:3101,path,method,headers:vetted,timeout:4500},incoming=>{
@@ -140,19 +141,20 @@ function localApp(message,depot){
 }
 
 export function servePrivatePhoneRelay(beforeHello){
-  let initialized=false, preparing=false, usable=false, count=0, until=0;
+  let initialized=false, preparing=false, usable=false, count=0, until=0, scope;
   const fail=()=>process.exit(1);
   process.stdout.on("error",fail);
   process.stdin.once("end",()=>process.exit(0));
   receive(process.stdin,requestCap,message=>{
     if(!initialized){
       if(preparing||message?.kind!=="hello"||typeof message.nonce!=="string"||!(/^[0-9a-f]{64}$/.test(message.nonce))||
-        message.depot!==depotID||!Number.isSafeInteger(message.until)||message.until<=Date.now()||
+        ((message.origin===undefined||message.origin===fixtureOrigin)?message.depot!==depotID:
+          (!/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,55}[a-z0-9])?-3167[.]app[.]github[.]dev$/.test(message.origin)||!/^[0-9a-f-]{36}$/.test(message.depot)))||!Number.isSafeInteger(message.until)||message.until<=Date.now()||
         message.until-Date.now()>15*60_000)return fail();
-      preparing=true;until=message.until;
+      preparing=true;until=message.until;scope={depot:message.depot,origin:message.origin??fixtureOrigin};
       // Only the exact live child sends ready after its own private App has
       // started. The boot material and app output are never frame responses.
-      void Promise.resolve().then(()=>beforeHello?.(message.boot)).then(()=>{
+      void Promise.resolve().then(()=>beforeHello?.(message.boot,scope)).then(()=>{
         if(Date.now()>=until)return fail();
         initialized=true;usable=true;
         frame(process.stdout,{kind:"hello",pid:process.pid,challenge:digest(message.nonce)},replyCap);
@@ -170,7 +172,7 @@ export function servePrivatePhoneRelay(beforeHello){
       return;
     }
     count++;
-    void localApp(message,depotID).then(result=>frame(process.stdout,
+    void localApp(message,scope.depot,scope.origin).then(result=>frame(process.stdout,
       {id:message.id,result:Date.now()<until?result:deny},replyCap),fail).catch(fail).finally(()=>{count--;});
   },fail);
 }
@@ -184,6 +186,17 @@ export async function startDisposablePrivatePhoneRelay({depot,until,peer,boot}){
   assert.equal(process.env.NEXT_PUBLIC_SUPABASE_URL,api);
   assert.equal(process.env.DB_URL,"postgresql://postgres:postgres@127.0.0.1:54322/postgres");
   assert.equal(depot,depotID);
+  return startScopedRelay({depot,until,peer,boot,origin:fixtureOrigin});
+}
+
+export async function startOperatorPrivatePhoneRelay({lease,depot,peer,boot}){
+  const exact=lease.admit();
+  if(!exact||!peer||!/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,55}[a-z0-9])?-3167[.]app[.]github[.]dev$/.test(exact.origin)||!/^[0-9a-f-]{36}$/.test(depot))
+    throw Error("Exact private relay origin refused");
+  return startScopedRelay({depot,until:exact.cutoff,peer,boot,origin:exact.origin});
+}
+
+async function startScopedRelay({depot,until,peer,boot,origin}){
   assert.ok(Number.isSafeInteger(until)&&until>Date.now()&&until-Date.now()<15*60_000);
   const nonce=randomBytes(32).toString("hex");
   const child=peer??spawn(process.execPath,[fileURLToPath(import.meta.url),childFlag],{
@@ -217,7 +230,7 @@ export async function startDisposablePrivatePhoneRelay({depot,until,peer,boot}){
   },close);
   timer=setTimeout(close,peer?30_000:4000);
   leaseTimer=setTimeout(close,until-Date.now());
-  try{frame(child.stdin,{kind:"hello",nonce,depot,until,boot},requestCap);}catch{close();}
+  try{frame(child.stdin,{kind:"hello",nonce,depot,until,boot,origin},requestCap);}catch{close();}
   if(!await ready){await reaped;throw Error("Disposable private app relay did not answer the pinned challenge");}
   return {
     fetch(path,method,headers,body){
@@ -232,6 +245,7 @@ export async function startDisposablePrivatePhoneRelay({depot,until,peer,boot}){
         catch{close();}
       });
     },
+    closed:reaped,
     async stop(){close();await reaped;},
   };
 }

@@ -82,7 +82,7 @@ async function readLimited(stream,max){
   }
   return Buffer.concat(chunks);
 }
-export async function startDisposablePrivatePhoneIngress({email,owner,depot,until,relay}){
+export async function startDisposablePrivatePhoneIngress(scope){
   assert.equal(process.env.GITHUB_ACTIONS,"true");
   assert.equal(process.env.RUNNER_ENVIRONMENT,"github-hosted");
   assert.equal(process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,"I_VERIFY_SYNTHETIC_WRITES_ONLY");
@@ -90,17 +90,28 @@ export async function startDisposablePrivatePhoneIngress({email,owner,depot,unti
   assert.equal(process.env.API_URL,authURL);
   assert.equal(process.env.NEXT_PUBLIC_SUPABASE_URL,authURL);
   assert.equal(process.env.DB_URL,"postgresql://postgres:postgres@127.0.0.1:54322/postgres");
+  return startScopedPrivatePhoneIngress({...scope,origin,key:process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+    admitted:()=>true});
+}
+
+export async function startOperatorPrivatePhoneIngress({lease,scope}){
+  const first=lease.admit();
+  if(!first||!/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,55}[a-z0-9])?-3167[.]app[.]github[.]dev$/.test(first.origin)||!/^android-[a-f0-9-]{36}@example[.]test$/.test(scope.email??""))
+    throw Error("Exact operator phone origin refused");
+  return startScopedPrivatePhoneIngress({...scope,origin:first.origin,until:first.cutoff,
+    admitted:()=>{const current=lease.admit();return current?.origin===first.origin&&current.cutoff===first.cutoff;}});
+}
+
+async function startScopedPrivatePhoneIngress({email,owner,depot,until,relay,origin,key,admitted}){
   assert.equal(typeof relay?.fetch,"function");
-  assert.equal(email,"rehearsal-owner-a@example.test");
-  assert.equal(depot,"a7300000-0000-4000-9000-000000000001");
+  assert.match(depot,/^[0-9a-f-]{36}$/);
   assert.match(owner,/^[0-9a-f-]{36}$/);
   assert.ok(Number.isSafeInteger(until)&&until>Date.now()+10_000&&until-Date.now()<=15*60_000);
-  const key=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
   assert.ok(/^sb_publishable_[A-Za-z0-9_-]+$/.test(key??""));
   const depotPath="/businesses/"+depot, assets=new Set();
   const diagnostics={known:0,staticUnknown:0,staticUnauthorized:0,staticBadStatus:0,staticBadMime:0,staticServed:0,staticError:0};
   let revoked=false, closed;
-  const usable=()=>!revoked&&Date.now()<until;
+  const usable=()=>!revoked&&Date.now()<until&&admitted();
   const owned=async(client,knownUser)=>{
     const attempted=knownUser?{data:{user:knownUser}}:await client.auth.getUser();
     if(attempted.error||attempted.data.user?.id!==owner)return false;
