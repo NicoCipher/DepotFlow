@@ -551,13 +551,21 @@ try{
        card.getByText(i===0?"Wholesale":"Retail",{exact:true}).boundingBox(),
        card.getByText(i===0?"Crates":"Bottles",{exact:true}).boundingBox(),
      ])));
-     assert.ok(boxes.every((box,i)=> {
+     const rect=box=>box ? [box.x,box.y,box.width,box.height].map(value=>Number(value.toFixed(3))) : null;
+     const checks=boxes.map((box,i)=>{
        const [label,unit]=labelBoxes[i];
-       return box && label && unit && box.height>=44 && box.x>=0 && box.y>=0
-         && box.x+box.width<=320 && box.y+box.height<=visibleBottom
-         && label.y+label.height<=unit.y+0.5
-         && [label,unit].every(text=>text.x>=box.x && text.x+text.width<=box.x+box.width);
-     }),"At scrollY=0 both sale types and their labels must fit fully above mobile navigation on a 320×640 phone");
+       return {
+         card:rect(box),label:rect(label),unit:rect(unit),
+         minimumHeight:!!box && box.height>=44,
+         viewportWidth:!!box && box.x>=0 && box.x+box.width<=320,
+         aboveNavigation:!!box && box.y>=0 && box.y+box.height<=visibleBottom,
+         textOrder:!!label && !!unit && label.y+label.height<=unit.y+0.5,
+         textWidth:!!box && !!label && !!unit && [label,unit].every(text=>text.x>=box.x && text.x+text.width<=box.x+box.width),
+       };
+     });
+     assert.ok(checks.every(check=>check.minimumHeight && check.viewportWidth && check.aboveNavigation && check.textOrder && check.textWidth),
+       "At scrollY=0 both sale types and their labels must fit fully above mobile navigation on a 320×640 phone: "+
+       JSON.stringify({theme,viewportHeight:origin.height,visibleBottom,checks}));
      assert.ok(Math.abs(boxes[0].width-boxes[1].width)<=1 && Math.abs(boxes[0].height-boxes[1].height)<=1,"Neither sale type should be visually secondary");
    }
    const wholesaleChoice=retailForm.getByRole("group",{name:"Pricing for the next drink"}).getByRole("button",{name:/^Wholesale\b/});
