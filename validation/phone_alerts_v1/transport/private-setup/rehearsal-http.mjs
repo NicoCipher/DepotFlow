@@ -15,7 +15,8 @@ const headers = Object.freeze({
   "content-type": "text/html; charset=utf-8",
   "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
   "permissions-policy": "camera=(),microphone=(),geolocation=(),push=()",
-  "referrer-policy": "no-referrer",
+  // A no-referrer form response makes Chromium send Origin: null on navigation.
+  "referrer-policy": "same-origin",
   "x-content-type-options": "nosniff",
 });
 const reply = (status, body, more = {}) => ({status, body, headers: {...headers,...more}});

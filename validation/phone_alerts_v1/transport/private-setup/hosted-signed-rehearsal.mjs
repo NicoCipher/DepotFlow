@@ -68,9 +68,10 @@ try {
       // Exercise only the synthetic HTTPS UI route; all authentications bind
       // to the real local Supabase service, never Playwright mock Auth data.
       const cookies=(await session.cookies(origin)).map(x=>x.name+"="+x.value).join("; ");
+      const requestHeaders=await request.allHeaders();
       const result=await setupResponse({
         req:{requestTarget:url.pathname+url.search,host:url.host,method:request.method(),
-          origin:request.headers().origin,contentType:request.headers()["content-type"],
+          origin:requestHeaders.origin,contentType:requestHeaders["content-type"],
           body:request.postData(),cookie:cookies},
         runtime,createSession,testEmail:account.email,verifyLease:async()=>active,loadPin:async()=>active?pin:null,
       });
@@ -89,7 +90,12 @@ try {
   await page.goto(origin+"/sign-in");
   await page.getByLabel("Test email").fill(owner.email);
   await page.getByLabel("Test password").fill(owner.password);
+  const accepted=page.waitForResponse(r=>r.request().method()==="POST"&&r.url()===origin+"/sign-in");
   await page.getByRole("button",{name:"Sign in"}).click();
+  const loginResponse=await accepted;
+  const loginHeaders=await loginResponse.request().allHeaders();
+  assert.equal(loginHeaders.origin,origin,"Browser sign-in must preserve the exact origin; null is denied");
+  assert.equal(loginResponse.status(),303,"Valid browser sign-in must issue the fixed redirect");
   await page.waitForURL(preview);
   await page.getByRole("heading",{name:"Phone alerts"}).waitFor();
   assert.equal((await page.reload())?.status(),200);

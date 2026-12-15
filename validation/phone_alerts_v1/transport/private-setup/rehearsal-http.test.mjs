@@ -33,6 +33,7 @@ test("renders signed test-only view without a push opt-in or script",async()=>{
   assert.match(result.body,/Test depot/);
   assert.doesNotMatch(result.body,/serviceWorker|pushManager|Enable phone alerts|requestPermission/i);
   assert.equal(result.headers["cache-control"],"private, no-store");
+  assert.equal(result.headers["referrer-policy"],"same-origin");
 });
 test("signed login uses fixed redirect and never echoes password",async()=>{
   const result=await run(form);
@@ -47,6 +48,7 @@ test("reject wrong account, duplicate or oversized form without calling Auth",as
       assert.equal((await run({...form,body})).status,403);
   }
   assert.equal((await run({...form,origin:"https://other.example.test"})).status,404);
+  assert.equal((await run({...form,origin:"null"})).status,404);
   assert.equal(signIns,before);
 });
 test("closed outer lease, wrong host, or changed pin never exposes a session",async()=>{
