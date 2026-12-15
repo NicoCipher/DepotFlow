@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
+import { verifyIsolatedPhoneWorkload } from "./fixtures/verify-isolated-phone-pilot-workload.mjs";
 import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
 import { verifySavedPurchaseReceiptBrowser } from "./test-saved-purchase-receipt-browser.mjs";
 import { installPausedReturnUiOverlay } from "../docs/release-evidence/paused-return-recovery/phone-overlay.mjs";
@@ -68,6 +69,10 @@ const child=spawn(process.execPath,["--import","./scripts/fixtures/home-totals-d
 const assertNoEnrollmentTrace=guardEnrollmentTrace(child,phoneEnrollmentFixture.ticket);
 let b;
 try{
+ const bearer=await clients.get(depot).auth.getSession();
+ if(bearer.error||!bearer.data.session?.access_token)throw Error("Synthetic fixture session missing");
+ verifyIsolatedPhoneWorkload({scopeEnv:phoneEnrollmentFixture.env,jwt:bearer.data.session.access_token,
+   owner:syntheticOwner.data.user.id,depot});
  let ready=false;
  for(let i=0;i<90;i++){try{if((await fetch(app+"/sign-in",{signal:AbortSignal.timeout(2500)})).ok){ready=true;break;}}catch{} await delay(1000);}
  assert.ok(ready,"App did not start");
