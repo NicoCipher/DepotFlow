@@ -64,7 +64,7 @@ const phoneEnrollmentFixture=await installEnrollmentAuthorityFixture(syntheticOw
 assert.match(process.env.RUNNER_TEMP,/^\/home\/runner\/.+/);
 const homeTotalsControl=mkdtempSync(join(process.env.RUNNER_TEMP,"depotflow-home-"));
 const child=spawn(process.execPath,["--import","./scripts/fixtures/home-totals-delay.mjs","node_modules/next/dist/bin/next","dev","--hostname","127.0.0.1","--port","3000"],
- {stdio:"inherit",env:{...process.env,DEPOTFLOW_HOME_TOTALS_BROWSER_CONTROL:homeTotalsControl}});
+ {stdio:"inherit",env:{...process.env,DEPOTFLOW_HOME_TOTALS_BROWSER_CONTROL:homeTotalsControl,...phoneEnrollmentFixture.env}});
 let b;
 try{
  let ready=false;
@@ -93,7 +93,7 @@ try{
  const phone=await signIn("rehearsal-owner-a@example.test");
  const outsidePhone=await signIn("rehearsal-owner-b@example.test");
  try {
-  await verifySignedPhoneEnrollment({owner:phone,foreign:outsidePhone,depotId:depot,token:phoneEnrollmentFixture.token});
+  await verifySignedPhoneEnrollment({owner:phone,foreign:outsidePhone,depotId:depot,token:phoneEnrollmentFixture.token,store:phoneEnrollmentFixture.store});
  } finally {await Promise.all([phone.context().close(),outsidePhone.context().close()]);}
  const openHomeForReport=async url=>{
    for(let attempt=0;attempt<2;attempt++){
