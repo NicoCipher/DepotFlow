@@ -123,11 +123,11 @@ async function rehearseLegacyRetailPrice(browser, email, password, userId, custo
     const retail = pricing.getByRole("button", { name: /^Retail\b/ });
     const wholesale = pricing.getByRole("button", { name: /^Wholesale\b/ });
     const drink = page.getByRole("list", { name: "Available drinks to choose" }).getByRole("button", { name: new RegExp(productName) });
-    await drink.waitFor();
+    await page.getByRole("heading", { name: "Choose sale type", exact: true }).waitFor();
     assert.equal(await retail.getAttribute("aria-pressed"), "false");
     assert.equal(await wholesale.getAttribute("aria-pressed"), "false");
-    assert.equal(await drink.isDisabled(), true);
-    await drink.evaluate(button => button.click());
+    assert.equal(await page.getByRole("list", { name: "Available drinks to choose" }).count(), 0);
+    assert.equal(await page.getByRole("searchbox", { name: "Find a drink" }).count(), 0);
     assert.equal(await page.getByRole("button", { name: /Review|Confirm & save sale/ }).count(), 0);
     assert.equal(reviewRequests, 0);
     assert.equal(stock(), stockBefore);
@@ -894,10 +894,9 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   const reviewResponse=page.waitForResponse(resp=>resp.url()===reviewUrl&&resp.request().method()==="POST");
   await originalScreen.getByRole("button",{name:/E2E opening customer/}).click();
   assert.equal((await reviewResponse).status(),200);
-  await originalScreen.getByRole("heading",{name:"Pick drinks",exact:true}).waitFor();
   const pickGoldberg=originalScreen.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Goldberg/});
-  await pickGoldberg.waitFor();
-  assert.equal(await pickGoldberg.isDisabled(),true,"Pricing has to be chosen before drinks are actionable");
+  await originalScreen.getByRole("heading",{name:"Choose sale type",exact:true}).waitFor();
+  assert.equal(await originalScreen.getByRole("list",{name:"Available drinks to choose"}).count(),0,"No unpriced drink cards before the intentional choice");
   await originalScreen.getByRole("group",{name:"Pricing for the next drink"})
     .getByRole("button",{name:/^Wholesale\b/}).click();
   await pickGoldberg.click();
