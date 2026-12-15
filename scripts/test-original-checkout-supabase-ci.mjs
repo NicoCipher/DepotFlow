@@ -136,6 +136,10 @@ try{
    assert.ok(scoped.length&&scoped.every(cookie=>cookie.secure&&cookie.httpOnly&&cookie.sameSite==="Strict"&&
      cookie.domain==="127.0.0.1"&&cookie.path==="/"));
    assert.equal((await phoneContext.cookies()).some(cookie=>cookie.name.startsWith("sb-")),false);
+   // The private code form intentionally blocks scripted requests with
+   // default-src 'none'. Exercise forbidden network paths from signed Home.
+   await phone.goto(pilotOrigin+"/businesses/"+depot);
+   await phone.getByRole("heading",{name:"Your shop today",exact:true}).waitFor();
    const outside=await phone.evaluate(async depot=>{
     const safe=path=>fetch(path,{redirect:"manual"}).then(x=>x.status);
     return await Promise.all([safe("/sign-in"),safe("/businesses/"+depot+"/sales"),safe("/stock"),
