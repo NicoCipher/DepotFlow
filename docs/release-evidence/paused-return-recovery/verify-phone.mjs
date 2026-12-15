@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-export async function verifyPausedReturnPhone({page,sql,writerPage,depot,customer,actorId,crate}){
+export async function verifyPausedReturnPhone({page,sql,writerPage,depot,customer,actorId,crate,unmodifiedOwnerClient}){
   for(const id of [depot,customer,actorId,crate])assert.match(id,/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);
   assert.equal(page.viewportSize()?.width,393);
   const pathname=new URL(writerPage).pathname;
@@ -75,6 +75,33 @@ export async function verifyPausedReturnPhone({page,sql,writerPage,depot,custome
     await page.getByRole("heading",{name:"Check return",exact:true}).waitFor();
     assert.equal(await marker(page),original);
     assert.equal(await record(page).count(),0);
+
+    // Negative control: after the guarded overlay has been restored and
+    // Next restarted, run the exact same committed lost-reply journey.
+    // The staged read endpoint can recover the receipt, but unchanged
+    // application code still sends this button to the original writer.
+    if(unmodifiedOwnerClient){
+      const reply=await unmodifiedOwnerClient.rpc("find_paused_customer_return_v2",{
+        p_business_id:depot,p_customer_id:customer,p_request_id:held.requestId,
+        p_business_date:held.date,p_complete:[],p_bare:[{crateId:crate,quantity:4}],p_loose:[],
+        p_bottle_credits:[],p_crate_credit:{crateId:crate,expectedOwed:5,quantity:2},
+      });
+      assert.ifError(reply.error);
+      assert.deepEqual(reply.data,{
+        requestId:held.requestId,stockPostingVersion:2,crateCredit:2,crateRemaining:3,
+      });
+      const request=page.waitForRequest(req=>Boolean(action(req)));
+      await check(page).click();
+      const attempted=await request;
+      assert.equal(action(attempted),writeId,"The unchanged paused button still uses the original writer");
+      assert.ok(attempted.postData()?.includes(held.requestId),"The writer retry did not carry the held UUID");
+      await page.getByRole("alert").getByText("Return not confirmed. Check the same return before entering it again.").waitFor();
+      assert.equal(await marker(page),original);
+      assert.equal(await page.getByRole("heading",{name:"Return recorded",exact:true}).count(),0);
+      assert.deepEqual(facts(),committed);
+      console.log("PASS: unchanged signed phone held the exact pending return; the paused button retried the writer and could not show the receipt that the disposable authenticated reader recovered.");
+      return {id:held.requestId,date:held.date};
+    }
 
     const runCheck=async ()=>{
       const waiting=page.waitForEvent("request",{predicate:req=>Boolean(action(req))});

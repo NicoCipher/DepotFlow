@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
+import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
@@ -7,6 +8,7 @@ import { chromium } from "playwright";
 import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
 import { verifySavedPurchaseReceiptBrowser } from "./test-saved-purchase-receipt-browser.mjs";
 import { installPausedReturnUiOverlay } from "../docs/release-evidence/paused-return-recovery/phone-overlay.mjs";
+import { verifyPausedReturnPhone } from "../docs/release-evidence/paused-return-recovery/verify-phone.mjs";
 const api="http://127.0.0.1:54321",app="http://127.0.0.1:3000",db="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 assert.equal(process.env.GITHUB_ACTIONS,"true");
 assert.equal(process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,"I_VERIFY_SYNTHETIC_WRITES_ONLY");
@@ -55,12 +57,23 @@ for(const [expected,email] of [[depot,"rehearsal-owner-a@example.test"],[second,
 let before=Number(sql("select count(*) from public.sales where business_id='"+depot+"'"));
 const route="/businesses/"+depot+"/sales";
 const restorePausedReturnUi=await installPausedReturnUiOverlay();
-const child=spawn(process.execPath,["node_modules/next/dist/bin/next","dev","--hostname","127.0.0.1","--port","3000"],{stdio:"inherit",env:process.env});
-let b;
-try{
+const startApp=()=>spawn(process.execPath,["node_modules/next/dist/bin/next","dev","--hostname","127.0.0.1","--port","3000"],{stdio:"inherit",env:process.env});
+let child=startApp();
+let overlayActive=true;
+async function waitForApp(){
  let ready=false;
  for(let i=0;i<90;i++){try{if((await fetch(app+"/sign-in",{signal:AbortSignal.timeout(2500)})).ok){ready=true;break;}}catch{} await delay(1000);}
  assert.ok(ready,"App did not start");
+}
+async function stopApp(){
+ if(child.exitCode!==null||child.signalCode!==null)return;
+ const exited=once(child,"exit");
+ child.kill();
+ assert.ok(await Promise.race([exited.then(()=>true),delay(20_000,false,{ref:false})]),"Fixture app did not stop");
+}
+let b;
+try{
+ await waitForApp();
  b=await chromium.launch();
  async function signIn(email, initialPath="/sign-in"){
   const ctx=await b.newContext({viewport:{width:393,height:852},isMobile:true,hasTouch:true,timezoneId:depotTimezone});
@@ -1639,8 +1652,9 @@ try{
  // Run after the original checkout assertions so the purchase fixtures don't
  // change those historical baselines. Use the same real GoTrue session and phone viewport.
  const medium = await signIn("rehearsal-owner-a@example.test");
+ let pausedReturnControl;
  try {
-   await verifyRepeatMediumBrowser({
+   pausedReturnControl=await verifyRepeatMediumBrowser({
     page:medium,sql,ownerClient:clients.get(depot),foreignClient:clients.get(second),otherDepot:second,
     anonymousClient:createClient(api,process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
       {auth:{persistSession:false,autoRefreshToken:false}}),
@@ -1654,7 +1668,38 @@ try{
    await savedPurchase.context().close();
    await otherPurchase.context().close();
  }
+
+ // Preserve the positive overlay assertions above. Now restart the same
+ // disposable fixture app from the exact checked-in runtime for a negative
+ // control; no old Next server or patched action may answer this browser.
+ assert.ok(pausedReturnControl);
+ await stopApp();
+ await restorePausedReturnUi();
+ overlayActive=false;
+ execFileSync("git",["diff","--quiet","HEAD","--","src"]);
+ child=startApp();
+ await waitForApp();
+ const {customer:controlCustomer,crate:controlCrate}=pausedReturnControl;
+ for(const id of [controlCustomer,controlCrate])assert.match(id,/^[0-9a-f-]{36}$/);
+ assert.equal(pausedReturnControl.depot,depot);
+ sql(`begin;
+   alter table public.crate_obligations disable trigger legacy_scope_business_write;
+   update public.crate_obligations set quantity=5 where business_id='${depot}' and customer_id='${controlCustomer}'
+      and crate_type_id='${controlCrate}';
+   alter table public.crate_obligations enable trigger legacy_scope_business_write;
+   update private.customer_return_v2_gate set enabled=true where business_id='${depot}';
+   commit;`);
+ let originalPhone;
+ try {
+   originalPhone=await signIn("rehearsal-owner-a@example.test");
+   await verifyPausedReturnPhone({
+     page:originalPhone,sql,...pausedReturnControl,unmodifiedOwnerClient:clients.get(depot),
+   });
+ } finally {
+   sql(`update private.customer_return_v2_gate set enabled=false where business_id='${depot}'`);
+   if(originalPhone)await originalPhone.context().close();
+ }
 }finally{
  try{if(b) await b.close();}
- finally{child.kill();await restorePausedReturnUi();}
+ finally{try{await stopApp();}finally{if(overlayActive)await restorePausedReturnUi();}}
 }

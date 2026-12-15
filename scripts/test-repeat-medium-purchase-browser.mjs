@@ -20,6 +20,7 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient, foreig
   assert.equal(process.env.NEXT_PUBLIC_SUPABASE_URL, api);
   assert.equal(process.env.API_URL, api);
   assert.equal(process.env.DB_URL, dbUrl);
+  let pausedReturnControl;
   const fixtureFiles = [
     ...[
       "customer-empty-intake", "fix-empty-intake-grouping",
@@ -527,8 +528,9 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient, foreig
       assert.equal(visibleDebt.data?.quantity,5,"Signed-in owner did not see exactly the synthetic crate balance");
       const stockBefore=Number(sql(`select coalesce((select quantity from public.empty_crate_stock where business_id='${depot}' and crate_type_id='${writerCrate}'),0)`));
       const receiptsBefore=Number(sql(`select count(*) from private.customer_return_v2_stock_receipts where business_id='${depot}'`));
+      pausedReturnControl={writerPage,depot,customer:writerCustomer,actorId:draftOwner,crate:writerCrate};
       const identity=await verifyPausedReturnPhone({
-        page:customerReturn,sql,writerPage,depot,customer:writerCustomer,actorId:draftOwner,crate:writerCrate,
+        page:customerReturn,sql,...pausedReturnControl,
       });
       const savedHeading=customerReturn.getByRole("heading",{name:"Return recorded",exact:true});
       await savedHeading.waitFor();
@@ -724,6 +726,6 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient, foreig
   const newNone=noOut.data.recent.find(r=>!afterGroups.data.recent.some(old=>old.id===r.id));
   assert.ok(newNone&&newNone.lines.length===1&&newNone.lines[0].fullCratesOut===0);
   console.log("PASS: None sent saves a full-crate purchase without deducting any empties.");
-
+  return pausedReturnControl;
 
 }

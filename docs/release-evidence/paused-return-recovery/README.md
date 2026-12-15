@@ -108,3 +108,17 @@ This is an isolated candidate wiring proof, not an app release. The deployed
 form is unchanged. Selecting an audited runtime integration, checking
 production schema/ACL prerequisites, and approval to stage or activate remain
 separate.
+
+## Unmodified runtime control
+
+After the positive overlay test, the disposable CI runner restores the exact
+checked-in `src` tree, starts a fresh localhost Next process and repeats an
+actual committed, dropped-reply return with a signed synthetic owner. The
+staged candidate reader can find the immutable receipt directly. The current
+UI still calls its original V2 writer action with the same held UUID. With
+that writer paused, it keeps the marker and shows no confirmation; inventory,
+balance and receipt counts remain unchanged after the first commit.
+
+This documents a release gap, not desired future UI. Replace this negative
+control with a positive unmodified-path proof when an audited app caller is
+approved and available. No production migration, activation or device test.
