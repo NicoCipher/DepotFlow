@@ -983,6 +983,63 @@ try{
  const today=p.getByRole("region",{name:"Today’s sales",exact:true});
  await today.getByText("Paid for drinks",{exact:true}).locator("xpath=../..").getByText(naira(exactPaid),{exact:true}).waitFor();
  await today.getByText("Total sales",{exact:true}).locator("xpath=../..").getByText(naira(exactValue),{exact:true}).waitFor();
+ // Reuse this populated signed Home and the ledger-derived totals above.
+ assert.ok(exactPaid>0&&exactValue>0,"Responsive Home needs a populated signed fixture");
+ const priorHomeViewport=p.viewportSize();
+ const homeQuick=p.getByRole("region",{name:"Quick actions",exact:true});
+ const homeSale=p.getByRole("region",{name:"Start a sale",exact:true});
+ const sellingPrice=homeQuick.getByRole("link",{name:/^Selling price\b/});
+ const priceHref=await sellingPrice.getAttribute("href");
+ assert.ok(priceHref);
+ const priceURL=new URL(priceHref,appHome);
+ assert.equal(priceURL.pathname,new URL(appHome).pathname+"/prices/manage");
+ const focusAfterBack=[];
+ async function assertPopulatedHome(width){
+   await today.getByText("Paid for drinks",{exact:true}).locator("xpath=../..")
+     .getByText(naira(exactPaid),{exact:true}).waitFor();
+   await today.getByText("Total sales",{exact:true}).locator("xpath=../..")
+     .getByText(naira(exactValue),{exact:true}).waitFor();
+   const [quickBox,moneyBox,saleBox,dimensions]=await Promise.all([
+     homeQuick.boundingBox(),today.boundingBox(),homeSale.boundingBox(),
+     p.evaluate(()=>({visible:document.documentElement.clientWidth,content:document.documentElement.scrollWidth})),
+   ]);
+   assert.ok(quickBox&&moneyBox&&saleBox);
+   assert.ok(dimensions.visible<=width+1&&dimensions.content<=dimensions.visible+1,
+     "Populated Home must fit at "+width+"px");
+   for(const box of [quickBox,moneyBox,saleBox])
+     assert.ok(box.x>=-1&&box.x+box.width<=dimensions.visible+1,"Home section clips at "+width+"px");
+   if(width<768)
+     assert.ok(quickBox.y+quickBox.height<=moneyBox.y+1,"Phone shortcuts should remain above totals");
+   else
+     assert.ok(quickBox.x+quickBox.width<=moneyBox.x+1&&Math.abs(saleBox.y-moneyBox.y)<=2,
+       "Wider Home should show totals beside the sale panel, outside the shortcuts");
+ }
+ async function reachPriceByKeyboard(){
+   await sellingPrice.focus();
+   await p.keyboard.press("Shift+Tab");
+   await p.keyboard.press("Tab");
+   await sellingPrice.evaluate(link=>{
+     if(document.activeElement!==link||!link.matches(":focus-visible"))
+       throw new Error("Selling price must remain reachable with visible keyboard focus");
+   });
+ }
+ try{
+   for(const width of [320,768,1280]){
+     await p.setViewportSize({width,height:800});
+     await assertPopulatedHome(width);
+     await reachPriceByKeyboard();
+     await p.keyboard.press("Enter");
+     await p.waitForURL(priceURL.href);
+     await p.getByRole("heading",{name:"Selling prices",exact:true}).waitFor();
+     await p.goBack();
+     await p.waitForURL(appHome);
+     await assertPopulatedHome(width);
+     // Browsers differ on returning focus automatically after history changes.
+     focusAfterBack.push(width+":"+(await sellingPrice.evaluate(link=>document.activeElement===link)?"restored":"reachable"));
+     await reachPriceByKeyboard();
+   }
+ }finally{if(priorHomeViewport)await p.setViewportSize(priorHomeViewport);}
+ console.log("PASS: signed populated Home fits 320/768/1280, Selling price and Back preserve exact totals; keyboard focus "+focusAfterBack.join(", ")+".");
  await p.getByRole("navigation",{name:"Shop pages",exact:true}).getByRole("link",{name:"Records",exact:true}).click();
  const combinedRow=p.getByRole("link").filter({hasText:combined.receipt_number});
  await combinedRow.getByText("Sale + debt",{exact:true}).waitFor();
