@@ -80,7 +80,7 @@ async function readLimited(stream,max){
 }
 function appFetch(path,method,headers,body){
   return new Promise((resolve,reject)=>{
-    const outgoing=request({host:upstream,port:3000,path,method,headers,timeout:5000},response=>{
+    const outgoing=request({host:upstream,port:3101,path,method,headers,timeout:5000},response=>{
       readLimited(response,path.startsWith("/_next/static/")?8*1024*1024:2*1024*1024).then(data=>resolve({code:response.statusCode,headers:response.headers,data}),reject);
     });
     outgoing.on("timeout",()=>outgoing.destroy(Error("fixture app timeout")));

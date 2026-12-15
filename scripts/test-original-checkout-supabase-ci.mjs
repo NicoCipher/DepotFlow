@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
+import { startBuiltDisposablePhoneApp } from "./fixtures/private-phone-pilot-app.mjs";
 import { startDisposablePrivatePhoneIngress } from "./fixtures/private-phone-pilot-ingress.mjs";
 import { verifyIsolatedPhoneWorkload } from "./fixtures/verify-isolated-phone-pilot-workload.mjs";
 import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
@@ -99,7 +100,9 @@ try{
  }
  const p=await signIn("rehearsal-owner-a@example.test");
  const browserFailures={hydration:0,chunk:0,worker:0,socket:0,otherPageError:0};
- const pilot=await startDisposablePrivatePhoneIngress({email:"rehearsal-owner-a@example.test",owner:syntheticOwner.data.user.id,
+ const builtPilot=await startBuiltDisposablePhoneApp(phoneEnrollmentFixture.env,guardEnrollmentTrace,phoneEnrollmentFixture.ticket);
+ let pilot;
+ try{pilot=await startDisposablePrivatePhoneIngress({email:"rehearsal-owner-a@example.test",owner:syntheticOwner.data.user.id,
    depot,until:phoneEnrollmentFixture.store.bindingExpiry()});
  try{
   const phoneContext=await b.newContext({viewport:{width:393,height:852},isMobile:true,hasTouch:true,timezoneId:depotTimezone});
@@ -140,12 +143,13 @@ try{
    assert.deepEqual(outside,[404,404,404,404]);
    await verifySignedPhonePilotPrivateMethods({owner:phone,foreign:outsidePhone,depotId:depot,ticket:phoneEnrollmentFixture.ticket,
      store:phoneEnrollmentFixture.store,url:pilotOrigin});
-   assertNoEnrollmentTrace();
+   assertNoEnrollmentTrace();builtPilot.assertNoTrace();
   }finally{await Promise.all([phoneContext.close(),outsidePhone.context().close()]);}
  }catch(error){
   console.error("Private pilot browser proof counters:",JSON.stringify({static:pilot.diagnostics(),browser:browserFailures}));
   throw error;
  }finally{await pilot.stop();}
+ }finally{await builtPilot.stop();}
  let portClosed=false;
  try{await fetch(pilotOrigin+"/pilot-sign-in",{signal:AbortSignal.timeout(1000)});}
  catch(error){portClosed=error.cause?.code==="ECONNREFUSED";}

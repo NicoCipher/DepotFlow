@@ -36,11 +36,11 @@ export async function resolvePhoneEnrollment(surface:Surface,depotId?:string){
       !Number.isSafeInteger(scope.expiresAt)||scope.expiresAt<=Date.now()||
       scope.expiresAt-Date.now()>30*60_000||!/^B[A-Za-z0-9_-]{86}$/.test(scope.applicationServerKey))return null;
     const site=new URL(scope.origin);
-    const disposableLoopback=process.env.NODE_ENV==="development"&&process.env.GITHUB_ACTIONS==="true"&&
+    const disposableLoopback=process.env.GITHUB_ACTIONS==="true"&&
       process.env.RUNNER_ENVIRONMENT==="github-hosted"&&
       process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY==="I_VERIFY_DISPOSABLE_LOOPBACK_ONLY"&&
       process.env.NEXT_PUBLIC_SUPABASE_URL==="http://127.0.0.1:54321"&&
-      (scope.origin==="http://127.0.0.1:3000"||
+      ((process.env.NODE_ENV==="development"&&scope.origin==="http://127.0.0.1:3000")||
        (scope.origin==="http://127.0.0.1:3167"&&
         process.env.DEPOTFLOW_PHONE_INGRESS_PROOF==="I_VERIFY_DISPOSABLE_3167_GATE"));
     if((site.protocol!=="https:"&&!disposableLoopback)||site.origin!==scope.origin||
@@ -75,11 +75,11 @@ export async function resolvePrivateDeviceBinding(depotId:string){
       !Number.isSafeInteger(scope.expiresAt)||scope.expiresAt<=Date.now()||
       scope.expiresAt-Date.now()>30*60_000)return null;
     const site=new URL(scope.origin);
-    const disposableLoopback=process.env.NODE_ENV==="development"&&process.env.GITHUB_ACTIONS==="true"&&
+    const disposableLoopback=process.env.GITHUB_ACTIONS==="true"&&
       process.env.RUNNER_ENVIRONMENT==="github-hosted"&&
       process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY==="I_VERIFY_DISPOSABLE_LOOPBACK_ONLY"&&
       process.env.NEXT_PUBLIC_SUPABASE_URL==="http://127.0.0.1:54321"&&
-      (scope.origin==="http://127.0.0.1:3000"||
+      ((process.env.NODE_ENV==="development"&&scope.origin==="http://127.0.0.1:3000")||
        (scope.origin==="http://127.0.0.1:3167"&&
         process.env.DEPOTFLOW_PHONE_INGRESS_PROOF==="I_VERIFY_DISPOSABLE_3167_GATE"));
     // HTTPS hostname is only shape checking; independent private-port

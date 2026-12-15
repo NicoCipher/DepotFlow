@@ -13,11 +13,11 @@ and cookies are not logged. App assets are restricted to exact safe
 paths emitted by that signed Home, not arbitrary dev endpoints.
 
 This code is unreferenced in production and is deliberately pinned to
-the existing synthetic Actions runner checks, loopback 3167/3000, real
+the existing synthetic Actions runner checks, loopback gateway 3167 and production-built app 3101, real
 private fixture PG and local Auth, explicit user gestures in a stubbed
 browser, and a short deadline. The existing #446 isolation workload
 feasibility check runs on the same stack; the actual app under this
-gateway is still the reviewed loopback test instance. No simulated port
+gateway is the reviewed production-built loopback test instance without HMR. No simulated port
 metadata is presented as real platform admission. No actual Android,
 provider, workspace, permission, production code activation or public
 forward occurred. A real launcher must compose this with same-host

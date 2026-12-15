@@ -12,14 +12,16 @@ const changeSig=schema+".change(text,uuid,uuid,uuid,text,integer,integer,boolean
 const digest=value=>createHash("sha256").update(value).digest("hex");
 const quote=value=>value==null?"null":"'"+String(value).replaceAll("'","''")+"'";
 const uuid=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
-function guard(){
+function guard(runtime=false){
   return process.env.GITHUB_ACTIONS==="true"&&process.env.RUNNER_ENVIRONMENT==="github-hosted"&&
     process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE==="I_VERIFY_SYNTHETIC_WRITES_ONLY"&&
     process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY==="I_VERIFY_DISPOSABLE_LOOPBACK_ONLY"&&
-    process.env.API_URL===api&&process.env.NEXT_PUBLIC_SUPABASE_URL===api&&process.env.DB_URL===db;
+    process.env.API_URL===api&&process.env.NEXT_PUBLIC_SUPABASE_URL===api&&
+    (runtime?process.env.DEPOTFLOW_TEST_PHONE_PRIVATE_DB==="127.0.0.1:54322"||process.env.DB_URL===db:
+      process.env.DB_URL===db);
 }
 function psql(sql,role,pass){
-  if(!guard())throw Error("Disposable store scope refused");
+  if(!guard(Boolean(role)))throw Error("Disposable store scope refused");
   const target=role?["-h","127.0.0.1","-p","54322","-d","postgres","-U",role]:[db];
   try{
     return execFileSync("psql",[...target,"-XAtq","-v","ON_ERROR_STOP=1"],{
@@ -52,7 +54,8 @@ function bindSql(deployment,scope,ticket,proof){
 }
 
 export function disposablePostgresEnrollment(){
-  if(!guard()||process.env.NODE_ENV!=="development")return null;
+  if(!guard(true)||(process.env.NODE_ENV!=="development"&&
+    process.env.DEPOTFLOW_PHONE_INGRESS_PROOF!=="I_VERIFY_DISPOSABLE_3167_GATE"))return null;
   const { DEPOTFLOW_TEST_PHONE_DB_LOGIN:login,DEPOTFLOW_TEST_PHONE_DB_PASSWORD:password,
     DEPOTFLOW_TEST_PHONE_PIN:deployment,DEPOTFLOW_TEST_PHONE_SEAL_KEY:sealKey }=process.env;
   if(!/^df_enroll_[0-9a-f]{12}$/.test(login??"")||!/^[A-Za-z0-9_-]{43}$/.test(password??"")||

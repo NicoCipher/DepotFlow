@@ -13,14 +13,14 @@ const sessionCookie="__Host-df-phone-device";
 // Only the private authority/persistence adapter is replaced in disposable
 // CI. The checked-in controls, route, worker, scope checks and action are real.
 // This fixtures no endpoint delivery and stores no keys or endpoint data.
-export function guardEnrollmentTrace(child,ticket){
+export function guardEnrollmentTrace(child,ticket,{quiet=false}={}){
   const forbidden=[endpoint,p256dh,auth,ticket];
   let leaked=false;
   for(const [input,output] of [[child.stdout,process.stdout],[child.stderr,process.stderr]]){
     const lines=createInterface({input,crlfDelay:Infinity});
     lines.on("line",line=>{
       if(forbidden.some(marker=>line.includes(marker))||/__Host-df-phone-device=[A-Za-z0-9_-]{43}/.test(line)){leaked=true;return;}
-      output.write(line+"\n");
+      if(!quiet)output.write(line+"\n");
     });
   }
   return ()=>{
