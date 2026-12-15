@@ -32,3 +32,16 @@ development Server Action traces can print arguments. No subscription bytes
 are returned. The separate opt-out action has only the depot scope and never
 accepts device credentials. The staged database caps ciphertext with
 `octet_length`; PostgreSQL regex quantifier bounds cannot enforce 4096.
+
+The private device bootstrap is independent of opt-in. The operator pre-seeds
+one exact owner, depot, device, workload pin and expiring ticket hash. A fresh
+signed same-origin POST may redeem only that ticket before the browser can see
+the controls. The ticket is submitted in bounded request body, never in a URL.
+PostgreSQL locks and rechecks the pin, owner membership and ticket, atomically
+consumes the hash and installs a fresh proof hash. The 204 response sets only the
+short-lived host-only Secure HttpOnly SameSite=Strict device cookie. Replays
+stay closed, including a lost reply, which requires a new operator pilot. No
+worker registration, permission prompt or subscribe runs while binding.
+The disposable runtime uses its existing approved test fixture login and
+operator-side seeded ticket; actual Codespaces workload attestation remains
+external and unwired. The normal provider still returns off.

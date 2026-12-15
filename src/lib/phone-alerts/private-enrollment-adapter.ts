@@ -13,6 +13,10 @@ export type PrivateEnrollmentScope={
   state:"on"|"off";
 };
 
+export type PrivateBindingScope={
+  origin:string; ownerId:string; depotId:string; pinRevision:number; expiresAt:number;
+};
+
 /**
  * An approved adapter must independently verify the exact non-production
  * deployment, Auth issuer/database and expiring operator pin. Resolve the
@@ -22,6 +26,8 @@ export type PrivateEnrollmentScope={
  * foreign bindings and reserve endpoints privately, without any send.
  */
 export interface PrivateEnrollmentAdapter{
+  resolveBinding(input:{ownerId:string;depotId:string}):Promise<PrivateBindingScope|null>;
+  bindDevice(input:{scope:PrivateBindingScope;ticket:string;deviceProof:string}):Promise<boolean>;
   resolve(input:{ownerId:string;depotId?:string;deviceProof:string}):Promise<PrivateEnrollmentScope|null>;
   mutate(input:{scope:PrivateEnrollmentScope;deviceProof:string;subscription:EnrollmentSubscription|null}):Promise<"on"|"off"|"held">;
 }
