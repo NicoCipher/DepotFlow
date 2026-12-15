@@ -6,6 +6,7 @@ import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
 import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
 import { verifySavedPurchaseReceiptBrowser } from "./test-saved-purchase-receipt-browser.mjs";
+import { installPausedReturnUiOverlay } from "../docs/release-evidence/paused-return-recovery/phone-overlay.mjs";
 const api="http://127.0.0.1:54321",app="http://127.0.0.1:3000",db="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 assert.equal(process.env.GITHUB_ACTIONS,"true");
 assert.equal(process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,"I_VERIFY_SYNTHETIC_WRITES_ONLY");
@@ -53,6 +54,7 @@ for(const [expected,email] of [[depot,"rehearsal-owner-a@example.test"],[second,
 }
 let before=Number(sql("select count(*) from public.sales where business_id='"+depot+"'"));
 const route="/businesses/"+depot+"/sales";
+const restorePausedReturnUi=await installPausedReturnUiOverlay();
 const child=spawn(process.execPath,["node_modules/next/dist/bin/next","dev","--hostname","127.0.0.1","--port","3000"],{stdio:"inherit",env:process.env});
 let b;
 try{
@@ -1638,7 +1640,11 @@ try{
  // change those historical baselines. Use the same real GoTrue session and phone viewport.
  const medium = await signIn("rehearsal-owner-a@example.test");
  try {
-   await verifyRepeatMediumBrowser({page:medium,sql,ownerClient:clients.get(depot)});
+   await verifyRepeatMediumBrowser({
+    page:medium,sql,ownerClient:clients.get(depot),foreignClient:clients.get(second),otherDepot:second,
+    anonymousClient:createClient(api,process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+      {auth:{persistSession:false,autoRefreshToken:false}}),
+   });
  } finally { await medium.context().close(); }
  const savedPurchase=await signIn("rehearsal-owner-b@example.test");
  const otherPurchase=await signIn("rehearsal-owner-a@example.test");
@@ -1649,6 +1655,6 @@ try{
    await otherPurchase.context().close();
  }
 }finally{
- if(b) await b.close();
- child.kill();
+ try{if(b) await b.close();}
+ finally{child.kill();await restorePausedReturnUi();}
 }
