@@ -4,7 +4,6 @@ import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
 import { stageDisposableEnrollmentStore } from "./phone-enrollment-store-pg.mjs";
 
-const url="http://127.0.0.1:3000";
 const helper=new URL("../../src/lib/phone-alerts/private-enrollment-adapter.ts",import.meta.url);
 const path="/_depotflow/phone-alerts/";
 const endpoint="https://fcm.googleapis.com/fcm/send/disposable_fixture_no_provider";
@@ -29,7 +28,7 @@ export function guardEnrollmentTrace(child,ticket){
   };
 }
 
-export async function installEnrollmentAuthorityFixture(ownerId,depotId){
+export async function installEnrollmentAuthorityFixture(ownerId,depotId,origin){
   assert.equal(process.env.GITHUB_ACTIONS,"true");
   assert.equal(process.env.RUNNER_ENVIRONMENT,"github-hosted");
   assert.equal(process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,"I_VERIFY_SYNTHETIC_WRITES_ONLY");
@@ -43,7 +42,7 @@ export async function installEnrollmentAuthorityFixture(ownerId,depotId){
   const anchor="  return null;\n}";
   assert.equal(original.split(anchor).length,2,"Inactive adapter anchor moved");
   const ticket=randomBytes(32).toString("base64url");
-  const store=await stageDisposableEnrollmentStore(ownerId,depotId,ticket);
+  const store=await stageDisposableEnrollmentStore(ownerId,depotId,ticket,origin);
   const source='import { disposablePostgresEnrollment } from "../../../scripts/fixtures/phone-enrollment-store-pg.mjs";\n'+
     original.replace(anchor,"  return disposablePostgresEnrollment();\n}");
   try{
@@ -52,7 +51,7 @@ export async function installEnrollmentAuthorityFixture(ownerId,depotId){
   }catch(error){store.restore();throw error;}
 }
 
-export async function verifySignedPhonePilotPrivateMethods({owner,foreign,depotId,ticket,store}){
+export async function verifySignedPhonePilotPrivateMethods({owner,foreign,depotId,ticket,store,url="http://127.0.0.1:3000"}){
   const route=url+"/businesses/"+depotId;
   const worker=url+path+"worker-v1.js";
   const fake={endpoint,expirationTime:null,keys:{p256dh,auth}};

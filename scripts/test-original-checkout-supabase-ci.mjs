@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
+import { startDisposablePrivatePhoneIngress } from "./fixtures/private-phone-pilot-ingress.mjs";
 import { verifyIsolatedPhoneWorkload } from "./fixtures/verify-isolated-phone-pilot-workload.mjs";
 import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
 import { verifySavedPurchaseReceiptBrowser } from "./test-saved-purchase-receipt-browser.mjs";
@@ -61,11 +62,12 @@ const route="/businesses/"+depot+"/sales";
 const restorePausedReturnUi=await installPausedReturnUiOverlay();
 const syntheticOwner=await clients.get(depot).auth.getUser();
 assert.ifError(syntheticOwner.error);
-const phoneEnrollmentFixture=await installEnrollmentAuthorityFixture(syntheticOwner.data.user.id,depot);
+const pilotOrigin="http://127.0.0.1:3167";
+const phoneEnrollmentFixture=await installEnrollmentAuthorityFixture(syntheticOwner.data.user.id,depot,pilotOrigin);
 assert.match(process.env.RUNNER_TEMP,/^\/home\/runner\/.+/);
 const homeTotalsControl=mkdtempSync(join(process.env.RUNNER_TEMP,"depotflow-home-"));
 const child=spawn(process.execPath,["--import","./scripts/fixtures/home-totals-delay.mjs","node_modules/next/dist/bin/next","dev","--hostname","127.0.0.1","--port","3000"],
- {stdio:["ignore","pipe","pipe"],env:{...process.env,DEPOTFLOW_HOME_TOTALS_BROWSER_CONTROL:homeTotalsControl,...phoneEnrollmentFixture.env}});
+ {stdio:["ignore","pipe","pipe"],env:{...process.env,DEPOTFLOW_HOME_TOTALS_BROWSER_CONTROL:homeTotalsControl,DEPOTFLOW_PHONE_INGRESS_PROOF:"I_VERIFY_DISPOSABLE_3167_GATE",...phoneEnrollmentFixture.env}});
 const assertNoEnrollmentTrace=guardEnrollmentTrace(child,phoneEnrollmentFixture.ticket);
 let b;
 try{
@@ -96,12 +98,46 @@ try{
   return p;
  }
  const p=await signIn("rehearsal-owner-a@example.test");
- const phone=await signIn("rehearsal-owner-a@example.test");
- const outsidePhone=await signIn("rehearsal-owner-b@example.test");
- try {
-  await verifySignedPhonePilotPrivateMethods({owner:phone,foreign:outsidePhone,depotId:depot,ticket:phoneEnrollmentFixture.ticket,store:phoneEnrollmentFixture.store});
-  assertNoEnrollmentTrace();
- } finally {await Promise.all([phone.context().close(),outsidePhone.context().close()]);}
+ const pilot=await startDisposablePrivatePhoneIngress({email:"rehearsal-owner-a@example.test",owner:syntheticOwner.data.user.id,
+   depot,until:phoneEnrollmentFixture.store.bindingExpiry()});
+ try{
+  const phoneContext=await b.newContext({viewport:{width:393,height:852},isMobile:true,hasTouch:true,timezoneId:depotTimezone});
+  const phone=await phoneContext.newPage();
+  const outsidePhone=await signIn("rehearsal-owner-b@example.test");
+  try{
+   assert.equal((await fetch(pilotOrigin+"/businesses/"+depot)).status,404);
+   assert.equal((await fetch(pilotOrigin+"/sign-in")).status,404);
+   await outsidePhone.goto(pilot.signIn);
+   await outsidePhone.getByLabel("Email").fill("rehearsal-owner-b@example.test");
+   await outsidePhone.getByLabel("Password").fill(password);
+   const denied=outsidePhone.waitForResponse(r=>r.url()===pilot.signIn&&r.request().method()==="POST");
+   await outsidePhone.getByRole("button",{name:"Sign in",exact:true}).click();
+   assert.equal((await denied).status(),404);
+   await phone.goto(pilot.signIn);
+   await phone.getByLabel("Email").fill("rehearsal-owner-a@example.test");
+   await phone.getByLabel("Password").fill(password);
+   await phone.getByRole("button",{name:"Sign in",exact:true}).click();
+   await phone.waitForURL(pilotOrigin+"/businesses/"+depot,{timeout:10_000});
+   const scoped=(await phoneContext.cookies()).filter(cookie=>cookie.name.startsWith("__Host-df-pilot-auth"));
+   assert.ok(scoped.length&&scoped.every(cookie=>cookie.secure&&cookie.httpOnly&&cookie.sameSite==="Strict"&&
+     cookie.domain==="127.0.0.1"&&cookie.path==="/"));
+   assert.equal((await phoneContext.cookies()).some(cookie=>cookie.name.startsWith("sb-")),false);
+   const outside=await phone.evaluate(async depot=>{
+    const safe=path=>fetch(path,{redirect:"manual"}).then(x=>x.status);
+    return await Promise.all([safe("/sign-in"),safe("/businesses/"+depot+"/sales"),safe("/stock"),
+      fetch("/businesses/"+depot,{method:"POST",body:"not a private method",redirect:"manual"}).then(r=>r.status)]);
+   },depot);
+   assert.deepEqual(outside,[404,404,404,404]);
+   await verifySignedPhonePilotPrivateMethods({owner:phone,foreign:outsidePhone,depotId:depot,ticket:phoneEnrollmentFixture.ticket,
+     store:phoneEnrollmentFixture.store,url:pilotOrigin});
+   assertNoEnrollmentTrace();
+  }finally{await Promise.all([phoneContext.close(),outsidePhone.context().close()]);}
+ }finally{await pilot.stop();}
+ let portClosed=false;
+ try{await fetch(pilotOrigin+"/pilot-sign-in",{signal:AbortSignal.timeout(1000)});}
+ catch(error){portClosed=error.cause?.code==="ECONNREFUSED";}
+ assert.equal(portClosed,true,"Private pilot listener did not shut down");
+ console.log("PASS: narrow synthetic sign-in opened only the signed app scope through loopback 3167, and supervised shutdown closed its only listener.");
  const openHomeForReport=async url=>{
    for(let attempt=0;attempt<2;attempt++){
      const day=reportDay();
