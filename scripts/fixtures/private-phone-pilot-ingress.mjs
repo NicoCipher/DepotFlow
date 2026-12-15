@@ -13,7 +13,31 @@ const authValue=/^[A-Za-z0-9._%=-]{1,4096}$/;
 const deviceValue=/^[A-Za-z0-9_-]{43}$/;
 const paths={signIn:"/pilot-sign-in",device:"/_depotflow/phone-alerts/device",
   enroll:"/_depotflow/phone-alerts/enrollment",worker:"/_depotflow/phone-alerts/worker-v1.js"};
-const assetPattern=/^\/_next\/static\/[A-Za-z0-9._%/~-]{1,400}\.(?:js|css|woff2)(?:\?v=[0-9]{1,16})?$/;
+// Canonicalize only known static suffixes. Cache-buster variants cannot
+// grant a new path, and slash/backslash escapes or dot segments stay denied.
+function knownAsset(raw){
+  if(typeof raw!=="string"||raw.length>480||/%2f|%5c|%25/i.test(raw))return null;
+  const [path,version,extra]=raw.split("?");
+  if(extra!==undefined||(version!==undefined&&!/^v=\d{1,16}$/.test(version)))return null;
+  try{
+    const decoded=decodeURIComponent(path);
+    if(!/^\/_next\/static\/(?:chunks|css|media)\/[A-Za-z0-9_~.@/()[\]+-]+\.(?:js|css|woff2)$/.test(decoded)||
+        decoded.split("/").some(p=>p==="."||p===".."))return null;
+    return decoded;
+  }catch{return null;}
+}
+function admitAssetReferences(assets,source){
+  const record=value=>{
+    const key=knownAsset(value);
+    if(key&&assets.size<320)assets.add(key);
+  };
+  for(const item of source.matchAll(/(?:src|href)="(\/_next\/static\/[^"<>]{1,450})"/g))record(item[1].replaceAll("&amp;","&"));
+  // Turbopack modules/inline Flight manifests can identify dependencies
+  // by relative static paths rather than SSR <script src> attributes.
+  for(const item of source.matchAll(/["'](?:\/_next\/)?(static\/(?:chunks|css|media)\/[^"'<>\\\s]{1,440}\.(?:js|css|woff2))(?:\?v=\d{1,16})?["']/g))
+    record("/_next/"+item[1]);
+}
+
 const signInForm='<!doctype html><html lang="en"><meta charset="utf-8"><title>Test depot sign-in</title>'+
   '<h1>Test depot sign-in</h1><form action="/pilot-sign-in" method="post">'+
   '<label>Email <input name="email" type="email" required></label>'+
@@ -57,7 +81,7 @@ async function readLimited(stream,max){
 function appFetch(path,method,headers,body){
   return new Promise((resolve,reject)=>{
     const outgoing=request({host:upstream,port:3000,path,method,headers,timeout:5000},response=>{
-      readLimited(response,2*1024*1024).then(data=>resolve({code:response.statusCode,headers:response.headers,data}),reject);
+      readLimited(response,path.startsWith("/_next/static/")?8*1024*1024:2*1024*1024).then(data=>resolve({code:response.statusCode,headers:response.headers,data}),reject);
     });
     outgoing.on("timeout",()=>outgoing.destroy(Error("fixture app timeout")));
     outgoing.on("error",reject);
@@ -80,6 +104,7 @@ export async function startDisposablePrivatePhoneIngress({email,owner,depot,unti
   const key=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
   assert.ok(/^sb_publishable_[A-Za-z0-9_-]+$/.test(key??""));
   const depotPath="/businesses/"+depot, assets=new Set();
+  const diagnostics={known:0,staticUnknown:0,staticUnauthorized:0,staticBadStatus:0,staticBadMime:0,staticServed:0,staticError:0};
   let revoked=false, closed;
   const usable=()=>!revoked&&Date.now()<until;
   const owned=async(client,knownUser)=>{
@@ -112,18 +137,20 @@ export async function startDisposablePrivatePhoneIngress({email,owner,depot,unti
         const cookies=written.map(x=>x.name+"="+x.value+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age="+lifetime);
         return reply(res,303,{Location:depotPath,"Set-Cookie":cookies});
       }
-      const home=method==="GET"&&path===depotPath, staticAsset=method==="GET"&&assets.has(path);
+      const assetKey=knownAsset(path);
+      const home=method==="GET"&&path===depotPath, staticAsset=method==="GET"&&assetKey!==null&&assets.has(assetKey);
+      if(method==="GET"&&assetKey&&!staticAsset)diagnostics.staticUnknown++;
       const worker=method==="GET"&&path===paths.worker&&req.headers["service-worker"]==="script"&&
         req.headers["sec-fetch-site"]==="same-origin";
       const write=(method==="POST"&&(path===paths.device||path===paths.enroll)||
         method==="DELETE"&&path===paths.enroll)&&same()&&req.headers["x-depotflow-depot"]===depot;
       if(!home&&!staticAsset&&!worker&&!write)return reply(res,404);
       const received=credentialFields(req), session=received.filter(x=>browserAuth.test(x.name));
-      if(!session.length)return reply(res,404);
+      if(!session.length){if(staticAsset)diagnostics.staticUnauthorized++;return reply(res,404);}
       const signed=createServerClient(authURL,key,{
         cookieOptions:{name:cookieNS},cookies:{getAll:()=>session,setAll:()=>{}},
       });
-      if(!await owned(signed)||!usable())return reply(res,404);
+      if(!await owned(signed)||!usable()){if(staticAsset)diagnostics.staticUnauthorized++;return reply(res,404);}
       const safe={Host:new URL(origin).host,Cookie:received.map(x=>
         (x.name===proofName?x.name:appCookieNS+x.name.slice(cookieNS.length))+"="+x.value).join("; ")};
       let body;
@@ -140,7 +167,9 @@ export async function startDisposablePrivatePhoneIngress({email,owner,depot,unti
           (req.headers["content-length"]&&req.headers["content-length"]!=="0"))return reply(res,404);
       }
       if(!usable())return reply(res,404);
-      const next=await appFetch(path,method,safe,body);
+      let next;
+      try{next=await appFetch(path,method,safe,body);}
+      catch{if(staticAsset)diagnostics.staticError++;return reply(res,404);}
       if(!usable())return reply(res,404);
       if(write){
         if(next.code===409)return reply(res,409);
@@ -154,20 +183,21 @@ export async function startDisposablePrivatePhoneIngress({email,owner,depot,unti
         return reply(res,204);
       }
       const mime=next.headers["content-type"]??"";
-      if(next.code!==200)return reply(res,404);
+      if(next.code!==200){if(staticAsset)diagnostics.staticBadStatus++;return reply(res,404);}
       if(worker){
         if(!mime.startsWith("text/javascript")||next.headers["service-worker-allowed"]!=="/_depotflow/phone-alerts/")return reply(res,404);
         return reply(res,200,{"Content-Type":mime,"Service-Worker-Allowed":"/_depotflow/phone-alerts/"},next.data);
       }
       if(home){
         if(!mime.startsWith("text/html"))return reply(res,404);
-        for(const item of next.data.toString("utf8").matchAll(/(?:src|href)="(\/_next\/static\/[^"<>]+)"/g)){
-          const asset=item[1].replaceAll("&amp;","&");
-          if(assets.size<100&&assetPattern.test(asset)&&!/\.\.|%2f|%5c/i.test(asset))assets.add(asset);
-        }
+        admitAssetReferences(assets,next.data.toString("utf8"));
+        diagnostics.known=assets.size;
         return reply(res,200,{"Content-Type":mime},next.data);
       }
-      if(!/^(?:application\/javascript|text\/javascript|text\/css|font\/woff2|application\/font-woff2)\b/i.test(mime))return reply(res,404);
+      if(!/^(?:application\/javascript|text\/javascript|text\/css|font\/woff2|application\/font-woff2)\b/i.test(mime)){diagnostics.staticBadMime++;return reply(res,404);}
+      if(/javascript|text\/css/i.test(mime))admitAssetReferences(assets,next.data.toString("utf8"));
+      diagnostics.known=assets.size;
+      diagnostics.staticServed++;
       return reply(res,200,{"Content-Type":mime},next.data);
     }catch{return reply(res,404);}
   });
@@ -187,5 +217,5 @@ export async function startDisposablePrivatePhoneIngress({email,owner,depot,unti
   };
   timer=setTimeout(()=>{void stop().catch(()=>{});},until-Date.now());
   timer.unref();
-  return {origin,signIn:origin+paths.signIn,stop};
+  return {origin,signIn:origin+paths.signIn,stop,diagnostics:()=>({...diagnostics})};
 }

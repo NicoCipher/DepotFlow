@@ -132,6 +132,9 @@ try{
      store:phoneEnrollmentFixture.store,url:pilotOrigin});
    assertNoEnrollmentTrace();
   }finally{await Promise.all([phoneContext.close(),outsidePhone.context().close()]);}
+ }catch(error){
+  console.error("Private pilot static proof counters:",JSON.stringify(pilot.diagnostics()));
+  throw error;
  }finally{await pilot.stop();}
  let portClosed=false;
  try{await fetch(pilotOrigin+"/pilot-sign-in",{signal:AbortSignal.timeout(1000)});}
