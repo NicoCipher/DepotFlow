@@ -4,7 +4,6 @@ import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
 import { stageDisposableEnrollmentStore } from "./phone-enrollment-store-pg.mjs";
 
-const url="http://127.0.0.1:3000";
 const helper=new URL("../../src/lib/phone-alerts/private-enrollment-adapter.ts",import.meta.url);
 const path="/_depotflow/phone-alerts/";
 const endpoint="https://fcm.googleapis.com/fcm/send/disposable_fixture_no_provider";
@@ -14,14 +13,14 @@ const sessionCookie="__Host-df-phone-device";
 // Only the private authority/persistence adapter is replaced in disposable
 // CI. The checked-in controls, route, worker, scope checks and action are real.
 // This fixtures no endpoint delivery and stores no keys or endpoint data.
-export function guardEnrollmentTrace(child,ticket){
+export function guardEnrollmentTrace(child,ticket,{quiet=false}={}){
   const forbidden=[endpoint,p256dh,auth,ticket];
   let leaked=false;
   for(const [input,output] of [[child.stdout,process.stdout],[child.stderr,process.stderr]]){
     const lines=createInterface({input,crlfDelay:Infinity});
     lines.on("line",line=>{
       if(forbidden.some(marker=>line.includes(marker))||/__Host-df-phone-device=[A-Za-z0-9_-]{43}/.test(line)){leaked=true;return;}
-      output.write(line+"\n");
+      if(!quiet)output.write(line+"\n");
     });
   }
   return ()=>{
@@ -29,7 +28,7 @@ export function guardEnrollmentTrace(child,ticket){
   };
 }
 
-export async function installEnrollmentAuthorityFixture(ownerId,depotId){
+export async function installEnrollmentAuthorityFixture(ownerId,depotId,origin){
   assert.equal(process.env.GITHUB_ACTIONS,"true");
   assert.equal(process.env.RUNNER_ENVIRONMENT,"github-hosted");
   assert.equal(process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,"I_VERIFY_SYNTHETIC_WRITES_ONLY");
@@ -43,7 +42,7 @@ export async function installEnrollmentAuthorityFixture(ownerId,depotId){
   const anchor="  return null;\n}";
   assert.equal(original.split(anchor).length,2,"Inactive adapter anchor moved");
   const ticket=randomBytes(32).toString("base64url");
-  const store=await stageDisposableEnrollmentStore(ownerId,depotId,ticket);
+  const store=await stageDisposableEnrollmentStore(ownerId,depotId,ticket,origin);
   const source='import { disposablePostgresEnrollment } from "../../../scripts/fixtures/phone-enrollment-store-pg.mjs";\n'+
     original.replace(anchor,"  return disposablePostgresEnrollment();\n}");
   try{
@@ -52,7 +51,7 @@ export async function installEnrollmentAuthorityFixture(ownerId,depotId){
   }catch(error){store.restore();throw error;}
 }
 
-export async function verifySignedPhonePilotPrivateMethods({owner,foreign,depotId,ticket,store}){
+export async function verifySignedPhonePilotPrivateMethods({owner,foreign,depotId,ticket,store,url="http://127.0.0.1:3000"}){
   const route=url+"/businesses/"+depotId;
   const worker=url+path+"worker-v1.js";
   const fake={endpoint,expirationTime:null,keys:{p256dh,auth}};
@@ -150,6 +149,8 @@ export async function verifySignedPhonePilotPrivateMethods({owner,foreign,depotI
     const accepted=owner.waitForResponse(response=>response.url()===url+path+"enrollment"&&
       response.request().method()==="POST"&&response.status()===204);
     accepted.catch(()=>{});
+    await owner.waitForFunction(()=>Array.from(document.querySelectorAll("button")).some(button=>
+      button.textContent==="Enable phone alerts"&&!button.disabled),undefined,{timeout:12_000});
     await enable.click();
     // An activation or permission prompt may have consumed the first tap.
     const first=control.getByRole("status");

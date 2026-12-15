@@ -1,15 +1,22 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { PHONE_ALERT_ENROLL, PHONE_ALERT_SCOPE, PHONE_ALERT_WORKER } from "@/domain/phone-alert-enrollment";
 
 function keyBytes(publicKey:string){
   return Uint8Array.from(atob(publicKey.replace(/-/g,"+").replace(/_/g,"/")+"="),c=>c.charCodeAt(0));
 }
 
+// SSR cannot receive a user gesture. Keep the controls inert until this
+// client component is actually hydrated, without requesting permission.
+const subscribeHydration=()=>()=>{};
+const clientHydrated=()=>true;
+const serverHydrated=()=>false;
+
 export function PhoneAlertEnrollment({depotId,applicationServerKey,initiallyOn}:{
   depotId:string;applicationServerKey:string;initiallyOn:boolean;
 }){
+  const hydrated=useSyncExternalStore(subscribeHydration,clientHydrated,serverHydrated);
   const [on,setOn]=useState(initiallyOn);
   const [held,setHeld]=useState(false);
   const [working,setWorking]=useState(false);
@@ -20,7 +27,7 @@ export function PhoneAlertEnrollment({depotId,applicationServerKey,initiallyOn}:
   const exactScript=()=>new URL(PHONE_ALERT_WORKER,window.location.origin).href;
 
   async function enable(){
-    if(busy.current||on||held||!navigator.userActivation?.isActive)return;
+    if(!hydrated||busy.current||on||held||!navigator.userActivation?.isActive)return;
     busy.current=true;setWorking(true);setNote("");
     let subscriptionStarted=false;
     try{
@@ -61,7 +68,7 @@ export function PhoneAlertEnrollment({depotId,applicationServerKey,initiallyOn}:
   }
 
   async function disable(){
-    if(busy.current||(!on&&!held))return;
+    if(!hydrated||busy.current||(!on&&!held))return;
     busy.current=true;setWorking(true);setNote("");
     try{
       const response=await fetch(PHONE_ALERT_ENROLL,{
@@ -79,8 +86,8 @@ export function PhoneAlertEnrollment({depotId,applicationServerKey,initiallyOn}:
     <h2 className="font-extrabold">Phone alerts</h2>
     <p className="text-sm text-stone-600">Choose whether this device can receive DepotFlow alerts.</p>
     {on||held
-      ? <button type="button" className="depot-flow-control min-h-11" onClick={disable} disabled={working}>Turn off phone alerts</button>
-      : <button type="button" className="depot-flow-control min-h-11" onClick={enable} disabled={working}>Enable phone alerts</button>}
+      ? <button type="button" className="depot-flow-control min-h-11" onClick={disable} disabled={!hydrated||working}>Turn off phone alerts</button>
+      : <button type="button" className="depot-flow-control min-h-11" onClick={enable} disabled={!hydrated||working}>Enable phone alerts</button>}
     {note&&<p role="status" className="text-sm">{note}</p>}
   </section>;
 }
