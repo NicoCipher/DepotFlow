@@ -26,3 +26,9 @@ on/off with browser permission and subscription stubs; only the store
 changes from in-memory to real PostgreSQL. A private pin close hides the route
 again. Tests do not prove hosted attestation, key custody/rotation, durable
 session revocation integration, real enrollment, or Android delivery.
+
+The signed enrollment write uses a private bounded same-origin POST because
+development Server Action traces can print arguments. No subscription bytes
+are returned. The separate opt-out action has only the depot scope and never
+accepts device credentials. The staged database caps ciphertext with
+`octet_length`; PostgreSQL regex quantifier bounds cannot enforce 4096.

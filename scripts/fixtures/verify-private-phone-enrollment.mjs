@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile,writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
+import { createInterface } from "node:readline";
 import { stageDisposableEnrollmentStore } from "./phone-enrollment-store-pg.mjs";
 
 const url="http://127.0.0.1:3000";
@@ -13,6 +14,21 @@ const sessionCookie="__Host-df-phone-device";
 // Only the private authority/persistence adapter is replaced in disposable
 // CI. The checked-in controls, route, worker, scope checks and action are real.
 // This fixtures no endpoint delivery and stores no keys or endpoint data.
+export function guardEnrollmentTrace(child,token){
+  const forbidden=[endpoint,p256dh,auth,token];
+  let leaked=false;
+  for(const [input,output] of [[child.stdout,process.stdout],[child.stderr,process.stderr]]){
+    const lines=createInterface({input,crlfDelay:Infinity});
+    lines.on("line",line=>{
+      if(forbidden.some(marker=>line.includes(marker))){leaked=true;return;}
+      output.write(line+"\n");
+    });
+  }
+  return ()=>{
+    assert.equal(leaked,false,"Application trace contained a synthetic subscription/device credential canary");
+  };
+}
+
 export async function installEnrollmentAuthorityFixture(ownerId,depotId){
   assert.equal(process.env.GITHUB_ACTIONS,"true");
   assert.equal(process.env.RUNNER_ENVIRONMENT,"github-hosted");
@@ -90,12 +106,25 @@ export async function verifySignedPhoneEnrollment({owner,foreign,depotId,token,s
     assert.deepEqual(await owner.evaluate(()=>window.diagnosticEnrollmentCounts),{permission:0,subscriptions:0,unsubscribes:0});
     assert.equal(await owner.evaluate(async ()=>(await navigator.serviceWorker.getRegistrations()).length),0);
     assert.equal((await owner.request.get(worker)).status(),404,"Ordinary worker script GET must remain private");
+    const wrongOrigin=await owner.request.post(url+path+"enrollment",{
+      headers:{"Origin":"https://outside.invalid","Sec-Fetch-Site":"cross-site","X-DepotFlow-Depot":depotId},
+      data:fake,
+    });
+    assert.equal(wrongOrigin.status(),404);
+    assert.equal(await wrongOrigin.text(),"");
+    const validHeaders={"Origin":url,"Sec-Fetch-Site":"same-origin","X-DepotFlow-Depot":depotId,"Content-Type":"application/json"};
+    for(const data of ["{"," ".repeat(1025)]){
+      const malformed=await owner.request.post(url+path+"enrollment",{headers:validHeaders,data});
+      assert.equal(malformed.status(),404);
+      assert.equal(await malformed.text(),"");
+    }
+    assert.equal(store.state(),"1|off|empty|none");
     await enable.click();
     // An activation or permission prompt may have consumed the first tap.
     const first=control.getByRole("status");
     await first.waitFor();
     if((await first.textContent()).includes("Tap Enable again"))await enable.click();
-    await control.getByText("Phone alerts are on for this device.",{exact:true}).waitFor();
+    await control.getByText("Phone alerts are on for this device.",{exact:true}).waitFor({timeout:7000});
     assert.equal(store.state(),"2|on|sealed|reserved");
     store.rejectStaleOff();
     assert.equal(store.state(),"2|on|sealed|reserved");

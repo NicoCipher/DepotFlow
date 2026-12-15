@@ -26,7 +26,8 @@ create table phone_enrollment_stage.device_consent (
   revision integer not null default 1 check (revision > 0),
   enabled boolean not null default false,
   endpoint_hash text unique check (endpoint_hash ~ '^[0-9a-f]{64}$'),
-  sealed_subscription text check (sealed_subscription ~ '^[A-Za-z0-9_-]{44,4096}$'),
+  sealed_subscription text check (pg_catalog.octet_length(sealed_subscription) between 44 and 4096
+    and sealed_subscription ~ '^[A-Za-z0-9_-]+$'),
   check (enabled=(sealed_subscription is not null)),
   check (not enabled or endpoint_hash is not null)
 );
@@ -68,7 +69,8 @@ begin
   if p_enable is null or p_pin_revision is null or p_consent_revision is null then return null; end if;
   if p_enable then
     if p_endpoint_hash is null or p_endpoint_hash !~ '^[0-9a-f]{64}$'
-       or p_sealed_subscription is null or p_sealed_subscription !~ '^[A-Za-z0-9_-]{44,4096}$'
+       or p_sealed_subscription is null or pg_catalog.octet_length(p_sealed_subscription) not between 44 and 4096
+       or p_sealed_subscription !~ '^[A-Za-z0-9_-]+$'
     then return null; end if;
   elsif p_endpoint_hash is not null or p_sealed_subscription is not null then return null;
   end if;

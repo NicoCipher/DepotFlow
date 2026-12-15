@@ -22,11 +22,14 @@ function psql(sql,role,pass){
   const target=role?["-h","127.0.0.1","-p","54322","-d","postgres","-U",role]:[db];
   try{
     return execFileSync("psql",[...target,"-XAtq","-v","ON_ERROR_STOP=1"],{
-      input:sql.endsWith(";")?sql+"\n":sql+";\n",
-      encoding:"utf8",timeout:6000,stdio:["pipe","pipe","ignore"],
+      input:"\\set VERBOSITY sqlstate\n"+(sql.endsWith(";")?sql+"\n":sql+";\n"),
+      encoding:"utf8",timeout:6000,stdio:["pipe","pipe","pipe"],
       env:{PATH:process.env.PATH,PGCONNECT_TIMEOUT:"3",...(role?{PGPASSWORD:pass}:{})},
     }).trim();
-  }catch{throw Error("Scoped disposable store operation refused");}
+  }catch(error){
+    const state=String(error?.stderr??"").match(/^ERROR:\s+([0-9A-Z]{5})\b/m)?.[1];
+    throw Error("Scoped disposable store operation refused"+(state?" ["+state+"]":""));
+  }
 }
 function changeSql(deployment,scope,deviceProof,enable,endpointHash,sealed){
   return "select "+schema+".change("+[
@@ -95,6 +98,13 @@ export async function stageDisposableEnrollmentStore(ownerId,depotId,token){
     const other=p=>psql(p,deniedLogin,deniedPassword);
     const identify=resolveSql(deployment,ownerId,depotId,token);
     assert.ok(check(identify),"Assigned database login could not see its pin");
+    // Reproduce the exact earlier PG hold without any subscription data:
+    // PostgreSQL permits regex bounds only to 255. Length is now separate.
+    assert.throws(()=>psql("select 'A' ~ '^[A-Za-z0-9_-]{44,4096}$'"),/\[2201B\]/);
+    const scope={ownerId,depotId,deviceId,pinRevision:1,revision:1};
+    const rolledBack=check("begin; "+changeSql(deployment,scope,token,true,
+      digest("fixture-rollback-check"),"A".repeat(72))+"; rollback");
+    assert.equal(rolledBack,"on","Authorized runtime login did not reach its exact write contract");
     assert.equal(other(identify),"","An unrelated execution login obtained the pinned scope");
     assert.equal(check(resolveSql("fixture_wrong_deployment",ownerId,depotId,token)),"");
     assert.equal(check(resolveSql(deployment,ownerId,randomUUID(),token)),"");

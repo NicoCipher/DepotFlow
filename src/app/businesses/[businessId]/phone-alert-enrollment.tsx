@@ -1,8 +1,8 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { PHONE_ALERT_SCOPE, PHONE_ALERT_WORKER } from "@/domain/phone-alert-enrollment";
-import { changePhoneEnrollment } from "./phone-alert-enrollment-action";
+import { PHONE_ALERT_ENROLL, PHONE_ALERT_SCOPE, PHONE_ALERT_WORKER } from "@/domain/phone-alert-enrollment";
+import { disablePhoneEnrollment } from "./phone-alert-enrollment-action";
 
 function keyBytes(publicKey:string){
   return Uint8Array.from(atob(publicKey.replace(/-/g,"+").replace(/_/g,"/")+"="),c=>c.charCodeAt(0));
@@ -48,8 +48,12 @@ export function PhoneAlertEnrollment({depotId,applicationServerKey,initiallyOn}:
         userVisibleOnly:true,applicationServerKey:keyBytes(applicationServerKey),
       });
       // Never store the subscription in state, browser storage or receipts.
-      const outcome=await changePhoneEnrollment(depotId,subscription.toJSON());
-      if(outcome.status==="on"){setOn(true);setNote("Phone alerts are on for this device.");}
+      const response=await fetch(PHONE_ALERT_ENROLL,{
+        method:"POST",credentials:"same-origin",redirect:"error",cache:"no-store",
+        headers:{"Content-Type":"application/json","X-DepotFlow-Depot":depotId},
+        body:JSON.stringify(subscription.toJSON()),
+      });
+      if(response.status===204){setOn(true);setNote("Phone alerts are on for this device.");}
       else{setHeld(true);setNote(heldNote);}
     }catch{
       if(subscriptionStarted){setHeld(true);setNote(heldNote);}
@@ -61,7 +65,7 @@ export function PhoneAlertEnrollment({depotId,applicationServerKey,initiallyOn}:
     if(busy.current||(!on&&!held))return;
     busy.current=true;setWorking(true);setNote("");
     try{
-      const outcome=await changePhoneEnrollment(depotId,null);
+      const outcome=await disablePhoneEnrollment(depotId);
       if(outcome.status==="off"){setOn(false);setHeld(false);setNote("Phone alerts are off for this device.");}
       else{setHeld(true);setNote(heldNote);}
       // No browser unsubscribe/unregister: this origin may share a binding.
