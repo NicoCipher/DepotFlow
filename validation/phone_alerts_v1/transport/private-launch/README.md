@@ -21,3 +21,12 @@ expiry. The test injects invalid port/status metadata and a failed exclusive
 login write using the real loopback Node entry and synthetic dependencies.
 This does not diagnose a previous Codespace failure retroactively or verify a
 physical phone. No enrollment, push or production configuration is involved.
+
+The launcher no longer redirects the full CLI status into a file. It reads at most
+16 KiB from a private pipe, checks only the two exact loopback URLs and expected
+key formats, and atomically publishes just those four values as an exclusive
+owner-only record. The reader refuses symlinks, non-files, non-private or foreign
+records, and oversize or changing lengths; a FIFO cannot stall its metadata check.
+Only fixed open/type/access/size/read/publish reasons reach the operator. This
+removes failure modes before the listener; it does not prove which of them caused
+the stopped Codespace's original `local_status record_invalid` result.

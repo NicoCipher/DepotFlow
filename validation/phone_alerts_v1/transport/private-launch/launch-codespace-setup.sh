@@ -35,7 +35,9 @@ report_listener_failure() {
   case "$pair" in
     "entry unclassified"|"scope receipt_invalid"|"dependencies sdk_import_failed"|\
     "origin private_port_unverified"|"origin lease_too_short"|\
-    "local_status record_invalid"|"local_status api_origin_invalid"|"local_status db_origin_invalid"|"local_status key_shape_invalid"|\
+    "local_status record_open_failed"|"local_status record_type_invalid"|"local_status record_access_invalid"|\
+    "local_status record_size_invalid"|"local_status record_read_failed"|"local_status record_publish_failed"|\
+    "local_status api_origin_invalid"|"local_status db_origin_invalid"|"local_status key_shape_invalid"|\
     "fixtures local_client_unavailable"|"fixtures gate_read_failed"|"fixtures signup_enable_failed"|\
     "fixtures synthetic_owner_rejected"|"fixtures signup_restore_failed"|"fixtures synthetic_depot_rejected"|"fixtures selection_restore_failed"|\
     "listener lease_unverified"|"listener start_failed"|"listener login_write_failed"|"listener close_failed"|"listener stop_failed")
@@ -46,7 +48,7 @@ finish_launch() {
   local status=$?
   if ((status != 0)); then
     printf 'DEPOTFLOW_SETUP_FAILED phase=%s\n' "$launch_phase" >&3 || true
-    if [[ "$launch_phase" == private_listener ]]; then report_listener_failure || true; fi
+    if [[ "$launch_phase" == private_listener || "$launch_phase" == local_status ]]; then report_listener_failure || true; fi
   fi
   if [[ -n "$private_root" ]]; then cleanup || true; fi
   exit "$status"
@@ -98,8 +100,10 @@ launch_phase=dependency_install
 launch_phase=local_stack_preflight
 start_disposable_db
 launch_phase=local_status
-stack_cli status -o env > "$private_root/local-status.env" 2>/dev/null
-[[ -s "$private_root/local-status.env" ]]
+stack_cli status -o env 2>/dev/null |
+  "$launch_node" "$runner" capture-status "$scope" "$CODESPACE_NAME" "$private_root/local-status.env" \
+    3>&- 4>"$private_root/listener.failure"
+rm -f -- "$private_root/listener.failure"
 launch_phase=private_entry_staging
 proof="$private_root/source/setup"
 mkdir -p "$proof"
