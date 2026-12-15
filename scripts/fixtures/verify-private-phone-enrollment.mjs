@@ -52,7 +52,7 @@ export async function installEnrollmentAuthorityFixture(ownerId,depotId){
   }catch(error){store.restore();throw error;}
 }
 
-export async function verifySignedPhoneDeviceAndEnrollment({owner,foreign,depotId,ticket,store}){
+export async function verifySignedPhonePilotPrivateMethods({owner,foreign,depotId,ticket,store}){
   const route=url+"/businesses/"+depotId;
   const worker=url+path+"worker-v1.js";
   const fake={endpoint,expirationTime:null,keys:{p256dh,auth}};
@@ -174,9 +174,38 @@ export async function verifySignedPhoneDeviceAndEnrollment({owner,foreign,depotI
     // Refresh proves the UI came from the scoped server adapter, not only
     // client state; fixture browser permissions remain fake throughout.
     await owner.reload();
+    const disablePath=url+path+"enrollment";
+    const deleteHeaders={"Origin":url,"Sec-Fetch-Site":"same-origin","X-DepotFlow-Depot":depotId};
+    const crossOff=owner.request.delete(disablePath,{headers:{...deleteHeaders,"Origin":"https://outside.invalid"}});
+    const foreignOff=foreign.request.delete(disablePath,{headers:deleteHeaders});
+    const deleteFromSignedBrowser=body=>owner.evaluate(async ({url,depotId,body})=>{
+      const res=await fetch(url,{method:"DELETE",credentials:"same-origin",
+        headers:{"X-DepotFlow-Depot":depotId,...(body?{"Content-Type":"application/json"}:{})},body});
+      return {status:res.status,body:await res.text()};
+    },{url:disablePath,depotId,body});
+    assert.deepEqual(await deleteFromSignedBrowser(JSON.stringify({notAllowed:true})),{status:404,body:""});
+    for(const denied of await Promise.all([crossOff,foreignOff])){
+      assert.equal(denied.status(),404);
+      assert.equal(await denied.text(),"");
+      assert.equal(denied.headers()["set-cookie"],undefined);
+    }
+    assert.equal(store.state(),"2|on|sealed|reserved");
+    const offResponse=owner.waitForResponse(r=>r.url()===disablePath&&r.request().method()==="DELETE");
     await control.getByRole("button",{name:"Turn off phone alerts",exact:true}).click();
     await control.getByText("Phone alerts are off for this device.",{exact:true}).waitFor();
+    const turnedOff=await offResponse;
+    assert.equal(turnedOff.status(),204);
+    const offHeaders=await turnedOff.allHeaders();
+    assert.equal(offHeaders["set-cookie"],undefined);
+    assert.ok([undefined,"0"].includes(offHeaders["content-length"]));
     assert.equal(store.state(),"3|off|empty|reserved");
+    // Chromium treats loopback as secure; Playwright's separate API client
+    // does not replay this actual host-only Secure cookie on HTTP loopback.
+    const replayResponse=owner.waitForResponse(r=>r.url()===disablePath&&r.request().method()==="DELETE");
+    assert.deepEqual(await deleteFromSignedBrowser(undefined),{status:204,body:""});
+    assert.equal((await (await replayResponse).allHeaders())["set-cookie"],undefined);
+    assert.equal(store.state(),"3|off|empty|reserved");
+    console.log("PASS: exact signed bodyless DELETE disabled the scoped device, invalid requests were inert, and replay made no write.");
     assert.equal((await owner.evaluate(()=>window.diagnosticEnrollmentCounts)).unsubscribes,0);
     await owner.reload();
     await enable.waitFor();
