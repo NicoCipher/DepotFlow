@@ -6,7 +6,8 @@ import { supabaseConfig } from "@/lib/supabase/config";
 export async function proxy(request: NextRequest) {
   // A private credential-ingress response must not refresh/write cookies.
   // This exact handler independently verifies signed Auth and active scope.
-  if (request.nextUrl.pathname === "/_depotflow/phone-alerts/enrollment") {
+  if (request.nextUrl.pathname === "/_depotflow/phone-alerts/enrollment" ||
+    request.nextUrl.pathname === "/_depotflow/phone-alerts/device") {
     const response = NextResponse.next({ request });
     response.headers.set("Cache-Control", "private, no-store");
     return response;

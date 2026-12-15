@@ -7,6 +7,7 @@ import { readFile } from "node:fs/promises";
 const api="http://127.0.0.1:54321", db="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 const schema="phone_enrollment_stage";
 const resolveSig=schema+".resolve(text,uuid,uuid,text)";
+const bindingSig=schema+".binding_scope(text,uuid,uuid)", bindSig=schema+".bind_device(text,uuid,uuid,integer,text,text)";
 const changeSig=schema+".change(text,uuid,uuid,uuid,text,integer,integer,boolean,text,text)";
 const digest=value=>createHash("sha256").update(value).digest("hex");
 const quote=value=>value==null?"null":"'"+String(value).replaceAll("'","''")+"'";
@@ -41,6 +42,15 @@ function resolveSql(deployment,ownerId,depotId,deviceProof){
   return "select "+schema+".resolve("+[deployment,ownerId,depotId??null,digest(deviceProof)].map(quote).join(",")+")";
 }
 
+function bindingSql(deployment,{ownerId,depotId}){
+  return "select "+schema+".binding_scope("+[deployment,ownerId,depotId].map(quote).join(",")+")";
+}
+function bindSql(deployment,scope,ticket,proof){
+  return "select "+schema+".bind_device("+[
+    deployment,scope.ownerId,scope.depotId,scope.pinRevision,digest(ticket),digest(proof),
+  ].map(quote).join(",")+")";
+}
+
 export function disposablePostgresEnrollment(){
   if(!guard()||process.env.NODE_ENV!=="development")return null;
   const { DEPOTFLOW_TEST_PHONE_DB_LOGIN:login,DEPOTFLOW_TEST_PHONE_DB_PASSWORD:password,
@@ -49,6 +59,13 @@ export function disposablePostgresEnrollment(){
     !/^fixture_[0-9a-f]{24}$/.test(deployment??"")||!/^[A-Za-z0-9_-]{43}$/.test(sealKey??""))return null;
   const call=sql=>psql(sql,login,password);
   return {
+    async resolveBinding(scope){
+      const result=call(bindingSql(deployment,scope));
+      return result?JSON.parse(result):null;
+    },
+    async bindDevice({scope,ticket,deviceProof}){
+      return call(bindSql(deployment,scope,ticket,deviceProof))==="t";
+    },
     async resolve({ownerId,depotId,deviceProof}){
       const result=call(resolveSql(deployment,ownerId,depotId,deviceProof));
       return result?JSON.parse(result):null;
@@ -69,7 +86,7 @@ export function disposablePostgresEnrollment(){
   };
 }
 
-export async function stageDisposableEnrollmentStore(ownerId,depotId,token){
+export async function stageDisposableEnrollmentStore(ownerId,depotId,ticket){
   assert.ok(guard());
   assert.match(ownerId,uuid);
   assert.equal(depotId,"a7300000-0000-4000-9000-000000000001");
@@ -78,7 +95,7 @@ export async function stageDisposableEnrollmentStore(ownerId,depotId,token){
   const password=randomBytes(32).toString("base64url"), deniedPassword=randomBytes(32).toString("base64url");
   const deployment="fixture_"+randomBytes(12).toString("hex");
   const sealKey=randomBytes(32).toString("base64url");
-  const pin=randomUUID(), deviceId=randomUUID();
+  const pin=randomUUID(), deviceId=randomUUID(), token=randomBytes(32).toString("base64url");
   const dropped=()=>psql("drop schema if exists "+schema+" cascade; drop role if exists "+login+","+deniedLogin);
   assert.equal(psql("select to_regnamespace("+quote(schema)+") is null"),"t");
   const candidate=await readFile(new URL("../../validation/phone_alerts_v1/transport/private-enrollment-store.sql",import.meta.url),"utf8");
@@ -88,24 +105,36 @@ export async function stageDisposableEnrollmentStore(ownerId,depotId,token){
     psql("begin; create role "+login+" login password "+quote(password)+" nosuperuser noinherit; "+
       "create role "+deniedLogin+" login password "+quote(deniedPassword)+" nosuperuser noinherit; "+
       "grant usage on schema "+schema+" to "+login+","+deniedLogin+"; "+
-      "grant execute on function "+resolveSig+","+changeSig+" to "+login+","+deniedLogin+"; "+
+       "grant execute on function "+[resolveSig,changeSig,bindingSig,bindSig].join(",")+" to "+login+","+deniedLogin+"; "+
       "insert into "+schema+".preview_pin(id,deployment,execution_login,origin,application_server_key,revision,enabled,expires_at) values ("+
       [pin,deployment,login,"http://127.0.0.1:3000","B"+"A".repeat(86),1,true].map(quote).join(",")+
       ",clock_timestamp()+interval '12 minutes'); "+
-      "insert into "+schema+".device_consent(pin_id,owner_id,depot_id,device_id,proof_hash) values ("+
-      [pin,ownerId,depotId,deviceId,digest(token)].map(quote).join(",")+"); commit");
+      "insert into "+schema+".device_consent(pin_id,owner_id,depot_id,device_id,ticket_hash,ticket_expires_at) values ("+
+      [pin,ownerId,depotId,deviceId,digest(ticket)].map(quote).join(",")+",clock_timestamp()+interval '12 minutes'); commit");
     const check=p=>psql(p,login,password);
     const other=p=>psql(p,deniedLogin,deniedPassword);
     const identify=resolveSql(deployment,ownerId,depotId,token);
-    assert.ok(check(identify),"Assigned database login could not see its pin");
-    // Reproduce the exact earlier PG hold without any subscription data:
-    // PostgreSQL permits regex bounds only to 255. Length is now separate.
-    assert.throws(()=>psql("select 'A' ~ '^[A-Za-z0-9_-]{44,4096}$'"),/\[2201B\]/);
     const scope={ownerId,depotId,deviceId,pinRevision:1,revision:1};
-    const rolledBack=check("begin; "+changeSql(deployment,scope,token,true,
-      digest("fixture-rollback-check"),"A".repeat(72))+"; rollback");
-    assert.equal(rolledBack,"on","Authorized runtime login did not reach its exact write contract");
-    assert.equal(other(identify),"","An unrelated execution login obtained the pinned scope");
+    assert.ok(check(bindingSql(deployment,scope)));
+    assert.equal(other(bindingSql(deployment,scope)),"");
+    assert.equal(other(bindSql(deployment,scope,ticket,token)),"f");
+    assert.equal(check(bindSql(deployment,{...scope,pinRevision:2},ticket,token)),"f");
+    assert.equal(check(bindSql(deployment,{...scope,depotId:randomUUID()},ticket,token)),"f");
+    assert.equal(check(bindSql(deployment,{...scope,ownerId:randomUUID()},ticket,token)),"f");
+    assert.equal(check(bindSql(deployment,scope,randomBytes(32).toString("base64url"),token)),"f");
+    // Independent fixture operator moves only this ticket's deadline; the
+    // restricted, separately logged-in writer must refuse the expired ticket.
+    psql("update "+schema+".device_consent set ticket_expires_at=clock_timestamp()-interval '1 second' where pin_id="+quote(pin));
+    assert.equal(check(bindingSql(deployment,scope)),"");
+    assert.equal(check(bindSql(deployment,scope,ticket,token)),"f");
+    psql("update "+schema+".device_consent c set ticket_expires_at=p.expires_at from "+
+      schema+".preview_pin p where c.pin_id=p.id and p.id="+quote(pin));
+    assert.equal(check(identify),"");
+    assert.throws(()=>psql("select 'A' ~ '^[A-Za-z0-9_-]{44,4096}$'"),/\[2201B\]/);
+    const rolledBack=check("begin; "+bindSql(deployment,scope,ticket,token)+"; "+
+      changeSql(deployment,scope,token,true,digest("fixture-rollback-check"),"A".repeat(72))+"; rollback");
+    assert.equal(rolledBack,"t\non");
+    assert.equal(other(identify),"");
     assert.equal(check(resolveSql("fixture_wrong_deployment",ownerId,depotId,token)),"");
     assert.equal(check(resolveSql(deployment,ownerId,randomUUID(),token)),"");
     assert.equal(check(resolveSql(deployment,randomUUID(),depotId,token)),"");
@@ -113,7 +142,7 @@ export async function stageDisposableEnrollmentStore(ownerId,depotId,token){
     assert.throws(()=>check("select 1 from "+schema+".device_consent"),/operation refused/);
     assert.throws(()=>check("select 1 from "+schema+".preview_pin"),/operation refused/);
     for(const role of ["anon","authenticated","service_role"]){
-      for(const signature of [resolveSig,changeSig]){
+      for(const signature of [resolveSig,changeSig,bindingSig,bindSig]){
         assert.equal(psql("select has_function_privilege("+[role,signature,"EXECUTE"].map(quote).join(",")+")"),"f");
       }
     }
@@ -126,14 +155,20 @@ export async function stageDisposableEnrollmentStore(ownerId,depotId,token){
           "case when endpoint_hash is not null then 'reserved' else 'none' end) from "+
           schema+".device_consent where pin_id="+quote(pin));
       },
-      rejectStaleOff(){
-        const scope={ownerId,depotId,deviceId,pinRevision:1,revision:1};
-        assert.equal(check(changeSql(deployment,scope,token,false,null,null)),"");
-        assert.equal(other(changeSql(deployment,{...scope,revision:2},token,false,null,null)),"");
+      hasPendingBinding(){
+        return check(bindingSql(deployment,scope))!=="";
       },
-      revokePin(){
+      matchesDeviceProof(proof){
+        return check(resolveSql(deployment,ownerId,depotId,proof))!=="";
+      },
+      rejectStaleOff(proof){
+        const scope={ownerId,depotId,deviceId,pinRevision:1,revision:1};
+        assert.equal(check(changeSql(deployment,scope,proof,false,null,null)),"");
+        assert.equal(other(changeSql(deployment,{...scope,revision:2},proof,false,null,null)),"");
+      },
+      revokePin(proof){
         psql("update "+schema+".preview_pin set enabled=false, revision=revision+1 where id="+quote(pin));
-        assert.equal(check(identify),"");
+        assert.equal(check(resolveSql(deployment,ownerId,depotId,proof)),"");
       },
       restore:dropped,
     };
