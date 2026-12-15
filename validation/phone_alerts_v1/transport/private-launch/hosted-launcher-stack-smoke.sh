@@ -42,6 +42,8 @@ const call=async(program,args,{cwd=dir,timeout=6000,engineHost,goBinary}={})=>{
     if(program===cli){
       const stderr=String(error?.stderr??"");
       const fixed=[
+        ["companion_missing",/supabase-go.*(?:missing|not found)|could not find.*go binary/i],
+        ["engine_scope_refusal",/Disposable Docker request refused/i],
         ["cli_flags",/unknown (?:command|flag)|unrecognized option/i],
         ["engine_connect",/cannot connect|dial unix|docker daemon|client version|server API version/i],
         ["image_cache",/inspect docker image|pull docker image|image.+not found/i],

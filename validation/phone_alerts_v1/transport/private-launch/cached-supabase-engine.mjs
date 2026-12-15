@@ -155,7 +155,8 @@ export async function startCachedSupabaseEngine({socket,work,admitted}){
   async function ownsContainer(api,ref){
     if(!ownedName.test(ref)&&!id.test(ref))return null;
     const record=await object(api+"/containers/"+ref+"/json");
-    if(!record)return null;
+    if(!record)see(ownedName.test(ref)?"owned_not_started":"unknown_container");
+    if(!record)return ownedName.test(ref)?{absent:ref}:null;
     return ownedName.test(stripped(record.Name)??"")&&record.Config?.Labels?.[label]===cachedProject&&
       id.test(record.Id??"")?record.Id:null;
   }
@@ -217,6 +218,7 @@ export async function startCachedSupabaseEngine({socket,work,admitted}){
       if(!permitted)return null;
       const scoped=await ownsContainer(api,ref);
       if(!scoped)return {status:404};
+      if(scoped.absent)return {status:404,message:"No such container: "+scoped.absent};
       const suffix=endpoint==="/logs"?"?stdout=1&stderr=1&tail=50":
         endpoint==="/stop"?"?t=8":method==="DELETE"?"?force=1&v=1":"";
       return call("/containers/"+scoped+endpoint+suffix);
@@ -237,7 +239,8 @@ export async function startCachedSupabaseEngine({socket,work,admitted}){
         else note("daemon_route_denied");
         return reply(res,403);
       }
-      if(route.status)return reply(res,route.status,route.status===409?{message:"Exact local network already exists"}:bound);
+      if(route.status)return reply(res,route.status,route.message?{message:route.message}:
+        route.status===409?{message:"Exact local network already exists"}:bound);
       const result=await daemon(req.method,route.path,route.body);
       if(result.status>=400)see(result.status===404?"daemon_not_found":"daemon_refusal");
       if(gone||!admitted())return reply(res,403);
