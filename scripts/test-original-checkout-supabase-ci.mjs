@@ -98,11 +98,21 @@ try{
   return p;
  }
  const p=await signIn("rehearsal-owner-a@example.test");
+ const browserFailures={hydration:0,chunk:0,worker:0,socket:0,otherPageError:0};
  const pilot=await startDisposablePrivatePhoneIngress({email:"rehearsal-owner-a@example.test",owner:syntheticOwner.data.user.id,
    depot,until:phoneEnrollmentFixture.store.bindingExpiry()});
  try{
   const phoneContext=await b.newContext({viewport:{width:393,height:852},isMobile:true,hasTouch:true,timezoneId:depotTimezone});
   const phone=await phoneContext.newPage();
+  const classify=(text,isPageError)=>{
+   if(/hydrat/i.test(text))browserFailures.hydration++;
+   else if(/ChunkLoad|load chunk|load module|MIME|unexpected token/i.test(text))browserFailures.chunk++;
+   else if(/service worker/i.test(text))browserFailures.worker++;
+   else if(/websocket/i.test(text))browserFailures.socket++;
+   else if(isPageError)browserFailures.otherPageError++;
+  };
+  phone.on("pageerror",err=>classify(err.message,true));
+  phone.on("console",message=>{if(message.type()==="error")classify(message.text(),false);});
   const outsidePhone=await signIn("rehearsal-owner-b@example.test");
   try{
    assert.equal((await fetch(pilotOrigin+"/businesses/"+depot)).status,404);
@@ -133,7 +143,7 @@ try{
    assertNoEnrollmentTrace();
   }finally{await Promise.all([phoneContext.close(),outsidePhone.context().close()]);}
  }catch(error){
-  console.error("Private pilot static proof counters:",JSON.stringify(pilot.diagnostics()));
+  console.error("Private pilot browser proof counters:",JSON.stringify({static:pilot.diagnostics(),browser:browserFailures}));
   throw error;
  }finally{await pilot.stop();}
  let portClosed=false;

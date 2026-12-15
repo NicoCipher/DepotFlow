@@ -149,6 +149,8 @@ export async function verifySignedPhonePilotPrivateMethods({owner,foreign,depotI
     const accepted=owner.waitForResponse(response=>response.url()===url+path+"enrollment"&&
       response.request().method()==="POST"&&response.status()===204);
     accepted.catch(()=>{});
+    await owner.waitForFunction(()=>Array.from(document.querySelectorAll("button")).some(button=>
+      button.textContent==="Enable phone alerts"&&!button.disabled),undefined,{timeout:12_000});
     await enable.click();
     // An activation or permission prompt may have consumed the first tap.
     const first=control.getByRole("status");
