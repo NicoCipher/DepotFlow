@@ -1,7 +1,7 @@
 // Private isolated Supabase bootstrap for the one-device artifact only.
 // Reuses the reviewed loopback project config and original migrations.
-import { mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { dirname,join } from "node:path";
 import { startCachedSupabaseEngine,inspectExactCachedImages } from "./cached-supabase-engine.mjs";
 
 const project="depotflow-private-android-setup", network="depotflow-private-android-setup-network";
@@ -23,10 +23,13 @@ export async function proveHostedCachedPilotStack({state,localDb,call,cli,admitt
 async function prepare({state,localDb,call,cli,admitted,probe}){
   const work=join(state.dir,"supabase-stage"), conf=join(work,"supabase");
   const owner=await stat(cli);
+  const companion=join(dirname(cli),"supabase-go"), sidecar=await lstat(companion);
+  if(!sidecar.isFile()||sidecar.uid!==owner.uid||(sidecar.mode&0o022)!==0||(sidecar.mode&0o111)===0)
+    throw Error("Pinned Supabase Go companion is not available");
   if((!probe&&(!/^(?:\/usr\/bin|\/usr\/local\/bin)\/supabase(?:-[0-9.]+)?$/.test(cli)||owner.uid!==0))||
     (probe&&owner.uid!==process.getuid())||
     !owner.isFile()||(owner.mode&0o022)!==0||
-    await call(cli,["--version"])!=="2.119.0")throw Error("Approved offline Supabase CLI unavailable");
+    await call(cli,["--version"],{goBinary:companion})!=="2.119.0")throw Error("Approved offline Supabase CLI unavailable");
   const socket=await call("ss",["-ltnH"]);
   if(/:(?:3167|5432[0-9])(?:\s|$)/m.test(socket))throw Error("Local preview listener already exists");
   const names=(await call("docker",["ps","-a","--format","{{.Names}}"])).split("\n");
@@ -75,7 +78,7 @@ async function prepare({state,localDb,call,cli,admitted,probe}){
       "--label","org.depotflow.scope=private-phone-one-device",network]);
     broker=await startCachedSupabaseEngine({socket:join(state.dir,"stack-docker.sock"),work,admitted});
     if(probe)await probe(broker);
-    const stackCli=(argv,timeout)=>call(cli,args(argv),{cwd:work,timeout,engineHost:broker.host});
+    const stackCli=(argv,timeout)=>call(cli,args(argv),{cwd:work,timeout,engineHost:broker.host,goBinary:companion});
     try{await stackCli(["start","-x",excluded],105_000);}
     catch(error){
       if(probe)process.stderr.write("Cached engine observation: "+JSON.stringify({refused:broker.refusals(),activity:broker.activity(),phase:/^Supabase cached command failed \[[a-z_]+\]$/.test(error?.message??"")?error.message:"unknown"})+"\n");

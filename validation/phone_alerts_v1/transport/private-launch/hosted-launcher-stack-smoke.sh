@@ -15,8 +15,8 @@ curl --fail --silent --show-error --location --max-time 100 \
   --output "$private_root/official-supabase.tar.gz"
 printf '%s  %s\n' bf1c3ae93be98533eb8a3105dbf4564bd0b2d9dc24690d8a920f980ef975c1b4 \
   "$private_root/official-supabase.tar.gz" | sha256sum --check --status
-tar -xzf "$private_root/official-supabase.tar.gz" -C "$private_root" supabase
-chmod 700 "$private_root/supabase"
+tar -xzf "$private_root/official-supabase.tar.gz" --no-same-owner -C "$private_root" supabase supabase-go
+chmod 700 "$private_root/supabase" "$private_root/supabase-go"
 # Material bootstrap only: no enrollment process, app, phone or sender runs.
 node --input-type=module - "$private_root" <<'NODE'
 import assert from "node:assert/strict";
@@ -32,10 +32,10 @@ const cli=join(dir,"supabase");
 const localDb="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 const run=promisify(execFile);
 const common={PATH:"/usr/local/bin:/usr/bin:/bin",HOME:home,CI:"1",DO_NOT_TRACK:"1",SUPABASE_NO_UPDATE_NOTIFIER:"1"};
-const call=async(program,args,{cwd=dir,timeout=6000,engineHost}={})=>{
+const call=async(program,args,{cwd=dir,timeout=6000,engineHost,goBinary}={})=>{
   try{
     const result=await run(program,args,{cwd,timeout,encoding:"utf8",maxBuffer:500*1024,
-      env:{...common,...(engineHost?{DOCKER_HOST:engineHost,DOCKER_CONFIG:join(home,".docker")}:{})}});
+      env:{...common,...(engineHost?{DOCKER_HOST:engineHost,DOCKER_CONFIG:join(home,".docker")}:{}) ,...(goBinary?{SUPABASE_GO_BINARY:goBinary}:{})}});
     return result.stdout.trim();
   }catch(error){
     // Fixed test operation labels only: raw CLI errors may have local credentials.

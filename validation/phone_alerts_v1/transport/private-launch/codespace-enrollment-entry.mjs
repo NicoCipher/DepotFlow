@@ -39,12 +39,13 @@ function cleanStatus(output){
   return {key:env.get("PUBLISHABLE_KEY"),admin:env.get("SECRET_KEY")};
 }
 function makeCall(state){
-  return async(program,args,{cwd=state.dir,independent=false,timeout=6000,engineHost}={})=>{
+  return async(program,args,{cwd=state.dir,independent=false,timeout=6000,engineHost,goBinary}={})=>{
     const max=independent?timeout:Math.min(timeout,(state.gate?.admit()?.cutoff??0)-Date.now());
     if(max<1)throw Error("lease");
     const bin=program.startsWith("/")?exactOperatorBinary(program):exactOperatorProgram(program);
     const env=program==="docker"?localOperatorDockerEnv(state.home):{...systemEnv,HOME:state.home,
-      ...(engineHost?{DOCKER_HOST:engineHost,DOCKER_CONFIG:join(state.home,".docker")}:{})};
+      ...(engineHost?{DOCKER_HOST:engineHost,DOCKER_CONFIG:join(state.home,".docker")}:{}) ,
+      ...(goBinary?{SUPABASE_GO_BINARY:exactOperatorBinary(goBinary)}:{})};
     return (await run(bin,args,{cwd,env,timeout:max,encoding:"utf8",
       maxBuffer:256*1024,killSignal:"SIGTERM"})).stdout.trim();
   };
