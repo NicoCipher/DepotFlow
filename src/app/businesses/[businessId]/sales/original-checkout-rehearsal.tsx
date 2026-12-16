@@ -4,6 +4,7 @@ import { useMemo,useState,useTransition } from "react";
 import { useSaleDrafts } from "@/components/sale-draft-session";
 import { WALK_IN } from "@/domain/walk-in-sale";
 import { isUuid } from "@/domain/ids";
+import { rememberBlockedRetailPrice } from "../prices/manage/actions";
 import { CheckoutScreen } from "@/components/sale-builder";
 import type { ExactCheckoutPriceVersion } from "@/domain/exact-checkout-review";
 import type { CheckoutRuntime } from "@/components/checkout-runtime";
@@ -12,8 +13,8 @@ import type { SaleCatalog } from "@/domain/sale-builder";
 import type { CheckoutDepositRates } from "@/domain/checkout-deposit";
 import { saveOriginalCheckoutRehearsal,recoverOriginalCheckoutRehearsal,saveOriginalDepotPilotSale,recoverOriginalDepotPilotSale,closeMissingOriginalDepotPilotSale } from "./shared-checkout-actions";
 
-export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite,pilot=false,exactPriceVersion,initiallyShowPaused=false}:{
-  businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;depositRates:CheckoutDepositRates|null;allowSyntheticWrite:boolean;pilot?:boolean;exactPriceVersion?:ExactCheckoutPriceVersion|null;initiallyShowPaused?:boolean;
+export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite,pilot=false,exactPriceVersion,initiallyShowPaused=false,optionalDepositEnabled=false}:{
+  businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;depositRates:CheckoutDepositRates|null;allowSyntheticWrite:boolean;optionalDepositEnabled?:boolean;pilot?:boolean;exactPriceVersion?:ExactCheckoutPriceVersion|null;initiallyShowPaused?:boolean;
 }) {
   const runtime=useMemo<CheckoutRuntime>(()=>{
     const scope={businessId,sessionOwnerId};
@@ -28,6 +29,9 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
       exactPricing:canWrite&&Boolean(exactPriceVersion),
       exactPriceVersion: exactPriceVersion ?? undefined,
       initialDepositRates:depositRates,
+      optionalDepositEnabled:pilot&&optionalDepositEnabled,
+      rememberBlockedRetailPrice:pilot ? (productId)=>rememberBlockedRetailPrice(businessId,productId,sessionOwnerId) : undefined,
+      refreshDepositPrices: async () => (await requestSharedDepotReview(scope,null)).depositRates,
       refreshSaleCatalog:async()=>({catalog:(await requestSharedDepotReview(scope,null)).catalog}),
       readBalance:async(customerId,signal)=>{
         if (customerId === WALK_IN) return Response.json({amount:0});
@@ -46,8 +50,8 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
         return {catalog:snapshot.catalog,amount:snapshot.previousBalance.state==="recorded"?snapshot.previousBalance.amount:0,depositRates:snapshot.depositRates};
       },
       saveSale:canWrite ? (requestId,draft,confirmed)=>save(scope,requestId,draft,confirmed) : noWrite,
-      recoverSale:canWrite ? requestId=>recover(scope,requestId) : noWrite,
-      closeMissingSale:pilot ? requestId=>closeMissingOriginalDepotPilotSale(scope,requestId) : undefined,
+      recoverSale:canWrite ? (requestId,draft)=>recover(scope,requestId,draft.optionalDepositKey!==undefined) : noWrite,
+      closeMissingSale:pilot ? (requestId,draft)=>closeMissingOriginalDepotPilotSale(scope,requestId,draft.optionalDepositKey!==undefined) : undefined,
       splitEnabled:canWrite,
       multiEnabled:canWrite,
       links:{
@@ -55,10 +59,11 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
         receipt:id=>`${root}/sales/${id}/receipt`,
         customer:id=>`${root}/customers/${id}`,
         product:()=>`${root}/drinks`,
+        sellingPrices: (product, unit) => `${root}/prices/manage?${new URLSearchParams({ product, unit })}`,
         customers:`${root}/customers`,
       },
     };
-  },[businessId,sessionOwnerId,depositRates,allowSyntheticWrite,pilot,exactPriceVersion]);
+  },[businessId,sessionOwnerId,depositRates,allowSyntheticWrite,pilot,exactPriceVersion,optionalDepositEnabled]);
   return <section aria-label={pilot?"Original depot checkout":"Original checkout rehearsal"}>
     {pilot ? <>
       <nav aria-label="Depot shortcuts" className="mb-2 hidden flex-wrap gap-x-2 gap-y-1 sm:flex">
@@ -92,7 +97,7 @@ export function PausedOriginalCheckoutRehearsal({businessId,sessionOwnerId,pilot
         setMessage("");
         try {
           const recover=pilot?recoverOriginalDepotPilotSale:recoverOriginalCheckoutRehearsal;
-          const result=await recover({businessId,sessionOwnerId},resumeId);
+          const result=await recover({businessId,sessionOwnerId},resumeId,sales.state.active?.draft.optionalDepositKey!==undefined);
           if("recovered" in result && result.recovered) {
             setReceiptId(result.recovered.saleId);
             // Keep the original reference after failed cleanup rather than replacing it.

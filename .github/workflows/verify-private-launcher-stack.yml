@@ -1,0 +1,23 @@
+name: Prove the private phone setup stack (disposable only)
+on:
+  pull_request:
+    paths:
+      - "validation/phone_alerts_v1/transport/private-launch/**"
+      - ".github/workflows/verify-private-launcher-stack.yml"
+permissions:
+  contents: read
+jobs:
+  isolated-setup-stack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      DEPOTFLOW_SETUP_STACK_SMOKE: DISPOSABLE_HOSTED_RUNNER_ONLY
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Start and verify isolated loopback stack
+        run: bash validation/phone_alerts_v1/transport/private-launch/hosted-launcher-stack-smoke.sh

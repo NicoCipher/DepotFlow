@@ -59,3 +59,52 @@ role grants, server-authenticated identity, bounded input, revoked/cross-owner
 checks through the actual transport, and signed mobile recovery after an
 intentionally lost response. Do not add a broad journal-table GRANT, use a
 service key as a substitute for owner access, or alter the paused writer.
+
+## Candidate authenticated transport (disposable only)
+
+`candidate-paused-return-receipt.sql` is not an active migration. It adds a
+public invoker function backed by a private, fixed-search-path stable reader.
+Both have explicit authenticated execution only; no underlying ledger grants,
+public definer, caller-supplied actor, writer calls, flags, or app caller. The
+reader is deliberately available only when existing V2 writes are unavailable.
+It validates the signed user against the original receipt actor and current
+owner/customer/depot scope, then compares the original exact held input and
+UUID, with bounded JSON and the committed V2 evidence. It returns only the
+confirmation UUID/version and, when present, the immutable crate allocation.
+It never returns raw receipts, ledger data, or reasons for a miss.
+
+The direct fixture compares this facade against the session-local reference
+in a read-only PostgreSQL transaction. The signed disposable checkout loads
+the candidate only on loopback, reads its actual saved four-crate return after
+pausing the writer, repeats the exact read, and checks wrong/signed-out callers,
+a disabled owner with a previously valid session, altered and unknown input,
+writer denial and unchanged stock/debt/receipt rows.
+
+A miss or transport error remains unresolved, not permission to retry or clear
+the held attempt. No app recovery or rollout is proposed. A future release
+needs exact deployed prerequisite/ACL review, separate approval to stage the
+reader and signed mobile acceptance against the selected runtime integration.
+The disposable transport and overlay evidence alone are not release approval.
+
+## Lost-reply phone evidence (test-only overlay)
+
+The disposable checkout temporarily links a held V2 **Check same return**
+to the signed paused read action in its existing localhost Next process.
+The overlay aborts outside the exact GitHub/loopback fixture configuration,
+fails if the app source anchor drifts, and restores source files on exit.
+No changed application source or caller is checked in.
+
+The phone rehearsal drops the real successful save response after checking
+the committed stock/debt/receipt facts. After a pause and reload, the original
+pending UUID remains. A genuinely mismatched held body returns NULL and stays
+pending. A real successful lookup that arrives after another tab replaces the
+held body cannot clear that marker or show success. Only a positive exact
+match clears the original marker under Web Lock. The old reviewed tab with
+storage events suppressed still cannot post. The browser's read and original
+writer action IDs must differ; stock, debt and receipt counts cannot change
+after the first commit.
+
+This is an isolated candidate wiring proof, not an app release. The deployed
+form is unchanged. Selecting an audited runtime integration, checking
+production schema/ACL prerequisites, and approval to stage or activate remain
+separate.

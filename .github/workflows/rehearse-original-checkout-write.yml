@@ -5,6 +5,7 @@ on:
       - ".github/workflows/rehearse-original-checkout-write.yml"
       - "scripts/install-ci-chromium.sh"
       - "scripts/test-original-checkout-supabase-ci.mjs"
+      - "validation/empties-settlement/**"
       - "scripts/test-saved-purchase-receipt-browser.mjs"
       - "src/components/purchase-records-page.tsx"
       - "src/app/**/records/purchases/**"
@@ -41,6 +42,8 @@ jobs:
       DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY: I_VERIFY_DISPOSABLE_LOOPBACK_ONLY
       DEPOTFLOW_EXACT_CHECKOUT_E2E: "true"
       DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE: I_VERIFY_SYNTHETIC_WRITES_ONLY
+      DEPOTFLOW_TEST_EMPTIES_CHOICES: synthetic-only
+      DEPOTFLOW_OPTIONAL_DEPOSIT_PILOT_DEPOT: a7300000-0000-4000-9000-000000000001
       DEPOTFLOW_PURCHASE_RECEIPT_LINKS: "1"
     steps:
       - uses: actions/checkout@v4
@@ -136,6 +139,12 @@ jobs:
           export NEXT_PUBLIC_SITE_URL=http://127.0.0.1:3000
           npm install --no-save --package-lock=false pg@8.16.3 playwright@1.58.2
           node scripts/seed-full-checkout-ci.mjs
+          # This test database is disposable loopback only; no production install.
+          test "${DB_URL}" = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+          sed '$s/^rollback;$/commit;/' docs/release-evidence/candidate-owner-depot-bottle-selling-prices.sql \
+            | psql "$DB_URL" -X -v ON_ERROR_STOP=1
+          sed '$s/^rollback;$/commit;/' docs/release-evidence/candidate-owner-retail-price-reminders.sql \
+            | psql "$DB_URL" -X -v ON_ERROR_STOP=1
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -c "notify pgrst, 'reload schema'"
           node scripts/test-original-checkout-supabase-ci.mjs
       - name: Stop and delete disposable Supabase services

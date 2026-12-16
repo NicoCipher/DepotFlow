@@ -1,13 +1,18 @@
 "use client";
+import { businessDateInLagos } from "@/domain/opening-business-date";
 import { SetupNewCustomerForm } from "@/components/setup-new-customer-form";
 import { WALK_IN, walkInPaymentMessage } from "@/domain/walk-in-sale";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { isBlockedRetailDrink } from "@/domain/checkout-retail-reminder";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { originalCheckout, type CheckoutRuntime } from "./checkout-runtime";
 import { EXACT_CHECKOUT_PRICE_VERSION, LEGACY_BASKET_PRICE_VERSION } from "@/domain/exact-checkout-review";
 import { exactDraftQuote, exactQuantityPreview } from "@/domain/exact-checkout-draft";
 import { WholesaleBottleCounter } from "@/components/wholesale-bottle-counter";
-import { checkoutDeposit, type CheckoutDepositRates } from "@/domain/checkout-deposit";
+import { acceptedSaleSellingMode, checkoutPricingIssue, confirmedSaleLineMode, chooseSalePricingMessage, legacyWholesaleLooseMessage, saleLinePricingIssue } from "@/domain/sale-pricing-choice";
+import { checkoutDeposit, depositCheckoutIssueText, type CheckoutDepositRates } from "@/domain/checkout-deposit";
+import { confirmOptionalSaleDeposit, optionalSaleDepositOffer, oweEmptiesForSaleOffer } from "@/domain/optional-sale-deposit";
 import { isDrinkMethod, type DrinkMethod } from "@/domain/tenant-split-payment";
 import { sharedCheckoutCollectTotal } from "@/domain/shared-depot-recovery";
 import { checkoutDraftStorage, type CheckoutDraftScope } from "@/domain/checkout-draft-scope";
@@ -50,7 +55,6 @@ import { formatQuantity } from "@/domain/quantity";
 import {
   matchesSaleCustomer,
   currentSaleFeedback,
-  modeForSaleDrink,
   changeSaleCustomer,
   hasCustomerBoundSaleWork,
   saleSaveConfirmationKey,
@@ -122,9 +126,12 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const [requestedCustomerId, setRequestedCustomerId] = useState<string | null>(null);
   const [confirmNewCustomer, setConfirmNewCustomer] = useState(false);
   const [confirmedSaveKey, setConfirmedSaveKey] = useState<string | null>(null);
-  const pricingMode = draft.sellingMode === "retail" ? "retail" : "wholesale";
-  const browsingMode = draft.preferredSellingMode === "retail" ? "retail" : "wholesale";
+  const savedEditingLine = draft.lines.find((line) => line.productId === draft.editingId);
+  const pricingMode = acceptedSaleSellingMode(draft.editingPricingChoice) ?? confirmedSaleLineMode(savedEditingLine);
+  const browsingMode = acceptedSaleSellingMode(draft.salePricingChoice);
   const exactPricing = runtime.exactPricing === true;
+  const priceContract = exactPricing ? "exact" : "legacy";
+  const pricingIssue = checkoutPricingIssue(draft, priceContract);
   const exactPriceVersion = runtime.exactPriceVersion ?? LEGACY_BASKET_PRICE_VERSION;
   const roundPerLine = exactPricing && exactPriceVersion === EXACT_CHECKOUT_PRICE_VERSION;
   const walkIn = scope.kind === "depot" && draft.customerId === WALK_IN;
@@ -132,6 +139,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const multiEnabled = runtime.multiEnabled && !walkIn;
   const [catalog, setCatalog] = useState(initialCatalog);
   const [depositRates,setDepositRates]=useState<CheckoutDepositRates|null>(runtime.initialDepositRates??null);
+  const refreshingDepositPrices = useRef(false);
   const [message, setMessage] = useState("");
   const [missingReceiptFor, setMissingReceiptFor] = useState<string | null>(null);
   const [confirmCloseFor, setConfirmCloseFor] = useState<string | null>(null);
@@ -169,6 +177,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     name: string;
   } | null>(null);
   const [pending, startTransition] = useTransition();
+  const router = useRouter();
+  const retailReminderSaves = useRef(new Map<string, Promise<boolean>>());
   // Review is an independent, abortable HTTP read, not a Server Action.
   // A different checkout transition must never silently swallow Review taps.
   const [reviewBusy, setReviewBusy] = useState(false);
@@ -394,7 +404,41 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
         ? { paid: String(entry.salePaid) } : {}),
     });
   }
+  function rememberMissingRetailPrice(productId: string): Promise<boolean> {
+    if (runtime.readOnly || !runtime.rememberBlockedRetailPrice) return Promise.resolve(false);
+    const existing = retailReminderSaves.current.get(productId);
+    if (existing) return existing;
+    const saved = runtime.rememberBlockedRetailPrice(productId).catch(() => false);
+    retailReminderSaves.current.set(productId, saved);
+    void saved.then(ok => {
+      if (!ok && retailReminderSaves.current.get(productId) === saved) {
+        retailReminderSaves.current.delete(productId);
+      }
+    });
+    return saved;
+  }
+
+  function reportBlockedRetailPrice(productId: string) {
+    const text = "This drink has no retail bottle price.";
+    setMessage(text);
+    void rememberMissingRetailPrice(productId).then(ok => {
+      if (ok) setMessage(current => current === text ? text + " Added to Needs attention on Home." : current);
+    });
+  }
+
+  async function openMissingRetailPrice(productId: string) {
+    const href = links.sellingPrices?.(productId, "bottle");
+    if (!href) return;
+    await rememberMissingRetailPrice(productId);
+    router.push(href);
+  }
+
   function edit(p: SaleProduct) {
+    const existing = draft.lines.find((line) => line.productId === p.id);
+    if (!existing && !browsingMode) {
+      setMessage(chooseSalePricingMessage);
+      return;
+    }
     const setupIssue = saleProductSetupIssue(p);
     if (setupIssue) {
       setMessage(`${p.name}: ${setupIssue}`);
@@ -404,12 +448,14 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
       update({ step: "quantity" });
       return;
     }
-    const existing = draft.lines.find((line) => line.productId === p.id);
     const q = existing?.quantity;
-    const desiredMode = modeForSaleDrink(draft, q, exactPricing ? existing?.priceMode : undefined);
-    const mode = desiredMode === "retail" && p.bottle_price === null ? "wholesale" : desiredMode;
+    const mode = existing ? confirmedSaleLineMode(existing) : browsingMode;
+    if (!existing && isBlockedRetailDrink(mode, p.bottle_price, setupIssue)) {
+      reportBlockedRetailPrice(p.id);
+      return;
+    }
     update({
-      sellingMode: mode,
+      editingPricingChoice: mode,
       step: "quantity",
       editingId: p.id,
       crates: String(q?.crates ?? 0),
@@ -417,20 +463,28 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
       eighths: q?.eighths ?? 0,
       bottles: String(q?.bottles ?? 0),
     });
-    if (desiredMode === "retail" && mode === "wholesale")
-      setMessage("This drink has no retail bottle price. Check the wholesale price before adding it.");
+
   }
   // Leaving the quantity screen never changes a line already in the sale.
   function backToDrinks() {
-    update({ step: "drinks", editingId: "", crates: "0", fraction: 0, eighths: 0, bottles: "0" });
+    update({ step: "drinks", editingId: "", editingPricingChoice: undefined, crates: "0", fraction: 0, eighths: 0, bottles: "0" });
   }
   function requestQuantityMode(next: "wholesale" | "retail") {
+    if (product && isBlockedRetailDrink(next, product.bottle_price, saleProductSetupIssue(product))) {
+      reportBlockedRetailPrice(product.id);
+      return;
+    }
     if (next === pricingMode) return;
+    if (!pricingMode) {
+      // Confirm an older draft without changing its quantities or quoted prices.
+      update({ editingPricingChoice: next, ...(browsingMode ? {} : { salePricingChoice: next }) });
+      return;
+    }
     if (Number(draft.crates) > 0 || Number(draft.bottles) > 0 || draft.fraction > 0 || (draft.eighths ?? 0) > 0) {
       setRequestedMode(next);
       return;
     }
-    update({ sellingMode: next, crates: "0", fraction: 0, eighths: 0, bottles: "0" });
+    update({ editingPricingChoice: next, crates: "0", fraction: 0, eighths: 0, bottles: "0" });
   }
   function quantity(): SaleQuantity {
     if (!/^\d+$/.test(draft.crates) || !/^\d+$/.test(draft.bottles))
@@ -442,8 +496,12 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
       bottles: Number(draft.bottles),
     };
   }
-  const priceSelection: typeof priceQuantity = (p,q) =>
-    exactPricing ? exactQuantityPreview(p,q,pricingMode,exactPriceVersion) : priceQuantity(p,q);
+  const priceSelection: typeof priceQuantity = (p,q) => {
+    if (!pricingMode) throw new Error(chooseSalePricingMessage);
+    const issue = saleLinePricingIssue(priceContract, pricingMode, q);
+    if (issue) throw new Error(issue);
+    return exactPricing ? exactQuantityPreview(p,q,pricingMode,exactPriceVersion) : priceQuantity(p,q);
+  };
   const cratesInputError = wholeNumberInputMessage(
     draft.crates,
     "whole crates",
@@ -474,7 +532,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     draft.fraction > 0 || (draft.eighths ?? 0) > 0;
   let preview: ReturnType<typeof priceQuantity> | undefined;
   let quantityError = "";
-  if (product && hasSelectedQuantity && !cratesInputError && !bottlesInputError)
+  if (!saveUncertain && pricingMode && product && hasSelectedQuantity && !cratesInputError && !bottlesInputError)
     try {
       preview = priceSelection(product, quantity());
     } catch (error) {
@@ -501,7 +559,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   );
   let total: number | undefined;
   try {
-    total = exactPricing && draft.lines.length
+    if (!pricingIssue && !saveUncertain) total = exactPricing && draft.lines.length
       ? Number(exactDraftQuote(draft.lines,catalog.products,exactPriceVersion).totalKobo)/100
       : saleTotal(draft.lines, catalog.products);
   } catch {
@@ -512,8 +570,10 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   let reviewTotal: number | undefined;
   let reviewedExact: ReturnType<typeof exactDraftQuote> | undefined;
   try {
-    if (exactPricing) reviewedExact=exactDraftQuote(draft.lines,undefined,exactPriceVersion);
-    reviewTotal = reviewedExact ? Number(reviewedExact.totalKobo)/100 : reviewedTotal(draft.lines);
+    if (!pricingIssue && !saveUncertain) {
+      if (exactPricing) reviewedExact=exactDraftQuote(draft.lines,undefined,exactPriceVersion);
+      reviewTotal = reviewedExact ? Number(reviewedExact.totalKobo)/100 : reviewedTotal(draft.lines);
+    }
   } catch {
     /* Review requires a fresh snapshot. */
   }
@@ -543,6 +603,10 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   } : undefined);
 
   async function quickCheck() {
+    if (pricingIssue) {
+      setMessage(pricingIssue);
+      return;
+    }
     // The catalogue was loaded by the server for this visit and refreshed in
     // the background. Don't wait for another full network fetch just to show
     // empty-return questions. The payment review fetches fresh prices, stock
@@ -587,7 +651,9 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
         : `Available: ${formatQuantity(p.available, p.bottles_per_crate)}`;
   }
   const step = visibleSaleStep({
-    customerAvailable: Boolean(customer), saveUncertain, draftStep: draft.step,
+    customerAvailable: Boolean(customer), saveUncertain,
+    draftStep: !saveUncertain && pricingIssue && ["empties", "payment", "review"].includes(draft.step)
+      ? "drinks" : draft.step,
   });
   const paymentDisplayMessage = contextualSaleReviewMessage(visibleMessage,
     reviewFeedbackContext, { customerId: draft.customerId, activeId, step });
@@ -682,10 +748,42 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     try { return salePaymentTotals(total, Number(draft.paid), oldDebtAmount ?? 0, Number(draft.oldDebtPaid)); }
     catch { return null; }
   })();
-  const depotDeposit=scope.kind!=="depot"||!customer?.empties_deposit_required
-    ? {state:"none"} as const
-    : emptiesReview ? checkoutDeposit(true,emptiesReview,depositRates)
-      : {state:"blocked"} as const;
+  // activeId is a UI coordination key (request ID plus resume time).
+  // Settlement choices are bound to the UUID that the save uses.
+  const saleRequestId = sales.state.active?.id;
+  // Older drafts choose a date at Review. Bind a one-off choice now to
+  // the same Lagos business date that the request will carry at save.
+  const emptiesChoiceDate = draft.businessDate || businessDateInLagos();
+  const allowOptionalDeposit = runtime.optionalDepositEnabled === true &&
+    !runtime.readOnly && !walkIn && scope.kind === "depot" && Boolean(customer && saleRequestId);
+  const optionalOffer = (match: ReturnType<typeof matchSaleEmpties>) =>
+    scope.kind === "depot" && customer && saleRequestId ? optionalSaleDepositOffer({
+      enabled: allowOptionalDeposit, businessId:scope.businessId, draftId:saleRequestId,
+      customerId:customer.id, businessDate:emptiesChoiceDate,
+      depositRequired:customer.empties_deposit_required === true, empties:match, rates:depositRates,
+    }) : null;
+  const oweOffer = (match: ReturnType<typeof matchSaleEmpties>) =>
+    scope.kind === "depot" && customer && saleRequestId ? oweEmptiesForSaleOffer({
+      enabled: allowOptionalDeposit,businessId:scope.businessId,draftId:saleRequestId,customerId:customer.id,
+      businessDate:emptiesChoiceDate,empties:match,
+    }) : null;
+  const owesThisSale = typeof draft.oweEmptiesKey === "string" && !!emptiesReview &&
+    oweOffer(emptiesReview) === draft.oweEmptiesKey && draft.optionalDepositKey === undefined;
+  const oweChoiceStale = draft.oweEmptiesKey !== undefined && !owesThisSale;
+  const optionalDeposit = confirmOptionalSaleDeposit(
+    emptiesReview ? optionalOffer(emptiesReview) : null, draft.optionalDepositKey,
+  );
+  const depotDeposit=oweChoiceStale ? {state:"blocked"} as const
+    : owesThisSale ? {state:"none"} as const
+    : optionalDeposit.status==="optional"
+    ? {state:"ready",amount:optionalDeposit.amount,revision:optionalDeposit.revision} as const
+    : optionalDeposit.status==="recheck" ? {state:"blocked"} as const
+    : scope.kind!=="depot"||!customer?.empties_deposit_required
+      ? {state:"none"} as const
+      : emptiesReview ? checkoutDeposit(true,emptiesReview,depositRates)
+        : {state:"blocked"} as const;
+  const oneOffPaymentBlocked = (owesThisSale || optionalDeposit.status==="optional") &&
+    (draft.paymentMode!=="single" || Number(draft.oldDebtPaid)!==0);
   const collectTotal=paymentBreakdown&&depotDeposit.state!=="blocked"
     ? scope.kind==="shop" ? paymentBreakdown.collectNow
       : sharedCheckoutCollectTotal(Number(draft.paid),Number(draft.oldDebtPaid),depotDeposit.state==="ready"?depotDeposit.amount:0)
@@ -742,7 +840,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const depositConfirmationKey=depotDeposit.state==="ready"&&depotDepositMethod
     ? JSON.stringify([reviewKey,activeId,depotDeposit.amount,depotDeposit.revision,depotDepositMethod]):null;
   const confirmedDeposit=depotDeposit.state==="ready"&&depotDepositMethod&&depositConfirmationKey!==null&&checkedDepotDeposit===depositConfirmationKey
-    ? {amount:depotDeposit.amount,revision:depotDeposit.revision,method:depotDepositMethod}:undefined;
+    ? {amount:depotDeposit.amount,revision:depotDeposit.revision,method:depotDepositMethod,
+      ...(optionalDeposit.status==="optional"?{intent:"one-off" as const}:{})}:undefined;
   const saveConfirmationKey=scope.kind==="depot"?JSON.stringify([reviewKey,depositConfirmationKey,Boolean(confirmedDeposit)]):reviewKey;
   const finalSaveConfirmed = confirmedSaveKey === saveConfirmationKey;
   // Keep the first-step button mounted at the same location: repeated taps
@@ -773,8 +872,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const walkInBlocked = walkIn && !saveUncertain && (reviewTotal === undefined || reviewTotal <= 0 ||
     Number(draft.paid) !== reviewTotal || Number(draft.oldDebtPaid) !== 0 || draft.paymentMode !== "single" ||
     Boolean(emptiesReview?.hasShortage || emptiesReview?.decisions.length));
-  const reviewSaveBlocked = runtime.readOnly || reviewSaveBlocker !== null || walkInBlocked ||
-    (!saveUncertain && scope.kind==="depot" && (collectTotal===null || depotDeposit.state==="blocked" ||
+  const reviewSaveBlocked = runtime.readOnly || reviewSaveBlocker !== null || walkInBlocked || (!saveUncertain && pricingIssue !== null) ||
+    (!saveUncertain && scope.kind==="depot" && (oneOffPaymentBlocked || collectTotal===null || depotDeposit.state==="blocked" ||
       (depotDeposit.state==="ready"&&!confirmedDeposit)));
   const reviewSaveGuidance = {
     catalogue: "Check current prices and stock before saving.",
@@ -800,7 +899,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   );
   function linePriceLabel(p: SaleProduct, q: SaleQuantity, mode?: "retail" | "wholesale") {
     try {
-      if (exactPricing && !mode) return "Confirm selling mode";
+      if (!mode || saleLinePricingIssue(priceContract,mode,q)) return "Confirm selling mode";
       return (roundPerLine ? formatWholeNaira : formatNaira)((exactPricing && mode ? exactQuantityPreview(p,q,mode,exactPriceVersion) : priceQuantity(p,q)).lineTotal);
     } catch {
       return "Check price or stock";
@@ -1147,7 +1246,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                       setMissingReceiptFor(null);
                       startTransition(async () => {
                         try {
-                          const result = await close(id);
+                          const result = await close(id,draft);
                           if ("recovered" in result && result.recovered) {
                             setRecoveredReceipt(result.recovered);
                             if (!await sales.complete(id)) setMessage(saleSaveUncertainMessage);
@@ -1176,6 +1275,19 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
               )
   );
 
+  const pausedSaleShortcut = scope.kind === "depot" && !runtime.readOnly && sales.state.paused.length > 0 && (
+    <button type="button"
+      className="secondary flex w-full !justify-between gap-2 text-sm"
+      disabled={navigationBusy || saveUncertain || customerEditorOpen}
+      onClick={() => { setNotice(""); setShowPausedSales(true); }}>
+      <span className="flex items-center gap-2">
+        <SaleIcon name="pause" className="size-4 text-emerald-800"/>
+        Paused sales <span className="rounded-md bg-[var(--surface-soft)] px-1.5 tabular-nums">{sales.state.paused.length}</span>
+      </span>
+      <SaleIcon name="arrow" className="size-4 text-emerald-800"/>
+    </button>
+  );
+
   return (
     <>
       {!ready && !sessionExpired && (
@@ -1196,7 +1308,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
         aria-busy={reviewBusy || pending}
         aria-label="Sale draft"
         data-sale-draft
-        className="space-y-3 pb-[calc(1rem_+_var(--customer-keyboard-space,0px))]"
+        className={(step === "drinks" ? "w-full min-w-0 " : "") + "space-y-3 pb-[calc(1rem_+_var(--customer-keyboard-space,0px))]"}
       >
         <header className={compactSaleStep ? "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 border-b border-[var(--rule)] pb-2 sm:block sm:space-y-2" : "space-y-3 border-b border-stone-200 pb-3"}>
           <div className={"flex min-w-0 items-center justify-between gap-2 " + (compactSaleStep ? "col-start-2 row-start-1" : "")}>
@@ -1244,7 +1356,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
               <SalePriceCheck products={catalog.products} />
             </div>
           ) : <h1 ref={stepHeading} tabIndex={-1} className="col-start-1 row-start-1 text-3xl! font-bold tracking-tight text-emerald-950 outline-none">
-            {step === "drinks" ? "Pick drinks" : step === "quantity" ? "Quantity" : step === "empties" ? "Empties" : step === "payment" ? "Payment" : "Review"}
+            {step === "drinks" ? (browsingMode ? "Pick drinks" : "Choose sale type") : step === "quantity" ? "Quantity" : step === "empties" ? "Empties" : step === "payment" ? "Payment" : "Review"}
           </h1>}
           {step === "customer" && (
             <p className={scope.kind === "depot" ? "hidden text-sm leading-5 text-stone-600 sm:block" : "text-sm leading-5 text-stone-600"}>
@@ -1332,18 +1444,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
               </div>
             )}
         {scope.kind==="shop" && step === "customer" && <PausedSalesLink ownerId={ownerId} prominent />}
-        {scope.kind === "depot" && !runtime.readOnly && sales.state.paused.length > 0 && (
-          <button type="button"
-            className="secondary flex w-full !justify-between gap-2 text-sm"
-            disabled={navigationBusy || saveUncertain || customerEditorOpen}
-            onClick={() => { setNotice(""); setShowPausedSales(true); }}>
-            <span className="flex items-center gap-2">
-              <SaleIcon name="pause" className="size-4 text-emerald-800"/>
-              Paused sales <span className="rounded-md bg-[var(--surface-soft)] px-1.5 tabular-nums">{sales.state.paused.length}</span>
-            </span>
-            <SaleIcon name="arrow" className="size-4 text-emerald-800"/>
-          </button>
-        )}
+        {(step !== "drinks" || browsingMode) && pausedSaleShortcut}
         {notice && (
           <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-3 top-3 z-50 mx-auto flex max-w-lg items-start gap-3 rounded-xl bg-emerald-950 px-4 py-3 text-sm font-semibold text-white shadow-xl sm:top-5">
             <SaleIcon name="check" className="h-5 w-5 shrink-0" />
@@ -1519,7 +1620,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
         {step === "drinks" && (
           <div className="space-y-2">
               {latestSaleLine && (
-                <details className="group overflow-hidden rounded-xl border border-emerald-700/35 bg-[var(--surface)]">
+                <details open={!browsingMode ? true : undefined} className="group overflow-hidden rounded-xl border border-emerald-700/35 bg-[var(--surface)]">
                   <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-2.5 py-1.5 marker:hidden [&::-webkit-details-marker]:hidden">
                     <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-emerald-100 text-emerald-900">
                       <SaleIcon name="receipt" className="size-4" />
@@ -1553,7 +1654,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                           <span className="mt-0.5 block text-xs leading-tight text-stone-600">{saleQuantityLabel(line.quantity)}</span>
                         </span>
                         <strong className="max-w-[38%] shrink-0 break-words text-right text-sm leading-tight tabular-nums text-stone-950">
-                          {item ? linePriceLabel(item, line.quantity, line.priceMode) : "Check drink"}
+                          {item ? linePriceLabel(item, line.quantity, confirmedSaleLineMode(line)) : "Check drink"}
                         </strong>
                       </>
                     );
@@ -1561,7 +1662,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                       <li key={line.productId} className="min-w-0 py-1">
                         <div className="flex min-w-0 items-center gap-1">
                           {item ? (
-                            <button type="button" aria-label={`Change quantity for ${[item.name, item.size].filter(Boolean).join(" ")}: ${saleQuantityLabel(line.quantity)}, ${linePriceLabel(item, line.quantity, line.priceMode)}`}
+                            <button type="button" aria-label={`Change quantity for ${[item.name, item.size].filter(Boolean).join(" ")}: ${saleQuantityLabel(line.quantity)}, ${linePriceLabel(item, line.quantity, confirmedSaleLineMode(line))}`}
                               className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-left hover:bg-[var(--surface-soft)]"
                               onClick={() => edit(item)}>
                               {drinkDetails}
@@ -1593,24 +1694,34 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 </details>
               )}
             <section aria-label="Pricing for the next drink">
-              <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--surface-soft)] p-1" role="group" aria-label="Pricing for the next drink">
+              {browsingMode && pricingIssue && draft.lines.length > 0 &&
+                <p className="mb-1 text-sm font-medium text-amber-900">{pricingIssue}</p>}
+              <div className={browsingMode
+                ? "grid grid-cols-2 gap-1 rounded-xl bg-[var(--surface-soft)] p-1"
+                : "grid grid-cols-2 gap-2"} role="group" aria-label="Pricing for the next drink">
                 {(["wholesale", "retail"] as const).map((mode) => (
                   <button key={mode} type="button"
                     aria-pressed={browsingMode === mode}
-                    className={(browsingMode === mode
-                      ? "border-emerald-700 bg-emerald-50 text-emerald-950"
-                      : "border-transparent text-stone-700") + " flex min-h-11 min-w-0 flex-wrap items-center justify-center gap-x-1.5 rounded-lg border px-1.5 py-1.5 text-sm"}
-                    onClick={() => update({ preferredSellingMode: mode })}>
-                    <span className="block font-bold">{mode === "retail" ? "Retail" : "Wholesale"}</span>
-                    <span className="text-xs text-stone-600">{mode === "retail" ? "Bottles" : "Crates"}</span>
+                    className={browsingMode
+                      ? "flex min-h-11 min-w-0 flex-wrap items-center justify-center gap-x-1.5 rounded-lg border px-1.5 py-1.5 text-sm " + (browsingMode === mode
+                        ? "border-emerald-700 bg-emerald-50 text-emerald-950 dark:border-emerald-400 dark:bg-emerald-950 dark:text-emerald-100"
+                        : "border-transparent text-foreground")
+                      : "flex min-h-[4.75rem] min-w-0 items-center justify-between gap-1 rounded-xl border-2 border-[var(--rule)] bg-[var(--surface)] px-2.5 py-2 text-left text-foreground hover:border-emerald-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 dark:hover:border-emerald-400 dark:focus-visible:outline-emerald-400"}
+                    onClick={() => update({ salePricingChoice: mode })}>
+                    <span className={browsingMode ? "contents" : "min-w-0"}>
+                      <span className="block font-bold">{mode === "retail" ? "Retail" : "Wholesale"}</span>
+                      <span className="block text-xs opacity-80">{mode === "retail" ? "Bottles" : "Crates"}</span>
+                    </span>
+                    {!browsingMode && <SaleIcon name="arrow" className="size-4 shrink-0 text-emerald-700 dark:text-emerald-300" />}
                   </button>
                 ))}
               </div>
               <p className="sr-only" role="status">
-                Showing {browsingMode === "retail" ? "retail bottle" : "wholesale crate"} prices. Drinks already added keep their prices.
+                {browsingMode ? `Showing ${browsingMode === "retail" ? "retail bottle" : "wholesale crate"} prices. Drinks already added keep their prices.` : "No pricing chosen."}
               </p>
             </section>
-            <section aria-labelledby="sale-choose-drink">
+            {!browsingMode && pausedSaleShortcut}
+            {browsingMode && <section aria-labelledby="sale-choose-drink">
               <div className="mb-2.5">
                 <label id="sale-choose-drink" className="sr-only" htmlFor="sale-drink-search">
                   Find a drink
@@ -1651,11 +1762,13 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 {visibleProducts.map((p) => {
                   const line = draft.lines.find((item) => item.productId === p.id);
                   const setupIssue = saleProductSetupIssue(p);
-                  const cardMode = line ? modeForSaleDrink(draft, line.quantity, exactPricing ? line.priceMode : undefined) : browsingMode;
-                  const shownPrice = saleCardPrice(p, cardMode);
-                  const selectable = Boolean(p.available) && !setupIssue && shownPrice.available;
-                  const [unitPrice, unit] = shownPrice.available ? shownPrice.primary.split(" / ") : [];
-                  const amount = line ? linePriceLabel(p, line.quantity, line.priceMode) : unitPrice;
+                  const cardMode = line ? confirmedSaleLineMode(line) : browsingMode;
+                  const shownPrice = cardMode ? saleCardPrice(p, cardMode) : null;
+                  const missingRetail = isBlockedRetailDrink(cardMode, p.bottle_price, setupIssue);
+                  const canFlagBlockedRetail = Boolean(!line && p.available && missingRetail && runtime.rememberBlockedRetailPrice && !runtime.readOnly);
+                  const selectable = Boolean(p.available) && !setupIssue && (Boolean(line) || !missingRetail && shownPrice?.available === true);
+                  const [unitPrice, unit] = shownPrice?.available && !missingRetail ? shownPrice.primary.split(" / ") : [];
+                  const amount = line ? linePriceLabel(p, line.quantity, confirmedSaleLineMode(line)) : unitPrice;
                   const qtyInSale = line ? saleQuantityLabel(line.quantity) : null;
                   return (
                     <li key={p.id} className="min-w-0">
@@ -1665,7 +1778,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                         <button
                           type="button"
                           className="flex min-h-[3.75rem] w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left disabled:opacity-70 sm:gap-3 sm:px-3"
-                          disabled={!selectable}
+                          disabled={!selectable && !canFlagBlockedRetail}
                           onClick={() => edit(p)}
                         >
                           <span data-drink-picker-photo="" aria-hidden="true" className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-lg bg-stone-50 sm:size-11">
@@ -1676,9 +1789,10 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                             <span className={p.available === 0 ? "mt-0.5 block text-xs font-semibold text-red-800" : "mt-0.5 block text-xs text-stone-600"}>
                               {p.available && p.available > 0 ? formatQuantity(p.available, p.bottles_per_crate) + " in stock" : available(p)}
                             </span>
+                            {canFlagBlockedRetail && <span className="mt-0.5 block text-xs text-amber-900">Bottle price missing</span>}
                             {qtyInSale && <span className="mt-0.5 block text-xs font-semibold text-emerald-900">{qtyInSale} in sale</span>}
                           </span>
-                          {amount && <span className="max-w-[42%] shrink-0 text-right" aria-label={line ? "Line total: " + amount : cardMode + " price: " + shownPrice.primary}>
+                          {amount && <span className="max-w-[42%] shrink-0 text-right" aria-label={line ? "Line total: " + amount : cardMode + " price: " + (shownPrice?.primary ?? "")}>
                             <span className="block break-words text-sm font-bold leading-tight tabular-nums text-emerald-950">{amount}</span>
                             <span className="block text-xs text-stone-600">{line ? "Line total" : `per ${unit}`}</span>
                           </span>}
@@ -1687,8 +1801,15 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                             <span className="sr-only">{line ? "Change quantity" : "Add this drink"}</span>
                           </span>}
                         </button>
-                        {(setupIssue || !shownPrice.available) && (
-                          <Link className="quiet-link mx-3 mb-2 inline-block text-sm" href={links.product(p.id)}>
+                        {(setupIssue || shownPrice?.available === false || (missingRetail && runtime.rememberBlockedRetailPrice)) && (
+                          missingRetail && runtime.rememberBlockedRetailPrice && links.sellingPrices && !runtime.readOnly
+                          ? <button type="button" className="quiet-link mx-3 mb-2 inline-block text-sm" onClick={() => void openMissingRetailPrice(p.id)}>
+                            Set retail bottle price
+                          </button>
+                          : <Link className="quiet-link mx-3 mb-2 inline-block text-sm"
+                            href={!setupIssue && links.sellingPrices
+                              ? links.sellingPrices(p.id,cardMode === "retail" ? "bottle" : "crate")
+                              : links.product(p.id)}>
                             {setupIssue ? "Finish drink setup" : cardMode === "retail" ? "Set retail bottle price" : "Set wholesale crate price"}
                           </Link>
                         )}
@@ -1703,7 +1824,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                   <p className="mt-1 text-sm text-stone-600">Try a different name or size.</p>
                 </div>
               )}
-            </section>
+            </section>}
             {draft.lines.length > 0 && <div className="sale-sticky-actions sticky z-10 flex min-w-0 items-center gap-3 border-t border-stone-300 bg-background py-2">
               <div className="min-w-0 flex-1">
                 <p className="truncate text-xs font-semibold text-stone-600">
@@ -1716,7 +1837,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
               <button
                 type="button"
                 className="primary min-h-12 shrink-0 gap-1.5 px-4"
-                disabled={pending || draftReview().warnings.length > 0}
+                disabled={pending || Boolean(pricingIssue) || draftReview().warnings.length > 0}
                 onClick={quickCheck}
               >
                 {pending ? "Working…" : "Next: Empty returns"}
@@ -1745,22 +1866,29 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                   return;
                 }
                 try {
+                  if (!pricingMode || !browsingMode) throw new Error(chooseSalePricingMessage);
                   const selected = quantity();
-                  const lines = putSaleLine(
-                    draft.lines,
-                    { productId: product.id, quantity: selected, ...(exactPricing ? {priceMode:pricingMode} : {}) },
-                    product, priceSelection,
-                  );
+                  const sameQuantity = savedEditingLine &&
+                    savedEditingLine.quantity.crates === selected.crates &&
+                    savedEditingLine.quantity.fraction === selected.fraction &&
+                    (savedEditingLine.quantity.eighths ?? 0) === (selected.eighths ?? 0) &&
+                    savedEditingLine.quantity.bottles === selected.bottles;
+                  const keepSnapshot = sameQuantity && (!savedEditingLine?.priceMode || savedEditingLine.priceMode === pricingMode);
+                  const selectedPrice = priceSelection(product, selected);
+                  const lines = keepSnapshot
+                    ? draft.lines.map((line) => line.productId === product.id ? { ...line, priceMode:pricingMode, confirmedPriceMode:pricingMode } : line)
+                    : putSaleLine(draft.lines, { productId:product.id, quantity:selected, priceMode:pricingMode, confirmedPriceMode:pricingMode }, product, priceSelection);
                   const editing = draft.lines.some((line) => line.productId === product.id);
-                  const amount = (roundPerLine ? formatWholeNaira : formatNaira)(priceSelection(product, selected).lineTotal);
+                  const amount = (roundPerLine ? formatWholeNaira : formatNaira)(selectedPrice.lineTotal);
                   startTransition(async () => {
                     if (await sales.update({
-                      lines, step: "drinks", editingId: "",
+                      lines, step: "drinks", editingId: "", editingPricingChoice: undefined,
                       ...(editing ? {} : { productQuery: "" }),
                     })) {
                       setMessage("");
                       setCancelDraftId(null);
-                      setNotice(product.name + " " + saleQuantityLabel(selected) + (editing ? " updated" : " added to this sale") + " · " + amount);
+                      setNotice(keepSnapshot ? "Pricing confirmed. Your saved quantity is unchanged." :
+                        product.name + " " + saleQuantityLabel(selected) + (editing ? " updated" : " added to this sale") + " · " + amount);
                     }
                   });
                 } catch (error) {
@@ -1768,9 +1896,9 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 }
               }}
             >
-              <details className="group border-b border-[var(--rule)] px-0.5 text-sm">
+              <details open={pricingMode ? undefined : true} className="group border-b border-[var(--rule)] px-0.5 text-sm">
                 <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-lg font-semibold marker:hidden [&::-webkit-details-marker]:hidden">
-                  <span>{pricingMode === "retail" ? "Retail · Bottles" : "Wholesale · Crates"}</span>
+                  <span>{pricingMode === "retail" ? "Retail · Bottles" : pricingMode === "wholesale" ? "Wholesale · Crates" : "Choose pricing for this drink"}</span>
                   <span className="flex shrink-0 items-center gap-1 text-xs text-emerald-800">
                     Change pricing
                     <svg aria-hidden="true" viewBox="0 0 16 16" className="size-3.5 shrink-0 transition-transform group-open:rotate-180 motion-reduce:transition-none" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="m4 6 4 4 4-4" /></svg>
@@ -1778,7 +1906,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 </summary>
                 <div role="group" aria-label="Pricing for this drink" className="grid grid-cols-2 gap-2 pb-2">
                   <button type="button" aria-pressed={pricingMode === "wholesale"} className={pricingMode === "wholesale" ? "primary !min-h-11 !py-1.5" : "secondary !min-h-11 !py-1.5"} onClick={() => requestQuantityMode("wholesale")}>Wholesale</button>
-                  <button type="button" aria-pressed={pricingMode === "retail"} className={pricingMode === "retail" ? "primary !min-h-11 !py-1.5" : "secondary !min-h-11 !py-1.5"} disabled={product.bottle_price === null} onClick={() => requestQuantityMode("retail")}>Retail</button>
+                  <button type="button" aria-pressed={pricingMode === "retail"} className={pricingMode === "retail" ? "primary !min-h-11 !py-1.5" : "secondary !min-h-11 !py-1.5"} disabled={product.bottle_price === null && (!runtime.rememberBlockedRetailPrice || runtime.readOnly)} onClick={() => requestQuantityMode("retail")}>Retail</button>
                 </div>
                 {requestedMode && requestedMode !== pricingMode && (
                   <div role="group" aria-label="Confirm price mode change" className="mb-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
@@ -1786,11 +1914,17 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                     <p className="mt-1 text-sm text-amber-950">The quantity entered on this screen will be cleared. Any drink already saved in this sale remains unchanged until you save a new quantity.</p>
                     <div className="mt-3 grid grid-cols-2 gap-2">
                       <button type="button" className="secondary min-h-11" onClick={() => setRequestedMode(null)}>Keep quantity</button>
-                      <button type="button" className="primary min-h-11" onClick={() => update({ sellingMode: requestedMode, crates: "0", fraction: 0, eighths: 0, bottles: "0" })}>Yes, switch mode</button>
+                      <button type="button" className="primary min-h-11" onClick={() => update({ editingPricingChoice: requestedMode, crates: "0", fraction: 0, eighths: 0, bottles: "0" })}>Yes, switch mode</button>
                     </div>
                   </div>
                 )}
-                {product.bottle_price === null && <p className="pb-2 text-xs font-medium text-amber-900">Bottle price not set. Retail is unavailable.</p>}
+                {!pricingMode && savedEditingLine && <p className="pb-2 text-xs font-medium text-amber-900">Confirm pricing for this drink. Its quantity stays the same.</p>}
+                {product.bottle_price === null && <div className="space-y-1 pb-2 text-xs font-medium text-amber-900">
+                  <p>Retail bottle price not set. This does not change Wholesale pricing.</p>
+                  {links.sellingPrices && (runtime.rememberBlockedRetailPrice && !runtime.readOnly
+                    ? <button type="button" className="quiet-link text-sm" onClick={() => void openMissingRetailPrice(product.id)}>Set retail bottle price</button>
+                    : <Link className="quiet-link text-sm" href={links.sellingPrices(product.id,"bottle")}>Set retail bottle price</Link>)}
+                </div>}
               </details>
               {quantitySummary}
               {pricingMode === "wholesale" && (
@@ -1904,10 +2038,15 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                   </fieldset>
                 </div>
               )}
-              {exactPricing&&pricingMode==="wholesale"
+              {pricingMode && (exactPricing&&pricingMode==="wholesale"
                 ? <WholesaleBottleCounter count={Number(draft.bottles)||0} canAdd={canIncreaseQuantity("bottles")}
                     onChange={delta=>changeNumber("bottles",delta)} />
-                : <div>
+                : !exactPricing && pricingMode === "wholesale"
+                  ? Number(draft.bottles) > 0 && <div role="alert" className="text-sm text-amber-900">
+                    <p>{legacyWholesaleLooseMessage}</p>
+                    <button type="button" className="quiet-link" onClick={() => update({ bottles: "0" })}>Remove loose bottles from this line</button>
+                  </div>
+                  : <div>
                 <label htmlFor="sale-bottles" className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                   <span>{pricingMode === "retail" ? "Bottles" : "Extra loose bottles"}</span>{" "}
                   <span className="text-xs font-medium text-stone-600">{product.bottle_price === null
@@ -1953,7 +2092,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                     Remove unpriced bottles
                   </button>
                 )}
-              </div>}
+              </div>)}
               {!preview && quantityError && <p role="alert" className="text-red-800">{quantityError}</p>}
               <div className="sale-sticky-actions sticky z-10 -mx-4 flex items-center gap-2 border-t border-stone-200 bg-background px-4 py-2 sm:mx-0 sm:px-0">
                 <button
@@ -1987,19 +2126,50 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
           <SaleEmptiesStep
             draft={draft}
             catalog={catalog}
-            update={update}
+            update={(patch) => update(patch.optionalDepositKey || patch.oweEmptiesKey
+              ? {...patch,businessDate:emptiesChoiceDate}
+              : patch)}
             onBack={() => update({ step: "drinks" })}
             {...(scope.kind==="depot" ? {
               businessId:scope.businessId,
               allowDepositCheckout:(match:ReturnType<typeof matchSaleEmpties>)=>checkoutDeposit(
                 Boolean(customer?.empties_deposit_required),match,depositRates,
               ).state==="ready",
-              describeDepositIssue:()=>({message:"The refundable deposit could not be verified. Check this depot’s deposit prices.",canOpenPrices:true}),
+              ...(allowOptionalDeposit ? {
+                optionalDepositOffer: optionalOffer,
+                oweEmptiesOffer: oweOffer,
+                quoteDepositAmount: (match: ReturnType<typeof matchSaleEmpties>) => {
+                  const quote = checkoutDeposit(Boolean(customer?.empties_deposit_required), match, depositRates);
+                  return quote.state === "ready" ? quote.amount : null;
+                },
+              } : {}),
+              describeDepositIssue: (match: ReturnType<typeof matchSaleEmpties>) => {
+                const issue = checkoutDeposit(Boolean(customer?.empties_deposit_required), match, depositRates);
+                if (issue.state !== "blocked" || issue.reason === "review-empties") return null;
+                const crateName = "crateTypeId" in issue
+                  ? catalog.crateTypes.find(crate => crate.id === issue.crateTypeId)?.name : undefined;
+                return { message: depositCheckoutIssueText(issue, crateName), canOpenPrices: issue.reason !== "invalid" };
+              },
+              refreshDepositPrices: runtime.refreshDepositPrices ? () => {
+                if (refreshingDepositPrices.current) return;
+                refreshingDepositPrices.current = true;
+                setCheckedDepotDeposit(null);
+                void runtime.refreshDepositPrices?.()
+                  .then(rates => setDepositRates(rates))
+                  .catch(() => setDepositRates(null))
+                  .finally(() => { refreshingDepositPrices.current = false; });
+              } : undefined,
             }:{})}
           />
         )}
         {step === "payment" && (
           <>
+            {(oweChoiceStale || optionalDeposit.status==="recheck") && <p role="alert" className="text-sm text-amber-950">
+              The empties or deposit details changed. Go back to Empties and choose again.
+            </p>}
+            {oneOffPaymentBlocked && <p role="alert" className="text-sm text-amber-950">
+              Use one payment method for the drinks and record old-debt payments separately.
+            </p>}
             <fieldset disabled={pending || reviewBusy} aria-label="Payment details" className="min-w-0">
               <section id="sale-method" tabIndex={-1} aria-label="Payment and customer balance"
                 className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-[0_4px_18px_rgba(16,65,46,0.07)]">
@@ -2260,7 +2430,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                     </div>
                   </div>
                   {depotDeposit.state==="ready"&&<div className="mt-3 flex justify-between gap-3">
-                    <dt>Refundable deposit</dt><dd className="font-semibold">{formatNaira(depotDeposit.amount)}</dd>
+                    <dt>Refundable deposit <span className="block text-xs text-stone-600">Separate from payment for the drinks.</span></dt>
+                    <dd className="font-semibold">{formatNaira(depotDeposit.amount)}</dd>
                   </div>}
                   {!walkIn && <>
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-emerald-100 pt-2.5">
@@ -2320,6 +2491,10 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
               disabled={reviewBusy}
               aria-describedby={paymentIssue ? "payment-review-help" : undefined}
               onClick={() => {
+                if (pricingIssue) {
+                  setMessage(pricingIssue);
+                  return;
+                }
                 if (paymentIssue) {
                   // Explain why the tap cannot advance, rather than only
                   // scrolling to a field (which appeared to do nothing).
@@ -2627,7 +2802,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
             {scope.kind==="depot"&&<section className="rounded-xl border border-stone-200 p-3" aria-label="Collection breakdown">
               {depotDeposit.state==="ready"&&<p>Refundable deposit: <strong>{formatNaira(depotDeposit.amount)}</strong></p>}
               {depotDeposit.state==="blocked"&&<p className="mt-1 text-sm text-amber-900">The deposit must be verified before this sale can be recorded.</p>}
-              {depotDeposit.state==="ready"&&!runtime.readOnly&&!saveUncertain&&<div className="mt-3 space-y-2">
+              {depotDeposit.state==="ready"&&!oneOffPaymentBlocked&&!runtime.readOnly&&!saveUncertain&&<div className="mt-3 space-y-2">
                 <label>How was the deposit paid?
                   <select value={depotDepositMethod} onChange={event=>{
                     const method=event.target.value;
