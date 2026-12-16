@@ -2083,11 +2083,14 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
               allowDepositCheckout:(match:ReturnType<typeof matchSaleEmpties>)=>checkoutDeposit(
                 Boolean(customer?.empties_deposit_required),match,depositRates,
               ).state==="ready",
-              ...(allowOptionalDeposit ? {optionalDepositOffer:optionalOffer,oweEmptiesOffer:oweOffer} : {}),
-              quoteDepositAmount: (match: ReturnType<typeof matchSaleEmpties>) => {
-                const quote = checkoutDeposit(Boolean(customer?.empties_deposit_required), match, depositRates);
-                return quote.state === "ready" ? quote.amount : null;
-              },
+              ...(allowOptionalDeposit ? {
+                optionalDepositOffer: optionalOffer,
+                oweEmptiesOffer: oweOffer,
+                quoteDepositAmount: (match: ReturnType<typeof matchSaleEmpties>) => {
+                  const quote = checkoutDeposit(Boolean(customer?.empties_deposit_required), match, depositRates);
+                  return quote.state === "ready" ? quote.amount : null;
+                },
+              } : {}),
               describeDepositIssue: (match: ReturnType<typeof matchSaleEmpties>) => {
                 const issue = checkoutDeposit(Boolean(customer?.empties_deposit_required), match, depositRates);
                 if (issue.state !== "blocked" || issue.reason === "review-empties") return null;

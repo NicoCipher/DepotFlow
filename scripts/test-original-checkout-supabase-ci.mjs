@@ -983,6 +983,8 @@ try{
  await nothingReturned.click();
  await nothingReturned.and(p.locator('[aria-pressed="true"]')).waitFor();
  await countPanel.waitFor({state:"hidden"});
+ assert.equal(await screen.getByRole("button",{name:"Continue with deposit",exact:true}).count(),0,
+   "Disabled pilot keeps the existing required-deposit checkout button");
  await screen.getByRole("button",{name:"Next: Enter payment"}).click();
  await screen.getByRole("button",{name:"Multiple methods",exact:true}).click();
  const methods=screen.getByRole("group",{name:"Select methods received"});
