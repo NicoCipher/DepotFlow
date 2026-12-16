@@ -9,7 +9,6 @@ import { chromium } from "playwright";
 import { checkShortageChoices } from "../validation/empties-settlement/signed-phone-cases.mjs";
 import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
 import { verifySavedPurchaseReceiptBrowser } from "./test-saved-purchase-receipt-browser.mjs";
-import { installPausedReturnUiOverlay } from "../docs/release-evidence/paused-return-recovery/phone-overlay.mjs";
 const api="http://127.0.0.1:54321",app="http://127.0.0.1:3000",db="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 assert.equal(process.env.GITHUB_ACTIONS,"true");
 assert.equal(process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,"I_VERIFY_SYNTHETIC_WRITES_ONLY");
@@ -69,11 +68,10 @@ if (runEmptiesFixture) {
 }
 let before=Number(sql("select count(*) from public.sales where business_id='"+depot+"'"));
 const route="/businesses/"+depot+"/sales";
-const restorePausedReturnUi=await installPausedReturnUiOverlay();
 assert.match(process.env.RUNNER_TEMP,/^\/home\/runner\/.+/);
 const homeTotalsControl=mkdtempSync(join(process.env.RUNNER_TEMP,"depotflow-home-"));
 const child=spawn(process.execPath,["--import","./scripts/fixtures/home-totals-delay.mjs","node_modules/next/dist/bin/next","dev","--hostname","127.0.0.1","--port","3000"],
- {stdio:"inherit",env:{...process.env,DEPOTFLOW_HOME_TOTALS_BROWSER_CONTROL:homeTotalsControl}});
+ {stdio:"inherit",env:{...process.env,DEPOTFLOW_HOME_TOTALS_BROWSER_CONTROL:homeTotalsControl,DEPOTFLOW_PAUSED_RETURN_CHECK_DEPOT:depot}});
 let b;
 try{
  let ready=false;
@@ -2260,5 +2258,5 @@ try{
  }
 }finally{
  try{if(b) await b.close();}
- finally{child.kill();rmSync(homeTotalsControl,{recursive:true,force:true});await restorePausedReturnUi();}
+ finally{child.kill();rmSync(homeTotalsControl,{recursive:true,force:true});}
 }

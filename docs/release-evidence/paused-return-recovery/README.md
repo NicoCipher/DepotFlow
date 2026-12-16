@@ -81,12 +81,12 @@ a disabled owner with a previously valid session, altered and unknown input,
 writer denial and unchanged stock/debt/receipt rows.
 
 A miss or transport error remains unresolved, not permission to retry or clear
-the held attempt. No app recovery or rollout is proposed. A future release
+the held attempt. No rollout is proposed. A future release
 needs exact deployed prerequisite/ACL review, separate approval to stage the
 reader and signed mobile acceptance against the selected runtime integration.
 The disposable transport and overlay evidence alone are not release approval.
 
-## Lost-reply phone evidence (test-only overlay)
+## Historical lost-reply phone evidence (test-only overlay)
 
 The disposable checkout temporarily links a held V2 **Check same return**
 to the signed paused read action in its existing localhost Next process.
@@ -109,23 +109,25 @@ form is unchanged. Selecting an audited runtime integration, checking
 production schema/ACL prerequisites, and approval to stage or activate remain
 separate.
 
-## Read-only held-return routing contract (disposable only)
+## Default-off app wiring (review only)
 
-No app runtime caller is checked in. The protected fixture overlay takes a
-held V2 **Check same return** to the exact authenticated paused-receipt reader.
-It never calls the record action or writer, even if the write gate is open.
-The reader independently requires an explicit disabled gate row, current
-owner/depot/customer scope, the original signed actor, and the exact committed
-input and receipt. Missing configuration and a NULL or failed receipt lookup
-keep the same request pending.
+`DEPOTFLOW_PAUSED_RETURN_CHECK_DEPOT` is an exact, server-only depot UUID.
+Unconfigured and nonmatching depots keep their existing flow. The signed
+disposable runner sets it only for its synthetic depot and exercises the
+checked-in route, not the historical runtime overlay. Do not set this for any
+live depot unless its exact reader/ACL and an operational plan are authorized.
 
-The browser reuses byte-identical held input and its original UUID under Web
-Locks. A delayed result cannot clear a changed marker or claim epoch. The
-disposable browser drops the original Save before arrival, checks with both an
-open gate and a failing capability, and requires no write, no false success,
-and no clearing. A separate one-time signed fixture call then records the same
-held input without handing the original browser a response. In the paused
-phase, missing configuration, differing input, and stale replies stay held;
-only the exact read clears the marker, without ledger changes. This is not UI
-retry support for an unsaved operation. It never installs a migration, production
-caller, grant, or live configuration.
+In the selected depot, holding a version-2 return and choosing **Check same
+return** calls only the exact signed paused receipt reader. No result, missing
+RPC, unauthenticated owner, unknown input, open or absent gate, or changed
+browser hold can authorize a writer or clear the pending record. Only the
+verified exact original receipt clears the same local bytes and claim epoch
+under Web Locks. Existing first-save and legacy paths, including the deposit
+receipt guard, are unchanged.
+
+The RPC SQL remains a release-evidence candidate, not an automatic migration.
+Deployment of code alone does not activate checking. Later activation needs
+the audited reader installed separately, scoped deployment authorization, and
+owner guidance for unresolved/unsaved returns. An intentional retry for a
+never-saved operation is not part of this change. Do not manufacture a live
+return to test the recovery.

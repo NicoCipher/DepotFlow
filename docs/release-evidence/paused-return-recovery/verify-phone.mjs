@@ -144,6 +144,18 @@ export async function verifyPausedReturnPhone({page,sql,writerPage,depot,custome
     assert.equal(await record(page).count(),0);
 
     const runCheck=genuineCheck;
+    // A missing reader must not turn a Check into a write or clear the marker.
+    const readerSig="public.find_paused_customer_return_v2(uuid,uuid,uuid,date,jsonb,jsonb,jsonb,jsonb,jsonb)";
+    sql(`alter function ${readerSig} rename to fixture_held_receipt_reader_offline`);
+    try {
+      await runCheck();
+      await page.getByRole("alert").getByText("Return not confirmed yet. Keep checking this same return.").waitFor();
+      assert.equal(await marker(page),original);
+      assert.equal(await page.getByRole("heading",{name:"Return recorded",exact:true}).count(),0);
+      assert.deepEqual(facts(),committed);
+    } finally {
+      sql("alter function public.fixture_held_receipt_reader_offline(uuid,uuid,uuid,date,jsonb,jsonb,jsonb,jsonb,jsonb) rename to find_paused_customer_return_v2");
+    }
     // A missing gate row is not a pause, even with an exact committed receipt.
     sql(`delete from private.customer_return_v2_gate where business_id='${depot}'`);
     try {
@@ -204,7 +216,7 @@ export async function verifyPausedReturnPhone({page,sql,writerPage,depot,custome
     assert.equal(peerPosts,0);
     assert.equal(await marker(peer),null);
     assert.deepEqual(facts(),committed);
-    console.log("PASS: signed held return did not write during a real capability outage; open Check stayed read-only; explicit fixture write committed once; missing gate/NULL/late epoch stayed held; explicit pause recovered the exact receipt and rejected the stale peer.");
+    console.log("PASS: signed held return did not write during a real capability outage; open Check stayed read-only; explicit fixture write committed once; missing reader/gate/NULL/late epoch stayed held; explicit pause recovered the exact receipt and rejected the stale peer.");
     return {id:held.requestId,date:held.date};
   } finally {await peer.close();active(true);}
 }

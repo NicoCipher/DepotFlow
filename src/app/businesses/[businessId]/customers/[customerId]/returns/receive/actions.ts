@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import type { ActualReturn, EmptyAgreement, CrateReturnCredit } from "@/domain/customer-return-intake";
 import { isUuid } from "@/domain/ids";
 import { createClient } from "@/lib/supabase/server";
+import { pausedReturnCheckEnabled } from "./held-return-scope";
 
 export async function saveCustomerActualReturn(input: {
   businessId: string; customerId: string; actorId: string; requestId: string; date: string; plan: ActualReturn; agreement?: EmptyAgreement; version?: 2; crateCredit?: CrateReturnCredit;
@@ -61,4 +62,34 @@ export async function saveCustomerActualReturn(input: {
     revalidatePath(`/businesses/${businessId}/stock/receive`);
   }
   return {ok:true,stockPosted};
+}
+
+// Read only. A failed or missing RPC is not evidence that the return did not save.
+export async function checkHeldV2Return(input: Parameters<typeof saveCustomerActualReturn>[0]):
+  Promise<{ok:true;stockPosted:boolean}|{ok:false;retry:true;message:string}> {
+  const unresolved={ok:false,retry:true,message:"Return not confirmed yet. Keep checking this same return."} as const;
+  if(!input || typeof input!=="object" || !pausedReturnCheckEnabled(input.businessId))return unresolved;
+  const {actorId,businessId,customerId,requestId,date,plan,version,agreement,crateCredit}=input;
+  if(version!==2 || agreement || !plan || ![actorId,businessId,customerId,requestId].every(isUuid)
+    || !/^\d{4}-\d{2}-\d{2}$/.test(date)
+    || ![plan.complete,plan.bare,plan.loose,plan.credits].every(Array.isArray))return unresolved;
+  const client=await createClient();
+  const session=await client.auth.getUser();
+  if(session.error||session.data.user?.id!==actorId)return unresolved;
+  const call=client.rpc.bind(client) as unknown as (name:string,args:Record<string,unknown>)=>
+    Promise<{data:unknown;error:unknown}>;
+  // Checking is never another save. The exact reader establishes a pause
+  // using its own signed scope and returns no result outside that scope.
+  const result=await call("find_paused_customer_return_v2",{
+    p_business_id:businessId,p_customer_id:customerId,p_request_id:requestId,p_business_date:date,
+    p_complete:plan.complete,p_bare:plan.bare,p_loose:plan.loose,
+    p_bottle_credits:plan.credits,p_crate_credit:crateCredit??null,
+  });
+  if(result.error||!result.data||typeof result.data!=="object")return unresolved;
+  const dto=result.data as Record<string,unknown>;
+  if(dto.requestId!==requestId||dto.stockPostingVersion!==2)return unresolved;
+  if(crateCredit
+    ? dto.crateCredit!==crateCredit.quantity||dto.crateRemaining!==crateCredit.expectedOwed-crateCredit.quantity
+    : dto.crateCredit!==undefined||dto.crateRemaining!==undefined)return unresolved;
+  return {ok:true,stockPosted:true};
 }
