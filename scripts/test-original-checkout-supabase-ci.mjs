@@ -1881,6 +1881,15 @@ try{
      (select coalesce(sum(quantity),0) from public.crate_obligations where business_id='${depot}'
        and customer_id='${noOpeningCustomer}' and crate_type_id='${item.crate}')
    )`));
+   // Earlier price tests consume some of the 40 seeded bottles. Reset only
+   // this disposable drink so both checkout cases have a full crate.
+   sql(`begin;
+     alter table public.stock disable trigger legacy_scope_business_write;
+     update public.stock set total_bottles=${item.units*2}
+       where business_id='${depot}' and product_id='${id}';
+     alter table public.stock enable trigger legacy_scope_business_write;
+     commit;`);
+   assert.equal(savedState()[1],item.units*2,"Fixture needs two crates for the two signed sales");
    sql(`update private.empties_settlement_checkout_pilot
      set enabled=true,business_id='${depot}' where singleton`);
    try {
