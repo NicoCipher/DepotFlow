@@ -289,6 +289,8 @@ export function matchesSaleCustomer(customer: SaleCustomer, query: string) {
 }
 export type SaleDraft = {
   customerId: string;
+  optionalDepositKey?: string | null;
+  oweEmptiesKey?: string | null;
   lines: DraftLine[];
   step:
     | "customer"
@@ -338,7 +340,7 @@ export type SaleDraft = {
 /** Only customer-bound decisions require an extra confirmation when switching accounts. */
 export function hasCustomerBoundSaleWork(draft: SaleDraft): boolean {
   const empties = draft.emptiesV2;
-  return draft.lines.length > 0 ||
+  return draft.optionalDepositKey !== undefined || draft.oweEmptiesKey !== undefined || draft.lines.length > 0 ||
     Number(draft.paid) > 0 || Number(draft.oldDebtPaid) > 0 ||
     Boolean(draft.paymentMethod) ||
     (draft.paymentMode !== "single") ||
@@ -359,6 +361,8 @@ export function changeSaleCustomer(draft: SaleDraft, customerId: string): Partia
   if (draft.customerId === customerId) return { customerId, step: "drinks" };
   return {
     customerId,
+    optionalDepositKey: undefined,
+    oweEmptiesKey: undefined,
     step: "drinks",
     paid: "0",
     oldDebtPaid: "0",
@@ -395,7 +399,7 @@ export function modeForSaleDrink(
 /** A review confirmation is valid only for the exact contents and checked debt. */
 export function saleSaveConfirmationKey(draft: SaleDraft, currentOldDebt: number | null, reviewedAmount: number | undefined): string {
   return JSON.stringify([
-    draft.customerId, draft.lines, draft.emptiesV2,
+    draft.customerId, draft.lines, draft.emptiesV2, draft.optionalDepositKey, draft.oweEmptiesKey,
     draft.paid, draft.oldDebtPaid, draft.paymentMethod,
     draft.paymentMode, draft.splitCash, draft.splitTransfer, draft.splitCashToSale,
     draft.multiMethods, draft.multiReceived, draft.multiOldDebt,
@@ -512,12 +516,20 @@ export function readSaleDraft(raw: string | null): SaleDraft {
     const legacyNeedsReentry = !hasV2Empties && d.allEmpties === false;
     const unconfirmedExact = !legacyNeedsReentry && rawEmpties.mode !== "actual" &&
       (typeof rawEmpties.confirmedAllReturned !== "string" || !rawEmpties.confirmedAllReturned);
-    const {salePricingChoice: rawSalePricing, editingPricingChoice: rawEditingPricing, ...storedDraft} = d;
+    const {salePricingChoice: rawSalePricing, editingPricingChoice: rawEditingPricing,
+      optionalDepositKey: rawOptionalDeposit, oweEmptiesKey: rawOweEmpties, ...storedDraft} = d;
+    // If a held deposit choice is damaged, preserve the need to recheck it.
+    const readChoiceKey=(raw:unknown)=>raw===undefined ? undefined :
+      typeof raw==="string" && raw.length>0 && raw.length<=20000 ? raw : null;
+    const optionalDepositKey=readChoiceKey(rawOptionalDeposit);
+    const oweEmptiesKey=readChoiceKey(rawOweEmpties);
     const salePricingChoice = acceptedSaleSellingMode(rawSalePricing);
     const editingPricingChoice = acceptedSaleSellingMode(rawEditingPricing);
     return {
       ...emptySaleDraft,
       ...storedDraft,
+      ...(optionalDepositKey !== undefined ? { optionalDepositKey } : {}),
+      ...(oweEmptiesKey !== undefined ? { oweEmptiesKey } : {}),
       ...(salePricingChoice ? {salePricingChoice} : {}),
       ...(editingPricingChoice ? {editingPricingChoice} : {}),
       step:

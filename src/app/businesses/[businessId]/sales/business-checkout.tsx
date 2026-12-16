@@ -34,7 +34,7 @@ function publish() {
 
 export function BusinessCheckout({ businessId, sessionOwnerId, form }: {
   businessId: string; sessionOwnerId: string;
-  form?: { businessDate: string; catalog: SaleCatalog; depositRates: CheckoutDepositRates | null };
+  form?: { businessDate: string; catalog: SaleCatalog; depositRates: CheckoutDepositRates | null; optionalEmptiesChoices?: boolean };
 }) {
   // Persist only a random request reference per account/depot, never the
   // checkout details. Web Locks serialize claiming the reference across tabs.

@@ -1,5 +1,5 @@
 import { EXACT_CHECKOUT_PRICE_VERSION } from "@/domain/exact-checkout-review";
-import { readDepotCheckoutPriceVersion } from "@/lib/businesses/sales-availability";
+import { readDepotCheckoutPriceVersion,readEmptiesSettlementAvailability } from "@/lib/businesses/sales-availability";
 import { getDepotPageSession, readDepotPageMemberships, readPageOriginalPilotAccess, readPageSalesReadiness } from "@/lib/businesses/depot-page-session";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -68,9 +68,10 @@ export default async function BusinessSalesPage({params,searchParams}:{
     </section>;
   }
 
-  const [checkout,liveExact]=await Promise.all([
+  const [checkout,liveExact,optionalDepositEnabled]=await Promise.all([
     loadDepotCheckoutCatalogue(supabase,businessId),
     pilot==="ready" ? readDepotCheckoutPriceVersion(supabase,businessId) : null,
+    readEmptiesSettlementAvailability(supabase,businessId),
   ]);
   if(checkout.kind==="unavailable") return checkoutUnavailable(checkout.message);
   const {catalog,depositRates}=checkout;
@@ -79,7 +80,7 @@ export default async function BusinessSalesPage({params,searchParams}:{
     return checkoutUnavailable("Add available drinks and a customer before recording a sale.");
   if(rehearse||pilot==="ready") return <OriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId}
     businessName={business.business_name} catalog={catalog} depositRates={depositRates}
-    allowSyntheticWrite={allowSyntheticWrite} exactPriceVersion={liveExact ?? (allowSyntheticWrite&&search.exactPricing==="1"&&process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true" ? EXACT_CHECKOUT_PRICE_VERSION : undefined)} pilot={pilot==="ready"} initiallyShowPaused={pilot==="ready" && search.paused==="1"}/>;
+    allowSyntheticWrite={allowSyntheticWrite} optionalDepositEnabled={optionalDepositEnabled} exactPriceVersion={liveExact ?? (allowSyntheticWrite&&search.exactPricing==="1"&&process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true" ? EXACT_CHECKOUT_PRICE_VERSION : undefined)} pilot={pilot==="ready"} initiallyShowPaused={pilot==="ready" && search.paused==="1"}/>;
 
   return <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
     <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
@@ -97,7 +98,7 @@ export default async function BusinessSalesPage({params,searchParams}:{
       <Link href={"/businesses/" + businessId + "/drinks"} className="secondary mt-3 inline-flex min-h-11 items-center">Review drinks and stock</Link>
     </div>:null}
     <BusinessCheckout key={accountDepotKey} businessId={businessId} sessionOwnerId={sessionOwnerId}
-      form={catalog.products.length>0&&catalog.customers.length>0?{businessDate:businessDateInLagos(),catalog,depositRates}:undefined} />
+      form={catalog.products.length>0&&catalog.customers.length>0?{businessDate:businessDateInLagos(),catalog,depositRates,optionalEmptiesChoices:optionalDepositEnabled}:undefined} />
     <p className="text-xs leading-5 text-stone-500">First version limitations: full crates and loose bottles only; no partial crates, mixed payment or old-debt collection in the same checkout. Crate swaps follow this depot&apos;s configured rules. Different bottle types require an explicit accept or hold decision.</p>
   </section>;
 }

@@ -1,4 +1,5 @@
 "use client";
+import { businessDateInLagos } from "@/domain/opening-business-date";
 import { SetupNewCustomerForm } from "@/components/setup-new-customer-form";
 import { WALK_IN, walkInPaymentMessage } from "@/domain/walk-in-sale";
 import Link from "next/link";
@@ -8,7 +9,8 @@ import { EXACT_CHECKOUT_PRICE_VERSION, LEGACY_BASKET_PRICE_VERSION } from "@/dom
 import { exactDraftQuote, exactQuantityPreview } from "@/domain/exact-checkout-draft";
 import { WholesaleBottleCounter } from "@/components/wholesale-bottle-counter";
 import { acceptedSaleSellingMode, checkoutPricingIssue, confirmedSaleLineMode, chooseSalePricingMessage, legacyWholesaleLooseMessage, saleLinePricingIssue } from "@/domain/sale-pricing-choice";
-import { checkoutDeposit, type CheckoutDepositRates } from "@/domain/checkout-deposit";
+import { checkoutDeposit, depositCheckoutIssueText, type CheckoutDepositRates } from "@/domain/checkout-deposit";
+import { confirmOptionalSaleDeposit, optionalSaleDepositOffer, oweEmptiesForSaleOffer } from "@/domain/optional-sale-deposit";
 import { isDrinkMethod, type DrinkMethod } from "@/domain/tenant-split-payment";
 import { sharedCheckoutCollectTotal } from "@/domain/shared-depot-recovery";
 import { checkoutDraftStorage, type CheckoutDraftScope } from "@/domain/checkout-draft-scope";
@@ -135,6 +137,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const multiEnabled = runtime.multiEnabled && !walkIn;
   const [catalog, setCatalog] = useState(initialCatalog);
   const [depositRates,setDepositRates]=useState<CheckoutDepositRates|null>(runtime.initialDepositRates??null);
+  const refreshingDepositPrices = useRef(false);
   const [message, setMessage] = useState("");
   const [missingReceiptFor, setMissingReceiptFor] = useState<string | null>(null);
   const [confirmCloseFor, setConfirmCloseFor] = useState<string | null>(null);
@@ -708,10 +711,42 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     try { return salePaymentTotals(total, Number(draft.paid), oldDebtAmount ?? 0, Number(draft.oldDebtPaid)); }
     catch { return null; }
   })();
-  const depotDeposit=scope.kind!=="depot"||!customer?.empties_deposit_required
-    ? {state:"none"} as const
-    : emptiesReview ? checkoutDeposit(true,emptiesReview,depositRates)
-      : {state:"blocked"} as const;
+  // activeId is a UI coordination key (request ID plus resume time).
+  // Settlement choices are bound to the UUID that the save uses.
+  const saleRequestId = sales.state.active?.id;
+  // Older drafts choose a date at Review. Bind a one-off choice now to
+  // the same Lagos business date that the request will carry at save.
+  const emptiesChoiceDate = draft.businessDate || businessDateInLagos();
+  const allowOptionalDeposit = runtime.optionalDepositEnabled === true &&
+    !runtime.readOnly && !walkIn && scope.kind === "depot" && Boolean(customer && saleRequestId);
+  const optionalOffer = (match: ReturnType<typeof matchSaleEmpties>) =>
+    scope.kind === "depot" && customer && saleRequestId ? optionalSaleDepositOffer({
+      enabled: allowOptionalDeposit, businessId:scope.businessId, draftId:saleRequestId,
+      customerId:customer.id, businessDate:emptiesChoiceDate,
+      depositRequired:customer.empties_deposit_required === true, empties:match, rates:depositRates,
+    }) : null;
+  const oweOffer = (match: ReturnType<typeof matchSaleEmpties>) =>
+    scope.kind === "depot" && customer && saleRequestId ? oweEmptiesForSaleOffer({
+      enabled: allowOptionalDeposit,businessId:scope.businessId,draftId:saleRequestId,customerId:customer.id,
+      businessDate:emptiesChoiceDate,empties:match,
+    }) : null;
+  const owesThisSale = typeof draft.oweEmptiesKey === "string" && !!emptiesReview &&
+    oweOffer(emptiesReview) === draft.oweEmptiesKey && draft.optionalDepositKey === undefined;
+  const oweChoiceStale = draft.oweEmptiesKey !== undefined && !owesThisSale;
+  const optionalDeposit = confirmOptionalSaleDeposit(
+    emptiesReview ? optionalOffer(emptiesReview) : null, draft.optionalDepositKey,
+  );
+  const depotDeposit=oweChoiceStale ? {state:"blocked"} as const
+    : owesThisSale ? {state:"none"} as const
+    : optionalDeposit.status==="optional"
+    ? {state:"ready",amount:optionalDeposit.amount,revision:optionalDeposit.revision} as const
+    : optionalDeposit.status==="recheck" ? {state:"blocked"} as const
+    : scope.kind!=="depot"||!customer?.empties_deposit_required
+      ? {state:"none"} as const
+      : emptiesReview ? checkoutDeposit(true,emptiesReview,depositRates)
+        : {state:"blocked"} as const;
+  const oneOffPaymentBlocked = (owesThisSale || optionalDeposit.status==="optional") &&
+    (draft.paymentMode!=="single" || Number(draft.oldDebtPaid)!==0);
   const collectTotal=paymentBreakdown&&depotDeposit.state!=="blocked"
     ? scope.kind==="shop" ? paymentBreakdown.collectNow
       : sharedCheckoutCollectTotal(Number(draft.paid),Number(draft.oldDebtPaid),depotDeposit.state==="ready"?depotDeposit.amount:0)
@@ -768,7 +803,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const depositConfirmationKey=depotDeposit.state==="ready"&&depotDepositMethod
     ? JSON.stringify([reviewKey,activeId,depotDeposit.amount,depotDeposit.revision,depotDepositMethod]):null;
   const confirmedDeposit=depotDeposit.state==="ready"&&depotDepositMethod&&depositConfirmationKey!==null&&checkedDepotDeposit===depositConfirmationKey
-    ? {amount:depotDeposit.amount,revision:depotDeposit.revision,method:depotDepositMethod}:undefined;
+    ? {amount:depotDeposit.amount,revision:depotDeposit.revision,method:depotDepositMethod,
+      ...(optionalDeposit.status==="optional"?{intent:"one-off" as const}:{})}:undefined;
   const saveConfirmationKey=scope.kind==="depot"?JSON.stringify([reviewKey,depositConfirmationKey,Boolean(confirmedDeposit)]):reviewKey;
   const finalSaveConfirmed = confirmedSaveKey === saveConfirmationKey;
   // Keep the first-step button mounted at the same location: repeated taps
@@ -800,7 +836,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     Number(draft.paid) !== reviewTotal || Number(draft.oldDebtPaid) !== 0 || draft.paymentMode !== "single" ||
     Boolean(emptiesReview?.hasShortage || emptiesReview?.decisions.length));
   const reviewSaveBlocked = runtime.readOnly || reviewSaveBlocker !== null || walkInBlocked || (!saveUncertain && pricingIssue !== null) ||
-    (!saveUncertain && scope.kind==="depot" && (collectTotal===null || depotDeposit.state==="blocked" ||
+    (!saveUncertain && scope.kind==="depot" && (oneOffPaymentBlocked || collectTotal===null || depotDeposit.state==="blocked" ||
       (depotDeposit.state==="ready"&&!confirmedDeposit)));
   const reviewSaveGuidance = {
     catalogue: "Check current prices and stock before saving.",
@@ -1173,7 +1209,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                       setMissingReceiptFor(null);
                       startTransition(async () => {
                         try {
-                          const result = await close(id);
+                          const result = await close(id,draft);
                           if ("recovered" in result && result.recovered) {
                             setRecoveredReceipt(result.recovered);
                             if (!await sales.complete(id)) setMessage(saleSaveUncertainMessage);
@@ -2038,19 +2074,50 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
           <SaleEmptiesStep
             draft={draft}
             catalog={catalog}
-            update={update}
+            update={(patch) => update(patch.optionalDepositKey || patch.oweEmptiesKey
+              ? {...patch,businessDate:emptiesChoiceDate}
+              : patch)}
             onBack={() => update({ step: "drinks" })}
             {...(scope.kind==="depot" ? {
               businessId:scope.businessId,
               allowDepositCheckout:(match:ReturnType<typeof matchSaleEmpties>)=>checkoutDeposit(
                 Boolean(customer?.empties_deposit_required),match,depositRates,
               ).state==="ready",
-              describeDepositIssue:()=>({message:"The refundable deposit could not be verified. Check this depot’s deposit prices.",canOpenPrices:true}),
+              ...(allowOptionalDeposit ? {
+                optionalDepositOffer: optionalOffer,
+                oweEmptiesOffer: oweOffer,
+                quoteDepositAmount: (match: ReturnType<typeof matchSaleEmpties>) => {
+                  const quote = checkoutDeposit(Boolean(customer?.empties_deposit_required), match, depositRates);
+                  return quote.state === "ready" ? quote.amount : null;
+                },
+              } : {}),
+              describeDepositIssue: (match: ReturnType<typeof matchSaleEmpties>) => {
+                const issue = checkoutDeposit(Boolean(customer?.empties_deposit_required), match, depositRates);
+                if (issue.state !== "blocked" || issue.reason === "review-empties") return null;
+                const crateName = "crateTypeId" in issue
+                  ? catalog.crateTypes.find(crate => crate.id === issue.crateTypeId)?.name : undefined;
+                return { message: depositCheckoutIssueText(issue, crateName), canOpenPrices: issue.reason !== "invalid" };
+              },
+              refreshDepositPrices: runtime.refreshDepositPrices ? () => {
+                if (refreshingDepositPrices.current) return;
+                refreshingDepositPrices.current = true;
+                setCheckedDepotDeposit(null);
+                void runtime.refreshDepositPrices?.()
+                  .then(rates => setDepositRates(rates))
+                  .catch(() => setDepositRates(null))
+                  .finally(() => { refreshingDepositPrices.current = false; });
+              } : undefined,
             }:{})}
           />
         )}
         {step === "payment" && (
           <>
+            {(oweChoiceStale || optionalDeposit.status==="recheck") && <p role="alert" className="text-sm text-amber-950">
+              The empties or deposit details changed. Go back to Empties and choose again.
+            </p>}
+            {oneOffPaymentBlocked && <p role="alert" className="text-sm text-amber-950">
+              Use one payment method for the drinks and record old-debt payments separately.
+            </p>}
             <fieldset disabled={pending || reviewBusy} aria-label="Payment details" className="min-w-0">
               <section id="sale-method" tabIndex={-1} aria-label="Payment and customer balance"
                 className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-[0_4px_18px_rgba(16,65,46,0.07)]">
@@ -2311,7 +2378,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                     </div>
                   </div>
                   {depotDeposit.state==="ready"&&<div className="mt-3 flex justify-between gap-3">
-                    <dt>Refundable deposit</dt><dd className="font-semibold">{formatNaira(depotDeposit.amount)}</dd>
+                    <dt>Refundable deposit <span className="block text-xs text-stone-600">Separate from payment for the drinks.</span></dt>
+                    <dd className="font-semibold">{formatNaira(depotDeposit.amount)}</dd>
                   </div>}
                   {!walkIn && <>
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-emerald-100 pt-2.5">
@@ -2682,7 +2750,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
             {scope.kind==="depot"&&<section className="rounded-xl border border-stone-200 p-3" aria-label="Collection breakdown">
               {depotDeposit.state==="ready"&&<p>Refundable deposit: <strong>{formatNaira(depotDeposit.amount)}</strong></p>}
               {depotDeposit.state==="blocked"&&<p className="mt-1 text-sm text-amber-900">The deposit must be verified before this sale can be recorded.</p>}
-              {depotDeposit.state==="ready"&&!runtime.readOnly&&!saveUncertain&&<div className="mt-3 space-y-2">
+              {depotDeposit.state==="ready"&&!oneOffPaymentBlocked&&!runtime.readOnly&&!saveUncertain&&<div className="mt-3 space-y-2">
                 <label>How was the deposit paid?
                   <select value={depotDepositMethod} onChange={event=>{
                     const method=event.target.value;
