@@ -13,6 +13,7 @@ case "${1:-}" in
   --pg17-fit-only) mode=pg17-fixture ;;
   --kong-material-only) mode=kong-material ;;
   --kong-material-with-reviewed-prewarm) mode=kong-material-prewarm ;;
+  --kong-auth-rest-proof) mode=kong-auth-rest-proof ;;
   *) exit 1 ;;
 esac
 private_root=$(mktemp -d "$RUNNER_TEMP/depotflow-launch-proof-XXXXXXXX")
@@ -22,6 +23,43 @@ if [[ "$mode" == kong-material || "$mode" == kong-material-prewarm ]]; then
   kong_mode=cache-only
   [[ "$mode" != kong-material-prewarm ]] || kong_mode=reviewed-single-prewarm
   node validation/phone_alerts_v1/transport/private-launch/hosted-kong-material-fit.mjs "$private_root" "$kong_mode"
+  exit 0
+fi
+if [[ "$mode" == kong-auth-rest-proof ]]; then
+  [[ "${GITHUB_EVENT_NAME:-}" == pull_request && "${GITHUB_REPOSITORY:-}" == NicoCipher/DepotFlow &&
+     "${GITHUB_REF:-}" == refs/pull/451/merge &&
+     "${GITHUB_HEAD_REF:-}" == review/private-phone-operator-enrollment-runtime-20261215 &&
+     "${DEPOTFLOW_KONG_DRAFT_EVENT:-}" == true &&
+     "${DEPOTFLOW_KONG_AUTH_REST:-}" == REVIEWED_SHARED_LOOPBACK_ONLY &&
+     "${DEPOTFLOW_PG17_SYNTHETIC_CHILDREN:-}" == REVIEWED_ISOLATED_CHILDREN &&
+     "${DEPOTFLOW_KONG_LOOPBACK_HTTPS:-}" == REVIEWED_CONTAINER_LOOPBACK_HTTPS ]] || exit 1
+  node --input-type=module - "$private_root" <<'PROOF'
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
+import { cachedImages } from "./validation/phone_alerts_v1/transport/private-launch/cached-supabase-engine.mjs";
+const wanted=new Set(["postgres:17.11.0.002","gotrue:v2.197.0","postgrest:v16.4","kong:2.8.1"]
+  .map(tag=>"public.ecr.aws/supabase/"+tag));
+const pins=cachedImages.filter(x=>wanted.has(x.tag));
+assert.equal(pins.length,4);
+const work=process.argv[2];
+const docker=(args, timeout=8000)=>execFileSync("/usr/bin/docker",args,{timeout,encoding:"utf8",maxBuffer:500*1024,
+  stdio:["ignore","pipe","pipe"],cwd:work,
+  env:{PATH:"/usr/bin:/bin",LC_ALL:"C",HOME:join(work,"home"),DOCKER_CONFIG:join(work,"home"),
+       DOCKER_HOST:"unix:///var/run/docker.sock"}}).trim();
+for (const {tag,ref} of pins) {
+  assert.match(ref,/^public\.ecr\.aws\/supabase\/[a-z]+@sha256:[a-f0-9]{64}$/u);
+  try { docker(["image","inspect","--format","{{.Id}}",ref]); }
+  catch {
+    try { docker(["pull","--platform","linux/amd64",ref],100000); }
+    catch { throw Error("Pinned synthetic fixture image not available"); }
+  }
+  const image=JSON.parse(docker(["image","inspect","--format","{{json .}}",ref]));
+  assert.ok(/^sha256:[a-f0-9]{64}$/u.test(image?.Id??"")&&image.Os==="linux"&&image.Architecture==="amd64"&&image.RepoDigests?.includes(ref));
+  docker(["image","tag",image.Id,tag]);
+}
+PROOF
+  node validation/phone_alerts_v1/transport/private-launch/hosted-phone-auth-rest-proof.mjs "$private_root"
   exit 0
 fi
 if [[ "$mode" == stack ]]; then

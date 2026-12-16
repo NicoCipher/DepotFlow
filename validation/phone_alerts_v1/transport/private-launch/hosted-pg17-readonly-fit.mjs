@@ -128,10 +128,25 @@ export async function checkPg17FitReadiness({exec,diagnose}){
     report.master==="final_wrapped"&&report.db==="match";
 }
 
-export async function verifyHostedPg17ReadonlyFit({dir,image,call}){
+export async function handOffPrivatePg17({created,owned,docker,exec,syntheticPassword,onReady}){
+  if(!id.test(created)||!/^[-_A-Za-z0-9]{32}$/u.test(syntheticPassword)||await owned()!==created)
+    throw Error("Private PG17 integration refused an unowned anchor");
+  const observed=await docker(["inspect","--format",
+    "{{.Id}} {{.HostConfig.NetworkMode}} {{.HostConfig.LogConfig.Type}} {{len .HostConfig.PortBindings}} {{.State.Status}}",created],5_000);
+  if(observed!==created+" none none 0 running"||await owned()!==created)
+    throw Error("Private PG17 integration refused a non-isolated anchor");
+  try{
+    await onReady(Object.freeze({created,exec,syntheticPassword}));
+  }catch{
+    throw Error("Private PG17 integration check failed");
+  }
+}
+
+export async function verifyHostedPg17ReadonlyFit({dir,image,call,onReady}){
   if(process.env.GITHUB_ACTIONS!=="true"||process.env.RUNNER_ENVIRONMENT!=="github-hosted"||
     process.env.CODESPACES==="true"||process.env.DEPOTFLOW_SETUP_STACK_SMOKE!=="DISPOSABLE_HOSTED_RUNNER_ONLY"||
-    !workRoot.test(dir)||typeof call!=="function")
+    !workRoot.test(dir)||typeof call!=="function"||
+    (onReady!==undefined&&(typeof onReady!=="function"||process.env.DEPOTFLOW_PG17_SYNTHETIC_CHILDREN!=="REVIEWED_ISOLATED_CHILDREN")))
     throw Error("Disposable cached PG17 fit test refused");
   const work=join(dir,"supabase-stage");
   const nonce=randomBytes(8).toString("hex");
@@ -200,6 +215,7 @@ export async function verifyHostedPg17ReadonlyFit({dir,image,call}){
       "-c","begin read only; select current_setting('server_version_num')::int/10000; rollback"]);
     assert.equal(row,"17");
     assert.equal(await docker(["port",created]),"");
+    if(onReady)await handOffPrivatePg17({created,owned,docker,exec,syntheticPassword,onReady});
     console.log("PASS: exact cached PG17 used the synthetic read-only mount; local SQL and the non-root file check worked.");
   }finally{
     if(createRequested){

@@ -102,3 +102,20 @@ test("all failed metadata dimensions are fixed even with arbitrary observed valu
   assert.deepEqual(kongImageMetaFailures({Id:[image.Id],RepoTags:["canary"],RepoDigests:[image.RepoTags[0]],
     Os:"foreign",Architecture:"foreign",Config:{User:"root"}}),["id","digest","os","arch","user","tag"]);
 });
+
+test("optional synthetic children change just Auth and REST root upstreams",async()=>{
+  const {renderCanonicalSyntheticKong}=await import("./kong-readonly-material-plan.mjs");
+  const source=await (await import("node:fs/promises")).readFile(new URL("./kong-upstream-v21190.fixture.txt",import.meta.url));
+  const plain=renderCanonicalSyntheticKong(source).toString("utf8");
+  const paired=renderCanonicalSyntheticKong(source,{syntheticChildren:true}).toString("utf8");
+  assert.match(plain,/^    url: http:\/\/fixture-gotrue:9999\/$/mu);
+  assert.match(plain,/^    url: http:\/\/fixture-rest:3000\/$/mu);
+  assert.deepEqual(paired.split("\n").filter(line=>line.includes("127.0.0.1")),[
+    "    url: http://127.0.0.1:9999/",
+    "    url: http://127.0.0.1:3000/",
+  ]);
+  assert.match(paired,/^    url: http:\/\/fixture-rest:3001\/$/mu);
+  assert.match(paired,/^    url: http:\/\/fixture-rest:3000\/rpc\/graphql$/mu);
+  assert.match(paired,/^    url: http:\/\/fixture-gotrue:9999\/verify$/mu);
+  assert.throws(()=>renderCanonicalSyntheticKong(source,{syntheticChildren:"true"}),/scope/u);
+});

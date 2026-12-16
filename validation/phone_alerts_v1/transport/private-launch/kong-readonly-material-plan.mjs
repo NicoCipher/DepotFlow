@@ -41,10 +41,10 @@ export function kongMaterialMountPlan({dir,image,nonce}){
     mounts:Object.freeze(paths.map(Destination=>Object.freeze({Type:"bind",Source:join(dir,"kong-material",basename(Destination)),Destination,RW:false})))});
 }
 
-export function verifyCreatedKongReadonly(plan,{created,observed}){
-  if(typeof created!=="string"||!containerId.test(created)||observed?.Id!==created||observed.Image!==plan.image||
+export function verifyCreatedKongReadonly(plan,{created,observed,expectedNetwork="none"}){
+  if(!(expectedNetwork==="none"||/^container:[a-f0-9]{64}$/u.test(expectedNetwork))||typeof created!=="string"||!containerId.test(created)||observed?.Id!==created||observed.Image!==plan.image||
     observed.Config?.Labels?.["org.depotflow.kong-material"]!==plan.scope||observed.State?.Status!=="created"||
-    observed.HostConfig?.NetworkMode!=="none"||observed.HostConfig?.LogConfig?.Type!=="none"||
+    observed.HostConfig?.NetworkMode!==expectedNetwork||observed.HostConfig?.LogConfig?.Type!=="none"||
     Object.keys(observed.HostConfig?.PortBindings??{}).length!==0||observed.HostConfig?.Privileged!==false||
     observed.HostConfig.PidMode==="host"||observed.HostConfig.IpcMode==="host"||
     (observed.HostConfig.CapAdd??[]).length!==0||(observed.HostConfig.Devices??[]).length!==0||
@@ -53,7 +53,8 @@ export function verifyCreatedKongReadonly(plan,{created,observed}){
       got.Destination===want.Destination&&got.RW===false).length===1))throw error("inspection");
 }
 
-export function renderCanonicalSyntheticKong(source){
+export function renderCanonicalSyntheticKong(source,{syntheticChildren=false}={}){
+  if(typeof syntheticChildren!=="boolean")throw error("scope");
   if(!Buffer.isBuffer(source)||source.length>16_384||sha(source)!==canonicalSha)throw error("source");
   const publicText=source.toString("utf8"),token="export const START_KONG_YML_TEMPLATE = "+String.fromCharCode(96);
   const first=publicText.indexOf(token),end=publicText.lastIndexOf(String.fromCharCode(96));
@@ -66,10 +67,19 @@ export function renderCanonicalSyntheticKong(source){
     BearerToken:"$((headers.authorization ~= nil and headers.authorization:sub(1, 10) ~= 'Bearer sb_' and headers.authorization) "+
       "or (headers.apikey == '"+s+"' and 'Bearer "+sr+"') or (headers.apikey == '"+p+"' and 'Bearer "+a+"') or headers.apikey)",
     QueryToken:"$((query_params.apikey == '"+s+"' and '"+sr+"') or (query_params.apikey == '"+p+"' and '"+a+"') or query_params.apikey)"};
-  return Buffer.from(publicText.slice(first+token.length,end).replace(/\{\{\s*\.(\w+)\s*\}\}/gu,(_,field)=>{
+  let rendered=publicText.slice(first+token.length,end).replace(/\{\{\s*\.(\w+)\s*\}\}/gu,(_,field)=>{
     if(!Object.hasOwn(fields,field))throw error("source");
     return fields[field];
-  }));
+  });
+  if(syntheticChildren){
+    for(const [original,isolated] of [["url: http://fixture-gotrue:9999/", "url: http://127.0.0.1:9999/"],
+                                      ["url: http://fixture-rest:3000/", "url: http://127.0.0.1:3000/"]]){
+      const exactLine="    "+original+"\n";
+      if(rendered.split(exactLine).length!==2)throw error("source");
+      rendered=rendered.replace(exactLine,"    "+isolated+"\n");
+    }
+  }
+  return Buffer.from(rendered);
 }
 
 const opensslConf=Buffer.from("[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\nCN=depotflow-kong-material.invalid\n[ext]\nsubjectAltName=DNS:depotflow-kong-material.invalid\n");
@@ -84,12 +94,14 @@ async function issueSyntheticPair({keyFd,certFd,config}){
   });
 }
 
-export async function stageKongReadonlyMaterial({dir,image,source,env=process.env,sys=fs,uid=process.getuid(),issue=issueSyntheticPair}){
+export async function stageKongReadonlyMaterial({dir,image,source,env=process.env,sys=fs,uid=process.getuid(),issue=issueSyntheticPair,syntheticChildren=false}){
   if(env.GITHUB_ACTIONS!=="true"||env.RUNNER_ENVIRONMENT!=="github-hosted"||env.CODESPACES==="true"||
     env.DEPOTFLOW_SETUP_STACK_SMOKE!=="DISPOSABLE_HOSTED_RUNNER_ONLY"||
     !Number.isSafeInteger(uid)||uid<=0)throw error("scope");
   const plan=kongMaterialMountPlan({dir,image,nonce:randomBytes(8).toString("hex")});
-  const yaml=renderCanonicalSyntheticKong(source);
+  if(typeof syntheticChildren!=="boolean"||
+    (syntheticChildren&&env.DEPOTFLOW_PG17_SYNTHETIC_CHILDREN!=="REVIEWED_ISOLATED_CHILDREN"))throw error("scope");
+  const yaml=renderCanonicalSyntheticKong(source,{syntheticChildren});
   const root=await sys.lstat(dir);
   if(await sys.realpath(dir)!==dir||!privateDirectory(root,uid))throw error("scope");
   const work=join(dir,"kong-material"), opened=[], config=join(work,"openssl.fixture.cnf");

@@ -148,3 +148,41 @@ test("verified wrapped readiness requires owned final PID1, both probes, and ini
     {master:"final_wrapped",inspect:container+" host none 0 running 0 false"},
   ])assert.equal(await check(sample),false);
 });
+
+test("synthetic children receive only the exact verified anchor before cleanup",async()=>{
+  const {handOffPrivatePg17}=await import("./hosted-pg17-readonly-fit.mjs");
+  const trace=[], exec=async()=>{};
+  const syntheticPassword="c".repeat(32);
+  await handOffPrivatePg17({created:container,owned:async()=>{trace.push("own");return container;},
+    docker:async(args,ms)=>{trace.push("inspect");assert.equal(args[0],"inspect");assert.equal(args.at(-1),container);
+      assert.equal(ms,5000);assert.doesNotMatch(args[2],/\.Env|LogPath/u);return container+" none none 0 running";},
+    exec,syntheticPassword,onReady:async(ctx)=>{trace.push("callback");assert.ok(Object.isFrozen(ctx));
+      assert.deepEqual(ctx,{created:container,exec,syntheticPassword});}});
+  assert.deepEqual(trace,["own","inspect","own","callback"]);
+});
+
+test("foreign or changed anchors, open ports and host bridges block children",async()=>{
+  const {handOffPrivatePg17}=await import("./hosted-pg17-readonly-fit.mjs");
+  let callbacks=0;
+  for(const [firstOwner,secondOwner,reported] of [
+    ["b".repeat(64),container,container+" none none 0 running"],
+    [container,"b".repeat(64),container+" none none 0 running"],
+    [container,container,container+" host none 0 running"],
+    [container,container,container+" none none 1 running"],
+    [container,container,container+" none json-file 0 running"],
+    [container,container,container+" none none 0 exited"],
+  ]) {
+    let checks=0;
+    await assert.rejects(handOffPrivatePg17({created:container,owned:async()=>checks++?secondOwner:firstOwner,
+      docker:async()=>reported,exec:async()=>{},syntheticPassword:"0".repeat(32),onReady:async()=>{callbacks++;}}),/refused/);
+  }
+  assert.equal(callbacks,0);
+});
+
+test("child failure never propagates sensitive exception text",async()=>{
+  const {handOffPrivatePg17}=await import("./hosted-pg17-readonly-fit.mjs");
+  await assert.rejects(handOffPrivatePg17({created:container,owned:async()=>container,
+    docker:async()=>container+" none none 0 running",exec:async()=>{},
+    syntheticPassword:"z".repeat(32),onReady:async()=>{throw Error("exclude this");}}),
+    {message:"Private PG17 integration check failed"});
+});
