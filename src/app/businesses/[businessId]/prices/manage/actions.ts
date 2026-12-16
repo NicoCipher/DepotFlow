@@ -87,3 +87,23 @@ export async function setRetailPriceReminder(businessId: string, productId: stri
   if (form.get("retailPending") === "1") params.set("retailPending", "1");
   redirect(editor + "?" + params.toString());
 }
+
+export async function rememberBlockedRetailPrice(businessId: string, productId: string, expectedOwnerId: string) {
+  if (!isUuid(businessId) || !isUuid(productId) || !isUuid(expectedOwnerId)) return false;
+  const supabase = await createClient();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || user?.id !== expectedOwnerId) return false;
+  // The existing owner-only RPC rechecks the depot, drink and still-missing price.
+  const change = supabase.rpc.bind(supabase) as unknown as (
+    name: "set_owner_retail_price_reminder",
+    args: { p_business_id: string; p_product_id: string; p_enabled: true },
+  ) => PromiseLike<{ data: unknown; error: unknown }>;
+  const { data, error } = await change("set_owner_retail_price_reminder", {
+    p_business_id: businessId, p_product_id: productId, p_enabled: true,
+  });
+  if (error || data !== true) return false;
+  const base = "/businesses/" + businessId;
+  revalidatePath(base);
+  revalidatePath(base + "/prices/manage");
+  return true;
+}
