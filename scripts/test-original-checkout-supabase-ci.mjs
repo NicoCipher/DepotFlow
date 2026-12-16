@@ -2167,7 +2167,7 @@ try{
        await form.getByRole("list",{name:"Choose a customer",exact:true})
          .getByRole("button",{name:/^Second Empties Customer\b/}).click();
        await pickPrice(form,"Wholesale");
-       await form.getByRole("list",{name:"Available drinks to choose"}).getByRole("button").filter({has:phone.getByText(label,{exact:true})}).click();
+       await form.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/^Second Depot Test Drink 60 cl\b/}).click();
        await form.getByLabel(/Whole crates/).fill("1");
        await form.getByRole("button",{name:"Add to sale",exact:true}).click();
        await form.getByRole("button",{name:"Next: Empty returns",exact:true}).click();
