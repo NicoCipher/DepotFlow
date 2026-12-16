@@ -534,10 +534,21 @@ try{
  const pack=Number(sql("select bottles_per_crate from public.products where id='"+ordinaryProduct+"'"));
  assert.ok(ordinaryPrice>0 && pack>0 && ordinaryBefore>=pack);
  if (runEmptiesFixture) {
+   // The ordinary Goldberg crate deliberately has no complete deposit price.
+   // Use the existing priced, returnable Star Radler fixture for both choices.
+   const pricedProduct="a7300000-0000-4000-9000-000000000041";
+   const pricedCrate=sql("select crate_type_id from public.products where id='"+pricedProduct+"'");
+   const pricedName=sql("select name from public.products where id='"+pricedProduct+"'");
+   const {data:pricedRates,error:pricedRateError}=await clients.get(depot).rpc(
+     "owner_checkout_deposit_rates",{p_business_id:depot});
+   assert.ifError(pricedRateError);
+   assert.ok(pricedRates?.bottleAmount>0 &&
+     pricedRates.crates.some(rate=>rate.crateTypeId===pricedCrate && rate.completeAmount>0),
+     "Signed choice fixture needs a complete crate and loose bottle price");
    const baseline=async()=>sql(`select jsonb_build_object(
       'sales',(select count(*) from public.sales where business_id='${depot}'),
       'deposits',(select count(*) from private.sale_deposit_liabilities where business_id='${depot}'),
-      'stock',(select total_bottles from public.stock where product_id='${ordinaryProduct}'),
+      'stock',(select total_bottles from public.stock where product_id='${pricedProduct}'),
       'terms',(select empties_deposit_required from public.customers where id='${noOpeningCustomer}')
    )`);
    try {
@@ -558,7 +569,7 @@ try{
              assert.equal((await phone.goto(rehearsal)).status(),200);
              await mobile.getByRole("button",{name:/No Opening Balance/}).click();
              await pickPrice(mobile,"Wholesale");
-             await mobile.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:ordinaryName}).click();
+             await mobile.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:pricedName}).click();
              await mobile.getByLabel(/Whole crates/).fill("1");
              await mobile.getByRole("button",{name:"Add to sale",exact:true}).click();
              await mobile.getByRole("button",{name:"Next: Empty returns"}).click();
