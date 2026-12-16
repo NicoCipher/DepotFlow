@@ -15,18 +15,27 @@ const messages: Record<string, string> = {
 
 type Props = {
   businessId: string; businessName: string; prices: DepotCrateSellingPrice[] | null;
-  initialQuery: string; initialPending: boolean; status: string;
+  initialQuery: string; initialPending: boolean; status: string; unit?: "crate" | "bottle"; selectedProduct?: string;
   savePriceAction: (businessId: string, productId: string, form: FormData) => Promise<void>;
 };
 
-export function DepotSellingPricesView({ businessId, businessName, prices, initialQuery, initialPending, status, savePriceAction }: Props) {
+export function DepotSellingPricesView({ businessId, businessName, prices, initialQuery, initialPending, status, unit = "crate", selectedProduct = "", savePriceAction }: Props) {
   const [query, setQuery] = useState(initialQuery);
   const [pending, setPending] = useState(initialPending);
   const searchRef = useRef<HTMLInputElement>(null);
   const search = query.trim();
+  const base = `/businesses/${businessId}/prices/manage`;
+  const bottle = unit === "bottle";
+  const urlFor = (next: "crate" | "bottle") => {
+    const params = new URLSearchParams();
+    if (next === "bottle") params.set("unit", "bottle");
+    if (search) params.set("q", search);
+    if (selectedProduct) params.set("product", selectedProduct);
+    return params.size ? base + "?" + params.toString() : base;
+  };
   const needles = search.toLocaleLowerCase("en-NG").split(/\s+/).filter(Boolean);
   const needed = prices?.filter(p => p.needsFirstPrice).length ?? 0;
-  const matches = prices?.filter(p => (!pending || p.needsFirstPrice) && needles.every(needle =>
+  const matches = prices?.filter(p => (!selectedProduct || p.id === selectedProduct) && (!pending || p.needsFirstPrice) && needles.every(needle =>
     [p.name, p.size].filter(Boolean).join(" ").toLocaleLowerCase("en-NG").includes(needle)));
   const filterClass = (selected: boolean) => "inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-sm font-semibold " +
     (selected ? "depot-identity-icon" : "text-[var(--review-muted)] hover:bg-[var(--surface-soft)]");
@@ -43,12 +52,19 @@ export function DepotSellingPricesView({ businessId, businessName, prices, initi
           <h1 className="text-2xl font-extrabold leading-tight tracking-tight">Selling prices</h1>
         </div>
       </div>
-      <p className="mt-2 text-sm text-[var(--review-muted)]">Per crate. Bottle prices and purchase costs stay the same.</p>
+      <nav aria-label="Selling price type" className="mt-3 flex flex-wrap gap-2">
+        <Link href={urlFor("crate")} aria-current={!bottle ? "page" : undefined} className={filterClass(!bottle)}>Wholesale crate</Link>
+        <Link href={urlFor("bottle")} aria-current={bottle ? "page" : undefined} className={filterClass(bottle)}>Retail bottle</Link>
+      </nav>
+      <p className="mt-2 text-sm text-[var(--review-muted)]">{bottle
+        ? "Per bottle for Retail sales. Leave it unset for drinks you only sell at wholesale prices."
+        : "Per crate. Bottle prices and purchase costs stay the same."}</p>
     </header>
     {Object.hasOwn(messages,status) && <p role={status === "saved" ? "status" : "alert"}
       className={`border-l-2 px-3 py-2 text-sm font-semibold ${status === "saved" ? "border-emerald-600" : "border-amber-600"}`}>{messages[status]}</p>}
     {prices === null ? <p role="status" className="border-t border-[var(--rule)] py-4 text-sm">Selling prices aren’t available right now.</p> : <>
-      <section className="space-y-2" aria-label="Search and filter drink prices">
+      {selectedProduct ? <Link className="quiet-link text-sm" href={bottle ? base + "?unit=bottle" : base}>Show all drinks</Link>
+      : <section className="space-y-2" aria-label="Search and filter drink prices">
         <div role="search" aria-label="Find a drink" className="flex items-center gap-1 border-b border-[var(--rule)] focus-within:border-[#307456]">
           <label htmlFor="selling-price-filter" className="sr-only">Find a drink</label>
           <input ref={searchRef} id="selling-price-filter" type="text" inputMode="search" autoComplete="off" value={query} maxLength={80}
@@ -61,19 +77,19 @@ export function DepotSellingPricesView({ businessId, businessName, prices, initi
               : <CustomerIcon name="search" className="size-5" />}
           </button>
         </div>
-        <div role="group" aria-label="Drink price filters" className="flex flex-wrap gap-1">
+        {!bottle && <div role="group" aria-label="Drink price filters" className="flex flex-wrap gap-1">
           <button type="button" aria-pressed={!pending} className={filterClass(!pending)} onClick={()=>setPending(false)}>All drinks</button>
           <button type="button" aria-pressed={pending} className={filterClass(pending)} onClick={()=>setPending(true)}>
             <CustomerIcon name="attention" className="size-4" /> Needs price <span className="tabular-nums">{needed}</span>
           </button>
-        </div>
-      </section>
+        </div>}
+      </section>}
 
-      {matches?.length ? <ul aria-label="Crate selling prices" className="divide-y divide-[var(--rule)] border-y border-[var(--rule)]">
+      {matches?.length ? <ul aria-label={bottle ? "Retail bottle selling prices" : "Crate selling prices"} className="divide-y divide-[var(--rule)] border-y border-[var(--rule)]">
         {matches.map(p=>{
           const name = [p.name,p.size].filter(Boolean).join(" ");
           return <li key={p.id}>
-            <details className="group" open={pending && matches.length===1 ? true : undefined}>
+            <details className="group" open={(selectedProduct || pending || (bottle && Boolean(search))) && matches.length===1 ? true : undefined}>
               <summary className="flex min-h-14 cursor-pointer list-none items-center gap-3 px-1 py-2 [&::-webkit-details-marker]:hidden">
                 <CustomerIcon name="crate" className="size-5 shrink-0 text-[var(--review-muted)]" />
                 <span className="min-w-0 flex-1 break-words text-sm font-semibold sm:text-base">{name}</span>
@@ -86,9 +102,10 @@ export function DepotSellingPricesView({ businessId, businessName, prices, initi
                 <input type="hidden" name="expectedPrice" value={p.price ?? ""} />
                 <input type="hidden" name="revision" value={p.revision ?? ""} />
                 <input type="hidden" name="q" value={search} />
+                {selectedProduct && <input type="hidden" name="product" value={p.id} />}
                 {pending && <input type="hidden" name="pending" value="1" />}
                 <label className="m-0 min-w-0 text-sm font-semibold">
-                  New crate price (₦)<span className="sr-only"> for {name}</span>
+                  {bottle ? "New retail bottle price (₦)" : "New crate price (₦)"}<span className="sr-only"> for {name}</span>
                   <input className="mt-1 block min-h-11 w-full tabular-nums" name="price" inputMode="numeric"
                     pattern="[1-9][0-9]{0,9}" maxLength={10} required />
                 </label>
@@ -98,7 +115,7 @@ export function DepotSellingPricesView({ businessId, businessName, prices, initi
           </li>;
         })}
       </ul> : <p role="status" className="border-y border-[var(--rule)] px-1 py-5 text-sm text-[var(--review-muted)]">
-        {search ? "No drinks match that search." : pending ? "All caught up. No drinks need a first selling price." : "No returnable crate drinks are ready to price."}
+        {selectedProduct ? "This drink is not available to price here." : search ? "No drinks match that search." : pending ? "All caught up. No drinks need a first selling price." : bottle ? "No active drinks are ready to price." : "No returnable crate drinks are ready to price."}
       </p>}
     </>}
   </main>;
