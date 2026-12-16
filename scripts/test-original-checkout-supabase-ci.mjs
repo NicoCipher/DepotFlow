@@ -2115,6 +2115,9 @@ try{
        on conflict (business_id) do nothing;
      insert into private.additional_depot_checkout(business_id,enabled) values('${second}',true)
        on conflict (business_id) do update set enabled=true;
+     insert into public.business_profiles(business_id,name,address,phone)
+       values ('${second}','Second synthetic depot','Test Road, Lagos','08000009993')
+       on conflict (business_id) do nothing;
      alter table public.crate_types disable trigger legacy_scope_business_write;
      alter table public.products disable trigger legacy_scope_business_write;
      alter table public.customers disable trigger legacy_scope_business_write;
