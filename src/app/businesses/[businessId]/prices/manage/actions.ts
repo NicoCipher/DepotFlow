@@ -23,7 +23,10 @@ async function saveScopedSellingPrice(unit: "crate" | "bottle", businessId: stri
     const params = new URLSearchParams({ status });
     if (query) params.set("q", query);
     if (form.get("product") === productId) params.set("product", productId);
-    if (unit === "bottle") params.set("unit", "bottle");
+    if (unit === "bottle") {
+      params.set("unit", "bottle");
+      if (form.get("retailPending") === "1") params.set("retailPending", "1");
+    }
     else if (form.get("pending") === "1") params.set("pending", "1");
     redirect(path + "?" + params.toString());
   };
@@ -56,4 +59,31 @@ async function saveScopedSellingPrice(unit: "crate" | "bottle", businessId: stri
   const base = "/businesses/" + businessId;
   for (const target of [base, path, base + "/stock", base + "/sales"]) revalidatePath(target);
   return finish("saved");
+}
+
+export async function setRetailPriceReminder(businessId: string, productId: string, enabled: boolean, form: FormData) {
+  if (!isUuid(businessId) || !isUuid(productId) || typeof enabled !== "boolean") notFound();
+  const supabase = await createClient();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) redirect("/sign-in?next=%2Fbusinesses");
+  const change = supabase.rpc.bind(supabase) as unknown as (
+    name: "set_owner_retail_price_reminder",
+    args: { p_business_id: string; p_product_id: string; p_enabled: boolean },
+  ) => PromiseLike<{ data: unknown; error: { code: string } | null }>;
+  const { data, error } = await change("set_owner_retail_price_reminder", {
+    p_business_id: businessId, p_product_id: productId, p_enabled: enabled,
+  });
+  if (error?.code === "42501") notFound();
+  const base = "/businesses/" + businessId;
+  const editor = base + "/prices/manage";
+  if (!error && data === true) {
+    revalidatePath(base);
+    revalidatePath(editor);
+  }
+  const params = new URLSearchParams({ unit: "bottle",
+    status: !error && data === true ? (enabled ? "reminder-added" : "reminder-removed") : "reminder-failed",
+  });
+  if (form.get("product") === productId) params.set("product", productId);
+  if (form.get("retailPending") === "1") params.set("retailPending", "1");
+  redirect(editor + "?" + params.toString());
 }

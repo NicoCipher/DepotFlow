@@ -4,10 +4,14 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import { CustomerIcon } from "@/components/customer-icon";
 import type { DepotCrateSellingPrice } from "@/domain/depot-crate-selling-prices";
+import { needsRetailPriceReminder } from "@/domain/depot-retail-price-reminders";
 import { formatNaira } from "@/domain/products";
 
 const messages: Record<string, string> = {
   saved: "Selling price saved.",
+  "reminder-added": "Reminder added to Home.",
+  "reminder-removed": "Reminder removed from Home.",
+  "reminder-failed": "Couldn’t update the Home reminder.",
   invalid: "Enter a positive whole naira amount in ₦50 steps.",
   stale: "This price changed while you were editing. Review the latest price before saving.",
   unknown: "Couldn’t confirm the change. Check the price below before trying again.",
@@ -16,10 +20,12 @@ const messages: Record<string, string> = {
 type Props = {
   businessId: string; businessName: string; prices: DepotCrateSellingPrice[] | null;
   initialQuery: string; initialPending: boolean; status: string; unit?: "crate" | "bottle"; selectedProduct?: string;
+  retailReminderIds?: string[] | null; retailPending?: boolean;
+  reminderAction?: (businessId: string, productId: string, enabled: boolean, form: FormData) => Promise<void>;
   savePriceAction: (businessId: string, productId: string, form: FormData) => Promise<void>;
 };
 
-export function DepotSellingPricesView({ businessId, businessName, prices, initialQuery, initialPending, status, unit = "crate", selectedProduct = "", savePriceAction }: Props) {
+export function DepotSellingPricesView({ businessId, businessName, prices, initialQuery, initialPending, status, unit = "crate", selectedProduct = "", retailReminderIds = null, retailPending = false, reminderAction, savePriceAction }: Props) {
   const [query, setQuery] = useState(initialQuery);
   const [pending, setPending] = useState(initialPending);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -35,7 +41,8 @@ export function DepotSellingPricesView({ businessId, businessName, prices, initi
   };
   const needles = search.toLocaleLowerCase("en-NG").split(/\s+/).filter(Boolean);
   const needed = prices?.filter(p => p.needsFirstPrice).length ?? 0;
-  const matches = prices?.filter(p => (!selectedProduct || p.id === selectedProduct) && (!pending || p.needsFirstPrice) && needles.every(needle =>
+  const reminders = new Set(retailReminderIds ?? []);
+  const matches = prices?.filter(p => (!selectedProduct || p.id === selectedProduct) && (!pending || p.needsFirstPrice) && (!retailPending || needsRetailPriceReminder(p.price, reminders.has(p.id))) && needles.every(needle =>
     [p.name, p.size].filter(Boolean).join(" ").toLocaleLowerCase("en-NG").includes(needle)));
   const filterClass = (selected: boolean) => "inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-sm font-semibold " +
     (selected ? "depot-identity-icon" : "text-[var(--review-muted)] hover:bg-[var(--surface-soft)]");
@@ -60,9 +67,10 @@ export function DepotSellingPricesView({ businessId, businessName, prices, initi
         ? "Per bottle for Retail sales. Leave it unset for drinks you only sell at wholesale prices."
         : "Per crate. Bottle prices and purchase costs stay the same."}</p>
     </header>
-    {Object.hasOwn(messages,status) && <p role={status === "saved" ? "status" : "alert"}
-      className={`border-l-2 px-3 py-2 text-sm font-semibold ${status === "saved" ? "border-emerald-600" : "border-amber-600"}`}>{messages[status]}</p>}
+    {Object.hasOwn(messages,status) && <p role={status === "saved" || status === "reminder-added" || status === "reminder-removed" ? "status" : "alert"}
+      className={`border-l-2 px-3 py-2 text-sm font-semibold ${status === "saved" || status === "reminder-added" || status === "reminder-removed" ? "border-emerald-600" : "border-amber-600"}`}>{messages[status]}</p>}
     {prices === null ? <p role="status" className="border-t border-[var(--rule)] py-4 text-sm">Selling prices aren’t available right now.</p> : <>
+      {retailPending && <Link className="quiet-link text-sm" href={base + "?unit=bottle"}>Show all drinks</Link>}
       {selectedProduct ? <Link className="quiet-link text-sm" href={bottle ? base + "?unit=bottle" : base}>Show all drinks</Link>
       : <section className="space-y-2" aria-label="Search and filter drink prices">
         <div role="search" aria-label="Find a drink" className="flex items-center gap-1 border-b border-[var(--rule)] focus-within:border-[#307456]">
@@ -89,7 +97,7 @@ export function DepotSellingPricesView({ businessId, businessName, prices, initi
         {matches.map(p=>{
           const name = [p.name,p.size].filter(Boolean).join(" ");
           return <li key={p.id}>
-            <details className="group" open={(selectedProduct || pending || (bottle && Boolean(search))) && matches.length===1 ? true : undefined}>
+            <details className="group" open={(selectedProduct || pending || retailPending || (bottle && Boolean(search))) && matches.length===1 ? true : undefined}>
               <summary className="flex min-h-14 cursor-pointer list-none items-center gap-3 px-1 py-2 [&::-webkit-details-marker]:hidden">
                 <CustomerIcon name="crate" className="size-5 shrink-0 text-[var(--review-muted)]" />
                 <span className="min-w-0 flex-1 break-words text-sm font-semibold sm:text-base">{name}</span>
@@ -103,6 +111,7 @@ export function DepotSellingPricesView({ businessId, businessName, prices, initi
                 <input type="hidden" name="revision" value={p.revision ?? ""} />
                 <input type="hidden" name="q" value={search} />
                 {selectedProduct && <input type="hidden" name="product" value={p.id} />}
+                {retailPending && <input type="hidden" name="retailPending" value="1" />}
                 {pending && <input type="hidden" name="pending" value="1" />}
                 <label className="m-0 min-w-0 text-sm font-semibold">
                   {bottle ? "New retail bottle price (₦)" : "New crate price (₦)"}<span className="sr-only"> for {name}</span>
@@ -111,11 +120,20 @@ export function DepotSellingPricesView({ businessId, businessName, prices, initi
                 </label>
                 <button type="submit" className="primary min-h-11 w-full sm:w-auto">Save price</button>
               </form>
+              {bottle && retailReminderIds !== null && reminderAction && (p.price === null || p.price === 0) && (
+                <form action={reminderAction.bind(null,businessId,p.id,!reminders.has(p.id))} className="px-3 pb-3">
+                  {selectedProduct && <input type="hidden" name="product" value={p.id} />}
+                  {retailPending && <input type="hidden" name="retailPending" value="1" />}
+                  <button type="submit" className="quiet-link min-h-11 text-sm">
+                    {reminders.has(p.id) ? "Remove Home reminder" : "Remind me on Home"}
+                  </button>
+                </form>
+              )}
             </details>
           </li>;
         })}
       </ul> : <p role="status" className="border-y border-[var(--rule)] px-1 py-5 text-sm text-[var(--review-muted)]">
-        {selectedProduct ? "This drink is not available to price here." : search ? "No drinks match that search." : pending ? "All caught up. No drinks need a first selling price." : bottle ? "No active drinks are ready to price." : "No returnable crate drinks are ready to price."}
+        {retailPending && retailReminderIds === null ? "Couldn’t load Home reminders." : retailPending && !search ? "No bottle prices need attention." : selectedProduct ? "This drink is not available to price here." : search ? "No drinks match that search." : pending ? "All caught up. No drinks need a first selling price." : bottle ? "No active drinks are ready to price." : "No returnable crate drinks are ready to price."}
       </p>}
     </>}
   </main>;
