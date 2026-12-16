@@ -17,7 +17,7 @@ const label="org.depotflow.kong-material";
 const observed={Id:id,Image:image.Id,Config:{Labels:{[label]:plan.scope}},Path:"/bin/false",State:{Status:"created"},
   HostConfig:{NetworkMode:"none",LogConfig:{Type:"none"},PortBindings:{},Privileged:false},Mounts:plan.mounts};
 
-function fake({missing=false,mutant=false,brokenCreate=false,pullFailure=false,stillMissing=false,inspectError,wrongImage=false,imageOverride={}}={}){
+function fake({missing=false,mutant=false,brokenCreate=false,pullFailure=false,stillMissing=false,inspectError,wrongImage=false,imageOverride={},parse=false,parseExit=0}={}){
   let container=false, materials=false, sourceReads=0, warmed=false;
   const trace=[];
   const loadSource=async()=>{sourceReads++;return Buffer.from("offline fixture source marker");};
@@ -47,12 +47,27 @@ function fake({missing=false,mutant=false,brokenCreate=false,pullFailure=false,s
       if(brokenCreate)throw Error("create did not return ID");
       return id;
     }
-    if(op==="inspect")return sub==="--format"&&args[2]==="{{.Name}}"?"/"+plan.scope:
-      JSON.stringify(mutant?{...observed,Mounts:observed.Mounts.map(m=>({...m,RW:true}))}:observed);
+    if(op==="start"){
+      assert.equal(parse,true);
+      assert.deepEqual(args,["start","--attach",id]);
+      return "parse successful";
+    }
+    if(op==="inspect"){
+      if(args[2]==="{{.Name}}")return "/"+plan.scope;
+      if(args[2]==="{{json .State}}")return JSON.stringify({Status:"exited",ExitCode:parseExit});
+      if(mutant)return JSON.stringify({...observed,Mounts:observed.Mounts.map(m=>({...m,RW:true}))});
+      if(!parse)return JSON.stringify(observed);
+      const create=trace.find(x=>x[0]==="create");
+      const flags={};for(const f of ["--tmpfs","--entrypoint"])flags[f]=create[create.indexOf(f)+1];
+      return JSON.stringify({...observed,Path:flags["--entrypoint"],Args:create.slice(-2),
+        Config:{...observed.Config,User:"kong",Env:create.flatMap((x,i)=>x==="--env"?[create[i+1]]:[])},
+        HostConfig:{...observed.HostConfig,ReadonlyRootfs:create.includes("--read-only"),Memory:134217728,PidsLimit:32,
+          CapDrop:["ALL"],SecurityOpt:["no-new-privileges=true"],Tmpfs:{"/tmp":flags["--tmpfs"].slice(5)}}});
+    }
     if(op==="rm"){assert.deepEqual(args,["rm","--force","--volumes",id]);container=false;return "";}
     assert.fail("unexpected native operation");
   };
-  return {trace,run:(context=env,reviewedSinglePrewarm=false)=>proveHostedKongReadonlyFit({dir,env:context,docker,loadSource,stage,reviewedSinglePrewarm}),
+  return {trace,run:(context=env,reviewedSinglePrewarm=false)=>proveHostedKongReadonlyFit({dir,env:context,docker,loadSource,stage,reviewedSinglePrewarm,parseOnly:parse}),
     state:()=>({container,materials,sourceReads})};
 }
 
@@ -122,4 +137,29 @@ test("digest-only image is created by verified immutable ID with no tag call, or
   const b=fake({imageOverride:{RepoDigests:["foreign-canary"],Architecture:"arm64",RepoTags:["foreign-canary"]}});
   await assert.rejects(b.run(),/^Error: KONG_FIT image=kong stage=material reason=image rejected=digest,arch,tag$/u);
   assert.deepEqual(b.trace.map(x=>x[1]),["inspect"]);assert.equal(b.state().sourceReads,0);
+});
+
+const parseEnv={...env,DEPOTFLOW_KONG_PARSE_ONLY:"REVIEWED_OFFLINE_PARSE_ONLY"};
+
+test("offline parser starts once only after inspected immutable isolated create",async()=>{
+  const a=fake({parse:true});await a.run(parseEnv);
+  assert.deepEqual(a.state(),{container:false,materials:false,sourceReads:1});
+  assert.equal(a.trace.filter(x=>x[0]==="start").length,1);
+  const create=a.trace.find(x=>x[0]==="create");
+  assert.ok(create.includes("--read-only")&&create.includes("KONG_DATABASE=off"));
+  assert.ok(create.at(-1).includes("kong config parse")&&!create.at(-1).includes("kong start"));
+});
+
+test("offline parser fails closed on missing scope, bad mount or nonzero exit",async()=>{
+  for(const [opts,context,reason,starts] of [
+    [{parse:true},env,/stage=scope/u,0],
+    [{parse:true,mutant:true},parseEnv,/stage=inspection/u,0],
+    [{parse:true,parseExit:1},parseEnv,/stage=parse/u,1],
+  ]){
+    const a=fake(opts);
+    await assert.rejects(a.run(context),reason);
+    assert.equal(a.trace.filter(x=>x[0]==="start").length,starts);
+    assert.equal(a.state().container,false);
+    assert.equal(a.state().materials,false);
+  }
 });
