@@ -2286,7 +2286,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                     {cashChange ? (
                       <div id="sale-paid-error" className="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
                         <p className="font-semibold">Change to give back: {formatNaira(cashChange.change)}</p>
-                        <p className="mt-1">Give back {formatNaira(cashChange.change)} before tapping Review. The sale records only {formatNaira(cashChange.salePaid)}. If you still owe the change, don't continue.</p>
+                        <p className="mt-1">Give back {formatNaira(cashChange.change)} before tapping Review. The sale records only {formatNaira(cashChange.salePaid)}. If you still owe the change, don&apos;t continue.</p>
                       </div>
                     ) : paymentInputError && <p id="sale-paid-error" role="alert" className="mt-1 text-sm text-red-800">{paymentInputError}</p>}
                     {Number(draft.paid) === 0 && <p className="mt-1 text-xs text-stone-500">{walkIn ? "A walk-in sale must be paid in full." : "₦0 means the customer will pay later."}</p>}
