@@ -2163,9 +2163,11 @@ try{
      try {
        assert.equal((await phone.goto(app+"/businesses/"+second+"/sales")).status(),200);
        const form=phone.getByRole("region",{name:"Original depot checkout"});
-       await form.getByRole("button",{name:"Second Empties Customer",exact:true}).click();
+       await form.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
+       await form.getByRole("list",{name:"Choose a customer",exact:true})
+         .getByRole("button",{name:/^Second Empties Customer\b/}).click();
        await pickPrice(form,"Wholesale");
-       await form.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:label,exact:true}).click();
+       await form.getByRole("list",{name:"Available drinks to choose"}).getByRole("button").filter({has:phone.getByText(label,{exact:true})}).click();
        await form.getByLabel(/Whole crates/).fill("1");
        await form.getByRole("button",{name:"Add to sale",exact:true}).click();
        await form.getByRole("button",{name:"Next: Empty returns",exact:true}).click();
