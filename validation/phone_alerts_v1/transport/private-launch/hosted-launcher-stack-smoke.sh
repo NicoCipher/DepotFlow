@@ -11,6 +11,7 @@ umask 077
 case "${1:-}" in
   "") mode=stack ;;
   --pg17-fit-only) mode=pg17-fixture ;;
+  --pg17-sender-proof) mode=pg17-sender-proof ;;
   --kong-material-only) mode=kong-material ;;
   --kong-material-with-reviewed-prewarm) mode=kong-material-prewarm ;;
   --kong-auth-rest-proof) mode=kong-auth-rest-proof ;;
@@ -23,6 +24,39 @@ if [[ "$mode" == kong-material || "$mode" == kong-material-prewarm ]]; then
   kong_mode=cache-only
   [[ "$mode" != kong-material-prewarm ]] || kong_mode=reviewed-single-prewarm
   node validation/phone_alerts_v1/transport/private-launch/hosted-kong-material-fit.mjs "$private_root" "$kong_mode"
+  exit 0
+fi
+if [[ "$mode" == pg17-sender-proof ]]; then
+  [[ "${GITHUB_EVENT_NAME:-}" == pull_request && "${GITHUB_REPOSITORY:-}" == NicoCipher/DepotFlow &&
+     "${GITHUB_REF:-}" == refs/pull/451/merge &&
+     "${GITHUB_HEAD_REF:-}" == review/private-phone-operator-enrollment-runtime-20261215 &&
+     "${DEPOTFLOW_KONG_DRAFT_EVENT:-}" == true && "${CODESPACES:-}" != true &&
+     "${DEPOTFLOW_PG17_SYNTHETIC_CHILDREN:-}" == REVIEWED_ISOLATED_CHILDREN &&
+     "${DEPOTFLOW_PG17_SENDER_PROOF:-}" == REVIEWED_PG17_SINGLE_CLAIM_ONLY ]] || exit 1
+  node --input-type=module - "$private_root" <<'PGPROOF'
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
+import { cachedImages } from "./validation/phone_alerts_v1/transport/private-launch/cached-supabase-engine.mjs";
+const work=process.argv[2];
+const {tag,ref}=cachedImages.find(x=>x.tag==="public.ecr.aws/supabase/postgres:17.11.0.002");
+assert.match(ref,/^public\.ecr\.aws\/supabase\/postgres@sha256:[a-f0-9]{64}$/u);
+const docker=(args,timeout=8000)=>execFileSync("/usr/bin/docker",args,{timeout,encoding:"utf8",maxBuffer:500*1024,
+  stdio:["ignore","pipe","pipe"],cwd:work,env:{PATH:"/usr/bin:/bin",LC_ALL:"C",HOME:join(work,"home"),
+  DOCKER_CONFIG:join(work,"home"),DOCKER_HOST:"unix:///var/run/docker.sock"}}).trim();
+try { docker(["image","inspect","--format","{{.Id}}",ref]); }
+catch (e) {
+  const absent=("No such image: "+ref);
+  if(!["Error: "+absent,"Error response from daemon: "+absent,absent].includes(String(e?.stderr??"").trim()))
+    throw Error("PG17 cache inspection failed");
+  try { docker(["pull","--platform","linux/amd64",ref],100_000); }
+  catch { throw Error("Pinned PG17 fixture image is unavailable"); }
+}
+const image=JSON.parse(docker(["image","inspect","--format","{{json .}}",ref]));
+assert.ok(/^sha256:[a-f0-9]{64}$/u.test(image?.Id??"")&&image.Os==="linux"&&image.Architecture==="amd64"&&image.RepoDigests?.includes(ref));
+docker(["image","tag",image.Id,tag]);
+PGPROOF
+  node validation/phone_alerts_v1/transport/private-launch/hosted-phone-sender-pg-proof.mjs "$private_root"
   exit 0
 fi
 if [[ "$mode" == kong-auth-rest-proof ]]; then
