@@ -26,6 +26,7 @@ export type CheckoutRuntime = {
   readBalance(customerId: string, signal: AbortSignal): Promise<Response>;
   requestSaleReview(customerId:string,signal?:AbortSignal):Promise<SaleReviewResult & {depositRates?:CheckoutDepositRates|null}>;
   initialDepositRates?:CheckoutDepositRates|null;
+  rememberBlockedRetailPrice?(productId: string): Promise<boolean>;
   refreshDepositPrices?(): Promise<CheckoutDepositRates | null>;
   saveSale(requestId:string,draft:Parameters<typeof saveSale>[1],confirmed:ConfirmedDepotPayment):Promise<CheckoutSaveResponse>;
   recoverSale(requestId:string,draft:Parameters<typeof saveSale>[1]):Promise<CheckoutSaveResponse>;
