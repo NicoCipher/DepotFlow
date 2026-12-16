@@ -237,7 +237,7 @@ export function DepotDashboard({ businessId, businessName, ownerId, canResume, d
             note:`${retailPriceCount} ${retailPriceCount===1?"drink needs":"drinks need"} a bottle price`,
             href:`${base}/prices/manage?unit=bottle&retailPending=1` }] : []),
           ...(lowStockCount !== null && lowStockCount > 0 ? [{id:"low-stock", icon:"box" as const, title:"Low stock", action:"Check low stock", amount:lowStockCount,
-            note:`${lowStockCount} ${lowStockCount===1?"drink":"drinks"} at one crate or less`, href:`${base}/stock#stock-drinks`}] : []),
+            note:`${lowStockCount} ${lowStockCount===1?"drink":"drinks"} at one crate or less`, href:`${base}/stock?filter=low#stock-drinks`}] : []),
         ]}/></>}
     money={<Suspense fallback={<MoneyHighlights {...money} snapshot={null} loading/>}>
       <DepotTodayMoney {...money} today={today}/>

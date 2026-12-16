@@ -28,8 +28,10 @@ type Line = { kind: "drink" | "crate" | "bottle"; resource: string };
 
 export default async function NewDepotStockPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ businessId: string }>;
+  searchParams: Promise<{ filter?: string | string[] }>;
 }) {
   const { businessId } = await params;
   if (!isUuid(businessId)) notFound();
@@ -62,11 +64,9 @@ export default async function NewDepotStockPage({
     const prefix = `/businesses/${businessId}`;
     const family = familyResult.error ? null : parseBrewerySurplusRead(familyResult.data);
     const drinks = (products.data ?? []).map(p => ({ id: p.id, name: p.name, size: p.size, image: currentProductImage(p),
-      stock: p.stock?.total_bottles ?? null, purchaseOnly: p.is_active === false, units: p.bottles_per_crate, returnable: p.bottles_returnable,
-      price: p.is_active === false && p.bottles_returnable
-        ? `${prefix}/prices/manage?pending=1&q=${encodeURIComponent(p.name)}` : undefined,
-      receive: canReceive ? `${prefix}/stock/receive?drink=${p.id}` : undefined }));
-    return <StockOverview name={business.business_name} drinks={drinks} drinkCount={drinks.length}
+      stock: p.stock?.total_bottles ?? null, purchaseOnly: p.is_active === false, units: p.bottles_per_crate, returnable: p.bottles_returnable }));
+    const lowStockOnly = (await searchParams).filter === "low";
+    return <StockOverview key={lowStockOnly ? "low" : "all"} depotLowStock={lowStockOnly ? "low" : "all"} name={business.business_name} drinks={drinks} drinkCount={drinks.length}
       complete={family?.totals ?? null} crates={empties.crates} bottles={empties.bottles}
       purchasesEnabled={canReceive === true} emptiesLink={`${prefix}/stock/empties`} actions={<>
         {canReceive && <Link href={depotStockLinks(prefix).purchase} className="primary min-h-11 inline-flex items-center gap-2 px-4">
