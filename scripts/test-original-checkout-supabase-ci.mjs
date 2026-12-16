@@ -1912,14 +1912,17 @@ try{
          await form.getByRole("group",{name:"How the customer paid"}).getByRole("button",{name:"Cash",exact:true}).click();
          await form.getByRole("button",{name:"Full",exact:true}).click();
          await form.getByRole("button",{name:/^Review · Collect /}).click();
-         await form.getByRole("button",{name:"Continue to save",exact:true}).click();
+         const proceed=form.getByRole("button",{name:"Continue to save",exact:true});
          const method=form.getByLabel("How was the deposit paid?");
          if(takeDeposit){
+           await method.waitFor();
+           assert.equal(await proceed.isDisabled(),true,"Confirm the deposit before advancing");
            await method.selectOption("transfer");
            await form.getByRole("checkbox",{name:"I collected the "+format(deposit)+" deposit",exact:true}).check();
          }else{
            assert.equal(await method.count(),0,"Owing empties must not ask for refundable money");
          }
+         await proceed.click();
          assert.deepEqual(savedState(),baseline,"Review must not create a sale or movement");
          await form.getByRole("button",{name:"Confirm & save sale",exact:true}).click();
          await phone.getByRole("heading",{name:"Sale recorded",exact:true}).waitFor();
@@ -1933,8 +1936,10 @@ try{
          const amounts=JSON.parse(sql(`select json_build_array(total_amount,paid_amount,customer_id)
            from public.sales where id='${saleId}' and business_id='${depot}'`));
          assert.deepEqual(amounts,[price,price,noOpeningCustomer],"Refundable deposit must not add to drink totals");
-         assert.equal(sql(`select count(*) from private.sale_deposit_liabilities where sale_id='${saleId}'
-           and business_id='${depot}' and optional_checkout`),takeDeposit?"1":"0");
+         const liabilities=JSON.parse(sql(`select coalesce(json_agg(json_build_array(amount,payment_method,optional_checkout)),'[]')
+           from private.sale_deposit_liabilities where sale_id='${saleId}' and business_id='${depot}'`));
+         assert.deepEqual(liabilities,takeDeposit?[[deposit,"transfer",true]]:[],
+           "Only the chosen deposit amount and method may be recorded, exactly once");
          const after=savedState();
          assert.deepEqual(after,[baseline[0]+1,baseline[1]-item.units,false,baseline[3]+1]);
          await phone.reload();
