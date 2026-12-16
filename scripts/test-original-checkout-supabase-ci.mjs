@@ -9,7 +9,6 @@ import { chromium } from "playwright";
 import { checkShortageChoices } from "../validation/empties-settlement/signed-phone-cases.mjs";
 import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
 import { verifySavedPurchaseReceiptBrowser } from "./test-saved-purchase-receipt-browser.mjs";
-import { installPausedReturnUiOverlay } from "../docs/release-evidence/paused-return-recovery/phone-overlay.mjs";
 const api="http://127.0.0.1:54321",app="http://127.0.0.1:3000",db="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 assert.equal(process.env.GITHUB_ACTIONS,"true");
 assert.equal(process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,"I_VERIFY_SYNTHETIC_WRITES_ONLY");
@@ -69,11 +68,10 @@ if (runEmptiesFixture) {
 }
 let before=Number(sql("select count(*) from public.sales where business_id='"+depot+"'"));
 const route="/businesses/"+depot+"/sales";
-const restorePausedReturnUi=await installPausedReturnUiOverlay();
 assert.match(process.env.RUNNER_TEMP,/^\/home\/runner\/.+/);
 const homeTotalsControl=mkdtempSync(join(process.env.RUNNER_TEMP,"depotflow-home-"));
 const child=spawn(process.execPath,["--import","./scripts/fixtures/home-totals-delay.mjs","node_modules/next/dist/bin/next","dev","--hostname","127.0.0.1","--port","3000"],
- {stdio:"inherit",env:{...process.env,DEPOTFLOW_HOME_TOTALS_BROWSER_CONTROL:homeTotalsControl}});
+ {stdio:"inherit",env:{...process.env,DEPOTFLOW_HOME_TOTALS_BROWSER_CONTROL:homeTotalsControl,DEPOTFLOW_PAUSED_RETURN_CHECK_DEPOT:depot}});
 let b;
 try{
  let ready=false;
@@ -474,8 +472,18 @@ try{
  await p.reload();
  const homePath=app+`/businesses/${depot}`;
  assert.equal((await p.goto(homePath)).status(),200);
- const homePaused=p.getByRole("region",{name:"Needs attention",exact:true}).getByRole("link",{name:/Paused sales.*3 sales to finish/i});
- await homePaused.waitFor();
+ async function revealHomeAttentionLink(page,name){
+   const section=page.getByRole("region",{name:"Needs attention",exact:true});
+   const attached=section.getByRole("link",{name,includeHidden:true});
+   await attached.waitFor({state:"attached"});
+   if(!await attached.isVisible()){
+     await section.locator("details:not([open]) > summary").click();
+   }
+   const visible=section.getByRole("link",{name});
+   await visible.waitFor({state:"visible"});
+   return visible;
+ }
+ const homePaused=await revealHomeAttentionLink(p,/Paused sales.*3 sales to finish/i);
  assert.equal((await bPage.goto(homePath)).status(),404);
  assert.equal(await bPage.getByRole("link",{name:/Paused sales/i}).count(),0);
  await homePaused.click();
@@ -601,7 +609,9 @@ try{
    setFixtureRetailPrice("null");
    await blockedRetail.goto(app+"/businesses/"+depot);
    const pendingHref="/businesses/"+depot+"/prices/manage?unit=bottle&retailPending=1";
-   await blockedRetail.locator(`a[href="${pendingHref}"]`).first().click();
+   const retailPriceLink=await revealHomeAttentionLink(blockedRetail,/Missing retail bottle prices.*a bottle price/i);
+   assert.equal(await retailPriceLink.getAttribute("href"),pendingHref);
+   await retailPriceLink.click();
    await blockedRetail.waitForURL(app+pendingHref);
    await blockedRetail.getByRole("list",{name:"Retail bottle selling prices"})
      .getByText("Goldberg 60 cl",{exact:true}).waitFor();
@@ -622,7 +632,8 @@ try{
    assert.equal(await blockedForm.getByRole("heading",{name:"Quantity",exact:true}).count(),0);
    assert.equal(ordinaryStock(),ordinaryBefore);
    await blockedRetail.goto(app+"/businesses/"+depot);
-   await blockedRetail.locator(`a[href="/businesses/${depot}/prices/manage?unit=bottle&retailPending=1"]`).first().waitFor();
+   const stillPendingPrice=await revealHomeAttentionLink(blockedRetail,/Missing retail bottle prices.*a bottle price/i);
+   assert.equal(await stillPendingPrice.getAttribute("href"),pendingHref);
    setFixtureRetailPrice(String(retailPriceBefore));
    await blockedRetail.goto(app+pendingHref);
    await blockedRetail.getByRole("heading",{name:"Selling prices",exact:true}).waitFor();
@@ -2247,5 +2258,5 @@ try{
  }
 }finally{
  try{if(b) await b.close();}
- finally{child.kill();rmSync(homeTotalsControl,{recursive:true,force:true});await restorePausedReturnUi();}
+ finally{child.kill();rmSync(homeTotalsControl,{recursive:true,force:true});}
 }

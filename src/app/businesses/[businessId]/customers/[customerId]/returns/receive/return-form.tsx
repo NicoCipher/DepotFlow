@@ -5,7 +5,7 @@ import { withBoundedSaleDraftLock } from "@/domain/sale-draft-lock";
 import { CustomerIcon, type CustomerIconName } from "@/components/customer-icon";
 import { useEffect, useId, useRef, useState } from "react";
 import {fullSetGroups,planActualReturn,recordedReturnReceiptCopy,type ActualReturn,type CrateReturnCredit,type EmptyAgreement,type EmptyAgreementBalance,type OwedBottle,type ReturnBrewery} from "@/domain/customer-return-intake";
-import {saveCustomerActualReturn} from "./actions";
+import {saveCustomerActualReturn,checkHeldV2Return} from "./actions";
 
 function Count({ label,value,onChange,icon,legacy=false }:{label:string;value:string;onChange:(v:string)=>void;icon?:CustomerIconName;legacy?:boolean}){
   if(legacy)return <label className="flex! min-w-0 items-center justify-between gap-3 text-sm">
@@ -31,9 +31,9 @@ function AddLeftover({label,options,onAdd}:{label:string;options:{id:string;labe
   </div>;
 }
 
-export function ActualReturnForm({actorId,businessId,customerId,date,requestId,owed,bottleTypes,crateOptions,accountHref,agreementBalance=null,stockOnly=false,countsFirst=false,canUseV2=false,owedCrates=[],legacyPresentation=false}:{
+export function ActualReturnForm({actorId,businessId,customerId,date,requestId,owed,bottleTypes,crateOptions,accountHref,agreementBalance=null,stockOnly=false,countsFirst=false,canUseV2=false,owedCrates=[],legacyPresentation=false,checkHeldReturn=false}:{
   actorId:string;businessId:string;customerId:string;date:string;requestId:string;
-  owed:OwedBottle[];bottleTypes:string[];crateOptions:{id:string;label:string}[];accountHref:string;agreementBalance?:EmptyAgreementBalance|null;stockOnly?:boolean;countsFirst?:boolean;canUseV2?:boolean;owedCrates?:{crateId:string;quantity:number}[];legacyPresentation?:boolean;
+  owed:OwedBottle[];bottleTypes:string[];crateOptions:{id:string;label:string}[];accountHref:string;agreementBalance?:EmptyAgreementBalance|null;stockOnly?:boolean;countsFirst?:boolean;canUseV2?:boolean;owedCrates?:{crateId:string;quantity:number}[];legacyPresentation?:boolean;checkHeldReturn?:boolean;
 }){
   const [full,setFull]=useState<Partial<Record<ReturnBrewery,string>>>({});
   const [bare,setBare]=useState<Record<string,string>>({});
@@ -107,6 +107,12 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
     }
     busy.current=true;setSending(true);setError("");
     const locks=navigator.locks;
+    const checkingHeldV2=checkHeldReturn && Boolean(retry && pending.version===2);
+    if(checkingHeldV2 && !locks){
+      setError("Could not confirm which return is pending. Check it again.");
+      busy.current=false;setSending(false);return;
+    }
+    let checkedEpoch:string|null=null;
     const reviewedAtEpoch=reviewEpoch.current;
     const serialized=JSON.stringify(pending);
     const clear=async ()=>{
@@ -155,6 +161,16 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
             window.localStorage.setItem(epochKey,epoch);
             if(window.localStorage.getItem(epochKey)!==epoch)throw new Error("Return claim was not stored.");
           }
+          if(checkingHeldV2){
+            // The held entry is read in place: never normalize/rewrite its bytes.
+            if(current!==serialized){
+              setError("Could not confirm which return is pending. Check it again.");
+              return;
+            }
+            checkedEpoch=window.localStorage.getItem(epochKey);
+            claimed=true;
+            return;
+          }
           window.localStorage.setItem(key,serialized);
           if(window.localStorage.getItem(key)!==serialized)throw new Error("Pending return was not stored.");
           claimed=true;
@@ -166,7 +182,34 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
       busy.current=false;setSending(false);return;
     }
     try{
-      const result=await saveCustomerActualReturn({actorId,businessId,customerId,...pending});
+      const result=await (checkingHeldV2?checkHeldV2Return:saveCustomerActualReturn)({actorId,businessId,customerId,...pending});
+      if(checkingHeldV2 && !result.ok){
+        setError(result.message);
+        return;
+      }
+      if(result.ok && checkingHeldV2){
+        let accepted=false;
+        const accept=()=>{
+          const current=window.localStorage.getItem(key);
+          if(current!==serialized || window.localStorage.getItem(epochKey)!==checkedEpoch){
+            setRetry(current?JSON.parse(current):null);setReview(null);
+            setError("This pending return changed while checking. Check it again.");
+            return;
+          }
+          window.localStorage.removeItem(key);
+          if(window.localStorage.getItem(key)!==null)throw new Error("Pending return cleanup could not be confirmed.");
+          accepted=true;
+        };
+        try {
+          if(!locks)throw new Error("Cannot check held return without its browser lock.");
+          await withBoundedSaleDraftLock(locks,key,accept);
+        } catch {
+          setError("Could not confirm which return is pending. Check it again.");
+          return;
+        }
+        if(accepted){setSaved({...pending,stockPosted:true});setRetry(null);}
+        return;
+      }
       if(result.ok){
         setSaved({...pending,stockPosted:result.stockPosted});setRetry(null);await clear();
       } else{

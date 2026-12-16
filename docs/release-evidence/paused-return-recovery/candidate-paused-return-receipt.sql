@@ -24,8 +24,9 @@ begin
     join public.customers c on c.business_id=b.id and c.id=p_customer_id and c.archived_at is null
     where m.business_id=p_business_id and m.user_id=actor and m.member_kind='owner'
       and m.status='active' and b.status='active' and b.legacy_singleton is null
-      and not exists (
-        select 1 from private.customer_return_v2_gate g where g.business_id=b.id and g.enabled
+      -- A missing or unreadable configuration is not proof of an explicit pause.
+      and exists (
+        select 1 from private.customer_return_v2_gate g where g.business_id=b.id and g.enabled is false
       )
   ) then return null; end if;
 

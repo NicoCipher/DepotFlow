@@ -332,13 +332,17 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient, foreig
   assert.equal((await page.goto(`${depotHome}/stock`)).status(),200);
   const stockItem=page.getByRole("list",{name:"Drinks on hand",exact:true})
     .getByRole("listitem").filter({has:page.getByRole("heading",{name:"Medium Heineken",exact:true})});
-  await stockItem.getByRole("link",{name:"Set selling price for Medium Heineken",exact:true}).waitFor();
+  await stockItem.getByText("Selling price not set",{exact:true}).waitFor();
+  assert.equal(await stockItem.getByRole("link",{name:/^(?:Set selling price|Add stock)/}).count(),0,
+    "An unpriced drink in Current Stock must not expose an inline edit or purchase action.");
   assert.equal(readStock(sql),60,"An unpriced drink must still be in current stock.");
   assert.equal((await page.goto(depotHome)).status(),200);
   const attention=page.getByRole("region",{name:"Needs attention",exact:true});
   // This rehearsal signs in a new phone context. Seed only that exact signed-in
   // user's synthetic draft; the earlier checkout test separately covers real pause.
-  await attention.getByRole("link",{name:/^Needs attention: Set selling prices/}).waitFor();
+  const initialPrice=attention.getByRole("link",{name:/^(?:Needs attention: Set selling prices|Set prices:)/});
+  await initialPrice.waitFor();
+  assert.equal(await initialPrice.getAttribute("href"),`/businesses/${depot}/prices/manage?pending=1`);
   const fixtureOwner=await ownerClient.auth.getUser();
   assert.ifError(fixtureOwner.error);
   const draftOwner=fixtureOwner.data.user?.id;
@@ -530,7 +534,7 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient, foreig
       const stockBefore=Number(sql(`select coalesce((select quantity from public.empty_crate_stock where business_id='${depot}' and crate_type_id='${writerCrate}'),0)`));
       const receiptsBefore=Number(sql(`select count(*) from private.customer_return_v2_stock_receipts where business_id='${depot}'`));
       const identity=await verifyPausedReturnPhone({
-        page:customerReturn,sql,writerPage,depot,customer:writerCustomer,actorId:draftOwner,crate:writerCrate,
+        page:customerReturn,sql,writerPage,depot,customer:writerCustomer,actorId:draftOwner,crate:writerCrate,ownerClient,
       });
       const savedHeading=customerReturn.getByRole("heading",{name:"Return recorded",exact:true});
       await savedHeading.waitFor();
