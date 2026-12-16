@@ -17,7 +17,7 @@ const label="org.depotflow.kong-material";
 const observed={Id:id,Image:image.Id,Config:{Labels:{[label]:plan.scope}},Path:"/bin/false",State:{Status:"created"},
   HostConfig:{NetworkMode:"none",LogConfig:{Type:"none"},PortBindings:{},Privileged:false},Mounts:plan.mounts};
 
-function fake({missing=false,mutant=false,brokenCreate=false,pullFailure=false,stillMissing=false,inspectError,wrongImage=false,imageOverride={},parse=false,parseExit=0}={}){
+function fake({missing=false,mutant=false,brokenCreate=false,pullFailure=false,stillMissing=false,inspectError,wrongImage=false,imageOverride={},parse=false,parseExit=0,gateway=false,unsafeListen=false,gatewayMarker="gateway_https_success"}={}){
   let container=false, materials=false, sourceReads=0, warmed=false;
   const trace=[];
   const loadSource=async()=>{sourceReads++;return Buffer.from("offline fixture source marker");};
@@ -48,26 +48,28 @@ function fake({missing=false,mutant=false,brokenCreate=false,pullFailure=false,s
       return id;
     }
     if(op==="start"){
-      assert.equal(parse,true);
+      assert.ok(parse||gateway);
       assert.deepEqual(args,["start","--attach",id]);
-      return "parse successful";
+      return gateway ? gatewayMarker : "parse successful";
     }
     if(op==="inspect"){
       if(args[2]==="{{.Name}}")return "/"+plan.scope;
       if(args[2]==="{{json .State}}")return JSON.stringify({Status:"exited",ExitCode:parseExit});
       if(mutant)return JSON.stringify({...observed,Mounts:observed.Mounts.map(m=>({...m,RW:true}))});
-      if(!parse)return JSON.stringify(observed);
+      if(!parse&&!gateway)return JSON.stringify(observed);
       const create=trace.find(x=>x[0]==="create");
       const flags={};for(const f of ["--tmpfs","--entrypoint"])flags[f]=create[create.indexOf(f)+1];
+      const actualEnv=create.flatMap((x,i)=>x==="--env"?[create[i+1]]:[])
+        .map(pair=>unsafeListen&&pair.startsWith("KONG_PROXY_LISTEN=")?"KONG_PROXY_LISTEN=0.0.0.0:8443 ssl":pair);
       return JSON.stringify({...observed,Path:flags["--entrypoint"],Args:create.slice(-2),
-        Config:{...observed.Config,User:"kong",Env:create.flatMap((x,i)=>x==="--env"?[create[i+1]]:[])},
+        Config:{...observed.Config,User:"kong",Env:actualEnv},
         HostConfig:{...observed.HostConfig,ReadonlyRootfs:create.includes("--read-only"),Memory:134217728,PidsLimit:32,
           CapDrop:["ALL"],SecurityOpt:["no-new-privileges=true"],Tmpfs:{"/tmp":flags["--tmpfs"].slice(5)}}});
     }
     if(op==="rm"){assert.deepEqual(args,["rm","--force","--volumes",id]);container=false;return "";}
     assert.fail("unexpected native operation");
   };
-  return {trace,run:(context=env,reviewedSinglePrewarm=false)=>proveHostedKongReadonlyFit({dir,env:context,docker,loadSource,stage,reviewedSinglePrewarm,parseOnly:parse}),
+  return {trace,run:(context=env,reviewedSinglePrewarm=false)=>proveHostedKongReadonlyFit({dir,env:context,docker,loadSource,stage,reviewedSinglePrewarm,parseOnly:parse,gatewayOnly:gateway}),
     state:()=>({container,materials,sourceReads})};
 }
 
@@ -158,6 +160,32 @@ test("offline parser fails closed on missing scope, bad mount or nonzero exit",a
   ]){
     const a=fake(opts);
     await assert.rejects(a.run(context),reason);
+    assert.equal(a.trace.filter(x=>x[0]==="start").length,starts);
+    assert.equal(a.state().container,false);
+    assert.equal(a.state().materials,false);
+  }
+});
+
+const gatewayEnv={...env,DEPOTFLOW_KONG_LOOPBACK_HTTPS:"REVIEWED_CONTAINER_LOOPBACK_HTTPS"};
+
+test("one HTTPS gateway proof stays on loopback, authenticates its ephemeral TLS certificate, and cleans up",async()=>{
+  const a=fake({gateway:true});await a.run(gatewayEnv);
+  assert.deepEqual(a.state(),{container:false,materials:false,sourceReads:1});
+  const argv=a.trace.find(x=>x[0]==="create");
+  assert.equal(a.trace.filter(x=>x[0]==="start").length,1);
+  assert.ok(argv.includes("KONG_PROXY_LISTEN=127.0.0.1:8443 ssl"));
+  assert.ok(argv.includes("KONG_ADMIN_LISTEN=off")&&argv.includes("KONG_DATABASE=off"));
+  assert.ok(argv.at(-1).includes('tls:sslhandshake(nil, "depotflow-kong-material.invalid", true)'));
+  assert.ok(!argv.includes("--publish"));
+});
+
+test("gateway proof refuses dual mode, a non-loopback setting, or forged success",async()=>{
+  for(const [opts,ctx,reason,starts] of [
+    [{gateway:true,parse:true},gatewayEnv,/stage=scope/u,0],
+    [{gateway:true,unsafeListen:true},gatewayEnv,/stage=inspection/u,0],
+    [{gateway:true,gatewayMarker:"prefix gateway_https_success"},gatewayEnv,/stage=gateway/u,1],
+  ]){
+    const a=fake(opts);await assert.rejects(a.run(ctx),reason);
     assert.equal(a.trace.filter(x=>x[0]==="start").length,starts);
     assert.equal(a.state().container,false);
     assert.equal(a.state().materials,false);
