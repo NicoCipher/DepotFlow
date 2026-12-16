@@ -2,7 +2,7 @@
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { checkoutDraftStorage, type CheckoutDraftScope } from "@/domain/checkout-draft-scope";
 import { withBoundedSaleDraftLock } from "@/domain/sale-draft-lock";
-import { transitionSaleToReview } from "@/domain/sale-review-transition";
+import { transitionSaleToReview, type ReviewedSaleDraft } from "@/domain/sale-review-transition";
 import {
   emptySaleDraft,
   readSaleDraft,
@@ -120,7 +120,7 @@ export function useSaleDrafts(owner: string | CheckoutDraftScope) {
     // This is a local draft step, NOT a sale or financial database write.
     enterReview: (
       expectedDraft: SaleDraft,
-      reviewed: Pick<SaleDraft, "lines" | "businessDate">,
+      reviewed: ReviewedSaleDraft,
     ) => mutate((current) =>
       transitionSaleToReview(current, activeId, expectedDraft, reviewed, crypto.randomUUID()),
     ),

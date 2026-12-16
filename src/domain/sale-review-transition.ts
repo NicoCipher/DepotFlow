@@ -1,5 +1,10 @@
 import { updateActiveSale, type SaleDrafts } from "./sale-drafts.ts";
+import { returnedCashChange } from "./sale-payment.ts";
 import type { SaleDraft } from "./sale-builder.ts";
+
+export type ReviewedSaleDraft = Pick<SaleDraft, "lines" | "businessDate"> & {
+  returnedCashSaleTotal?: number;
+};
 
 /**
  * A Review response must only advance the EXACT payment and empties that
@@ -11,7 +16,7 @@ export function transitionSaleToReview(
   current: SaleDrafts,
   expectedId: string | null,
   expectedDraft: SaleDraft,
-  reviewed: Pick<SaleDraft, "lines" | "businessDate">,
+  reviewed: ReviewedSaleDraft,
   newId: string,
 ): SaleDrafts {
   const stored = current.active?.draft;
@@ -29,6 +34,8 @@ export function transitionSaleToReview(
       JSON.stringify(stored.multiMethods) !== JSON.stringify(original.multiMethods) ||
       JSON.stringify(stored.multiReceived) !== JSON.stringify(original.multiReceived) ||
       JSON.stringify(stored.multiOldDebt) !== JSON.stringify(original.multiOldDebt) ||
+      stored.optionalDepositKey !== original.optionalDepositKey ||
+      stored.oweEmptiesKey !== original.oweEmptiesKey ||
       stored.businessDate !== original.businessDate ||
       JSON.stringify(stored.lines) !== JSON.stringify(original.lines) ||
       JSON.stringify(stored.emptiesV2) !== JSON.stringify(original.emptiesV2)) {
@@ -36,9 +43,17 @@ export function transitionSaleToReview(
       "This sale changed while Review was checking. Your unfinished sale is safe. Check the payment and tap Review again.",
     );
   }
+  const cashChange = reviewed.returnedCashSaleTotal === undefined ? null : returnedCashChange({
+    method: stored.paymentMethod, mode: stored.paymentMode, amount: stored.paid,
+    saleTotal: reviewed.returnedCashSaleTotal, oldDebtPaid: stored.oldDebtPaid,
+    depositState: stored.optionalDepositKey === undefined ? "none" : "blocked",
+  });
+  if (reviewed.returnedCashSaleTotal !== undefined && !cashChange)
+    throw new Error("Check the cash received before reviewing this sale.");
   return updateActiveSale(current, expectedId, {
     lines: reviewed.lines,
     businessDate: reviewed.businessDate,
     step: "review",
+    ...(cashChange ? { paid: String(cashChange.salePaid) } : {}),
   }, newId);
 }
