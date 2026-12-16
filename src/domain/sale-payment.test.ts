@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { debtPaymentInputError, salePaymentTotals, paymentReviewIssue, needsClearHiddenOldDebtPayment, splitTenderShortfallChoices, splitPaymentFromReceived, oneMethodAmountsFromReceived, showPaymentMethodControls } from "./sale-payment.ts";
+import { debtPaymentInputError, salePaymentTotals, paymentReviewIssue, needsClearHiddenOldDebtPayment, splitTenderShortfallChoices, splitPaymentFromReceived, oneMethodAmountsFromReceived, showPaymentMethodControls, returnedCashChange } from "./sale-payment.ts";
 
 test("old debt is settled independently of today's sale", () => {
   assert.deepEqual(salePaymentTotals(12000, 8000, 5000, 3000), {
@@ -327,4 +327,15 @@ test("feature-off recovery remains visible for stored split drafts with zero or 
   assert.equal(showPaymentMethodControls({
     splitEnabled: false, paymentMode: "single", salePaid: "1000", oldDebtPaid: "0",
   }), true);
+});
+
+test("cash handed back is calculated separately from the sale and previous debt", () => {
+  const cash = { method: "cash", mode: "single", amount: "1500", saleTotal: 1100, oldDebtPaid: "0", depositState: "none" };
+  assert.deepEqual(returnedCashChange(cash), { cashReceived: 1500, salePaid: 1100, change: 400 });
+  for (const patch of [{method:"transfer"}, {method:"pos"}, {mode:"split"}, {mode:"multi"},
+    {oldDebtPaid:"1"}, {depositState:"ready"}, {depositState:"blocked"}, {amount:"2147483648"}, {amount:"1500.00"},
+    {amount:"1100"}, {amount:"1000"}, {saleTotal:1100.5}, {saleTotal:undefined}]) {
+    assert.equal(returnedCashChange({...cash,...patch}), null);
+  }
+  assert.throws(() => salePaymentTotals(1100, 1500, 0, 0), /cannot exceed/);
 });

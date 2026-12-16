@@ -22,7 +22,7 @@ import { ProductImage } from "@/components/product-image";
 import { SaleAddCustomerToggle, SaleCustomerSearch, SaleWalkInButton } from "./sale-customer-controls";
 import { SaleIcon } from "@/components/sale-icon";
 import { SalePriceCheck } from "@/components/sale-price-check";
-import { salePaymentTotals, debtPaymentInputError, paymentReviewIssue, needsClearHiddenOldDebtPayment, splitPaymentFromReceived, oneMethodAmountsFromReceived } from "@/domain/sale-payment";
+import { salePaymentTotals, debtPaymentInputError, paymentReviewIssue, needsClearHiddenOldDebtPayment, splitPaymentFromReceived, oneMethodAmountsFromReceived, returnedCashChange } from "@/domain/sale-payment";
 import { allocateSplitTender } from "@/domain/sale-tenders";
 import { allocateMultiTender, emptyMultiAmounts, multiPaymentFromReceived } from "@/domain/multi-tenders";
 import { MultiPaymentPanel } from "./multi-payment-panel";
@@ -787,6 +787,12 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const collectTotal=paymentBreakdown&&depotDeposit.state!=="blocked"
     ? scope.kind==="shop" ? paymentBreakdown.collectNow
       : sharedCheckoutCollectTotal(Number(draft.paid),Number(draft.oldDebtPaid),depotDeposit.state==="ready"?depotDeposit.amount:0)
+    : null;
+  const cashChange = scope.kind === "depot" && !runtime.readOnly && !saveUncertain
+    ? returnedCashChange({
+      method: draft.paymentMethod, mode: draft.paymentMode, amount: draft.paid,
+      saleTotal: total, oldDebtPaid: draft.oldDebtPaid, depositState: depotDeposit.state,
+    })
     : null;
   const splitLegsPreview = (() => {
     if (!splitEnabled || draft.paymentMode !== "split") return null;
@@ -2271,12 +2277,21 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                         aria-describedby={paymentInputError ? "sale-paid-error" : undefined}
                         onChange={(event) => update({ paid: event.target.value })} />
                       <button type="button" className="secondary min-h-11 shrink-0 px-3 text-sm"
-                        disabled={total === undefined}
+                        disabled={total === undefined || cashChange !== null}
                         onClick={() => total !== undefined && update({ paid: String(total) })}>
                         Full
                       </button>
                     </div>
-                    {paymentInputError && <p id="sale-paid-error" role="alert" className="mt-1 text-sm text-red-800">{paymentInputError}</p>}
+                    {cashChange ? (
+                      <div id="sale-paid-error" className="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+                        <p className="font-semibold">Change to give back: {formatNaira(cashChange.change)}</p>
+                        <p className="mt-1">The sale records only {formatNaira(cashChange.salePaid)}. Confirm only after giving the change back.</p>
+                        <button type="button" className="secondary mt-2 min-h-11 w-full"
+                          onClick={() => update({ paid: String(cashChange.salePaid) })}>
+                          I gave back {formatNaira(cashChange.change)}
+                        </button>
+                      </div>
+                    ) : paymentInputError && <p id="sale-paid-error" role="alert" className="mt-1 text-sm text-red-800">{paymentInputError}</p>}
                     {Number(draft.paid) === 0 && <p className="mt-1 text-xs text-stone-500">{walkIn ? "A walk-in sale must be paid in full." : "₦0 means the customer will pay later."}</p>}
                   </div>
                 )}

@@ -1322,39 +1322,45 @@ try{
  const due=walkin.getByRole("region",{name:"Current balances",exact:true}).locator('[data-balance-tone="due"]');
  await due.waitFor();
  for (const theme of ["light","dark"]) {
-   const ratios=await due.evaluate((tile,theme)=>{
-     document.documentElement.dataset.theme=theme;
-     // Use Chromium’s own CSS-color parser and sRGB conversion, including
-     // modern color functions; measure the visible composite, not CSS strings.
-     const canvas=document.createElement("canvas");
-     canvas.width=canvas.height=1;
-     const ctx=canvas.getContext("2d",{willReadFrequently:true});
-     if(!ctx) throw Error("Could not measure balance contrast");
-     const paint=color=>{
-       if(!CSS.supports("color",color)) throw Error("Invalid computed balance color");
-       ctx.fillStyle=color;
-       ctx.fillRect(0,0,1,1);
-     };
-     const luminance=()=>Array.from(ctx.getImageData(0,0,1,1).data).slice(0,3)
-       .map(n=>n/255).map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4)
-       .reduce((sum,n,i)=>sum+n*[.2126,.7152,.0722][i],0);
-     const surround=[];
-     for(let n=tile;n;n=n.parentElement) surround.unshift(getComputedStyle(n).backgroundColor);
-     const background=()=>{
-       ctx.clearRect(0,0,1,1);
-       paint("#fff");
-       surround.forEach(paint);
-       return luminance();
-     };
-     const label=tile.querySelector("[data-balance-label]");
-     if(!label) throw Error("Balance label missing");
-     return [tile,label].map(node=>{
-       const bg=background();
-       paint(getComputedStyle(node).color);
-       const text=luminance();
-       return (Math.max(text,bg)+.05)/(Math.min(text,bg)+.05);
-     });
-   },theme);
+   let ratios=null;
+   for(let retry=0;retry<15&&!ratios;retry++){
+     ratios=await due.evaluate(async(tile,theme)=>{
+       document.documentElement.dataset.theme=theme;
+       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+       if(!tile.isConnected||!tile.getClientRects().length)return null;
+       const label=tile.querySelector("[data-balance-label]");
+       const colors=label?[getComputedStyle(tile).color,getComputedStyle(label).color]:[];
+       if(colors.length!==2||colors.some(color=>!CSS.supports("color",color)))return null;
+       const canvas=document.createElement("canvas");
+       canvas.width=canvas.height=1;
+       const ctx=canvas.getContext("2d",{willReadFrequently:true});
+       if(!ctx)throw Error("Could not measure balance contrast");
+       const pixel=()=>ctx.getImageData(0,0,1,1).data;
+       const paint=color=>{ctx.fillStyle=color;ctx.fillRect(0,0,1,1);};
+       const luminance=()=>Array.from(pixel()).slice(0,3).map(n=>n/255)
+         .map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4)
+         .reduce((sum,n,i)=>sum+n*[.2126,.7152,.0722][i],0);
+       // Build the backdrop from the tile outward. An opaque tile needs
+       // no ancestor style, and an unresolved visible layer must retry.
+       ctx.globalCompositeOperation="destination-over";
+       for(let layer=tile;layer&&pixel()[3]<255;layer=layer.parentElement){
+         const color=getComputedStyle(layer).backgroundColor;
+         if(!CSS.supports("color",color))return null;
+         paint(color);
+       }
+       if(pixel()[3]<255)paint("#fff");
+       const backdrop=ctx.getImageData(0,0,1,1), bg=luminance();
+       ctx.globalCompositeOperation="source-over";
+       return colors.map(color=>{
+         ctx.putImageData(backdrop,0,0);
+         paint(color);
+         const text=luminance();
+         return (Math.max(text,bg)+.05)/(Math.min(text,bg)+.05);
+       });
+     },theme);
+     if(!ratios)await walkin.waitForTimeout(100);
+   }
+   assert.ok(ratios,`Could not resolve visible balance colors in ${theme}`);
    assert.ok(ratios.every(ratio=>ratio>=4.5),`Unreadable customer balance in ${theme}: ${ratios}`);
  }
  const togglePayment=walkin.getByRole("button",{name:"Record payment",exact:true});
@@ -2070,7 +2076,22 @@ try{
          const takeDeposit=choice==="deposit";
          await form.getByRole("button",{name:takeDeposit?"Continue with deposit":"Let customer owe the empties",exact:true}).click();
          await form.getByRole("group",{name:"How the customer paid"}).getByRole("button",{name:"Cash",exact:true}).click();
-         await form.getByRole("button",{name:"Full",exact:true}).click();
+         const tender=form.getByLabel(/Received for today's sale/);
+         const changeToReturn=form.getByRole("button",{name:"I gave back "+format(400),exact:true});
+         await tender.fill(String(price+400));
+         if(takeDeposit){
+           assert.equal(await changeToReturn.count(),0,"Deposit is paid separately; don't reuse that cash as change");
+           await form.getByRole("button",{name:"Full",exact:true}).click();
+         }else{
+           await changeToReturn.waitFor();
+           await form.getByRole("button",{name:"Fix payment details to continue",exact:true}).click();
+           await tender.waitFor();
+           assert.equal(await tender.evaluate(input=>input===document.activeElement),true,"Unconfirmed cash change must focus Payment instead of advancing");
+           assert.equal(await form.getByRole("button",{name:"Continue to save",exact:true}).count(),0);
+           assert.deepEqual(savedState(),baseline,"Unconfirmed change must not create a sale or movement");
+           await changeToReturn.click();
+           assert.equal(await tender.inputValue(),String(price));
+         }
          await form.getByRole("button",{name:/^Review · Collect /}).click();
          const proceed=form.getByRole("button",{name:"Continue to save",exact:true});
          const method=form.getByLabel("How was the deposit paid?");
