@@ -1917,8 +1917,10 @@ try{
          await phone.getByRole("link",{name:"View receipt",exact:true}).click();
          const receipt=phone.getByRole("heading",{name:"Sale receipt",exact:true});
          await receipt.waitFor();
-         const saleId=new URL(phone.url()).pathname.match(/\\/sales\\/([0-9a-f-]{36})\\/receipt$/)?.[1];
-         assert.ok(saleId);
+         const receiptPath=new URL(phone.url()).pathname.split("/");
+         assert.deepEqual(receiptPath.slice(-3).filter((_,index)=>index!==1),["sales","receipt"]);
+         const saleId=receiptPath.at(-2);
+         assert.match(saleId,/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
          const amounts=JSON.parse(sql(`select json_build_array(total_amount,paid_amount,customer_id)
            from public.sales where id='${saleId}' and business_id='${depot}'`));
          assert.deepEqual(amounts,[price,price,noOpeningCustomer],"Refundable deposit must not add to drink totals");
