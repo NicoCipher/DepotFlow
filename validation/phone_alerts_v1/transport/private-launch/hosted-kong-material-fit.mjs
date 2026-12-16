@@ -1,4 +1,4 @@
-// #451 may run only the pinned offline configuration parser, never a gateway service.
+// #451 may parse config or exercise HTTPS inside one isolated container; no ports are exposed.
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -17,6 +17,13 @@ const tmpOptions="rw,noexec,nosuid,nodev,size=33554432,mode=1777";
 const parseCommand='uid=$(/usr/bin/id -u); case "$uid" in ""|*[!0-9]*) exit 1;; esac; [ "$uid" -gt 0 ]; mkdir -m 700 /tmp/depotflow-kong-parse; exec /usr/local/bin/kong config parse /home/kong/kong.yml --prefix /tmp/depotflow-kong-parse';
 const parseArgs=["-ec",parseCommand];
 const parseConfig=["KONG_DATABASE=off","KONG_ANONYMOUS_REPORTS=off","KONG_PLUGINS=bundled"];
+const gatewayArgs=["-ec","uid=$(/usr/bin/id -u)\ncase \"$uid\" in \"\"|*[!0-9]*) exit 1;; esac\n[ \"$uid\" -gt 0 ]\np=/tmp/depotflow-kong-gateway\nmkdir -m 700 \"$p\"\ncd \"$p\"\nexport TMPDIR=\"$p\"\n/usr/local/bin/kong start --prefix \"$p\" >\"$p/start.log\" 2>&1 || { echo gateway_boot_failed; exit 1; }\ntrap '/usr/local/bin/kong stop --prefix \"$p\" >/dev/null 2>&1 || true' EXIT\ncat >\"$p/probe.lua\" <<'LUA'\nlocal function probe(req, expected, cors)\n  local tls = ngx.socket.tcp()\n  tls:settimeout(1500)\n  assert(tls:connect(\"127.0.0.1\", 8443))\n  assert(tls:sslhandshake(nil, \"depotflow-kong-material.invalid\", true))\n  assert(tls:send(req))\n  local status = assert(tls:receive(\"*l\"))\n  assert(status:match(\"^HTTP/1%.1 \" .. expected .. \" \"))\n  local found, done = false, false\n  for _ = 1, 24 do\n    local header = assert(tls:receive(\"*l\"))\n    if header == \"\" then done = true; break end\n    if header:lower():match(\"^access%-control%-allow%-origin:%s*%*%s*$\") then found = true end\n  end\n  assert(done and found == cors)\n  tls:close()\nend\nlocal base = \"Host: depotflow-kong-material.invalid\\r\\nConnection: close\\r\\n\"\nprobe(\"OPTIONS /auth/v1/verify HTTP/1.1\\r\\n\" .. base ..\n  \"Origin: https://depotflow-kong-material.invalid\\r\\nAccess-Control-Request-Method: GET\\r\\n\\r\\n\", \"200\", true)\nprobe(\"GET /__depotflow_missing_route__ HTTP/1.1\\r\\n\" .. base .. \"\\r\\n\", \"404\", false)\nngx.say(\"gateway_https_success\")\nLUA\nresult=$(resty --http-conf 'lua_ssl_trusted_certificate /home/kong/localhost.crt; lua_ssl_verify_depth 1;' \"$p/probe.lua\" 2>\"$p/probe.log\") || { echo gateway_probe_failed; exit 1; }\n[ \"$result\" = gateway_https_success ] || { echo gateway_probe_failed; exit 1; }\n/usr/local/bin/kong stop --prefix \"$p\" >\"$p/stop.log\" 2>&1 || { echo gateway_stop_failed; exit 1; }\ntrap - EXIT\nprintf '%s\\n' gateway_https_success"];
+const gatewayConfig=[...parseConfig,"KONG_DECLARATIVE_CONFIG=/home/kong/kong.yml",
+  "KONG_PROXY_LISTEN=127.0.0.1:8443 ssl","KONG_ADMIN_LISTEN=off","KONG_STATUS_LISTEN=off",
+  "KONG_STREAM_LISTEN=off","KONG_SSL_CERT=/home/kong/localhost.crt","KONG_SSL_CERT_KEY=/home/kong/localhost.key",
+  "KONG_NGINX_DAEMON=on","KONG_NGINX_WORKER_PROCESSES=1","KONG_MEM_CACHE_SIZE=16m",
+  "KONG_DNS_RESOLVER=127.0.0.1","KONG_PROXY_ACCESS_LOG=off"];
+
 
 function fail(stage,reason="other"){return Error("KONG_FIT image=kong stage="+stage+" reason="+reason);}
 export const evidenceScope=(e)=>e.GITHUB_ACTIONS==="true"&&e.RUNNER_ENVIRONMENT==="github-hosted"&&
@@ -36,9 +43,12 @@ export function cacheFailure(error,pull=false){
   return fail(stage,"other");
 }
 
-export async function proveHostedKongReadonlyFit({dir,env,docker,stage,loadSource,reviewedSinglePrewarm=false,parseOnly=false}){
+export async function proveHostedKongReadonlyFit({dir,env,docker,stage,loadSource,reviewedSinglePrewarm=false,parseOnly=false,gatewayOnly=false}){
   if(!pin||!evidenceScope(env)||!dirPattern.test(dir)||typeof reviewedSinglePrewarm!=="boolean"||
-    typeof parseOnly!=="boolean"||(parseOnly&&env.DEPOTFLOW_KONG_PARSE_ONLY!=="REVIEWED_OFFLINE_PARSE_ONLY"))throw fail("scope");
+    typeof parseOnly!=="boolean"||typeof gatewayOnly!=="boolean"||(parseOnly&&gatewayOnly)||
+    (parseOnly&&env.DEPOTFLOW_KONG_PARSE_ONLY!=="REVIEWED_OFFLINE_PARSE_ONLY")||
+    (gatewayOnly&&env.DEPOTFLOW_KONG_LOOPBACK_HTTPS!=="REVIEWED_CONTAINER_LOOPBACK_HTTPS"))throw fail("scope");
+  const native=parseOnly||gatewayOnly, args=gatewayOnly?gatewayArgs:parseArgs, config=gatewayOnly?gatewayConfig:parseConfig;
   const inspect=async()=>JSON.parse(await docker(["image","inspect","--format","{{json .}}",pin.ref],7_000));
   let image;
   try{image=await inspect();}
@@ -73,38 +83,44 @@ export async function proveHostedKongReadonlyFit({dir,env,docker,stage,loadSourc
       created=await docker(["create","--pull","never","--network","none","--log-driver","none",
         "--cap-drop","ALL","--security-opt","no-new-privileges=true","--no-healthcheck",
         "--name",plan.scope,"--label",scopeLabel+"="+plan.scope,
-        ...(parseOnly?["--read-only","--tmpfs",parseTmp+":"+tmpOptions,"--memory","128m","--pids-limit","32",
-          ...parseConfig.flatMap(x=>["--env",x]),"--entrypoint","/bin/sh"]:["--entrypoint","/bin/false"]),
+        ...(native?["--read-only","--tmpfs",parseTmp+":"+tmpOptions,"--memory","128m","--pids-limit","32",
+          ...config.flatMap(x=>["--env",x]),"--entrypoint","/bin/sh"]:["--entrypoint","/bin/false"]),
         ...plan.mounts.flatMap(m=>["--mount","type=bind,src="+m.Source+",dst="+m.Destination+",readonly"]),
-        plan.image,...(parseOnly?parseArgs:[])],12_000);
+        plan.image,...(native?args:[])],12_000);
     }catch{throw fail("create");}
     if(!id.test(created)||await owned()!==created)throw fail("identity");
     try{
       const actual=JSON.parse(await docker(["inspect","--format","{{json .}}",created],7_000));
-      if (!parseOnly) {
+      if (!native) {
         verifyCreatedKongReadonly(plan,{created,observed:actual});
         if(actual.Path!=="/bin/false")throw fail("inspection");
       } else {
         const host=actual.HostConfig, mounts=actual.Mounts??[];
         const memoryMounts=mounts.filter(m=>m.Type==="tmpfs");
         verifyCreatedKongReadonly(plan,{created,observed:{...actual,Mounts:mounts.filter(m=>m.Type!=="tmpfs")}});
-        if(actual.Path!=="/bin/sh" || JSON.stringify(actual.Args)!==JSON.stringify(parseArgs) ||
+        if(actual.Path!=="/bin/sh" || JSON.stringify(actual.Args)!==JSON.stringify(args) ||
           actual.Config?.User!=="kong" || host.ReadonlyRootfs!==true || host.Memory!==134217728 ||
           host.PidsLimit!==32 || !(host.CapDrop??[]).includes("ALL") ||
           !(host.SecurityOpt??[]).some(x=>x==="no-new-privileges=true"||x==="no-new-privileges") ||
           Object.keys(host.Tmpfs??{}).length!==1 || host.Tmpfs[parseTmp]!==tmpOptions ||
           memoryMounts.length>1 || memoryMounts.some(m=>m.Destination!==parseTmp) ||
-          !parseConfig.every(pair=>actual.Config.Env?.filter(
+          !config.every(pair=>actual.Config.Env?.filter(
             x=>x.startsWith(pair.split("=")[0]+"=")).join("")===pair)) throw fail("inspection");
       }
     }catch{throw fail("inspection");}
-    if(parseOnly){
+    if(native){
       if(await owned()!==created)throw fail("identity");
       let result;
-      try{result=await docker(["start","--attach",created],20_000);}
-      catch{throw fail("parse");}
+      try{result=await docker(["start","--attach",created],gatewayOnly?45_000:20_000);}
+      catch(error){
+        const reason=typeof error?.stdout==="string" ? error.stdout.trim() : "";
+        if(gatewayOnly&&/^gateway_(boot|probe|stop)_failed$/u.test(reason))throw fail("gateway-"+reason.split("_")[1]);
+        throw fail(gatewayOnly?"gateway":"parse");
+      }
       const state=JSON.parse(await docker(["inspect","--format","{{json .State}}",created],7_000));
-      if(state.Status!=="exited"||state.ExitCode!==0||!/^parse successful[.!]?$/imu.test(result))throw fail("parse");
+      if(state.Status!=="exited"||state.ExitCode!==0||state.OOMKilled===true||
+        !(gatewayOnly?result==="gateway_https_success":/^parse successful[.!]?$/imu.test(result)))
+        throw fail(gatewayOnly?"gateway":"parse");
     }
   }finally{
     let failed=false;
@@ -139,13 +155,16 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
     await proveHostedKongReadonlyFit({dir,env:process.env,docker,stage:stageKongReadonlyMaterial,
       reviewedSinglePrewarm:mode==="reviewed-single-prewarm",
       parseOnly:process.env.DEPOTFLOW_KONG_PARSE_ONLY==="REVIEWED_OFFLINE_PARSE_ONLY",
+      gatewayOnly:process.env.DEPOTFLOW_KONG_LOOPBACK_HTTPS==="REVIEWED_CONTAINER_LOOPBACK_HTTPS",
       loadSource:()=>readFile(new URL("./kong-upstream-v21190.fixture.txt",import.meta.url))});
-    console.log(process.env.DEPOTFLOW_KONG_PARSE_ONLY==="REVIEWED_OFFLINE_PARSE_ONLY"
+    console.log(process.env.DEPOTFLOW_KONG_LOOPBACK_HTTPS==="REVIEWED_CONTAINER_LOOPBACK_HTTPS"
+      ? "PASS: pinned non-root gateway served trusted HTTPS, allowed preflight, rejected an unknown route, and stopped inside its isolated container."
+      : process.env.DEPOTFLOW_KONG_PARSE_ONLY==="REVIEWED_OFFLINE_PARSE_ONLY"
       ? "PASS: offline non-root Kong configuration parse and cleanup; no gateway was started."
       : "PASS: exact cached Kong material, stopped read-only inspection and cleanup; Kong did not start.");
   }catch(error){
     const report=typeof error?.message==="string"&&
-      /^KONG_FIT image=kong stage=(?:scope|inspect|pull|material|identity|create|inspection|parse|cleanup) reason=(?:other|timeout|absent|image|scope|material|staging|cleanup|source)$/u.test(error.message)
+      /^KONG_FIT image=kong stage=(?:scope|inspect|pull|material|identity|create|inspection|parse|gateway|gateway-boot|gateway-probe|gateway-stop|cleanup) reason=(?:other|timeout|absent|image|scope|material|staging|cleanup|source)$/u.test(error.message)
       ?error.message:
         typeof error?.message==="string"&&/^KONG_FIT image=kong stage=material reason=image rejected=(?:id|digest|os|arch|user|tag)(?:,(?:id|digest|os|arch|user|tag)){0,5}$/u.test(error.message)
           ?error.message:"KONG_FIT image=kong stage=scope reason=other";
