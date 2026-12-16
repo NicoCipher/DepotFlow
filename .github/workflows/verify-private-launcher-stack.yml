@@ -28,8 +28,8 @@ jobs:
                 "$GITHUB_REF" == refs/pull/451/merge &&
                 "$GITHUB_HEAD_REF" == review/private-phone-operator-enrollment-runtime-20261215 ]]; then
             [[ "$DEPOTFLOW_KONG_DRAFT_EVENT" == true ]] || exit 1
-            printf '%s\n' 'Scope: offline configuration parse only. No gateway service or phone.'
-            export DEPOTFLOW_KONG_PARSE_ONLY=REVIEWED_OFFLINE_PARSE_ONLY
+            printf '%s\n' 'Scope: HTTPS only inside one isolated container. No host access, login or phone.'
+            export DEPOTFLOW_KONG_LOOPBACK_HTTPS=REVIEWED_CONTAINER_LOOPBACK_HTTPS
             args=(--kong-material-with-reviewed-prewarm)
           fi
           bash validation/phone_alerts_v1/transport/private-launch/hosted-launcher-stack-smoke.sh "${args[@]}"
