@@ -1,6 +1,7 @@
 import { customerEmptiesRpc } from "@/lib/depot/customer-empties-access";
 import { readSalePayments } from "@/lib/depot/sale-payments";
 import { getDepotPageSession, readDepotPageMemberships, depotPageSalesAvailable, readPageOriginalPilotAccess } from "@/lib/businesses/depot-page-session";
+import { DEPOT_HOME_STOCK_LIMIT, depotLowStockCount } from "@/domain/depot-low-stock-attention";
 import { readDepotMissingRetailPrices } from "@/lib/businesses/depot-missing-retail-prices";
 import { parseOwnerStartingStock } from "@/domain/owner-starting-stock";
 import Link from "next/link";
@@ -48,7 +49,7 @@ export default async function DepotHome({ params }: {
       const checkout = result.error || allocations.failed ? null : summarizeDepotSalesDay(businessId, result.data, result.count);
       return checkout ? { ...checkout, paid: (Math.round(checkout.paid * 100) + (allocations.data?.dayAmount ?? 0) * 100) / 100 } : null;
     }).catch(() => null);
-    const [canSell, receiving, payment, intake, originalAccess, firstPrices, retailPrices] = await Promise.all([
+    const [canSell, receiving, payment, intake, originalAccess, firstPrices, retailPrices, lowStock] = await Promise.all([
       depotPageSalesAvailable(supabase, businessId),
       supabase.rpc("can_receive_business_stock", { p_business_id: businessId }),
       supabase.rpc("can_record_business_customer_payment", { p_business_id: businessId }),
@@ -56,6 +57,10 @@ export default async function DepotHome({ params }: {
       readPageOriginalPilotAccess(supabase, businessId),
       readPriceAttention("owner_depot_first_crate_price_count", { p_business_id: businessId }),
       readDepotMissingRetailPrices(supabase, businessId),
+      supabase.from("products")
+        .select("id,business_id,is_active,bottles_returnable,bottles_per_crate,stock!stock_product_id_fkey(product_id,total_bottles)", { count: "exact" })
+        .eq("business_id", businessId).eq("is_active", true).eq("bottles_returnable", true)
+        .order("id").limit(DEPOT_HOME_STOCK_LIMIT),
     ]);
     const dayLabel = new Intl.DateTimeFormat("en-NG", {
       timeZone: "Africa/Lagos", weekday: "long", day: "numeric", month: "long",
@@ -64,6 +69,7 @@ export default async function DepotHome({ params }: {
       canSwitch={owned.length > 1} dayLabel={dayLabel} today={today}
       firstPriceCount={!firstPrices.error && typeof firstPrices.data === "number" && Number.isSafeInteger(firstPrices.data) && firstPrices.data > 0 ? firstPrices.data : 0}
       retailPriceCount={retailPrices?.length ?? 0}
+      lowStockCount={lowStock.error ? null : depotLowStockCount(businessId, lowStock.data, lowStock.count)}
       canReceive={!receiving.error && receiving.data === true}
       canPay={!payment.error && payment.data === true}
       canIntake={!intake.error && intake.data === true} />;
