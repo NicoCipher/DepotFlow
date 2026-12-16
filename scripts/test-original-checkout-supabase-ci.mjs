@@ -544,27 +544,28 @@ try{
      for(const enabled of [false,true]) {
        sql(`update private.empties_settlement_checkout_pilot
          set business_id='${depot}',enabled=${enabled} where singleton`);
-       const phone=await signIn("rehearsal-owner-a@example.test");
-       const mobile=phone.getByRole("region",{name:"Original depot checkout"});
-       try {
-         await checkShortageChoices({
-           env:process.env, appUrl:app, depot, page:phone, surface:mobile, read:baseline, enabled,
-           openEmpties:async()=>{
+       await checkShortageChoices({
+         env:process.env, appUrl:app, depot, read:baseline, enabled,
+         openEmpties:async()=>{
+           // A page navigation does not clear a resume draft. Give each case
+           // a new signed context so the preceding case cannot steer it.
+           const phone=await signIn("rehearsal-owner-a@example.test");
+           const mobile=phone.getByRole("region",{name:"Original depot checkout"});
+           try {
              assert.equal((await phone.goto(rehearsal)).status(),200);
-             const cancel=mobile.getByRole("button",{name:"Cancel sale",exact:true});
-             if(await cancel.count()){
-               await cancel.click();
-               await mobile.getByRole("button",{name:"Discard sale",exact:true}).click();
-             }
              await mobile.getByRole("button",{name:/No Opening Balance/}).click();
              await pickPrice(mobile,"Wholesale");
              await mobile.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:ordinaryName}).click();
              await mobile.getByLabel(/Whole crates/).fill("1");
              await mobile.getByRole("button",{name:"Add to sale",exact:true}).click();
              await mobile.getByRole("button",{name:"Next: Empty returns"}).click();
-           },
-         });
-       } finally { await phone.context().close(); }
+             return {page:phone,surface:mobile};
+           } catch(error) {
+             await phone.context().close();
+             throw error;
+           }
+         },
+       });
      }
      console.log("PASS: missing empties offer both choices only for the selected disposable depot.");
    } finally {

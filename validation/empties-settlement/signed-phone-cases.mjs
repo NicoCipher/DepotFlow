@@ -19,50 +19,54 @@ function requireDisposable(env, appUrl, depot) {
 // read() must snapshot only that fixture's sale/deposit/obligation counts,
 // selected product stock and customer settings, never production.
 export async function checkShortageChoices({
-  env, appUrl, depot, page, surface, openEmpties, read, enabled,
+  env, appUrl, depot, openEmpties, read, enabled,
 }) {
   requireDisposable(env, appUrl, depot);
-  const owe = surface.getByRole("button", { name: "Let customer owe the empties", exact: true });
-  const deposit = surface.getByRole("button", { name: "Continue with deposit", exact: true });
-  const answer = name => surface.getByRole("group", { name: "Empties returned", exact: true })
-    .getByRole("button", { name, exact: true });
   for (const mode of ["All returned", "Nothing returned", "Something different"]) {
     const before = await read();
-    await openEmpties(page);
-    const actual = new URL(page.url());
-    assert.equal(actual.origin, new URL(appUrl).origin);
-    assert.equal(actual.pathname, `/businesses/${depot}/sales`);
-    await surface.getByRole("heading", { name: "Empties", exact: true }).waitFor();
-    assert.equal(await owe.count(), 0);
-    assert.equal(await deposit.count(), 0);
-    await answer(mode).click();
-    const edited = mode === "Something different";
-    const counted = surface.getByRole("region", { name: "Count what came back", exact: true });
-    if (edited) {
-      await counted.waitFor();
-      assert.equal(await owe.count(), 0, "Opening the count editor alone does not make a shortage");
-      assert.equal(await deposit.count(), 0);
-      const input = counted.getByLabel(/^Empty bottles · /);
-      assert.equal(await input.count(),1,"One returnable drink is required in this fixture");
-      const expected = Number(await input.inputValue());
-      assert.ok(Number.isInteger(expected) && expected >= 2);
-      await input.fill(String(expected - 1));
-    }
-    if (mode !== "All returned" && enabled) {
-      await owe.waitFor();
-      await deposit.waitFor();
-      assert.equal(await owe.isEnabled(), true);
-      assert.equal(await deposit.isEnabled(), true);
-      if (edited) {
-        const [editor,choice] = await Promise.all([counted.boundingBox(),deposit.boundingBox()]);
-        assert.ok(editor && choice && choice.y >= editor.y + editor.height - 1,
-          "The choice must come below the actual-return editor");
-      }
-    } else {
+    const { page, surface } = await openEmpties();
+    try {
+      const actual = new URL(page.url());
+      assert.equal(actual.origin, new URL(appUrl).origin);
+      assert.equal(actual.pathname, `/businesses/${depot}/sales`);
+      const owe = surface.getByRole("button", { name: "Let customer owe the empties", exact: true });
+      const deposit = surface.getByRole("button", { name: "Continue with deposit", exact: true });
+      const answer = name => surface.getByRole("group", { name: "Empties returned", exact: true })
+        .getByRole("button", { name, exact: true });
+      await surface.getByRole("heading", { name: "Empties", exact: true }).waitFor();
       assert.equal(await owe.count(), 0);
       assert.equal(await deposit.count(), 0);
+      await answer(mode).click();
+      const edited = mode === "Something different";
+      const counted = surface.getByRole("region", { name: "Count what came back", exact: true });
+      if (edited) {
+        await counted.waitFor();
+        assert.equal(await owe.count(), 0, "Opening the count editor alone does not make a shortage");
+        assert.equal(await deposit.count(), 0);
+        const input = counted.getByLabel(/^Empty bottles · /);
+        assert.equal(await input.count(),1,"One returnable drink is required in this fixture");
+        const expected = Number(await input.inputValue());
+        assert.ok(Number.isInteger(expected) && expected >= 2);
+        await input.fill(String(expected - 1));
+      }
+      if (mode !== "All returned" && enabled) {
+        await owe.waitFor();
+        await deposit.waitFor();
+        assert.equal(await owe.isEnabled(), true);
+        assert.equal(await deposit.isEnabled(), true);
+        if (edited) {
+          const [editor,choice] = await Promise.all([counted.boundingBox(),deposit.boundingBox()]);
+          assert.ok(editor && choice && choice.y >= editor.y + editor.height - 1,
+            "The choice must come below the actual-return editor");
+        }
+      } else {
+        assert.equal(await owe.count(), 0);
+        assert.equal(await deposit.count(), 0);
+      }
+      assert.deepEqual(await read(), before, "Choosing what came back must not write anything");
+    } finally {
+      await page.context().close();
     }
-    assert.deepEqual(await read(), before, "Choosing what came back must not write anything");
   }
 }
 
