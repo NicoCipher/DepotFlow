@@ -474,6 +474,15 @@ try{
  await p.reload();
  const homePath=app+`/businesses/${depot}`;
  assert.equal((await p.goto(homePath)).status(),200);
+ const revealHomeTask=async (page,href)=>{
+   const attention=page.getByRole("region",{name:"Needs attention",exact:true});
+   const task=attention.locator(`a[href="${href}"]`).first();
+   await task.waitFor({state:"attached"});
+   if(!await task.isVisible()) await attention.locator("details:not([open]) > summary").click();
+   await task.waitFor();
+   return task;
+ };
+ await revealHomeTask(p,`/businesses/${depot}/sales?paused=1`);
  const homePaused=p.getByRole("region",{name:"Needs attention",exact:true}).getByRole("link",{name:/Paused sales.*3 sales to finish/i});
  await homePaused.waitFor();
  assert.equal((await bPage.goto(homePath)).status(),404);
@@ -581,6 +590,60 @@ try{
          },
        });
      }
+     // No assumption about other catalogue rates: remove only the disposable
+     // depot's single-bottle rate, exercise one exact bottle shortage, then restore.
+     const fixtureOwner=sql(`select user_id from private.business_memberships
+       where business_id='${depot}' and member_kind='owner' and status='active'`);
+     assert.match(fixtureOwner,/^[0-9a-f-]{36}$/);
+     const fixtureCrates=pricedRates.crates.map(({crateTypeId,completeAmount,crateOnlyAmount})=>({crateTypeId,completeAmount,crateOnlyAmount}));
+     for(const x of fixtureCrates) assert.match(x.crateTypeId,/^[0-9a-f-]{36}$/);
+     const setBottleRate=async amount=>{
+       assert.ok(amount===null || Number.isSafeInteger(amount));
+       const {data:current,error}=await clients.get(depot).rpc("owner_checkout_deposit_rates",{p_business_id:depot});
+       assert.ifError(error);
+       assert.ok(Number.isSafeInteger(current?.revision));
+       sql(`begin;
+         select set_config('request.jwt.claim.sub','${fixtureOwner}',true);
+         select private.save_owner_depot_deposit_terms('${depot}',${current.revision},${amount},
+           '${JSON.stringify(fixtureCrates)}');
+         commit;`);
+       const {data:after,error:afterError}=await clients.get(depot).rpc("owner_checkout_deposit_rates",{p_business_id:depot});
+       assert.ifError(afterError);
+       assert.equal(after?.bottleAmount,amount);
+     };
+     let noRate;
+     try {
+       await setBottleRate(null);
+       const before=await baseline();
+       noRate=await signIn("rehearsal-owner-a@example.test");
+       assert.equal((await noRate.goto(rehearsal)).status(),200);
+       const surface=noRate.getByRole("region",{name:"Original depot checkout"});
+       await surface.getByRole("button",{name:/No Opening Balance/}).click();
+       await pickPrice(surface,"Wholesale");
+       await surface.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:pricedName}).click();
+       await surface.getByLabel(/Whole crates/).fill("1");
+       await surface.getByRole("button",{name:"Add to sale",exact:true}).click();
+       await surface.getByRole("button",{name:"Next: Empty returns"}).click();
+       await surface.getByRole("button",{name:"Something different",exact:true}).click();
+       const input=surface.getByRole("region",{name:"Count what came back",exact:true})
+         .getByRole("textbox",{name:/^Empty bottles · /});
+       const expected=Number(await input.inputValue());
+       assert.ok(Number.isSafeInteger(expected)&&expected>=2);
+       await input.fill(String(expected-1));
+       const quote=surface.getByRole("region",{name:"Refundable deposit",exact:true});
+       await quote.getByRole("button",{name:"Let customer owe the empties",exact:true}).waitFor();
+       assert.equal(await quote.getByRole("button",{name:"Continue with deposit",exact:true}).count(),0);
+       const why=quote.getByText("Set the deposit price for one missing bottle.",{exact:true});
+       assert.equal(await why.isVisible(),true,"Displayed deposit reason: "+(await quote.innerText()).slice(0,260));
+       const rateLink=quote.getByRole("link",{name:"Open deposit prices",exact:true});
+       assert.equal(await rateLink.getAttribute("href"),"/businesses/"+depot+"/deposit-prices");
+       assert.equal(await rateLink.getAttribute("target"),"_blank");
+       assert.deepEqual(await baseline(),before,"Reading missing deposit prices must not write a sale or deposit");
+     } finally {
+       if(noRate) await noRate.context().close();
+       await setBottleRate(pricedRates.bottleAmount);
+     }
+     console.log("PASS: optional deposit explains missing fixture prices and keeps the owe choice available.");
      console.log("PASS: missing empties offer both choices only for the selected disposable depot.");
    } finally {
      sql(`update private.empties_settlement_checkout_pilot set enabled=false where business_id='${depot}'`);
@@ -601,7 +664,7 @@ try{
    setFixtureRetailPrice("null");
    await blockedRetail.goto(app+"/businesses/"+depot);
    const pendingHref="/businesses/"+depot+"/prices/manage?unit=bottle&retailPending=1";
-   await blockedRetail.locator(`a[href="${pendingHref}"]`).first().click();
+   await (await revealHomeTask(blockedRetail,pendingHref)).click();
    await blockedRetail.waitForURL(app+pendingHref);
    await blockedRetail.getByRole("list",{name:"Retail bottle selling prices"})
      .getByText("Goldberg 60 cl",{exact:true}).waitFor();
@@ -622,7 +685,7 @@ try{
    assert.equal(await blockedForm.getByRole("heading",{name:"Quantity",exact:true}).count(),0);
    assert.equal(ordinaryStock(),ordinaryBefore);
    await blockedRetail.goto(app+"/businesses/"+depot);
-   await blockedRetail.locator(`a[href="/businesses/${depot}/prices/manage?unit=bottle&retailPending=1"]`).first().waitFor();
+   await revealHomeTask(blockedRetail,pendingHref);
    setFixtureRetailPrice(String(retailPriceBefore));
    await blockedRetail.goto(app+pendingHref);
    await blockedRetail.getByRole("heading",{name:"Selling prices",exact:true}).waitFor();
@@ -1261,13 +1324,35 @@ try{
  for (const theme of ["light","dark"]) {
    const ratios=await due.evaluate((tile,theme)=>{
      document.documentElement.dataset.theme=theme;
-     const luminance=(color)=>color.match(/\d+(?:\.\d+)?/g).slice(0,3).map(Number)
+     // Use Chromium’s own CSS-color parser and sRGB conversion, including
+     // modern color functions; measure the visible composite, not CSS strings.
+     const canvas=document.createElement("canvas");
+     canvas.width=canvas.height=1;
+     const ctx=canvas.getContext("2d",{willReadFrequently:true});
+     if(!ctx) throw Error("Could not measure balance contrast");
+     const paint=color=>{
+       if(!CSS.supports("color",color)) throw Error("Invalid computed balance color");
+       ctx.fillStyle=color;
+       ctx.fillRect(0,0,1,1);
+     };
+     const luminance=()=>Array.from(ctx.getImageData(0,0,1,1).data).slice(0,3)
        .map(n=>n/255).map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4)
        .reduce((sum,n,i)=>sum+n*[.2126,.7152,.0722][i],0);
-     const background=luminance(getComputedStyle(tile).backgroundColor);
-     return [tile,tile.querySelector("[data-balance-label]")].map(node=>{
-       const text=luminance(getComputedStyle(node).color);
-       return (Math.max(text,background)+.05)/(Math.min(text,background)+.05);
+     const surround=[];
+     for(let n=tile;n;n=n.parentElement) surround.unshift(getComputedStyle(n).backgroundColor);
+     const background=()=>{
+       ctx.clearRect(0,0,1,1);
+       paint("#fff");
+       surround.forEach(paint);
+       return luminance();
+     };
+     const label=tile.querySelector("[data-balance-label]");
+     if(!label) throw Error("Balance label missing");
+     return [tile,label].map(node=>{
+       const bg=background();
+       paint(getComputedStyle(node).color);
+       const text=luminance();
+       return (Math.max(text,bg)+.05)/(Math.min(text,bg)+.05);
      });
    },theme);
    assert.ok(ratios.every(ratio=>ratio>=4.5),`Unreadable customer balance in ${theme}: ${ratios}`);

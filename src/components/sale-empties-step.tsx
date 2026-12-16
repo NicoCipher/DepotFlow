@@ -244,7 +244,6 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
   const crateIssues = result ? crateReturnIssues(result, catalog) : [];
   const depositBlocked =
     Boolean(customer?.empties_deposit_required) && shortages.length > 0 && !(result && allowDepositCheckout?.(result));
-  const scopedDepositIssue = depositBlocked && result ? describeDepositIssue?.(result) : null;
   const missingDepositSetup =
     depositBlocked && !describeDepositIssue && result ? depositSetupIssues(result, catalog) : [];
 
@@ -316,6 +315,8 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
     (quoteDepositAmount && requiredDeposit || (optionalDepositOffer || oweEmptiesOffer) && customer));
   const oneOffOffer = showDepositHere && !requiredDeposit && result && canEnterPayment
     ? optionalDepositOffer?.(result) ?? null : null;
+  const scopedDepositIssue = result && (depositBlocked || (showDepositHere && oweOffer && !oneOffOffer))
+    ? describeDepositIssue?.(result) : null;
   const depositAmount = showDepositHere && result && canEnterPayment
     ? requiredDeposit ? quoteDepositAmount?.(result) ?? null : oneOffOffer?.amount ?? null : null;
   const startPayment = (choice?: string, oweKey?: string) => {
