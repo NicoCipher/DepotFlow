@@ -4,6 +4,7 @@ import { useMemo,useState,useTransition } from "react";
 import { useSaleDrafts } from "@/components/sale-draft-session";
 import { WALK_IN } from "@/domain/walk-in-sale";
 import { isUuid } from "@/domain/ids";
+import { rememberBlockedRetailPrice } from "../prices/manage/actions";
 import { CheckoutScreen } from "@/components/sale-builder";
 import type { ExactCheckoutPriceVersion } from "@/domain/exact-checkout-review";
 import type { CheckoutRuntime } from "@/components/checkout-runtime";
@@ -29,6 +30,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
       exactPriceVersion: exactPriceVersion ?? undefined,
       initialDepositRates:depositRates,
       optionalDepositEnabled:pilot&&optionalDepositEnabled,
+      rememberBlockedRetailPrice:pilot ? (productId)=>rememberBlockedRetailPrice(businessId,productId,sessionOwnerId) : undefined,
       refreshDepositPrices: async () => (await requestSharedDepotReview(scope,null)).depositRates,
       refreshSaleCatalog:async()=>({catalog:(await requestSharedDepotReview(scope,null)).catalog}),
       readBalance:async(customerId,signal)=>{

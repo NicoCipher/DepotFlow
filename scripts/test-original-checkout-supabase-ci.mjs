@@ -587,6 +587,41 @@ try{
    }
  }
 
+ // A real signed owner encounters one blocked Retail drink. Browsing the
+ // Retail list alone must not create reminders for the rest of the catalogue.
+ const blockedRetail=await signIn("rehearsal-owner-a@example.test");
+ const retailPriceBefore=Number(sql("select bottle_price from public.products where id='"+ordinaryProduct+"'"));
+ assert.ok(Number.isSafeInteger(retailPriceBefore)&&retailPriceBefore>0);
+ const setFixtureRetailPrice=(value)=>sql(`begin;
+   alter table public.products disable trigger legacy_scope_business_write;
+   update public.products set bottle_price=${value} where id='${ordinaryProduct}';
+   alter table public.products enable trigger legacy_scope_business_write;
+   commit;`);
+ try {
+   setFixtureRetailPrice("null");
+   await blockedRetail.goto(rehearsal);
+   const blockedForm=blockedRetail.getByRole("region",{name:"Original depot checkout"});
+   await blockedForm.getByRole("button",{name:/No Opening Balance/}).click();
+   await pickPrice(blockedForm,"Retail");
+   const missingDrink=blockedForm.getByRole("list",{name:"Available drinks to choose"})
+     .getByRole("button",{name:/Goldberg 60 cl.*Bottle price missing/s});
+   await missingDrink.waitFor();
+   assert.equal(sql(`select count(*) from private.depot_retail_price_reminders where business_id='${depot}'`),"0");
+   await missingDrink.click();
+   await blockedForm.getByText("This drink has no retail bottle price. Added to Needs attention on Home.",{exact:true}).waitFor();
+   assert.equal(sql(`select product_id from private.depot_retail_price_reminders where business_id='${depot}'`),ordinaryProduct);
+   assert.equal(blockedRetail.url(),rehearsal);
+   assert.equal(await blockedForm.getByRole("heading",{name:"Quantity",exact:true}).count(),0);
+   assert.equal(ordinaryStock(),ordinaryBefore);
+   await blockedRetail.goto(app+"/businesses/"+depot);
+   await blockedRetail.locator(`a[href="/businesses/${depot}/prices/manage?unit=bottle&retailPending=1"]`).first().waitFor();
+   console.log("PASS: choosing a specific unpriced Retail drink creates the Home reminder without adding a sale line.");
+ } finally {
+   setFixtureRetailPrice(String(retailPriceBefore));
+   sql(`delete from private.depot_retail_price_reminders where business_id='${depot}' and product_id='${ordinaryProduct}'`);
+   await blockedRetail.context().close();
+ }
+
  const retailLayout=await signIn("rehearsal-owner-a@example.test");
  try {
    await retailLayout.goto(rehearsal);
