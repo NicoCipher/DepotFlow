@@ -869,8 +869,14 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await page.goto(APP+depot);
   assert.equal(await reminderLink.count(),0,"An optional blank price should not be flagged");
   await page.goto(APP + depot + "/prices/manage?unit=bottle&product=" + retail33);
-  await page.getByRole("button",{name:"Remind me on Home",exact:true}).click();
-  await page.getByRole("status").filter({hasText:"Reminder added to Home."}).waitFor();
+  assert.equal(await page.getByRole("button",{name:"Remind me on Home",exact:true}).count(),0);
+  // This local test seeds the marker after the independent signed checkout
+  // workflow proves a real Retail selection creates it automatically.
+  sql(`begin; select set_config('request.jwt.claim.sub',
+    (select user_id::text from private.business_memberships
+      where business_id='${businessId}' and member_kind='owner' and status='active'), true);
+    set local role authenticated;
+    select public.set_owner_retail_price_reminder('${businessId}','${retail33}',true); commit;`);
   await page.goto(APP+depot);
   await reminderLink.click();
   await page.waitForURL(APP+reminderHref);
