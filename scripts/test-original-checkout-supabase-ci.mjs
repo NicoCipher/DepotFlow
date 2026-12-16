@@ -474,8 +474,18 @@ try{
  await p.reload();
  const homePath=app+`/businesses/${depot}`;
  assert.equal((await p.goto(homePath)).status(),200);
- const homePaused=p.getByRole("region",{name:"Needs attention",exact:true}).getByRole("link",{name:/Paused sales.*3 sales to finish/i});
- await homePaused.waitFor();
+ async function revealHomeAttentionLink(page,name){
+   const section=page.getByRole("region",{name:"Needs attention",exact:true});
+   const attached=section.getByRole("link",{name,includeHidden:true});
+   await attached.waitFor({state:"attached"});
+   if(!await attached.isVisible()){
+     await section.locator("details:not([open]) > summary").click();
+   }
+   const visible=section.getByRole("link",{name});
+   await visible.waitFor({state:"visible"});
+   return visible;
+ }
+ const homePaused=await revealHomeAttentionLink(p,/Paused sales.*3 sales to finish/i);
  assert.equal((await bPage.goto(homePath)).status(),404);
  assert.equal(await bPage.getByRole("link",{name:/Paused sales/i}).count(),0);
  await homePaused.click();
@@ -601,7 +611,9 @@ try{
    setFixtureRetailPrice("null");
    await blockedRetail.goto(app+"/businesses/"+depot);
    const pendingHref="/businesses/"+depot+"/prices/manage?unit=bottle&retailPending=1";
-   await blockedRetail.locator(`a[href="${pendingHref}"]`).first().click();
+   const retailPriceLink=await revealHomeAttentionLink(blockedRetail,/Missing retail bottle prices.*a bottle price/i);
+   assert.equal(await retailPriceLink.getAttribute("href"),pendingHref);
+   await retailPriceLink.click();
    await blockedRetail.waitForURL(app+pendingHref);
    await blockedRetail.getByRole("list",{name:"Retail bottle selling prices"})
      .getByText("Goldberg 60 cl",{exact:true}).waitFor();
@@ -622,7 +634,8 @@ try{
    assert.equal(await blockedForm.getByRole("heading",{name:"Quantity",exact:true}).count(),0);
    assert.equal(ordinaryStock(),ordinaryBefore);
    await blockedRetail.goto(app+"/businesses/"+depot);
-   await blockedRetail.locator(`a[href="/businesses/${depot}/prices/manage?unit=bottle&retailPending=1"]`).first().waitFor();
+   const stillPendingPrice=await revealHomeAttentionLink(blockedRetail,/Missing retail bottle prices.*a bottle price/i);
+   assert.equal(await stillPendingPrice.getAttribute("href"),pendingHref);
    setFixtureRetailPrice(String(retailPriceBefore));
    await blockedRetail.goto(app+pendingHref);
    await blockedRetail.getByRole("heading",{name:"Selling prices",exact:true}).waitFor();
