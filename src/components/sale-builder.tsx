@@ -3,6 +3,8 @@ import { businessDateInLagos } from "@/domain/opening-business-date";
 import { SetupNewCustomerForm } from "@/components/setup-new-customer-form";
 import { WALK_IN, walkInPaymentMessage } from "@/domain/walk-in-sale";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { isBlockedRetailDrink } from "@/domain/checkout-retail-reminder";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { originalCheckout, type CheckoutRuntime } from "./checkout-runtime";
 import { EXACT_CHECKOUT_PRICE_VERSION, LEGACY_BASKET_PRICE_VERSION } from "@/domain/exact-checkout-review";
@@ -175,6 +177,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     name: string;
   } | null>(null);
   const [pending, startTransition] = useTransition();
+  const router = useRouter();
+  const retailReminderSaves = useRef(new Map<string, Promise<boolean>>());
   // Review is an independent, abortable HTTP read, not a Server Action.
   // A different checkout transition must never silently swallow Review taps.
   const [reviewBusy, setReviewBusy] = useState(false);
@@ -400,6 +404,35 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
         ? { paid: String(entry.salePaid) } : {}),
     });
   }
+  function rememberMissingRetailPrice(productId: string): Promise<boolean> {
+    if (runtime.readOnly || !runtime.rememberBlockedRetailPrice) return Promise.resolve(false);
+    const existing = retailReminderSaves.current.get(productId);
+    if (existing) return existing;
+    const saved = runtime.rememberBlockedRetailPrice(productId).catch(() => false);
+    retailReminderSaves.current.set(productId, saved);
+    void saved.then(ok => {
+      if (!ok && retailReminderSaves.current.get(productId) === saved) {
+        retailReminderSaves.current.delete(productId);
+      }
+    });
+    return saved;
+  }
+
+  function reportBlockedRetailPrice(productId: string) {
+    const text = "This drink has no retail bottle price.";
+    setMessage(text);
+    void rememberMissingRetailPrice(productId).then(ok => {
+      if (ok) setMessage(current => current === text ? text + " Added to Needs attention on Home." : current);
+    });
+  }
+
+  async function openMissingRetailPrice(productId: string) {
+    const href = links.sellingPrices?.(productId, "bottle");
+    if (!href) return;
+    await rememberMissingRetailPrice(productId);
+    router.push(href);
+  }
+
   function edit(p: SaleProduct) {
     const existing = draft.lines.find((line) => line.productId === p.id);
     if (!existing && !browsingMode) {
@@ -417,8 +450,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     }
     const q = existing?.quantity;
     const mode = existing ? confirmedSaleLineMode(existing) : browsingMode;
-    if (!existing && mode === "retail" && p.bottle_price === null) {
-      setMessage("This drink has no retail bottle price. Retail is unavailable.");
+    if (!existing && isBlockedRetailDrink(mode, p.bottle_price, setupIssue)) {
+      reportBlockedRetailPrice(p.id);
       return;
     }
     update({
@@ -437,6 +470,10 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     update({ step: "drinks", editingId: "", editingPricingChoice: undefined, crates: "0", fraction: 0, eighths: 0, bottles: "0" });
   }
   function requestQuantityMode(next: "wholesale" | "retail") {
+    if (product && isBlockedRetailDrink(next, product.bottle_price, saleProductSetupIssue(product))) {
+      reportBlockedRetailPrice(product.id);
+      return;
+    }
     if (next === pricingMode) return;
     if (!pricingMode) {
       // Confirm an older draft without changing its quantities or quoted prices.
@@ -1727,8 +1764,10 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                   const setupIssue = saleProductSetupIssue(p);
                   const cardMode = line ? confirmedSaleLineMode(line) : browsingMode;
                   const shownPrice = cardMode ? saleCardPrice(p, cardMode) : null;
-                  const selectable = Boolean(p.available) && !setupIssue && (Boolean(line) || shownPrice?.available === true);
-                  const [unitPrice, unit] = shownPrice?.available ? shownPrice.primary.split(" / ") : [];
+                  const missingRetail = isBlockedRetailDrink(cardMode, p.bottle_price, setupIssue);
+                  const canFlagBlockedRetail = Boolean(!line && p.available && missingRetail && runtime.rememberBlockedRetailPrice && !runtime.readOnly);
+                  const selectable = Boolean(p.available) && !setupIssue && (Boolean(line) || !missingRetail && shownPrice?.available === true);
+                  const [unitPrice, unit] = shownPrice?.available && !missingRetail ? shownPrice.primary.split(" / ") : [];
                   const amount = line ? linePriceLabel(p, line.quantity, confirmedSaleLineMode(line)) : unitPrice;
                   const qtyInSale = line ? saleQuantityLabel(line.quantity) : null;
                   return (
@@ -1739,7 +1778,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                         <button
                           type="button"
                           className="flex min-h-[3.75rem] w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left disabled:opacity-70 sm:gap-3 sm:px-3"
-                          disabled={!selectable}
+                          disabled={!selectable && !canFlagBlockedRetail}
                           onClick={() => edit(p)}
                         >
                           <span data-drink-picker-photo="" aria-hidden="true" className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-lg bg-stone-50 sm:size-11">
@@ -1750,6 +1789,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                             <span className={p.available === 0 ? "mt-0.5 block text-xs font-semibold text-red-800" : "mt-0.5 block text-xs text-stone-600"}>
                               {p.available && p.available > 0 ? formatQuantity(p.available, p.bottles_per_crate) + " in stock" : available(p)}
                             </span>
+                            {canFlagBlockedRetail && <span className="mt-0.5 block text-xs text-amber-900">Bottle price missing</span>}
                             {qtyInSale && <span className="mt-0.5 block text-xs font-semibold text-emerald-900">{qtyInSale} in sale</span>}
                           </span>
                           {amount && <span className="max-w-[42%] shrink-0 text-right" aria-label={line ? "Line total: " + amount : cardMode + " price: " + (shownPrice?.primary ?? "")}>
@@ -1761,8 +1801,12 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                             <span className="sr-only">{line ? "Change quantity" : "Add this drink"}</span>
                           </span>}
                         </button>
-                        {(setupIssue || shownPrice?.available === false) && (
-                          <Link className="quiet-link mx-3 mb-2 inline-block text-sm"
+                        {(setupIssue || shownPrice?.available === false || (missingRetail && runtime.rememberBlockedRetailPrice)) && (
+                          missingRetail && runtime.rememberBlockedRetailPrice && links.sellingPrices && !runtime.readOnly
+                          ? <button type="button" className="quiet-link mx-3 mb-2 inline-block text-sm" onClick={() => void openMissingRetailPrice(p.id)}>
+                            Set retail bottle price
+                          </button>
+                          : <Link className="quiet-link mx-3 mb-2 inline-block text-sm"
                             href={!setupIssue && links.sellingPrices
                               ? links.sellingPrices(p.id,cardMode === "retail" ? "bottle" : "crate")
                               : links.product(p.id)}>
@@ -1862,7 +1906,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 </summary>
                 <div role="group" aria-label="Pricing for this drink" className="grid grid-cols-2 gap-2 pb-2">
                   <button type="button" aria-pressed={pricingMode === "wholesale"} className={pricingMode === "wholesale" ? "primary !min-h-11 !py-1.5" : "secondary !min-h-11 !py-1.5"} onClick={() => requestQuantityMode("wholesale")}>Wholesale</button>
-                  <button type="button" aria-pressed={pricingMode === "retail"} className={pricingMode === "retail" ? "primary !min-h-11 !py-1.5" : "secondary !min-h-11 !py-1.5"} disabled={product.bottle_price === null} onClick={() => requestQuantityMode("retail")}>Retail</button>
+                  <button type="button" aria-pressed={pricingMode === "retail"} className={pricingMode === "retail" ? "primary !min-h-11 !py-1.5" : "secondary !min-h-11 !py-1.5"} disabled={product.bottle_price === null && (!runtime.rememberBlockedRetailPrice || runtime.readOnly)} onClick={() => requestQuantityMode("retail")}>Retail</button>
                 </div>
                 {requestedMode && requestedMode !== pricingMode && (
                   <div role="group" aria-label="Confirm price mode change" className="mb-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
@@ -1877,10 +1921,9 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 {!pricingMode && savedEditingLine && <p className="pb-2 text-xs font-medium text-amber-900">Confirm pricing for this drink. Its quantity stays the same.</p>}
                 {product.bottle_price === null && <div className="space-y-1 pb-2 text-xs font-medium text-amber-900">
                   <p>Retail bottle price not set. This does not change Wholesale pricing.</p>
-                  {links.sellingPrices && <Link className="quiet-link text-sm"
-                    href={links.sellingPrices(product.id,"bottle")}>
-                    Set retail bottle price
-                  </Link>}
+                  {links.sellingPrices && (runtime.rememberBlockedRetailPrice && !runtime.readOnly
+                    ? <button type="button" className="quiet-link text-sm" onClick={() => void openMissingRetailPrice(product.id)}>Set retail bottle price</button>
+                    : <Link className="quiet-link text-sm" href={links.sellingPrices(product.id,"bottle")}>Set retail bottle price</Link>)}
                 </div>}
               </details>
               {quantitySummary}
