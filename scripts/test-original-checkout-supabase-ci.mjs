@@ -2066,8 +2066,10 @@ try{
      assert.equal(productStock(),stockBefore+item.units*2);
      assert.equal(sql(`select count(*) from private.deposit_return_credits where business_id='${depot}'
        and sale_id='${receipts.get("deposit")}'`),"1");
-     assert.equal(sql(`select count(*) from private.deposit_refund_payout_receipts where business_id='${depot}'
-       and sale_id='${receipts.get("deposit")}'`),"0");
+     assert.equal(sql(`select count(*) from private.deposit_refund_payout_receipts payout
+       join private.deposit_return_credits credit
+         on credit.business_id=payout.business_id and credit.request_id=payout.credit_request_id
+       where credit.business_id='${depot}' and credit.sale_id='${receipts.get("deposit")}'`),"0");
      console.log("PASS: signed mixed return protected reserved empties and earned the original refund exactly once");
    } finally {sql("update private.empties_settlement_checkout_pilot set enabled=false,business_id=null where singleton");}
  }
