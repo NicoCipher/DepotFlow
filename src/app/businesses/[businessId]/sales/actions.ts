@@ -1,5 +1,5 @@
 "use server";
-import { readDepotCheckoutPriceVersion } from "@/lib/businesses/sales-availability";
+import { readDepotCheckoutPriceVersion, readEmptiesSettlementAvailability } from "@/lib/businesses/sales-availability";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { checkoutDeposit, depositCheckoutIssueText, readCheckoutDepositRates, readSavedDeposit, type ReviewedDeposit, type SavedDeposit } from "@/domain/checkout-deposit";
@@ -12,7 +12,6 @@ import { actualSaleEmpties, assertSaleEmptiesResolved, cratesTakenFor, hasConfir
 
 import { EXACT_CHECKOUT_PRICE_VERSION, reviewExactCheckout } from "@/domain/exact-checkout-review";
 import { canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
-import { optionalDepositPilotEnabled } from "@/domain/optional-sale-deposit";
 import { readDepotSaleQuantity } from "@/domain/shared-depot-checkout";
 
 type ReviewedTerms = Omit<NonNullable<DraftLine["reviewExpected"]>, "stock">;
@@ -228,16 +227,17 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
       input.previous || input.deposit || split || empties.hasShortage || empties.decisions.length > 0))
     return rejectBeforeWrite(walkInPaymentMessage);
   const oweEmpties=input.emptiesSettlement==="owe-this-sale";
+  const oneOff=input.deposit?.intent==="one-off";
+  const settlementReady=(oweEmpties||oneOff) && await readEmptiesSettlementAvailability(supabase,input.businessId);
   if (input.emptiesSettlement!==undefined && (!oweEmpties || walkIn || input.deposit || input.previous ||
       split || !empties.hasShortage ||
-      !optionalDepositPilotEnabled(input.businessId,process.env.DEPOTFLOW_OPTIONAL_DEPOSIT_PILOT_DEPOT)))
+      !settlementReady))
     return rejectBeforeWrite("Review the empties owed before saving this sale.");
   const required=customer.empties_deposit_required && !oweEmpties;
-  const oneOff=input.deposit?.intent==="one-off";
   if (input.deposit?.intent!==undefined&&!oneOff)
     return rejectBeforeWrite("Choose how to record this deposit again.");
   if (oneOff && (required || walkIn || input.previous || split || !empties.hasShortage ||
-      !optionalDepositPilotEnabled(input.businessId,process.env.DEPOTFLOW_OPTIONAL_DEPOSIT_PILOT_DEPOT)))
+      !settlementReady))
     return rejectBeforeWrite("Review the one-off deposit on the Empties screen before saving.");
   const latest=(required||oneOff)&&empties.hasShortage
     ? await supabase.rpc("owner_checkout_deposit_rates",{p_business_id:input.businessId}) : null;

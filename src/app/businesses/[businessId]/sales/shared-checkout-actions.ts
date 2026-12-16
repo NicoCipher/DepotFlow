@@ -10,7 +10,6 @@ import { checkBusinessSale, saveBusinessSale } from "./actions";
 import { createClient } from "@/lib/supabase/server";
 import { readDepotOriginalPilotAccess } from "@/lib/businesses/sales-availability";
 import { isUuid } from "@/domain/ids";
-import { optionalDepositPilotEnabled } from "@/domain/optional-sale-deposit";
 
 type SharedScope = {businessId:string;sessionOwnerId:string};
 
@@ -86,7 +85,7 @@ export async function saveOriginalDepotPilotSale(scope:SharedScope,requestId:str
     return {error:"New sales are paused. If you already submitted this sale, check it before trying again.",code:"save_uncertain"} as const;
   // Keep the browser's reviewed price version; never silently reprice on save.
   return runOriginalSale(scope,requestId,draft,confirmed,confirmed?.exactPricing===true,
-    optionalDepositPilotEnabled(scope.businessId,process.env.DEPOTFLOW_OPTIONAL_DEPOSIT_PILOT_DEPOT));
+    true); // The owner capability and leased writer are both checked again by saveBusinessSale.
 }
 
 /** User-confirmed close of an unsaved request. The database checks for an

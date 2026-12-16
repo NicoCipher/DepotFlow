@@ -71,7 +71,7 @@ export default async function BusinessSalesPage({params,searchParams}:{
   const [checkout,liveExact,optionalDepositEnabled]=await Promise.all([
     loadDepotCheckoutCatalogue(supabase,businessId),
     pilot==="ready" ? readDepotCheckoutPriceVersion(supabase,businessId) : null,
-    pilot==="ready" ? readEmptiesSettlementAvailability(supabase,businessId) : false,
+    readEmptiesSettlementAvailability(supabase,businessId),
   ]);
   if(checkout.kind==="unavailable") return checkoutUnavailable(checkout.message);
   const {catalog,depositRates}=checkout;
@@ -98,7 +98,7 @@ export default async function BusinessSalesPage({params,searchParams}:{
       <Link href={"/businesses/" + businessId + "/drinks"} className="secondary mt-3 inline-flex min-h-11 items-center">Review drinks and stock</Link>
     </div>:null}
     <BusinessCheckout key={accountDepotKey} businessId={businessId} sessionOwnerId={sessionOwnerId}
-      form={catalog.products.length>0&&catalog.customers.length>0?{businessDate:businessDateInLagos(),catalog,depositRates}:undefined} />
+      form={catalog.products.length>0&&catalog.customers.length>0?{businessDate:businessDateInLagos(),catalog,depositRates,optionalEmptiesChoices:optionalDepositEnabled}:undefined} />
     <p className="text-xs leading-5 text-stone-500">First version limitations: full crates and loose bottles only; no partial crates, mixed payment or old-debt collection in the same checkout. Crate swaps follow this depot&apos;s configured rules. Different bottle types require an explicit accept or hold decision.</p>
   </section>;
 }

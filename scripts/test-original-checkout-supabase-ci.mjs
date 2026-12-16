@@ -553,8 +553,8 @@ try{
    )`);
    try {
      for(const enabled of [false,true]) {
-       sql(`update private.empties_settlement_checkout_pilot
-         set business_id='${depot}',enabled=${enabled} where singleton`);
+       sql(`insert into private.empties_settlement_checkout_pilot (business_id,enabled)
+         values ('${depot}',${enabled}) on conflict (business_id) do update set enabled=excluded.enabled`);
        const capability=await clients.get(depot).rpc("owner_empties_settlement_available",{p_business_id:depot});
        assert.equal(capability.error?.code??null,null,"Signed fixture could not read its empties gate");
        assert.equal(capability.data,enabled,"Signed fixture gate should match the SQL setting");
@@ -583,7 +583,7 @@ try{
      }
      console.log("PASS: missing empties offer both choices only for the selected disposable depot.");
    } finally {
-     sql("update private.empties_settlement_checkout_pilot set enabled=false,business_id=null where singleton");
+     sql(`update private.empties_settlement_checkout_pilot set enabled=false where business_id='${depot}'`);
    }
  }
 
@@ -1917,8 +1917,8 @@ try{
      alter table public.stock enable trigger legacy_scope_business_write;
      commit;`);
    assert.equal(savedState()[1],item.units*2,"Fixture needs two crates for the two signed sales");
-   sql(`update private.empties_settlement_checkout_pilot
-     set enabled=true,business_id='${depot}' where singleton`);
+   sql(`insert into private.empties_settlement_checkout_pilot (business_id,enabled)
+     values ('${depot}',true) on conflict (business_id) do update set enabled=excluded.enabled`);
    try {
      for(const choice of ["owe","deposit"]){
        const baseline=savedState();
@@ -2085,7 +2085,7 @@ try{
          on credit.business_id=payout.business_id and credit.request_id=payout.credit_request_id
        where credit.business_id='${depot}' and credit.sale_id='${receipts.get("deposit")}'`),"0");
      console.log("PASS: signed mixed return protected reserved empties and earned the original refund exactly once");
-   } finally {sql("update private.empties_settlement_checkout_pilot set enabled=false,business_id=null where singleton");}
+   } finally {sql(`update private.empties_settlement_checkout_pilot set enabled=false where business_id='${depot}'`);}
  }
 
 

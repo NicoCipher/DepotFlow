@@ -1,20 +1,20 @@
 -- Rollback-only compatibility proof. Install after both tentative writers.
 begin;
 create table private.empties_settlement_checkout_pilot (
- singleton boolean primary key default true check (singleton),
- business_id uuid references private.businesses(id),
- enabled boolean not null default false,
- check (not enabled or business_id is not null)
+ business_id uuid primary key references private.businesses(id),
+ enabled boolean not null default false
 );
 alter table private.empties_settlement_checkout_pilot enable row level security;
 revoke all on private.empties_settlement_checkout_pilot from public,anon,authenticated,service_role;
-insert into private.empties_settlement_checkout_pilot(singleton) values (true);
 
 create function private.lock_empties_settlement_checkout_pilot(p_business_id uuid)
 returns boolean language plpgsql volatile security invoker set search_path='' as $lease$
 begin
  perform 1 from private.empties_settlement_checkout_pilot
-  where singleton and enabled and business_id=p_business_id for share;
+  where enabled and business_id=p_business_id and exists(select 1 from private.business_memberships m join private.businesses b on b.id=m.business_id
+    where m.business_id=p_business_id and m.user_id=auth.uid() and m.member_kind='owner'
+      and m.status='active' and b.status='active' and b.legacy_singleton is null)
+  for share;
  return found;
 end $lease$;
 revoke all on function private.lock_empties_settlement_checkout_pilot(uuid)
@@ -51,7 +51,7 @@ returns boolean language sql stable security definer set search_path='' as $read
       and b.status='active' and b.legacy_singleton is null)
   and private.full_checkout_pilot_allowed(p_business_id)
   and exists(select 1 from private.empties_settlement_checkout_pilot p
-    where p.singleton and p.enabled and p.business_id=p_business_id);
+    where p.enabled and p.business_id=p_business_id);
 $ready$;
 revoke all on function public.owner_empties_settlement_available(uuid)
  from public,anon,authenticated,service_role;
