@@ -149,35 +149,14 @@ try{
  for (const theme of ["dark","light"]) {
    const ratio=await homePrices.evaluate((dialog,theme)=>{
      document.documentElement.dataset.theme=theme;
-     // Use Chromium’s own CSS-color parser and sRGB conversion, including
-     // modern color functions; measure the visible composite, not CSS strings.
-     const canvas=document.createElement("canvas");
-     canvas.width=canvas.height=1;
-     const ctx=canvas.getContext("2d",{willReadFrequently:true});
-     if(!ctx) throw Error("Could not measure balance contrast");
-     const paint=color=>{
-       if(!CSS.supports("color",color)) throw Error("Invalid computed balance color");
-       ctx.fillStyle=color;
-       ctx.fillRect(0,0,1,1);
-     };
-     const luminance=()=>Array.from(ctx.getImageData(0,0,1,1).data).slice(0,3)
+     const luminance=(color)=>color.match(/\d+(?:\.\d+)?/g).slice(0,3).map(Number)
        .map(n=>n/255).map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4)
        .reduce((sum,n,i)=>sum+n*[.2126,.7152,.0722][i],0);
-     const surround=[];
-     for(let n=tile;n;n=n.parentElement) surround.unshift(getComputedStyle(n).backgroundColor);
-     const background=()=>{
-       ctx.clearRect(0,0,1,1);
-       paint("#fff");
-       surround.forEach(paint);
-       return luminance();
-     };
-     const label=tile.querySelector("[data-balance-label]");
-     if(!label) throw Error("Balance label missing");
-     return [tile,label].map(node=>{
-       const bg=background();
-       paint(getComputedStyle(node).color);
-       const text=luminance();
-       return (Math.max(text,bg)+.05)/(Math.min(text,bg)+.05);
+     const background=luminance(getComputedStyle(dialog).backgroundColor);
+     const targets=[dialog.querySelector("tbody th"),dialog.querySelector("tbody td"),dialog.querySelector("thead")];
+     return targets.map(node=>{
+       const text=luminance(getComputedStyle(node).color);
+       return (Math.max(text,background)+.05)/(Math.min(text,background)+.05);
      });
    },theme);
    assert.ok(ratio.every(value=>value>=4.5),`Home price list unreadable in ${theme}: ${ratio}`);
@@ -1291,13 +1270,35 @@ try{
  for (const theme of ["light","dark"]) {
    const ratios=await due.evaluate((tile,theme)=>{
      document.documentElement.dataset.theme=theme;
-     const luminance=(color)=>color.match(/\d+(?:\.\d+)?/g).slice(0,3).map(Number)
+     // Use Chromium’s own CSS-color parser and sRGB conversion, including
+     // modern color functions; measure the visible composite, not CSS strings.
+     const canvas=document.createElement("canvas");
+     canvas.width=canvas.height=1;
+     const ctx=canvas.getContext("2d",{willReadFrequently:true});
+     if(!ctx) throw Error("Could not measure balance contrast");
+     const paint=color=>{
+       if(!CSS.supports("color",color)) throw Error("Invalid computed balance color");
+       ctx.fillStyle=color;
+       ctx.fillRect(0,0,1,1);
+     };
+     const luminance=()=>Array.from(ctx.getImageData(0,0,1,1).data).slice(0,3)
        .map(n=>n/255).map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4)
        .reduce((sum,n,i)=>sum+n*[.2126,.7152,.0722][i],0);
-     const background=luminance(getComputedStyle(tile).backgroundColor);
-     return [tile,tile.querySelector("[data-balance-label]")].map(node=>{
-       const text=luminance(getComputedStyle(node).color);
-       return (Math.max(text,background)+.05)/(Math.min(text,background)+.05);
+     const surround=[];
+     for(let n=tile;n;n=n.parentElement) surround.unshift(getComputedStyle(n).backgroundColor);
+     const background=()=>{
+       ctx.clearRect(0,0,1,1);
+       paint("#fff");
+       surround.forEach(paint);
+       return luminance();
+     };
+     const label=tile.querySelector("[data-balance-label]");
+     if(!label) throw Error("Balance label missing");
+     return [tile,label].map(node=>{
+       const bg=background();
+       paint(getComputedStyle(node).color);
+       const text=luminance();
+       return (Math.max(text,bg)+.05)/(Math.min(text,bg)+.05);
      });
    },theme);
    assert.ok(ratios.every(ratio=>ratio>=4.5),`Unreadable customer balance in ${theme}: ${ratios}`);
