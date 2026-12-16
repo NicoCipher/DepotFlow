@@ -10,6 +10,7 @@ import { checkShortageChoices } from "../validation/empties-settlement/signed-ph
 import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
 import { verifySavedPurchaseReceiptBrowser } from "./test-saved-purchase-receipt-browser.mjs";
 import { installPausedReturnUiOverlay } from "../docs/release-evidence/paused-return-recovery/phone-overlay.mjs";
+import { installEnrollmentAuthorityFixture, verifySignedPhoneEnrollment } from "./fixtures/verify-private-phone-enrollment.mjs";
 const api="http://127.0.0.1:54321",app="http://127.0.0.1:3000",db="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 assert.equal(process.env.GITHUB_ACTIONS,"true");
 assert.equal(process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,"I_VERIFY_SYNTHETIC_WRITES_ONLY");
@@ -70,6 +71,9 @@ if (runEmptiesFixture) {
 let before=Number(sql("select count(*) from public.sales where business_id='"+depot+"'"));
 const route="/businesses/"+depot+"/sales";
 const restorePausedReturnUi=await installPausedReturnUiOverlay();
+const syntheticOwner=await clients.get(depot).auth.getUser();
+assert.ifError(syntheticOwner.error);
+const phoneEnrollmentFixture=await installEnrollmentAuthorityFixture(syntheticOwner.data.user.id,depot);
 assert.match(process.env.RUNNER_TEMP,/^\/home\/runner\/.+/);
 const homeTotalsControl=mkdtempSync(join(process.env.RUNNER_TEMP,"depotflow-home-"));
 const child=spawn(process.execPath,["--import","./scripts/fixtures/home-totals-delay.mjs","node_modules/next/dist/bin/next","dev","--hostname","127.0.0.1","--port","3000"],
@@ -99,6 +103,11 @@ try{
   return p;
  }
  const p=await signIn("rehearsal-owner-a@example.test");
+ const phone=await signIn("rehearsal-owner-a@example.test");
+ const outsidePhone=await signIn("rehearsal-owner-b@example.test");
+ try {
+  await verifySignedPhoneEnrollment({owner:phone,foreign:outsidePhone,depotId:depot,token:phoneEnrollmentFixture.token});
+ } finally {await Promise.all([phone.context().close(),outsidePhone.context().close()]);}
  const openHomeForReport=async url=>{
    for(let attempt=0;attempt<2;attempt++){
      const day=reportDay();
@@ -2349,5 +2358,6 @@ try{
  }
 }finally{
  try{if(b) await b.close();}
- finally{child.kill();rmSync(homeTotalsControl,{recursive:true,force:true});await restorePausedReturnUi();}
+ finally{child.kill();rmSync(homeTotalsControl,{recursive:true,force:true});
+   await Promise.all([restorePausedReturnUi(),phoneEnrollmentFixture.restore()]);}
 }

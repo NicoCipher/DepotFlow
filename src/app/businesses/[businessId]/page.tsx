@@ -12,6 +12,8 @@ import { businessDateInLagos } from "@/domain/opening-business-date";
 import { summarizeDepotSalesDay } from "@/domain/depot-sales-day";
 import { isUuid } from "@/domain/ids";
 import { setupNeedsPhysicalCount, setupOpeningSnapshot } from "@/domain/opening-readiness";
+import { resolvePhoneEnrollment } from "@/lib/phone-alerts/enrollment-authority";
+import { PhoneAlertEnrollment } from "./phone-alert-enrollment";
 
 export default async function DepotHome({ params }: {
   params: Promise<{ businessId: string }>;
@@ -65,7 +67,7 @@ export default async function DepotHome({ params }: {
     const dayLabel = new Intl.DateTimeFormat("en-NG", {
       timeZone: "Africa/Lagos", weekday: "long", day: "numeric", month: "long",
     }).format(now);
-    return <DepotDashboard businessId={businessId} businessName={depot.business_name} canSell={canSell} ownerId={user.id} canResume={originalAccess === "ready"}
+    const dashboard = <DepotDashboard businessId={businessId} businessName={depot.business_name} canSell={canSell} ownerId={user.id} canResume={originalAccess === "ready"}
       canSwitch={owned.length > 1} dayLabel={dayLabel} today={today}
       firstPriceCount={!firstPrices.error && typeof firstPrices.data === "number" && Number.isSafeInteger(firstPrices.data) && firstPrices.data > 0 ? firstPrices.data : 0}
       retailPriceCount={retailPrices?.length ?? 0}
@@ -73,6 +75,9 @@ export default async function DepotHome({ params }: {
       canReceive={!receiving.error && receiving.data === true}
       canPay={!payment.error && payment.data === true}
       canIntake={!intake.error && intake.data === true} />;
+    const enrollment = await resolvePhoneEnrollment("home", businessId);
+    return enrollment ? <>{dashboard}<PhoneAlertEnrollment depotId={businessId}
+      applicationServerKey={enrollment.scope.applicationServerKey} initiallyOn={enrollment.scope.state==="on"}/></> : dashboard;
   }
   // Keep Home's shortcut read-only. Stock independently checks setup and count permissions.
   const [preview, stockHandoff] = await Promise.all([supabase.rpc("preview_business_opening_readiness", { p_business_id: businessId }),
