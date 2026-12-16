@@ -474,6 +474,15 @@ try{
  await p.reload();
  const homePath=app+`/businesses/${depot}`;
  assert.equal((await p.goto(homePath)).status(),200);
+ const revealHomeTask=async (page,href)=>{
+   const attention=page.getByRole("region",{name:"Needs attention",exact:true});
+   const task=attention.locator(`a[href="${href}"]`).first();
+   await task.waitFor({state:"attached"});
+   if(!await task.isVisible()) await attention.locator("details:not([open]) > summary").click();
+   await task.waitFor();
+   return task;
+ };
+ await revealHomeTask(p,`/businesses/${depot}/sales?paused=1`);
  const homePaused=p.getByRole("region",{name:"Needs attention",exact:true}).getByRole("link",{name:/Paused sales.*3 sales to finish/i});
  await homePaused.waitFor();
  assert.equal((await bPage.goto(homePath)).status(),404);
@@ -601,7 +610,7 @@ try{
    setFixtureRetailPrice("null");
    await blockedRetail.goto(app+"/businesses/"+depot);
    const pendingHref="/businesses/"+depot+"/prices/manage?unit=bottle&retailPending=1";
-   await blockedRetail.locator(`a[href="${pendingHref}"]`).first().click();
+   await (await revealHomeTask(blockedRetail,pendingHref)).click();
    await blockedRetail.waitForURL(app+pendingHref);
    await blockedRetail.getByRole("list",{name:"Retail bottle selling prices"})
      .getByText("Goldberg 60 cl",{exact:true}).waitFor();
@@ -622,7 +631,7 @@ try{
    assert.equal(await blockedForm.getByRole("heading",{name:"Quantity",exact:true}).count(),0);
    assert.equal(ordinaryStock(),ordinaryBefore);
    await blockedRetail.goto(app+"/businesses/"+depot);
-   await blockedRetail.locator(`a[href="/businesses/${depot}/prices/manage?unit=bottle&retailPending=1"]`).first().waitFor();
+   await revealHomeTask(blockedRetail,pendingHref);
    setFixtureRetailPrice(String(retailPriceBefore));
    await blockedRetail.goto(app+pendingHref);
    await blockedRetail.getByRole("heading",{name:"Selling prices",exact:true}).waitFor();
