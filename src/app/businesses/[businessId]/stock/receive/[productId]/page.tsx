@@ -1,3 +1,4 @@
+import { StockPurchasePage } from "@/components/stock-purchase-page";
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -6,7 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 import { BusinessReceiveStockForm } from "@/components/business-receive-stock-form";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 
-export default async function BusinessReceiveStockPage({
+async function ExistingDepotReceiveForm({
   params,
 }: {
   params: Promise<{ businessId: string; productId: string }>;
@@ -64,4 +65,12 @@ export default async function BusinessReceiveStockPage({
       />
     </section>
   );
+}
+
+export default async function DepotReceiveDrinkPage({ params }: {
+  params: Promise<{ businessId: string; productId: string }>;
+}) {
+  const { businessId, productId } = await params;
+  if (!isUuid(businessId) || !isUuid(productId)) notFound();
+  return <StockPurchasePage businessId={businessId} drink={productId} legacy={() => ExistingDepotReceiveForm({ params })} />;
 }

@@ -11,6 +11,7 @@ export type EmptiesV2State = {
   decisions?: SaleDraft["emptiesV2"]["decisions"];
   mode: "exact" | "actual";
   confirmedAllReturned?: string | null;
+  nothingReturned?: true;
   cratesTaken: Record<string, string>;
   returnedCrates: Record<string, string>;
   returnedBottles: Record<string, string>;
@@ -59,7 +60,12 @@ export type EmptiesMatchResult = {
 export function allReturnedConfirmationKey(draft: SaleDraft, result: EmptiesMatchResult): string {
   return JSON.stringify({
     customerId: draft.customerId,
-    lines: draft.lines.map((line) => ({ productId: line.productId, quantity: line.quantity })),
+    // Keep the original checkout's stored key shape, independent of
+    // property order when a server action reconstructs the quantity.
+    lines: draft.lines.map(({ productId, quantity: { crates, fraction, eighths, bottles } }) => ({
+      productId,
+      quantity: { crates, fraction, ...(eighths ? { eighths } : {}), bottles },
+    })),
     expected: result.lines.map((line) => ({
       productId: line.productId,
       crateTypeId: line.crateTypeId,
@@ -105,6 +111,19 @@ export function noBottlesReturnedState(
       : [],
     returnedCrates,
     returnedBottles,
+  };
+}
+
+/** Nothing came back; what physically left the depot stays unchanged. */
+export function nothingReturnedState(state: EmptiesV2State): EmptiesV2State {
+  return {
+    ...state,
+    mode: "actual",
+    nothingReturned: true,
+    confirmedAllReturned: null,
+    returnedCrates: {},
+    returnedBottles: {},
+    decisions: [],
   };
 }
 

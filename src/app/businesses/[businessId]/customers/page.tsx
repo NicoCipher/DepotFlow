@@ -1,3 +1,9 @@
+import { customerEmptiesRpc } from "@/lib/depot/customer-empties-access";
+import { readDirectoryObligations } from "@/domain/customer-overview";
+import { CustomerDirectory } from "@/components/customer-directory";
+import { CustomerDirectorySearch } from "@/components/customer-directory-search";
+import { getDepotPageSession, readDepotPageMemberships, depotPageSalesAvailable, readDepotPageReturnAccess } from "@/lib/businesses/depot-page-session";
+import { CustomerDirectoryCard } from "@/components/customer-account-ui";
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -6,23 +12,20 @@ import { SetupNewCustomerForm } from "@/components/setup-new-customer-form";
 import { isUuid } from "@/domain/ids";
 import { customerSearchFilter } from "@/domain/customers";
 import { loadOwnerAssortment } from "@/lib/businesses/setup";
-import { depotSalesAvailable } from "@/lib/businesses/sales-availability";
-import { createClient } from "@/lib/supabase/server";
 
 export default async function BusinessCustomersPage({
   params, searchParams,
 }: {
   params: Promise<{ businessId: string }>;
-  searchParams: Promise<{ opened?: string; added?: string; customer?: string; q?: string; page?: string }>;
+  searchParams: Promise<{ opened?: string; added?: string; customer?: string; q?: string; page?: string; task?: string }>;
 }) {
   const { businessId } = await params;
   if (!isUuid(businessId)) notFound();
 
-  const supabase = await createClient();
-  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  const { supabase, user, authError } = await getDepotPageSession();
   if (authError || !user) redirect("/sign-in?next=%2Fbusinesses");
   const { data: businesses, error: listError } =
-    await supabase.rpc("list_my_businesses_for_setup");
+    await readDepotPageMemberships(supabase);
   const business = businesses?.find((item) =>
     item.business_id === businessId &&
     item.member_kind === "owner" &&
@@ -47,6 +50,7 @@ export default async function BusinessCustomersPage({
   }
 
   const query = await searchParams;
+  const task = !isSetup && (query.task === "returns" || query.task === "receive-empties" || query.task === "record-payment") ? query.task : null;
   const search = (query.q ?? "").trim().replace(/\s+/g, " ").slice(0, 120);
   const rawPage = Number(query.page ?? "1");
   const page = Number.isSafeInteger(rawPage) && rawPage > 0
@@ -56,6 +60,7 @@ export default async function BusinessCustomersPage({
   const customerListUrl = (nextPage: number) => {
     const params = new URLSearchParams();
     if (search) params.set("q", search);
+    if (task) params.set("task", task);
     if (nextPage > 1) params.set("page", String(nextPage));
     const suffix = params.toString();
     return `/businesses/${businessId}/customers${suffix ? `?${suffix}` : ""}`;
@@ -66,12 +71,17 @@ export default async function BusinessCustomersPage({
     .eq("business_id", businessId)
     .is("archived_at", null);
   if (search) request = request.or(customerSearchFilter(search));
-  const [result, canSell, returns] = await Promise.all([
+  const [result, canSell, customerLinkSchema, taskAccess, paymentAccess] = await Promise.all([
     request.order("name", { ascending: true })
       .order("id", { ascending: true }).range(offset, offset + pageSize - 1),
-    !isSetup && depotSalesAvailable(supabase, businessId),
-    isSetup ? null : supabase.rpc("can_view_customer_deposit_returns", { p_business_id:businessId }),
+    !isSetup && depotPageSalesAvailable(supabase, businessId),
+    supabase.from("walk_in_sale_customers").select("sale_id", { head: true }).eq("business_id", businessId).limit(1),
+    task === "receive-empties" ? customerEmptiesRpc(supabase)("can_record_customer_empty_intake", { p_business_id: businessId })
+      : task === "returns" ? readDepotPageReturnAccess(supabase, businessId) : null,
+    !isSetup && (!task || task === "record-payment") ? supabase.rpc("can_record_business_customer_payment", { p_business_id: businessId }) : null,
   ]);
+  const access = task === "record-payment" ? paymentAccess : taskAccess;
+  const activeTask = access?.data === true && !access.error ? task : null;
   if (result.error || !result.data || result.count === null ||
       result.data.some((customer) => customer.business_id !== businessId)) {
     throw new Error("Could not verify the selected depot's customers.");
@@ -95,45 +105,90 @@ export default async function BusinessCustomersPage({
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const base=`/businesses/${businessId}`;
   const list=base+"/customers";
+  const clearSearch = task ? `${list}?task=${task}` : list;
+  const newCustomerRequestId=randomUUID();
   const balances=isSetup&&result.data.length>0 ? await supabase.from("customer_opening_balances")
     .select("customer_id").eq("business_id",businessId).in("customer_id",result.data.map(c=>c.id)) : null;
   const recorded=balances&&!balances.error ? new Set(balances.data?.map(b=>b.customer_id)??[]) : null;
-  return (
-    <section className="mx-auto w-full max-w-3xl space-y-5 pb-8">
-      <Link href={isSetup?base+"/drinks":base} className="depot-flow-control -ml-3">
-        <CustomerIcon name="chevron" className="size-4 rotate-180"/>{isSetup?"Setup checklist":"Depot Home"}
-      </Link>
-      <header className="depot-identity-card flex items-start gap-3 rounded-2xl border p-4 sm:p-5">
-        <span aria-hidden="true" className="depot-identity-icon grid size-11 shrink-0 place-items-center rounded-xl"><CustomerIcon name="person" className="size-5"/></span>
-        <div className="min-w-0 flex-1">
-          <p className="depot-identity-eyebrow text-xs font-extrabold uppercase tracking-wide">{business.business_name} · {isSetup?"Setup":"Accounts"}</p>
-          <h1 className="mt-1 break-words text-2xl font-extrabold tracking-tight">Customers</h1>
-          <p className="mt-1 text-sm text-[var(--review-muted)]">{isSetup?
-            "Add customers, then record what was outstanding before DepotFlow. You can do one customer at a time."
-            :"Manage customer accounts for this depot."}</p>
-        </div>
-      </header>
+  const notices = <>
+      {task && !activeTask && <p role="status" className="rounded-xl bg-stone-100 p-3 text-sm text-stone-700">This action isn’t available right now. You can still view customer accounts.</p>}
       {openingConfirmation?.data?.customer_id===openedId && !!openedId && <p role="status" className="flex items-center gap-2 rounded-xl border border-[var(--rule)] bg-[var(--surface-soft)] p-3 text-sm font-semibold"><CustomerIcon name="check" className="size-5"/> Opening balances saved.</p>}
+      {addedId && !created?.data && <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Couldn’t find that saved customer in this depot. Check the list before trying again.</p>}
       {query.added === "1" && created?.data && (
-        <div className="space-y-2 rounded-xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4 text-sm" role="status">
+        <div id="customer-saved" className="scroll-mt-5 space-y-2 rounded-xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4 text-sm" role="status">
           <p className="flex items-center gap-2 font-semibold"><CustomerIcon name="check" className="size-5"/> Customer saved in this depot.</p>
+          <p className="break-words font-bold">{created.data.name}</p>
+          {!isSetup && <Link className="secondary inline-flex min-h-11 items-center gap-2" href={`${list}/${created.data.id}/pay`}>
+            View customer account <CustomerIcon name="arrow" className="size-4"/>
+          </Link>}
           {isSetup && <Link className="primary flex min-h-12 items-center justify-center gap-2" href={`${list}/${created.data.id}/opening`}>
             Record old balances for {created.data.name} <CustomerIcon name="arrow" className="size-4"/>
           </Link>}
         </div>
       )}
+  </>;
+  if(!isSetup){
+    const canReadMoney=paymentAccess?.data===true && !paymentAccess.error;
+    const ids=result.data.map(customer=>customer.id);
+    const showCardBalances = !activeTask && ids.length > 0;
+    const showMoney = (showCardBalances || activeTask === "record-payment") && ids.length > 0;
+    const [amounts, crateRows, bottleRows] = await Promise.all([
+      canReadMoney && showMoney ? supabase.from("money_owed")
+        .select("amount,business_id,customer_id").eq("business_id",businessId).in("customer_id",ids) : null,
+      showCardBalances ? supabase.from("crate_obligations")
+        .select("business_id,customer_id,quantity", { count: "exact" })
+        .filter("business_id", "eq", businessId).in("customer_id", ids).gt("quantity", 0).limit(500) : null,
+      showCardBalances ? supabase.from("bottle_obligations")
+        .select("business_id,customer_id,quantity", { count: "exact" })
+        .filter("business_id", "eq", businessId).in("customer_id", ids).gt("quantity", 0).limit(500) : null,
+    ]);
+    const crateBalances = crateRows ? readDirectoryObligations(businessId, ids, crateRows) : null;
+    const bottleBalances = bottleRows ? readDirectoryObligations(businessId, ids, bottleRows) : null;
+    const verified=amounts && !amounts.error && amounts.data.every(row=>row.business_id===businessId && ids.includes(row.customer_id));
+    const moneyByCustomer = new Map(verified ? amounts.data?.map(row=>[row.customer_id,row.amount]) : []);
+    return <div className="space-y-5 pb-8">
+      <CustomerDirectory path={list} query={search} total={total} page={page}
+        hasNext={page<totalPages} previousHref={customerListUrl(page-1)} nextHref={customerListUrl(page+1)}
+        addHref="#add-customer" task={task} notices={notices}
+        description={activeTask==="record-payment"?"Choose the customer who paid. The payment form opens after you select them.":activeTask==="returns"?"Choose a customer to see returns from deposit sales.":activeTask==="receive-empties"?"Choose who brought the empties back. They don’t need an existing balance.":undefined}>
+        {result.data.length ? result.data.map(customer => <CustomerDirectoryCard key={customer.id} name={customer.name}
+          phone={customer.phone} href={`${list}/${customer.id}/${activeTask==="receive-empties" ? "returns/receive" : activeTask==="returns" ? "returns" : activeTask==="record-payment" ? "pay?open=payment#record-customer-payment" : "pay"}`}
+          balances={showCardBalances ? {
+            money: verified ? moneyByCustomer.get(customer.id) ?? null : undefined,
+            crates: crateBalances?.get(customer.id) ?? null,
+            bottles: bottleBalances?.get(customer.id) ?? null,
+          } : activeTask==="record-payment" && verified ? {money:moneyByCustomer.get(customer.id)??null} : undefined}
+          actionLabel={activeTask==="record-payment"?((moneyByCustomer.get(customer.id)??0)>0?"Record payment":"Check balance"):activeTask==="receive-empties"?"Record return":activeTask==="returns"?"View returns":undefined}/>) : null}
+      </CustomerDirectory>
+      {!task && <Link href={`${list}/archived`} className="depot-flow-control min-h-11 gap-2 text-sm">
+        <CustomerIcon name="history" className="size-4"/> Archived customers
+      </Link>}
+      <SetupNewCustomerForm key={newCustomerRequestId} businessId={businessId} requestId={newCustomerRequestId} phoneOptional={!customerLinkSchema.error} knownCustomers={result.data}/>
+      {canSell && <Link href={base+"/sales"} className="primary inline-flex min-h-12 items-center justify-center gap-2">
+        Record a sale <CustomerIcon name="arrow" className="size-4"/>
+      </Link>}
+    </div>;
+  }
+  return (
+    <section className="mx-auto w-full max-w-3xl space-y-5 pb-8">
+      <Link href={base+"/drinks"} className="depot-flow-control -ml-3">
+        <CustomerIcon name="chevron" className="size-4 rotate-180"/>Setup checklist
+      </Link>
+      <header className="depot-identity-card flex items-start gap-3 rounded-2xl border p-4 sm:p-5">
+        <span aria-hidden="true" className="depot-identity-icon grid size-11 shrink-0 place-items-center rounded-xl"><CustomerIcon name="person" className="size-5"/></span>
+        <div className="min-w-0 flex-1">
+          <p className="depot-identity-eyebrow text-xs font-extrabold uppercase tracking-wide">{business.business_name} · Setup</p>
+          <h1 className="mt-1 break-words text-2xl font-extrabold tracking-tight">Customers</h1>
+          <p className="mt-1 text-sm text-[var(--review-muted)]">Add customers, then record what was outstanding before DepotFlow. You can do one customer at a time.</p>
+        </div>
+      </header>
+      {notices}
       <section aria-label="Customer list" className="space-y-3 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4 sm:p-5">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-extrabold">{search?"Search results":"Customer list"} <span className="ml-1 text-xs tabular-nums text-[var(--review-muted)]">{total}</span></h2>
-          {total>0&&<a href="#add-customer" className="depot-flow-control text-sm">+ Add customer</a>}
+          {isSetup&&total>0&&<a href="#add-customer" className="depot-flow-control text-sm">+ Add customer</a>}
         </div>
-        <form className="flex flex-wrap items-center gap-2" action={list} method="get">
-          <label className="sr-only" htmlFor="business-customer-search">Find a customer</label>
-          <input className="min-h-11 min-w-0 flex-1" id="business-customer-search" name="q" type="search"
-            maxLength={120} defaultValue={search} placeholder="Search name or phone" />
-          <button className="secondary min-h-11 shrink-0" type="submit">Search</button>
-          {search&&<Link className="depot-flow-control self-center" href={list}>Clear</Link>}
-        </form>
+        <CustomerDirectorySearch path={list} query={search} clearPath={clearSearch} task={task}/>
         {result.data.length>0 ? <ul className="space-y-2">
             {result.data.map(customer=>{
               const saved=recorded?.has(customer.id);
@@ -148,14 +203,10 @@ export default async function BusinessCustomersPage({
                     </p>}
                   </div>
                 </div>
-                {isSetup?<Link href={`${list}/${customer.id}/opening`} className="secondary min-h-11 justify-center gap-2 text-sm"
+                {<Link href={`${list}/${customer.id}/opening`} className="secondary min-h-11 justify-center gap-2 text-sm"
                   aria-label={`${saved?"Review opening for":"Old balances for"} ${customer.name}`}>
                   {saved?"Review opening":"Old balances"} <CustomerIcon name="chevron" className="size-4"/>
-                </Link>:<div className="flex flex-wrap gap-2">
-                  <Link href={`${list}/${customer.id}/pay`} className="secondary min-h-11 justify-center text-sm">Account / payment</Link>
-                  {returns?.data===true&&!returns.error&&<Link href={`${list}/${customer.id}/returns`}
-                    className="depot-flow-control text-sm" aria-label={`Empty returns for ${customer.name}`}>Empty returns</Link>}
-                </div>}
+                </Link>}
               </li>;
             })}
           </ul>:<p className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-3 text-sm text-[var(--review-muted)]">
@@ -167,12 +218,10 @@ export default async function BusinessCustomersPage({
           {page<totalPages&&<Link className="secondary min-h-11" href={customerListUrl(page+1)}>Next</Link>}
         </nav>}
       </section>
-      <SetupNewCustomerForm businessId={businessId} requestId={randomUUID()}/>
-      {isSetup?<Link href={base+"/opening"} className="depot-flow-control gap-2">
+      <SetupNewCustomerForm key={newCustomerRequestId} businessId={businessId} requestId={newCustomerRequestId} phoneOptional={!customerLinkSchema.error} knownCustomers={result.data}/>
+      <Link href={base+"/opening"} className="depot-flow-control gap-2">
         <CustomerIcon name="clipboard" className="size-4"/> Review opening balances <CustomerIcon name="chevron" className="size-4"/>
-      </Link>:canSell?<Link href={base+"/sales"} className="primary inline-flex min-h-12 items-center justify-center gap-2">
-        Record a sale <CustomerIcon name="arrow" className="size-4"/>
-      </Link>:null}
+      </Link>
     </section>
   );
 }

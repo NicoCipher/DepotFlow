@@ -38,9 +38,10 @@ insert into public.stock(product_id,total_bottles,business_id)
 insert into public.crate_types(id,business_id,name,empty_family,pocket_count)
  values ('a7300000-0000-4000-9000-000000000032','a7300000-0000-4000-9000-000000000001','B return crate','NBL',12);
 insert into public.products(id,business_id,name,size,bottles_per_crate,full_crate_price,half_crate_price,quarter_crate_price,
- bottle_price,bottles_returnable,empty_family,crate_type,bottle_type,crate_type_id,is_active)
+ bottle_price,bottles_returnable,empty_family,crate_type,bottle_type,crate_type_id,is_active,catalogue_product_id)
  values ('a7300000-0000-4000-9000-000000000042','a7300000-0000-4000-9000-000000000001','Goldberg','60 cl',12,6000,3000,1500,
- 500,true,'NBL','B return crate','B return bottle','a7300000-0000-4000-9000-000000000032',true);
+ 500,true,'NBL','B return crate','B return bottle','a7300000-0000-4000-9000-000000000032',true,
+ (select id from public.product_catalogue where image_path='first-party/goldberg-60cl.webp' limit 1));
 insert into public.stock(product_id,total_bottles,business_id)
  values ('a7300000-0000-4000-9000-000000000042',480,'a7300000-0000-4000-9000-000000000001');
 alter table public.crate_types enable trigger legacy_scope_business_write;

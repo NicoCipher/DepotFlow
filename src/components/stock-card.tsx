@@ -41,7 +41,7 @@ export function StockCard({
           {stockDescription(totalBottles, product.bottles_per_crate)}
         </p>
         <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-stone-100 pt-2 text-sm font-semibold">
-          <Link className="quiet-link" href={`/stock/receive/${product.id}`}>
+          <Link className="quiet-link" href={`/stock/receive?drink=${product.id}`}>
             Receive
           </Link>
           <Link className="quiet-link" href={`/stock/count/${product.id}`}>

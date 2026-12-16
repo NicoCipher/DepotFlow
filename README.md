@@ -36,7 +36,8 @@ Currently implemented:
 - quantity and stock-domain utilities
 
 Sales, stock operations, empties, and payment workflows are being developed
-incrementally.
+incrementally. For working examples, see [recording empties sent with a purchase](https://github.com/NicoCipher/DepotFlow/pull/396)
+and [showing split payments on a receipt](https://github.com/NicoCipher/DepotFlow/pull/400).
 
 ## Tech Stack
 

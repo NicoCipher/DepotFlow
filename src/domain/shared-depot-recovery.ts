@@ -11,6 +11,10 @@ export function sharedCheckoutRecovery(result:
     return {recovered:{saleId:result.saleId}} as const;
   if(result.kind==="closed")
     return {error:"This sale was not saved. The original request is closed and cannot save later.",code:"sale_not_saved"} as const;
+  if(result.kind==="unknown") return {
+    error:"No receipt was found for this attempt. Check again, or close the attempt if it still has not saved.",
+    code:"save_uncertain", canCloseMissingRequest:true,
+  } as const;
   return {error:"Could not verify this sale yet. Keep this sale open and check again. Do not record it twice.",code:"save_uncertain"} as const;
 }
 

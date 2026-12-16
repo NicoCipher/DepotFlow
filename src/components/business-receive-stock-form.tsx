@@ -52,7 +52,7 @@ export function BusinessReceiveStockForm({
       <div className="rounded-xl bg-stone-50 p-3 text-sm">
         <p>Stock now: <strong>{formatQuantity(stock, bottlesPerCrate)}</strong></p>
         <p>Matching empty crates when opened: <strong>{empties.toLocaleString("en-NG")}</strong></p>
-        <p id="business-receive-count-note" className="mt-1 text-stone-600">Review checks the latest crate count before you save.</p>
+        <p id="business-receive-count-note" className="mt-1 text-stone-600">One matching empty crate is deducted for each full crate received.</p>
       </div>
       <label className="block text-sm font-semibold" htmlFor="business-receive-crates">
         Whole crates received
@@ -65,7 +65,7 @@ export function BusinessReceiveStockForm({
       <label className="block text-sm font-semibold" htmlFor="business-receive-date">
         Business date
         <input id="business-receive-date" name="business_date" type="date"
-          min="0001-01-01" max="9999-12-31" required value={date}
+          min="0001-01-01" max={businessDate} required value={date}
           readOnly={reviewing} onChange={(event) => setDate(event.target.value)}
           className="mt-2 w-full" />
       </label>

@@ -1,15 +1,20 @@
 import { isUuid } from "./ids.ts";
 import { allocateMultiTender } from "./multi-tenders.ts";
 import { allocateSplitTender, MAX_TENDER_NAIRA } from "./sale-tenders.ts";
-import { reviewedTotal, type SaleDraft } from "./sale-builder.ts";
+import { WALK_IN, walkInPaymentMessage } from "./walk-in-sale.ts";
+import { reviewedTotal, type SaleDraft, type SaleQuantity } from "./sale-builder.ts";
 import { isDrinkMethod, readSplitDrinkPayment, type DrinkMethod, type DrinkTender } from "./tenant-split-payment.ts";
+import { exactDraftQuote } from "./exact-checkout-draft.ts";
+import type { ExactCheckoutPriceVersion } from "./exact-checkout-review.ts";
 import type { ReviewedDeposit } from "./checkout-deposit.ts";
 
 export type ConfirmedDepotPayment = {
   /** Checked against the current ledger again at save. Required only when paying earlier debt. */
   previousBalance?: number;
+  exactPricing?: boolean;
+  exactPriceVersion?: ExactCheckoutPriceVersion;
   /** Only provided after the operator confirms collecting this exact quote. */
-  deposit?: ReviewedDeposit & { method: DrinkMethod };
+  deposit?: ReviewedDeposit & { method: DrinkMethod; intent?: "one-off" };
 };
 
 function checkedMoney(value: string, label: string) {
@@ -19,6 +24,23 @@ function checkedMoney(value: string, label: string) {
   return n;
 }
 const validMoney=(n:unknown): n is number => typeof n==="number"&&Number.isSafeInteger(n)&&n>=0&&n<=MAX_TENDER_NAIRA;
+
+// The simpler depot checkout omits the partial fields on whole/bottle sales.
+export function readDepotSaleQuantity(line: {
+  crates: unknown; bottles: unknown; fraction?: unknown; eighths?: unknown;
+}): SaleQuantity | null {
+  const { crates, bottles } = line;
+  const fraction = line.fraction === undefined ? 0 : line.fraction;
+  const eighths = line.eighths === undefined ? 0 : line.eighths;
+  const count = (value: unknown): value is number =>
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 999_999_999;
+  if (!count(crates) || !count(bottles) ||
+      (fraction !== 0 && fraction !== 1 && fraction !== 2 && fraction !== 3) ||
+      (eighths !== 0 && eighths !== 1 && eighths !== 3 && eighths !== 5 && eighths !== 7) ||
+      (fraction !== 0 && eighths !== 0) ||
+      (crates === 0 && bottles === 0 && fraction === 0 && eighths === 0)) return null;
+  return { crates, fraction, ...(eighths ? { eighths } : {}), bottles };
+}
 
 /**
  * Translate the original checkout draft, never re-price it, reclassify
@@ -31,26 +53,41 @@ export function prepareSharedDepotSale(
   requestId: string,
   draft: SaleDraft,
   confirmed: ConfirmedDepotPayment,
+  exactPricing=false,
+  allowOneOff=false,
 ) {
   const {businessId,sessionOwnerId}=scope;
-  if (![businessId,sessionOwnerId,requestId,draft.customerId].every(isUuid))
+  const choseOneOff = draft.optionalDepositKey !== undefined;
+  const oneOff = confirmed?.deposit?.intent === "one-off";
+  // An unconfirmed or disabled choice must not fall through to a plain sale.
+  if ((choseOneOff || oneOff) && (!allowOneOff || !choseOneOff || !oneOff ||
+    typeof draft.optionalDepositKey !== "string" || !draft.optionalDepositKey))
+    throw new Error("This one-off deposit is not confirmed for recording.");
+  const oweEmpties = draft.oweEmptiesKey !== undefined;
+  if (oweEmpties && (!allowOneOff || choseOneOff || confirmed?.deposit !== undefined ||
+    typeof draft.oweEmptiesKey !== "string" || !draft.oweEmptiesKey.startsWith('["owe-empties-this-sale-v1",')))
+    throw new Error("Confirm the empties owed before recording this sale.");
+  if ((oneOff || oweEmpties) && (draft.paymentMode !== "single" || Number(draft.oldDebtPaid) !== 0))
+    throw new Error("Use one payment method for the drinks and record old-debt payments separately.");
+  if (![businessId,sessionOwnerId,requestId].every(isUuid) || (draft.customerId !== WALK_IN && !isUuid(draft.customerId)))
     throw new Error("Choose the depot and customer again.");
   if (draft.step!=="review"||!/^\d{4}-\d{2}-\d{2}$/.test(draft.businessDate))
     throw new Error("Review the sale before recording it.");
   if (!Array.isArray(draft.lines)||draft.lines.length<1||draft.lines.length>100)
     throw new Error("Check the drinks in this sale.");
+  const exact=exactPricing ? exactDraftQuote(draft.lines, undefined, confirmed?.exactPriceVersion) : undefined;
+  const exactLines=new Map(exact?.lines.map(line=>[line.productId,line.mode]));
   const lines=draft.lines.map(line=>{
-    const {crates,bottles,fraction,eighths}=line.quantity;
-    if (!isUuid(line.productId)||!validMoney(crates)||!validMoney(bottles)||crates+bottles<1)
+    const quantity = readDepotSaleQuantity(line.quantity);
+    if (!isUuid(line.productId) || !quantity)
       throw new Error("Check the drink quantities.");
-    if (fraction!==0||(eighths!==undefined&&eighths!==0))
-      throw new Error("The depot writer cannot record a partial crate yet. Do not substitute a different quantity.");
     if (!line.reviewExpected)
       throw new Error("Review current prices and stock before saving.");
     const {full,half,quarter,bottle,size,crate,returnable,bottleType}=line.reviewExpected;
-    return {productId:line.productId,crates,bottles,reviewed:{full,half,quarter,bottle,size,crate,returnable,bottleType}};
+    return {productId:line.productId,...quantity,reviewed:{full,half,quarter,bottle,size,crate,returnable,bottleType},
+      ...(exact ? {mode:exactLines.get(line.productId),priceVersion:exact.priceVersion,quotedTotalKobo:exact.totalKobo} : {})};
   });
-  const total=reviewedTotal(draft.lines);
+  const total=exact ? Number(exact.totalKobo)/100 : reviewedTotal(draft.lines);
   const paid=checkedMoney(draft.paid,"drinks payment");
   const paidOld=checkedMoney(draft.oldDebtPaid,"previous-balance payment");
   if (paid>total) throw new Error("Drinks payment exceeds the amount due.");
@@ -94,13 +131,16 @@ export function prepareSharedDepotSale(
   if(deposit!==undefined&&(!deposit||!validMoney(deposit.amount)||deposit.amount===0||
     !Number.isSafeInteger(deposit.revision)||deposit.revision<=0||!isDrinkMethod(deposit.method)))
     throw new Error("Confirm the deposit and how it was paid.");
+  if (draft.customerId === WALK_IN && (paid <= 0 || paid !== total || paidOld > 0 || deposit || draft.paymentMode !== "single"))
+    throw new Error(walkInPaymentMessage);
   if(!validMoney(paid+paidOld+(deposit?.amount??0)))
     throw new Error("Total payment is too large.");
   return {
     businessId,sessionOwnerId,requestId,customerId:draft.customerId,businessDate:draft.businessDate,
     paid,paymentMethod,lines,emptiesV2:draft.emptiesV2,
+    ...(oweEmpties?{emptiesSettlement:"owe-this-sale" as const}:{}),
     ...(tenders?{tenders}:{}),...(previous?{previous}:{}),
-    ...(deposit?{deposit:{amount:deposit.amount,revision:deposit.revision,method:deposit.method}}:{}),
+    ...(deposit?{deposit:{amount:deposit.amount,revision:deposit.revision,method:deposit.method,...(oneOff?{intent:"one-off" as const}:{})}}:{}),
   };
 }
 

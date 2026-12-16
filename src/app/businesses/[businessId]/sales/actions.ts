@@ -1,20 +1,27 @@
 "use server";
+import { readDepotCheckoutPriceVersion, readEmptiesSettlementAvailability } from "@/lib/businesses/sales-availability";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { checkoutDeposit, depositCheckoutIssueText, readCheckoutDepositRates, readSavedDeposit, type ReviewedDeposit, type SavedDeposit } from "@/domain/checkout-deposit";
 import { isDrinkMethod, readSplitDrinkPayment, type DrinkMethod, type DrinkTender } from "@/domain/tenant-split-payment";
 import { readAccountReceipt, type AccountReceipt } from "@/domain/account-receipt";
 import { isUuid } from "@/domain/ids";
-import { emptySaleDraft, reviewedLine, saleProductSetupIssue, type SaleCatalog, type SaleDraft, type DraftLine } from "@/domain/sale-builder";
+import { WALK_IN, walkInChoice, walkInPaymentMessage } from "@/domain/walk-in-sale";
+import { emptySaleDraft, priceQuantity, reviewedLine, reviewedTotal, saleProductSetupIssue, type SaleCatalog, type SaleDraft, type DraftLine, type SaleQuantity } from "@/domain/sale-builder";
 import { actualSaleEmpties, assertSaleEmptiesResolved, cratesTakenFor, hasConfirmedAllReturned, matchSaleEmpties } from "@/domain/sale-empties";
 
+import { EXACT_CHECKOUT_PRICE_VERSION, reviewExactCheckout } from "@/domain/exact-checkout-review";
+import { canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
+import { readDepotSaleQuantity } from "@/domain/shared-depot-checkout";
+
 type ReviewedTerms = Omit<NonNullable<DraftLine["reviewExpected"]>, "stock">;
-type Line = { productId: string; crates: number; bottles: number; reviewed: ReviewedTerms };
+type Line = { productId: string; reviewed: ReviewedTerms; mode?:"retail"|"wholesale"; priceVersion?:string; quotedTotalKobo?:string } & Omit<SaleQuantity, "fraction"> & Partial<Pick<SaleQuantity, "fraction">>;
 type Input = {
   businessId: string; requestId: string; sessionOwnerId: string; customerId: string; businessDate: string;
   paid: number; paymentMethod: DrinkMethod | "mixed"; tenders?: DrinkTender[]; lines: Line[];
   emptiesV2: SaleDraft["emptiesV2"];
-  deposit?: ReviewedDeposit & { method: DrinkMethod };
+  emptiesSettlement?: "owe-this-sale";
+  deposit?: ReviewedDeposit & { method: DrinkMethod; intent?: "one-off" };
   previous?: { opening: number; amount: number; method: DrinkMethod };
 };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -35,16 +42,15 @@ export async function getCheckoutPreviousBalance(businessId: string, customerId:
 }
 
 export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> {
+  const walkIn = input?.customerId === WALK_IN;
   if (!input || !isUuid(input.businessId) || !uuid.test(input.requestId) ||
-      !isUuid(input.sessionOwnerId) || !uuid.test(input.customerId) || !/^\d{4}-\d{2}-\d{2}$/.test(input.businessDate) ||
+      !isUuid(input.sessionOwnerId) || (!walkIn && !uuid.test(input.customerId)) || !/^\d{4}-\d{2}-\d{2}$/.test(input.businessDate) ||
       !Number.isSafeInteger(input.paid) || input.paid < 0 ||
       (!isDrinkMethod(input.paymentMethod) && input.paymentMethod !== "mixed") ||
       (input.deposit !== undefined && (!input.deposit || !isDrinkMethod(input.deposit.method))) ||
       !Array.isArray(input.lines) || input.lines.length < 1 || input.lines.length > 100 ||
       input.lines.some((line) => !line || !uuid.test(line.productId) ||
-        !Number.isSafeInteger(line.crates) || line.crates < 0 ||
-        !Number.isSafeInteger(line.bottles) || line.bottles < 0 ||
-        line.crates + line.bottles < 1 || !line.reviewed || typeof line.reviewed !== "object" || Array.isArray(line.reviewed)) ||
+        !readDepotSaleQuantity(line) || !line.reviewed || typeof line.reviewed !== "object" || Array.isArray(line.reviewed)) ||
       new Set(input.lines.map((line) => line.productId)).size !== input.lines.length ||
       !input.emptiesV2 || !["exact","actual"].includes(input.emptiesV2.mode)) {
     return unresolved("Check the customer, quantities, returned empties and payment details.");
@@ -91,7 +97,7 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
   }
 
   const [customerResult, productResult] = await Promise.all([
-    supabase.from("customers").select("id,business_id,name,phone,archived_at,empties_deposit_required")
+    walkIn ? null : supabase.from("customers").select("id,business_id,name,phone,archived_at,empties_deposit_required")
       .eq("business_id", input.businessId).eq("id", input.customerId)
       .is("archived_at", null).maybeSingle(),
     supabase.from("products")
@@ -99,8 +105,9 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
       .eq("business_id", input.businessId).eq("is_active", true)
       .in("id", input.lines.map((line) => line.productId)),
   ]);
-  if (customerResult.error || !customerResult.data || customerResult.data.business_id !== input.businessId)
-    return rejectBeforeWrite("Choose an active customer from this depot.");
+  const customer = walkIn ? walkInChoice :
+    !customerResult?.error && customerResult?.data?.business_id === input.businessId ? customerResult.data : null;
+  if (!customer) return rejectBeforeWrite("Choose an active customer from this depot.");
   if (productResult.error || !productResult.data || productResult.data.length !== input.lines.length ||
       productResult.data.some((p) => p.business_id !== input.businessId ||
         !p.crate_type || p.crate_type.business_id !== input.businessId))
@@ -131,14 +138,22 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
       bottles_returnable:p.bottles_returnable,bottle_type:p.bottle_type,
     })),
     customers:[{
-      id:customerResult.data.id,name:customerResult.data.name,phone:customerResult.data.phone,
-      empties_deposit_required:customerResult.data.empties_deposit_required,
+      id:customer.id,name:customer.name,phone:customer.phone ?? "",
+      empties_deposit_required:customer.empties_deposit_required,
     }],
     crateTypes:(crateResult.data??[]).map(({id,name,is_legacy,pocket_count})=>({id,name,is_legacy,pocket_count})),
     swapRules:(swapResult.data??[]).filter(rule=>crateIds.has(rule.owed_crate_type_id)&&crateIds.has(rule.returned_crate_type_id))
       .map(({owed_crate_type_id,returned_crate_type_id})=>({owed_crate_type_id,returned_crate_type_id})),
     bottleDepositPrice:null,crateDepositPrices:[],
   };
+  const exact=input.lines.some(line=>line.mode!==undefined||line.priceVersion!==undefined||line.quotedTotalKobo!==undefined);
+  const syntheticExact=process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true"
+    &&canWriteOriginalCheckoutRehearsal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
+      process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,input.businessId);
+  const exactVersion=exact ? ((await readDepotCheckoutPriceVersion(supabase,input.businessId)) ?? (syntheticExact ? EXACT_CHECKOUT_PRICE_VERSION : null)) : null;
+  if (exact && (!exactVersion || input.lines.some(line=>line.priceVersion!==exactVersion))) {
+    return rejectBeforeWrite("Checkout pricing changed. Refresh and review the sale again.");
+  }
   const byId=new Map(fresh.products.map(product=>[product.id,product]));
   const draftLines:DraftLine[]=[];
   for(const line of input.lines){
@@ -146,10 +161,9 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
     if(!product) return rejectBeforeWrite("A selected drink is no longer available in this depot.");
     const setupIssue=saleProductSetupIssue(product);
     if(setupIssue) return rejectBeforeWrite(product.name+": "+setupIssue);
-    const checkedLine=reviewedLine({
-      productId:product.id,
-      quantity:{crates:line.crates,fraction:0,bottles:line.bottles},
-    },product);
+    const quantity=readDepotSaleQuantity(line);
+    if(!quantity) return rejectBeforeWrite("Check the drink quantities.");
+    const checkedLine=reviewedLine({productId:product.id,quantity},product);
     const expected=checkedLine.reviewExpected;
     if(!expected) return rejectBeforeWrite("Review current prices and stock before saving.");
     // Don't replace terms the owner reviewed with current prices. The SQL
@@ -159,12 +173,32 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
     if(terms.some(key=>line.reviewed[key]!==expected[key]))
       return rejectBeforeWrite("A drink's price or setup changed. Refresh and review the sale again.");
     const stock=product.available;
-    const quantity=line.crates*product.bottles_per_crate+line.bottles;
     if(stock===null||!Number.isSafeInteger(stock)||stock<0)
       return rejectBeforeWrite("Starting stock has not been verified for every selected drink.");
-    if(!Number.isSafeInteger(quantity)||quantity<1||quantity>stock)
-      return rejectBeforeWrite("Not enough stock for "+product.name+". Review the quantity.");
+    try {
+      const checked=exact ? null : priceQuantity(product,quantity);
+      if(checked&&(checked.totalBottles>2147483647 || checked.lineTotal>2147483647))
+        return rejectBeforeWrite(product.name+": This sale line is too large.");
+    } catch(cause) {
+      return rejectBeforeWrite(product.name+": "+(cause instanceof Error?cause.message:"Check the quantity."));
+    }
     draftLines.push(checkedLine);
+  }
+
+  let exactTotal:number|undefined;
+  if(exactVersion) {
+    try {
+      const quote=reviewExactCheckout(input.lines.map((line,i)=>{
+        if ((line.mode!=="retail"&&line.mode!=="wholesale")||line.priceVersion!==exactVersion)
+          throw new Error("Review each drink’s selling mode before recording this sale.");
+        return {productId:line.productId,mode:line.mode,quantity:draftLines[i].quantity};
+      }),fresh.products,exactVersion);
+      exactTotal=Number(quote.totalKobo)/100;
+      if (input.lines.some(line=>line.quotedTotalKobo!==quote.totalKobo)||input.paid>exactTotal)
+        return rejectBeforeWrite("The sale total changed. Review it before recording payment.");
+    } catch(cause) {
+      return rejectBeforeWrite(cause instanceof Error?cause.message:"Check the sale prices and stock.");
+    }
   }
 
   const draft:SaleDraft={
@@ -189,10 +223,25 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
     return rejectBeforeWrite(cause instanceof Error?cause.message:"Check the returned empty containers.");
   }
 
-  const required=customerResult.data.empties_deposit_required;
-  const latest=required&&empties.hasShortage
+  if (walkIn && (input.paid <= 0 || input.paid !== (exactTotal??reviewedTotal(draftLines)) ||
+      input.previous || input.deposit || split || empties.hasShortage || empties.decisions.length > 0))
+    return rejectBeforeWrite(walkInPaymentMessage);
+  const oweEmpties=input.emptiesSettlement==="owe-this-sale";
+  const oneOff=input.deposit?.intent==="one-off";
+  const settlementReady=(oweEmpties||oneOff) && await readEmptiesSettlementAvailability(supabase,input.businessId);
+  if (input.emptiesSettlement!==undefined && (!oweEmpties || walkIn || input.deposit || input.previous ||
+      split || !empties.hasShortage ||
+      !settlementReady))
+    return rejectBeforeWrite("Review the empties owed before saving this sale.");
+  const required=customer.empties_deposit_required && !oweEmpties;
+  if (input.deposit?.intent!==undefined&&!oneOff)
+    return rejectBeforeWrite("Choose how to record this deposit again.");
+  if (oneOff && (required || walkIn || input.previous || split || !empties.hasShortage ||
+      !settlementReady))
+    return rejectBeforeWrite("Review the one-off deposit on the Empties screen before saving.");
+  const latest=(required||oneOff)&&empties.hasShortage
     ? await supabase.rpc("owner_checkout_deposit_rates",{p_business_id:input.businessId}) : null;
-  const quote=checkoutDeposit(required,empties,latest&&!latest.error?readCheckoutDepositRates(latest.data):null);
+  const quote=checkoutDeposit(required||oneOff,empties,latest&&!latest.error?readCheckoutDepositRates(latest.data):null);
   if (quote.state==="blocked") return rejectBeforeWrite(depositCheckoutIssueText(quote,
     "crateTypeId" in quote ? fresh.crateTypes.find(crate=>crate.id===quote.crateTypeId)?.name : undefined));
   if ((quote.state==="ready" && (input.deposit?.amount!==quote.amount || input.deposit.revision!==quote.revision)) ||
@@ -213,13 +262,16 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
   }
 
   const resolutions=new Map(empties.lines.map(line=>[line.productId,line]));
+  const submittedLines=new Map(input.lines.map(line=>[line.productId,line]));
   const rpcLines=draft.lines.map(line=>{
     if(!line.reviewExpected) throw new Error("Review current prices and stock before saving.");
     const resolved=resolutions.get(line.productId);
     if(!resolved) throw new Error("Check the returned empties.");
+    const submitted=submittedLines.get(line.productId);
     return {
       productId:line.productId,
       quantity:line.quantity,
+      ...(exact&&submitted ? {mode:submitted.mode,priceVersion:submitted.priceVersion,quotedTotalKobo:submitted.quotedTotalKobo} : {}),
       cratesTaken:cratesTakenFor(draft,line),
       returnedCrates:resolved.cratesSettled,
       returnedBottles:resolved.bottlesSettled,
@@ -239,7 +291,13 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
     p_returned_bottles: actual.bottles,
   };
   const {p_payment_method: paymentMethodForRpc, ...commonSaleArgs} = saleArgs;
-  const {data,error}=input.previous
+  const {data,error}=walkIn
+    ? await supabase.rpc("save_walk_in_sale",{
+      p_business_id:input.businessId,p_request_id:input.requestId,p_business_date:input.businessDate,
+      p_paid:input.paid,p_payment_method:paymentMethodForRpc,p_lines:rpcLines,
+      p_returned_crates:actual.crates,p_returned_bottles:actual.bottles,
+    })
+    : input.previous
     ? await supabase.rpc("save_business_sale_with_previous_balance",{...commonSaleArgs,p_payment_method:paymentMethodForRpc,
       p_opening:input.previous.opening,p_old_amount:input.previous.amount,p_old_method:input.previous.method,
       p_tenders:split,p_deposit_revision:quote.state==="ready"?quote.revision:null,
@@ -249,10 +307,12 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
       p_deposit_revision:quote.state==="ready"?quote.revision:null,
       p_deposit_received:quote.state==="ready"?quote.amount:null,p_deposit_method:input.deposit?.method??null})
     : quote.state==="ready" && input.deposit
-      ? await supabase.rpc("save_business_sale_with_deposit",{...commonSaleArgs,p_payment_method:paymentMethodForRpc,
+      ? await supabase.rpc(oneOff?"save_business_sale_with_optional_deposit":"save_business_sale_with_deposit",{...commonSaleArgs,p_payment_method:paymentMethodForRpc,
         p_deposit_revision:quote.revision,p_deposit_received:quote.amount,p_deposit_method:input.deposit.method})
-      : await supabase.rpc("save_business_sale_v2",saleArgs);
+      : await supabase.rpc(oweEmpties?"save_business_sale_with_empties_owed":"save_business_sale_v2",saleArgs);
   if (error) {
+    if (error.code==="22023" && error.message==="Checkout pricing changed. Refresh and review the sale again.")
+      return rejectBeforeWrite(error.message);
     if (process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY === "I_VERIFY_DISPOSABLE_LOOPBACK_ONLY") {
       console.error("[business-sale-e2e] RPC rejected", { code: error.code, message: error.message });
     }
@@ -288,7 +348,7 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
 }
 
 export async function checkBusinessSale(input: {
-  businessId: string; requestId: string; sessionOwnerId: string; close: boolean;
+  businessId: string; requestId: string; sessionOwnerId: string; close: boolean; requireDeposit?: boolean;
 }): Promise<
   | { kind: "saved"; saleId: string; amounts?: SavedAmounts }
   | { kind: "closed" }
@@ -304,12 +364,12 @@ export async function checkBusinessSale(input: {
   if (authError || !user || user.id !== input.sessionOwnerId) return { kind: "unavailable" };
   const args={p_business_id:input.businessId,p_request_id:input.requestId,p_close:input.close};
   const rich=await supabase.rpc("check_business_deposit_sale_request",args);
-  const {data,error}=rich.error&&["PGRST202","42883"].includes(rich.error.code)
+  const {data,error}=!input.requireDeposit&&rich.error&&["PGRST202","42883"].includes(rich.error.code)
     ? await supabase.rpc("check_business_sale_request",args) : rich;
   if (error || !data || typeof data !== "object" || Array.isArray(data)) return { kind: "unavailable" };
   if (data.status === "saved" && typeof data.saleId === "string" && isUuid(data.saleId)) {
     const deposit=readSavedDeposit(data.deposit);
-    if (data.deposit!=null&&!deposit) return {kind:"unavailable"};
+    if ((input.requireDeposit||data.deposit!=null)&&!deposit) return {kind:"unavailable"};
     const account=readAccountReceipt(data.account);
     if (data.account!=null && (!account || account.paidSale!==data.paid || account.saleTotal!==data.total)) return {kind:"unavailable"};
     const {total,paid,owing}=data;

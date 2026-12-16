@@ -6,10 +6,12 @@ import { postOwnerStartingStock } from "@/app/businesses/[businessId]/opening/ac
 import { CustomerIcon } from "./customer-icon";
 import type { OwnerStartingStock } from "@/domain/owner-starting-stock";
 
-export function OwnerStartingStockCard({ businessId, launch, editing = true }: {
+export function OwnerStartingStockCard({ businessId, launch, editing = true, savedPacks = [] }: {
   businessId: string; launch: OwnerStartingStock; editing?: boolean;
+  savedPacks?: { id: string; name: string; quantity: string }[];
 }) {
   const [status, action, pending] = useActionState(postOwnerStartingStock, { message: "", stale: false });
+  const hasSavedPacks = launch.state === "blocked" && savedPacks.length > 0;
   return (
     <section aria-labelledby="owner-starting-stock" className="rounded-2xl border border-[var(--rule)] bg-white p-4 sm:p-5">
       <div className="flex items-start gap-3">
@@ -26,10 +28,17 @@ export function OwnerStartingStockCard({ businessId, launch, editing = true }: {
             launch.state === "ready" ? `Post the saved quantities for ${launch.count} ${launch.count === 1 ? "drink" : "drinks"}. This won’t open sales or post empty returns.` :
             launch.state === "posted" ? `${launch.count} ${launch.count === 1 ? "drink is" : "drinks are"} in Stock. Sales stay off until empty returns and checkout are ready.` :
             launch.state === "unavailable" ? "Stock posting isn’t available yet. Your setup stays saved." :
-            "At least one drink is missing a verified pack or a current count or selling price. Your setup stays saved."
+            hasSavedPacks ? "This step can post stock in crates, but not cartons or other packs yet. Your counts and prices are saved. No need to enter them again." :
+            "Your setup stays saved. Review your counts, packaging and prices before trying again."
           }</p>
         </div>
       </div>
+      {hasSavedPacks && <ul aria-label="Saved packs not yet postable" className="mt-3 divide-y divide-[var(--rule)] rounded-xl border border-[var(--rule)] px-3">
+        {savedPacks.map(pack => <li key={pack.id} className="py-2 text-sm">
+          <strong>{pack.name}</strong>
+          <span className="ml-2 text-[var(--review-muted)]">{pack.quantity}</span>
+        </li>)}
+      </ul>}
       {"deferredCount" in launch && launch.deferredCount > 0 &&
         <p className="mt-3 rounded-xl bg-[var(--surface-soft)] px-3 py-2 text-sm">
           {launch.deferredCount} checked-zero {launch.deferredCount === 1 ? "drink stays" : "drinks stay"} in setup for later. No stock is created for them.

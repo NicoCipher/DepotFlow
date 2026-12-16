@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { reviewSharedDepotCheckout, requestSharedDepotReview } from "./shared-depot-review.ts";
+import { reviewSharedDepotCheckout, requestSharedDepotReview, previewSharedDepotBalance, requestSharedDepotBalance } from "./shared-depot-review.ts";
 import type { SaleCatalog } from "./sale-builder.ts";
 
 const id=(suffix:number)=>"a7300000-0000-4000-9000-"+String(suffix).padStart(12,"0");
@@ -77,4 +77,40 @@ test("the client requests the selected depot only and rejects a late response fo
   for(const bad of [{businessId:id(9)},{sessionOwnerId:id(9)},{customerId:id(9)},{previousBalance:{state:"recorded",amount:0}}]) {
     await assert.rejects(requestSharedDepotReview(scope,customerId,undefined,async()=>Response.json({...payload,...bad})),/does not match/);
   }
+});
+
+test("payment preview reads the single authorized balance without a catalogue",async()=>{
+  const f=fixture();
+  const result=await previewSharedDepotBalance(id(2),scope,customerId,f.deps);
+  assert.deepEqual(result,{status:200,data:{...scope,customerId,amount:1900}});
+  assert.deepEqual(f.reads,["gate:"+id(1),"balance:"+id(1)+":"+id(3)]);
+  assert.equal(JSON.stringify(result.data).includes("catalog"),false);
+});
+
+test("payment preview denies mismatched sessions, depots, or a paused checkout before reading the balance",async()=>{
+  const f=fixture();
+  assert.equal((await previewSharedDepotBalance(id(9),scope,customerId,f.deps)).status,403);
+  assert.equal((await previewSharedDepotBalance(id(2),{...scope,businessId:id(9)},customerId,f.deps)).status,403);
+  assert.equal((await previewSharedDepotBalance(id(2),scope,"not-an-id",f.deps)).status,400);
+  assert.equal((await previewSharedDepotBalance(id(2),scope,customerId,{...f.deps,readiness:async()=>false})).status,503);
+  assert.deepEqual(f.reads,[]);
+  const blocked=await previewSharedDepotBalance(id(2),scope,customerId,{...f.deps,balance:async()=>null});
+  assert.deepEqual(blocked.data,{error:"Could not check the recorded previous balance.",code:"debt_unavailable"});
+});
+
+test("payment preview preserves abort and error statuses and rejects a mismatched or corrupt response",async()=>{
+  const signal=new AbortController().signal;
+  const row={...scope,customerId,amount:1900};
+  const response=await requestSharedDepotBalance(scope,customerId,signal,async(url,options)=>{
+    assert.equal(url,`/api/businesses/${id(1)}/checkout/review`);
+    assert.equal(options?.signal,signal);
+    assert.equal(options?.cache,"no-store");
+    assert.deepEqual(JSON.parse(String(options?.body)),{sessionOwnerId:id(2),customerId,mode:"balance"});
+    return Response.json(row);
+  });
+  assert.deepEqual(await response.json(),{amount:1900});
+  for (const bad of [{businessId:id(9)},{sessionOwnerId:id(9)},{customerId:id(9)},{amount:-1},{amount:null}])
+    await assert.rejects(requestSharedDepotBalance(scope,customerId,undefined,async()=>Response.json({...row,...bad})),/does not match/);
+  const expired=await requestSharedDepotBalance(scope,customerId,undefined,async()=>Response.json({error:"Sign in again"},{status:401}));
+  assert.equal(expired.status,401);
 });

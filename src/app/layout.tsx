@@ -5,6 +5,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "DepotFlow",
   description: "Simple sales and stock for your drinks shop.",
+  icons: { apple: [{ url: "/icons/depotflow-192.png?v=open-bay", sizes: "192x192" }] },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

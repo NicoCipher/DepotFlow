@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { depotDraftProgress, depotDraftReview } from "./depot-draft-review.ts";
+import { depotDraftProgress, depotDraftReview, savedNonCrateStock } from "./depot-draft-review.ts";
 import type { BulkDrinkCount } from "./depot-bulk-counts.ts";
 import type { OpeningPriceDrafts } from "./depot-opening-prices.ts";
 import type { OpeningReturns } from "./opening-returns.ts";
@@ -58,4 +58,14 @@ test("missing or stale data is unverified, not a zero count or price",()=>{
   const mismatch = depotDraftProgress(selection,[],{...pricing,selectionRevision:id},null);
   assert.deepEqual(mismatch,{selected:1,counted:null,checked:null,priced:null,next:"verify"});
   assert.equal(depotDraftProgress({...selection,revision:null},[count],pricing,returns),null);
+});
+
+test("a blocked opening can identify a saved nonzero carton without asking for another count", () => {
+  const carton = {...count, pockets:24, countPackKind:"carton_cans" as const, fullCrates:1, looseBottles:6};
+  const prices: OpeningPriceDrafts = {...pricing, rows:[{...pricing.rows[0], name:"Amstel Can", units:24, kind:"carton_cans"}]};
+  assert.deepEqual(savedNonCrateStock(depotDraftReview(selection,[carton],prices,returns)),
+    [{id,name:"Amstel Can",quantity:"1 carton + 6 loose cans"}]);
+  assert.deepEqual(savedNonCrateStock(depotDraftReview(selection,[{...carton,fullCrates:0,looseBottles:0}],prices,returns)),[]);
+  assert.deepEqual(savedNonCrateStock(depotDraftReview(selection,[{...carton,needsMappingReview:true}],prices,returns)),[]);
+  assert.deepEqual(savedNonCrateStock(depotDraftReview(selection,[count],pricing,returns)),[]);
 });

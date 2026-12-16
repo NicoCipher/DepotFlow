@@ -617,6 +617,11 @@
       "reason": "Unapplied provisional opening prices; disposable rehearsal only."
     },
     {
+      "filename": "20261210133000_stock_deliveries_with_cost.sql",
+      "git_blob_sha1": "4f88ffddf92620aa7d1449b785f838ac7922b26a",
+      "reason": "Later depot-scoped purchase recording migration. Excluded from the historical Phase A package; requires its own deployment review and approval."
+    },
+    {
       "filename": "docs/release-evidence/walnik-onboarding-gate-release-20261117.sql",
       "git_blob_sha1": "37daca9ee8fb35fc7f64c45fe31376d893460003",
       "reason": "Applied to production as migration 20261117100429; opens only owner-verified Walnik onboarding gates and leaves sales, customer payments, receiving, signup, business registration and cost-history gates OFF."

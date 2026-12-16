@@ -9,16 +9,20 @@ import {
 export function ArchiveCustomerControl({
   id,
   archived,
+  onArchive = archiveCustomer,
+  onRestore = restoreCustomer,
 }: {
   id: string;
   archived: boolean;
+  onArchive?: (id: string) => Promise<void>;
+  onRestore?: (id: string) => Promise<void>;
 }) {
   const [pending, startTransition] = useTransition();
   if (archived)
     return (
       <div className="mt-10 border-t border-stone-300 pt-6">
         <form
-          action={() => startTransition(() => restoreCustomer(id))}
+          action={() => startTransition(() => onRestore(id))}
         >
           <button className="secondary w-full" disabled={pending}>
             {pending ? "Restoring…" : "Restore Customer"}
@@ -36,7 +40,7 @@ export function ArchiveCustomerControl({
               "Archive this customer?\nThey will no longer appear when recording a new sale. Their sales, payments and balances will stay.",
             )
           )
-            startTransition(() => archiveCustomer(id));
+            startTransition(() => onArchive(id));
         }}
       >
         <button className="secondary w-full" disabled={pending}>

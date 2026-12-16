@@ -1,0 +1,30 @@
+name: Verify customer empty return intake (disposable)
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/verify-customer-empty-intake.yml"
+      - "docs/release-evidence/candidate-customer-empty-intake.sql"
+      - "scripts/check-paused-package.mjs"
+      - "supabase/migrations/**"
+      - "supabase/tests/business-browser/verify_customer_empty_intake.sql"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  return-intake:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Replay schema and run return tests in memory
+        run: |
+          npm install --no-save --package-lock=false @electric-sql/pglite@0.6.1
+          DEPOTFLOW_VERIFY_EMPTY_INTAKE=1 node scripts/check-paused-package.mjs

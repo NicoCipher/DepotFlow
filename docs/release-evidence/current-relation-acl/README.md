@@ -1,0 +1,11 @@
+# Effective relation ACL comparison (#155)
+
+This is a read-only metadata query and offline comparator for effective PostgreSQL 17 relation privileges in the public and private schemas for anon, authenticated and service_role. It does not deploy anything or cover RLS, callable functions, Auth, or Storage.
+
+1. Use an authorized read-only connection to capture the single JSON output of snapshot.sql from the exact hosted database. The migration ledger and privileges come from one SQL statement. The result contains versions and hashes of the recorded SQL arrays, not migration SQL or application rows. Keep the snapshot private.
+2. Record the source commit, database provenance and capture time in the private release record. Run `python3 compare.py hosted.json --fingerprint-only` and have another reviewer independently confirm and record the expected current digest. That command does not compare or certify anything. Do not obtain the expected digest from an old fixture, from the replay, or from whichever file was supplied by the person requesting release.
+3. Reconstruct the approved history in a disposable PostgreSQL 17 database and capture it using the same query. Do not synthesize ledger rows to make the digest match. Missing recorded SQL, different statements or unverified reconstruction means no-go; investigate and record the reason.
+4. Run `python3 compare.py hosted.json disposable.json --expected-ledger-sha256 REVIEWED_DIGEST`. Exit 1 means an ACL difference; exit 2 means missing or incompatible evidence. A matching pair of stale snapshots cannot pass against a separately reviewed current digest. Keep the captured evidence and any difference dispositions private.
+5. Exit 0 establishes only this comparison for the captured scopes and recorded migration contents. It is not proof of snapshot freshness, migration execution, schema parity, RLS, or release readiness. Obtain separate reconstruction evidence, independent review and explicit production authorization.
+
+Disposable PostgreSQL 17 checks covered a valid match, identical stale pair, stale replay, missing reviewed digest, changed SQL under the same version, missing SQL, a duplicate migration, and an inherited MAINTAIN mismatch. No current hosted parity is claimed.

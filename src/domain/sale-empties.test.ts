@@ -18,6 +18,7 @@ import {
   matchSaleEmpties,
   missingEmptiesMessage,
   noBottlesReturnedState,
+  nothingReturnedState,
   simpleBottleReturnChoice,
 } from "./sale-empties.ts";
 import {
@@ -111,6 +112,28 @@ function sale(productId: string, crates = 1): SaleDraft {
     },
   };
 }
+
+test("Nothing returned survives draft restore and clears actual returns without changing outgoing crates", () => {
+  const draft = sale("goldberg", 2);
+  draft.emptiesV2.cratesTaken = { goldberg: "1" };
+  draft.emptiesV2.returnedCrates = { "trophy-crate": "1" };
+  draft.emptiesV2.returnedBottles = { "Trophy bottle": "3" };
+  draft.emptiesV2.decisions = [{
+    productId: "goldberg", kind: "crate", returnedType: "trophy-crate",
+    quantity: "1", decision: "hold",
+  }];
+  draft.emptiesV2 = nothingReturnedState(draft.emptiesV2);
+  const restored = readSaleDraft(JSON.stringify(draft));
+  assert.equal(restored.emptiesV2.nothingReturned, true);
+  assert.deepEqual(restored.emptiesV2.cratesTaken, { goldberg: "1" });
+  assert.deepEqual(restored.emptiesV2.decisions, []);
+  const result = matchSaleEmpties(restored, catalog);
+  assert.equal(result.lines[0].cratesOwed, 1);
+  assert.equal(result.lines[0].bottlesOwed, 24);
+  const actual = actualSaleEmpties(restored, catalog);
+  assert.deepEqual(actual.crates, []);
+  assert.deepEqual(actual.bottles, []);
+});
 
 test("no bottles returned marks bottles owed without erasing separate crate returns", () => {
   const draft = sale("goldberg");
@@ -860,4 +883,25 @@ test("bulk shortcut stays hidden when another configured drink has ambiguous emp
   // Conflicting catalog types don't vanish merely because the other
   // product is absent from the sale.
   assert.equal(draft.lines.length, 1);
+});
+
+test("exact return confirmation survives reconstruction but not a different quantity", () => {
+  const draft = sale("goldberg");
+  draft.emptiesV2.mode = "exact";
+  for (const fraction of [0, 2] as const) {
+    const quantity = { crates: fraction ? 0 : 1, fraction, bottles: 0 };
+    draft.lines[0] = { ...draft.lines[0], quantity };
+    const expect = matchSaleEmpties(draft, catalog);
+    // This is the pre-change checkout's persisted shape.
+    draft.emptiesV2.confirmedAllReturned = JSON.stringify({
+      customerId: draft.customerId,
+      lines: [{ productId: draft.lines[0].productId, quantity }],
+      expected: expect.lines.map(({ productId, crateTypeId, bottleType, cratesOut, bottlesOut }) =>
+        ({ productId, crateTypeId, bottleType, cratesOut, bottlesOut })),
+    });
+    draft.lines[0].quantity = { bottles: 0, fraction, crates: quantity.crates };
+    assert.equal(hasConfirmedAllReturned(draft, matchSaleEmpties(draft, catalog)), true);
+    draft.lines[0].quantity.bottles++;
+    assert.equal(hasConfirmedAllReturned(draft, matchSaleEmpties(draft, catalog)), false);
+  }
 });

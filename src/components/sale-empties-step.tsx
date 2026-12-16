@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { SaleIcon } from "@/components/sale-icon";
+import { CustomerIcon } from "@/components/customer-icon";
 import { EmptyQuantityRow } from "@/components/empty-quantity-row";
 import { BulkEmptyReturnGroup } from "@/components/bulk-empty-return-group";
 import { bulkReturnGroups, bulkReturnParts } from "@/domain/bulk-empties";
@@ -17,12 +18,13 @@ import {
   hasUnmatchedSaleEmpties,
   leaveUnrelatedEmptiesOutOfSale,
   missingEmptiesMessage,
-  noBottlesReturnedState,
+  nothingReturnedState,
   simpleBottleReturnChoice,
   type EmptiesMatchResult,
 } from "@/domain/sale-empties";
 import type { SaleCatalog, SaleDraft } from "@/domain/sale-builder";
 import { wholeNumberInputMessage } from "@/domain/sale-input";
+import { formatSaleTicketNaira } from "@/domain/sale-ticket-money";
 
 type Props = {
   draft: SaleDraft;
@@ -31,9 +33,11 @@ type Props = {
   onBack: () => void;
   businessId?: string;
   allowDepositCheckout?: (result: EmptiesMatchResult) => boolean;
+  oweEmptiesOffer?: (result: EmptiesMatchResult) => string | null;
+  optionalDepositOffer?: (result: EmptiesMatchResult) => { selectionKey: string; amount: number } | null;
+  quoteDepositAmount?: (result: EmptiesMatchResult) => number | null;
   describeDepositIssue?: (result: EmptiesMatchResult) => { message: string; canOpenPrices: boolean } | null;
   refreshDepositPrices?: () => void;
-  depositPricesReturnToCheckout?: boolean;
 };
 
 function add(map: Record<string, string>, key: string, amount: number) {
@@ -45,7 +49,7 @@ function selectDefaultZero(event: { currentTarget: HTMLInputElement }) {
   if (event.currentTarget.value === "0") event.currentTarget.select();
 }
 
-export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, allowDepositCheckout, describeDepositIssue, refreshDepositPrices, depositPricesReturnToCheckout = false }: Props) {
+export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, allowDepositCheckout, oweEmptiesOffer, optionalDepositOffer, quoteDepositAmount, describeDepositIssue, refreshDepositPrices }: Props) {
   const state = draft.emptiesV2;
   const [choice, setChoice] = useState({
     productId: "",
@@ -176,7 +180,17 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
       cause instanceof Error ? cause.message : "Check the returned empties.";
   }
 
+  const noneSelected = state.mode === "actual" && state.nothingReturned === true &&
+    Object.keys(state.returnedCrates).length === 0 && Object.keys(state.returnedBottles).length === 0 &&
+    !state.decisions?.length;
+  const editReturns = state.mode === "actual" && !noneSelected;
+
   function useActualReturns() {
+    if (state.mode === "actual") {
+      // Reopening the editor never overwrites the counts already entered.
+      if (noneSelected) update({ emptiesV2: { ...state, nothingReturned: undefined } });
+      return;
+    }
     try {
       const exact = expected;
       if (!exact) throw new Error("Check the empties first.");
@@ -191,6 +205,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
         emptiesV2: {
           ...state,
           mode: "actual",
+          nothingReturned: undefined,
           confirmedAllReturned: null,
           decisions: [],
           returnedCrates,
@@ -198,7 +213,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
         },
       });
     } catch {
-      update({ emptiesV2: { ...state, mode: "actual", confirmedAllReturned: null } });
+      update({ emptiesV2: { ...state, mode: "actual", nothingReturned: undefined, confirmedAllReturned: null } });
     }
   }
 
@@ -212,9 +227,6 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
   }
   const totalExpectedCrates = [...expectedCrates.values()].reduce((sum, n) => sum + n, 0);
   const totalExpectedBottles = [...expectedBottles.values()].reduce((sum, n) => sum + n, 0);
-  const noBottlesSelected = state.mode === "actual" && totalExpectedBottles > 0 &&
-    [...expectedBottles.keys()].every(type => state.returnedBottles[type] === "0") &&
-    Object.values(state.returnedBottles).every(value => value === "0");
   const bulkGroups = expected ? bulkReturnGroups(expected, catalog) : [];
   const visibleBulkGroups = bulkGroups.filter((group) =>
     bulkReturnParts(
@@ -232,7 +244,6 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
   const crateIssues = result ? crateReturnIssues(result, catalog) : [];
   const depositBlocked =
     Boolean(customer?.empties_deposit_required) && shortages.length > 0 && !(result && allowDepositCheckout?.(result));
-  const scopedDepositIssue = depositBlocked && result ? describeDepositIssue?.(result) : null;
   const missingDepositSetup =
     depositBlocked && !describeDepositIssue && result ? depositSetupIssues(result, catalog) : [];
 
@@ -293,25 +304,85 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
     }
   }
 
+  const returnVerified = !hasFieldErrors && !!result && !error &&
+    !(state.mode === "exact" && !exactConfirmed) &&
+    !(state.mode === "actual" && !actualHasException) &&
+    !hasUnmatchedSaleEmpties(result);
+  const oweOffer = returnVerified && result ? oweEmptiesOffer?.(result) ?? null : null;
+  const canEnterPayment = returnVerified && !depositBlocked;
+  const requiredDeposit = Boolean(customer?.empties_deposit_required);
+  const showDepositHere = Boolean(returnVerified && result?.hasShortage &&
+    (quoteDepositAmount && requiredDeposit || (optionalDepositOffer || oweEmptiesOffer) && customer));
+  const oneOffOffer = showDepositHere && !requiredDeposit && result && canEnterPayment
+    ? optionalDepositOffer?.(result) ?? null : null;
+  const scopedDepositIssue = result && (depositBlocked || (showDepositHere && oweOffer && !oneOffOffer))
+    ? describeDepositIssue?.(result) : null;
+  const depositAmount = showDepositHere && result && canEnterPayment
+    ? requiredDeposit ? quoteDepositAmount?.(result) ?? null : oneOffOffer?.amount ?? null : null;
+  const startPayment = (choice?: string, oweKey?: string) => {
+    if (result && (oweKey ? oweKey === oweOffer : canEnterPayment))
+      update({ ...paymentStepAfterEmpties(draft, result), optionalDepositKey: choice, oweEmptiesKey: oweKey });
+  };
+
+  const depositPanel = showDepositHere ? (
+          <section aria-label="Refundable deposit" className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] px-3 py-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <p className="text-sm font-bold">Refundable deposit</p>
+              {depositAmount !== null && <p className="font-bold tabular-nums">{formatSaleTicketNaira(depositAmount)}</p>}
+            </div>
+            {depositAmount !== null ? (
+              <>
+                <p className="mt-1 text-xs">For the missing empties. You’ll record it in Payment.</p>
+                <button type="button" onClick={() => startPayment(oneOffOffer?.selectionKey)} className="primary mt-2 min-h-11 w-full">
+                  Continue with deposit
+                </button>
+              </>
+            ) : scopedDepositIssue ? (
+              <div className="mt-1 space-y-2 text-sm text-amber-950" role="alert">
+                <p>{scopedDepositIssue.message}</p>
+                {businessId && scopedDepositIssue.canOpenPrices && <Link href={`/businesses/${businessId}/deposit-prices`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-white px-3 text-sm font-bold text-[#104e3a] no-underline">Open deposit prices <SaleIcon name="arrow" className="size-4"/></Link>}
+                {scopedDepositIssue.canOpenPrices && refreshDepositPrices && <button type="button" onClick={refreshDepositPrices} className="ml-2 inline-flex min-h-11 items-center rounded-lg px-2 text-sm font-bold">Refresh prices</button>}
+              </div>
+            ) : (
+              <p className="mt-1 text-xs">
+                {result && (exactConfirmed || editReturns) && !result.hasShortage &&
+                  !hasUnmatchedSaleEmpties(result) ? "No deposit needed."
+                  : !requiredDeposit && result && canEnterPayment && result.hasShortage
+                    ? "Can’t verify a deposit yet. You can continue without one."
+                    : "Choose what came back to see if a deposit is due."}
+              </p>
+            )}
+            {oweOffer && (
+              <button type="button" className="secondary mt-2 min-h-11 w-full"
+                onClick={() => startPayment(undefined,oweOffer)}>Let customer owe the empties</button>
+            )}
+          </section>
+  ) : null;
+
   return (
     <>
-      <section aria-labelledby="empties-choice-heading" className="space-y-4">
-        <div>
-          <h2 id="empties-choice-heading" className="text-xl font-bold text-stone-950">What came back?</h2>
-          <p className="mt-1 text-sm leading-6 text-stone-600">
-            Check the empty crates and empty bottles returned for this sale. Nothing is recorded until you save.
-          </p>
-        </div>
+      <section aria-labelledby="empties-choice-heading" className="space-y-2">
+        <h2 id="empties-choice-heading" className="sr-only">What came back?</h2>
         {expected && (
-          <div className="rounded-xl border border-stone-200 bg-stone-50 p-4">
-            <p className="text-sm font-semibold text-stone-700">Expected with this sale</p>
-            <div className="mt-3 grid grid-cols-2 gap-3">
-              <div><strong className="block text-3xl tabular-nums text-stone-950">{totalExpectedCrates}</strong><span className="text-sm text-stone-600">Empty crates</span></div>
-              <div><strong className="block text-3xl tabular-nums text-stone-950">{totalExpectedBottles}</strong><span className="text-sm text-stone-600">Empty bottles</span></div>
-            </div>
+          <div className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] px-2.5 pt-2.5 pb-1 sm:px-3">
+            <p className="mb-1.5 text-xs font-semibold text-stone-600">Expected with this sale</p>
+            <dl className="grid grid-cols-2 gap-2">
+              {([
+                {icon:"crate",count:totalExpectedCrates,label:"Empty crates"},
+                {icon:"bottle",count:totalExpectedBottles,label:"Empty bottles"},
+              ] as const).map(({icon,count,label}) => (
+                <div key={icon} className="flex min-w-0 items-center gap-2 rounded-lg bg-[var(--surface-soft)] px-2 py-1.5">
+                  <CustomerIcon name={icon} className="size-5 shrink-0 text-emerald-800 dark:text-emerald-200"/>
+                  <div className="flex min-w-0 flex-1 items-center justify-between gap-1.5">
+                    <dt className="text-xs leading-tight text-stone-600">{label}</dt>
+                    <dd className="font-bold tabular-nums text-stone-950">{count}</dd>
+                  </div>
+                </div>
+              ))}
+            </dl>
             {(expectedCrates.size > 0 || expectedBottles.size > 0) && (
-              <details className="mt-3 border-t border-stone-200 pt-2 text-sm">
-                <summary className="cursor-pointer py-2 font-semibold text-emerald-900">See empty crate and empty bottle types</summary>
+              <details className="mt-1 text-xs">
+                <summary className="min-h-11 cursor-pointer py-3 font-semibold text-emerald-900">See return types</summary>
                 <ul className="mt-2 space-y-1 text-stone-700">
                   {[...expectedCrates].filter(([, count]) => count > 0).map(([type, count]) => (
                     <li key={"crate-" + type}>{count} {crateName.get(type) ?? "Unknown"} {count === 1 ? "empty crate" : "empty crates"}</li>
@@ -324,11 +395,11 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
             )}
           </div>
         )}
-        <div role="group" aria-label="Empties returned" className="grid gap-3 sm:grid-cols-2">
+        <div role="group" aria-label="Empties returned" className="grid gap-2 sm:grid-cols-3">
           <button
             type="button"
             aria-pressed={exactConfirmed}
-            className={"flex min-h-24 items-start justify-between gap-3 rounded-xl border-2 p-4 text-left disabled:opacity-60 " + (exactConfirmed ? "border-emerald-800 bg-emerald-50 text-emerald-950" : "border-stone-200 bg-white text-stone-900 hover:border-emerald-300")}
+            className={"flex min-h-11 items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-left disabled:opacity-60 " + (exactConfirmed ? "border-emerald-800 bg-emerald-50 text-emerald-950" : "border-stone-200 bg-white text-stone-900 hover:border-emerald-300")}
             disabled={!expected || hasFieldErrors}
             onClick={() => {
               if (!expected) return;
@@ -336,9 +407,12 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
               setExtraBottles([]);
               update({
                 ...(quickRetailSale ? { step: "payment" as const } : {}),
+                optionalDepositKey: undefined,
+                oweEmptiesKey: undefined,
                 emptiesV2: {
                   ...state,
                   mode: "exact",
+                  nothingReturned: undefined,
                   confirmedAllReturned: allReturnedConfirmationKey(draft, expected),
                   decisions: [],
                   returnedCrates: {},
@@ -348,59 +422,54 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
             }}
           >
             <span>
-              <strong className="block text-base">{exactConfirmed ? "All returned · Confirmed" : "Yes, all empty returns received"}</strong>
-              <span className="mt-1 block text-sm leading-5">I checked: all expected empty crates and empty bottles came back</span>
+              <strong className="block text-base">All returned</strong>
             </span>
             <span className={"flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 " + (exactConfirmed ? "border-emerald-800 bg-emerald-800 text-white" : "border-stone-400")} aria-hidden="true">
               {exactConfirmed && <SaleIcon name="check" className="h-4 w-4" />}
             </span>
           </button>
+          {(totalExpectedBottles > 0 || totalExpectedCrates > 0) && (
+            <button
+              type="button"
+              disabled={!expected}
+              aria-pressed={noneSelected}
+              className={"flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-left disabled:opacity-60 " +
+                (noneSelected ? "border-emerald-800 bg-emerald-50 text-emerald-950" : "border-stone-200 bg-white text-stone-900 hover:border-emerald-300")}
+              onClick={() => {
+                if (!expected) return;
+                setExtraCrates([]);
+                setExtraBottles([]);
+                setChoiceError("");
+                update({ emptiesV2: nothingReturnedState(state) });
+              }}
+            >
+              <span className="min-w-0">
+                <strong className="block text-base">Nothing returned</strong>
+              </span>
+              <span className={"flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 " + (noneSelected ? "border-emerald-800 bg-emerald-800 text-white" : "border-stone-400")} aria-hidden="true">
+                {noneSelected && <SaleIcon name="check" className="h-4 w-4" />}
+              </span>
+            </button>
+          )}
           <button
             type="button"
-            aria-pressed={state.mode === "actual" && !noBottlesSelected}
-            className={"flex min-h-24 items-start justify-between gap-3 rounded-xl border-2 p-4 text-left " + (state.mode === "actual" && !noBottlesSelected ? "border-emerald-800 bg-emerald-50 text-emerald-950" : "border-stone-200 bg-white text-stone-900 hover:border-emerald-300")}
+            aria-pressed={editReturns}
+            className={"flex min-h-11 items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-left " + (editReturns ? "border-emerald-800 bg-emerald-50 text-emerald-950" : "border-stone-200 bg-white text-stone-900 hover:border-emerald-300")}
             onClick={useActualReturns}
           >
             <span>
-              <strong className="block text-base">Something is different</strong>
-              <span className="mt-1 block text-sm leading-5">Some empty crates or empty bottles are missing, extra or different</span>
+              <strong className="block text-base">Something different</strong>
             </span>
-            <span className={"flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 " + (state.mode === "actual" && !noBottlesSelected ? "border-emerald-800 bg-emerald-800 text-white" : "border-stone-400")} aria-hidden="true">
-              {state.mode === "actual" && !noBottlesSelected && <SaleIcon name="check" className="h-4 w-4" />}
+            <span className={"flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 " + (editReturns ? "border-emerald-800 bg-emerald-800 text-white" : "border-stone-400")} aria-hidden="true">
+              {editReturns && <SaleIcon name="check" className="h-4 w-4" />}
             </span>
           </button>
         </div>
-        {totalExpectedBottles > 0 && (
-          <button
-            type="button"
-            disabled={!expected}
-            aria-pressed={noBottlesSelected}
-            className={"flex min-h-16 w-full items-center justify-between gap-3 rounded-xl border-2 px-4 py-3 text-left disabled:opacity-60 " +
-              (noBottlesSelected ? "border-emerald-800 bg-emerald-50 text-emerald-950" : "border-stone-200 bg-white text-stone-900 hover:border-emerald-300")}
-            onClick={() => {
-              if (!expected) return;
-              setExtraBottles([]);
-              setChoiceError("");
-              update({ emptiesV2: noBottlesReturnedState(state, expected) });
-            }}
-          >
-            <span className="min-w-0">
-              <strong className="block text-base">{noBottlesSelected ? "No empty bottles · Selected" : "No empty bottles came in"}</strong>
-              <span className="mt-1 block text-sm leading-5">
-                Set all returned empty bottles to 0. Check the empty crate counts below.
-              </span>
-            </span>
-            <span className={"flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 " + (noBottlesSelected ? "border-emerald-800 bg-emerald-800 text-white" : "border-stone-400")} aria-hidden="true">
-              {noBottlesSelected && <SaleIcon name="check" className="h-4 w-4" />}
-            </span>
-          </button>
-        )}
-        {state.mode === "exact" && (
-          <p role="status" className={"flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium " + (exactConfirmed ? "bg-emerald-50 text-emerald-950" : "bg-amber-50 text-amber-950")}>
-            <SaleIcon name={exactConfirmed ? "check" : "shield"} className="h-4 w-4 shrink-0" />
-            {exactConfirmed
-              ? "Confirmed. The empty crates and empty bottles will be recorded when the sale is saved."
-              : "Not yet confirmed. Check the empty crates and empty bottles, then tap “Yes, all returned”."}
+        {!editReturns && depositPanel}
+        {state.mode === "exact" && !exactConfirmed && (
+          <p role="status" className="flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-950">
+            <SaleIcon name="shield" className="h-4 w-4 shrink-0" />
+            Tap “All returned” to confirm.
           </p>
         )}
       </section>
@@ -471,12 +540,12 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
         </details>
       )}
 
-      {state.mode === "actual" && (
+      {editReturns && (
         <section aria-labelledby="returned-quantity-heading" className="space-y-4">
           <div>
-            <h3 id="returned-quantity-heading" className="text-lg font-bold text-stone-950">Enter what actually came back</h3>
+            <h3 id="returned-quantity-heading" className="text-lg font-bold text-stone-950">Count what came back</h3>
             <p className="mt-1 text-sm leading-5 text-stone-600">
-              We filled in the expected empty crate amounts to save time. Check the crates and change any that did not come back. For empty bottles, use 0 when none came back.
+              {expectedCrateIds.size > 0 ? "Check the counts. Use 0 if none came back." : "Enter how many came back."}
             </p>
           </div>
           {visibleBulkGroups.length > 0 && (
@@ -501,16 +570,16 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
           )}
           {visibleCrateIds.size > bulkCrateIds.size && (
             <div className="space-y-2">
-              <h4 className="text-sm font-bold text-stone-900">Empty crates returned</h4>
+              <h4 className="flex items-center gap-2 text-sm font-bold text-stone-900"><CustomerIcon name="crate" className="size-4 text-stone-600" /> Empty crates</h4>
               {catalog.crateTypes.filter((crate) => visibleCrateIds.has(crate.id) && !bulkCrateIds.has(crate.id)).map((crate) => (
                 <EmptyQuantityRow
                   key={crate.id}
                   id={`returned-crate-${crate.id}`}
                   name={`${crate.name} empty crates`}
+                  label={crate.name}
                   detail={crate.pocket_count ? `${crate.pocket_count} pockets` : undefined}
                   expected={expectedCrates.get(crate.id) ?? 0}
                   value={state.returnedCrates[crate.id] ?? "0"}
-                  unit="crate"
                   error={returnedCrateErrors[crate.id]}
                   onChange={(value) => update({ emptiesV2: { ...state, returnedCrates: { ...state.returnedCrates, [crate.id]: value } } })}
                 />
@@ -519,15 +588,15 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
           )}
           {visibleBottleTypes.size > bulkBottleTypes.size && (
             <div className="space-y-2">
-              <h4 className="text-sm font-bold text-stone-900">Empty bottles returned</h4>
+              <h4 className="flex items-center gap-2 text-sm font-bold text-stone-900"><CustomerIcon name="bottle" className="size-4 text-stone-600" /> Empty bottles</h4>
               {bottleTypes.filter((type) => visibleBottleTypes.has(type) && !bulkBottleTypes.has(type)).map((bottleType) => (
                 <EmptyQuantityRow
                   key={bottleType}
                   id={`returned-bottle-${bottleTypes.indexOf(bottleType)}`}
                   name={`Empty bottles · ${bottleType}`}
+                  label={bottleType}
                   expected={expectedBottles.get(bottleType) ?? 0}
                   value={state.returnedBottles[bottleType] ?? "0"}
-                  unit="bottle"
                   error={returnedBottleErrors[bottleType]}
                   onChange={(value) => update({ emptiesV2: { ...state, returnedBottles: { ...state.returnedBottles, [bottleType]: value } } })}
                 />
@@ -535,15 +604,18 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
             </div>
           )}
           {(otherCrates.length > 0 || otherBottles.length > 0) && (
-            <details className="rounded-xl border border-stone-200 bg-white px-3 py-2 sm:px-4">
-              <summary className="min-h-11 cursor-pointer py-2 text-sm font-bold text-emerald-900">
-                Different type brought back? Add it here
+            <details className="group rounded-xl border border-stone-200 bg-white px-3 sm:px-4">
+              <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-sm font-semibold text-stone-900 [&::-webkit-details-marker]:hidden">
+                <SaleIcon name="plus" className="size-4 text-stone-600" />
+                Add a different type
+                <CustomerIcon name="chevron" className="ml-auto size-4 text-stone-600 group-open:rotate-90" />
               </summary>
               <div className="grid gap-3 border-t border-stone-200 py-3 sm:grid-cols-2">
                 {otherCrates.length > 0 && (
                   <label htmlFor="other-returned-crate" className="text-sm font-semibold text-stone-800">
-                    Different empty crate type
+                    Empty crate
                     <select
+                      aria-label="Different empty crate type"
                       id="other-returned-crate"
                       className="mt-2"
                       value=""
@@ -551,15 +623,16 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
                         if (event.target.value) setExtraCrates((current) => [...new Set([...current, event.target.value])]);
                       }}
                     >
-                      <option value="">Choose a type to add</option>
+                      <option value="">Choose crate type</option>
                       {otherCrates.map((crate) => <option key={crate.id} value={crate.id}>{crate.name}{crate.pocket_count ? ` · ${crate.pocket_count} pockets` : ""}</option>)}
                     </select>
                   </label>
                 )}
                 {otherBottles.length > 0 && (
                   <label htmlFor="other-returned-bottle" className="text-sm font-semibold text-stone-800">
-                    Different empty bottle type
+                    Empty bottle
                     <select
+                      aria-label="Different empty bottle type"
                       id="other-returned-bottle"
                       className="mt-2"
                       value=""
@@ -567,14 +640,14 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
                         if (event.target.value) setExtraBottles((current) => [...new Set([...current, event.target.value])]);
                       }}
                     >
-                      <option value="">Choose a type to add</option>
+                      <option value="">Choose bottle type</option>
                       {otherBottles.map((type) => <option key={type} value={type}>{type}</option>)}
                     </select>
                   </label>
                 )}
               </div>
               <p className="pb-2 text-xs text-stone-600">
-                Enter the quantity in the new row. DepotFlow will ask what you did with it if it cannot settle this sale.
+                Then enter its count above.
               </p>
             </details>
           )}
@@ -585,8 +658,9 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
         <div className="space-y-3">
           {result && (shortages.length > 0 || actualHasException) && (
             <section aria-live="polite" className="rounded-xl border border-amber-200 bg-amber-50 p-3 sm:p-4">
-              <h3 className="font-bold text-amber-950">
-                {shortages.length > 0 ? "Still owed if saved" : "All expected empties accounted for"}
+              <h3 className={"flex items-center gap-2 font-bold " + (shortages.length > 0 ? "text-amber-950" : "text-emerald-950")}>
+                <CustomerIcon name={shortages.length > 0 ? "attention" : "check"} className="size-4 shrink-0" />
+                {shortages.length > 0 ? "Still owed on this sale" : "All expected empties accounted for"}
               </h3>
               {shortages.length > 0 ? (
                 <ul className="mt-2 space-y-1 text-sm text-amber-950">
@@ -597,7 +671,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
               ) : (
                 <p className="mt-1 text-sm text-emerald-950">No new empty crates or empty bottles owed from this sale.</p>
               )}
-              <p className="mt-2 text-xs text-stone-700">Preview only. The customer&apos;s record changes when the sale is saved.</p>
+              <p className="mt-2 text-xs text-stone-700">Balances update when you save the sale.</p>
             </section>
           )}
 
@@ -780,6 +854,8 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
         </div>
       )}
 
+      {editReturns && depositPanel}
+
       {hasFieldErrors && (
         <p role="alert" className="text-red-800">
           Check the highlighted fields. Everything you entered is still here.
@@ -797,7 +873,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
           className="rounded-lg border border-stone-200 bg-white p-4"
         >
           <summary className="cursor-pointer py-1 font-semibold text-emerald-900">
-            {depositBlocked ? "Return details · Deposit requires attention" : "See detailed empty-return breakdown"}
+            {depositBlocked && returnVerified ? "Return details · Deposit requires attention" : "See detailed empty-return breakdown"}
           </summary>
 
           {result.swaps.map((swap) => (
@@ -923,7 +999,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
 
       {state.mode === "actual" && !actualHasException && !hasFieldErrors && (
         <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-950">
-          These numbers still match what was expected. If everything came back correctly, choose “Yes, all empty returns received” above.
+          These numbers still match what was expected. If everything came back correctly, choose “All returned” above.
         </p>
       )}
 
@@ -932,13 +1008,13 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
           Resolve the different {unmatchedCrateTypes.length ? "empty crates" : "empty bottles"} above before payment. Your sale is still saved as a draft.
         </p>
       )}
-      {scopedDepositIssue && <section role="alert" className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-amber-950">
+      {scopedDepositIssue && returnVerified && !showDepositHere && <section role="alert" className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-amber-950">
         <p className="text-sm font-extrabold">Check the deposit before taking payment</p>
         <p className="text-sm leading-5">{scopedDepositIssue.message}</p>
-        {businessId && scopedDepositIssue.canOpenPrices && <Link href={`/businesses/${businessId}/deposit-prices${depositPricesReturnToCheckout ? "?from=checkout" : ""}`} target={depositPricesReturnToCheckout ? undefined : "_blank"} rel={depositPricesReturnToCheckout ? undefined : "noopener noreferrer"} className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-white px-3 text-sm font-bold text-[#104e3a] no-underline">Open deposit prices <SaleIcon name="arrow" className="size-4"/></Link>}
+        {businessId && scopedDepositIssue.canOpenPrices && <Link href={`/businesses/${businessId}/deposit-prices`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-white px-3 text-sm font-bold text-[#104e3a] no-underline">Open deposit prices <SaleIcon name="arrow" className="size-4"/></Link>}
         {scopedDepositIssue.canOpenPrices && refreshDepositPrices && <button type="button" onClick={refreshDepositPrices} className="ml-2 inline-flex min-h-11 items-center rounded-lg px-2 text-sm font-bold">Refresh prices</button>}
       </section>}
-      <div className="sale-sticky-actions sticky z-10 -mx-4 flex items-center gap-3 border-t border-stone-200 bg-background px-4 pb-4 pt-3 sm:mx-0 sm:px-0">
+      <div className="sale-sticky-actions sticky z-10 -mx-4 flex items-center gap-2 border-t border-stone-200 bg-background px-4 py-2 sm:mx-0 sm:px-0">
         <button
           type="button"
           className="secondary min-h-12 shrink-0 px-4"
@@ -946,18 +1022,14 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
         >
           Back
         </button>
-        <button
+        {!oweOffer && (depositAmount === null || oneOffOffer) && <button
           type="button"
           className="primary min-w-0 flex-1"
-          disabled={
-            hasFieldErrors || !result || (state.mode === "exact" && !exactConfirmed) || (state.mode === "actual" && !actualHasException) || hasUnmatchedSaleEmpties(result) || Boolean(error) || depositBlocked
-          }
-          onClick={() => {
-            if (result) update(paymentStepAfterEmpties(draft, result));
-          }}
+          disabled={!canEnterPayment}
+          onClick={() => startPayment()}
         >
-          Next: Enter payment
-        </button>
+          {oneOffOffer ? "Continue without deposit" : "Next: Enter payment"}
+        </button>}
       </div>
     </>
   );

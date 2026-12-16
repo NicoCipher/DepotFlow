@@ -1,0 +1,28 @@
+name: Verify brewery surplus stock (disposable)
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/verify-brewery-surplus-empty-stock.yml"
+      - "docs/release-evidence/candidate-brewery-surplus-empty-stock.sql"
+      - "docs/release-evidence/candidate-customer-empty-intake.sql"
+      - "scripts/check-paused-package.mjs"
+      - "supabase/migrations/**"
+      - "supabase/tests/business-browser/verify_brewery_surplus_empty_stock.sql"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  brewery-surplus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Replay intake and surplus SQL on a disposable database
+        run: |
+          npm install --no-save --package-lock=false @electric-sql/pglite@0.6.1
+          DEPOTFLOW_VERIFY_EMPTY_INTAKE=1 DEPOTFLOW_VERIFY_BREWERY_SURPLUS=1 node scripts/check-paused-package.mjs
