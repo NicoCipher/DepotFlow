@@ -710,17 +710,20 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     try { return salePaymentTotals(total, Number(draft.paid), oldDebtAmount ?? 0, Number(draft.oldDebtPaid)); }
     catch { return null; }
   })();
+  // activeId is a UI coordination key (request ID plus resume time).
+  // Settlement choices are bound to the UUID that the save uses.
+  const saleRequestId = sales.state.active?.id;
   const allowOptionalDeposit = runtime.optionalDepositEnabled === true &&
-    !runtime.readOnly && !walkIn && scope.kind === "depot" && Boolean(customer && activeId);
+    !runtime.readOnly && !walkIn && scope.kind === "depot" && Boolean(customer && saleRequestId);
   const optionalOffer = (match: ReturnType<typeof matchSaleEmpties>) =>
-    scope.kind === "depot" && customer && activeId ? optionalSaleDepositOffer({
-      enabled: allowOptionalDeposit, businessId:scope.businessId, draftId:activeId,
+    scope.kind === "depot" && customer && saleRequestId ? optionalSaleDepositOffer({
+      enabled: allowOptionalDeposit, businessId:scope.businessId, draftId:saleRequestId,
       customerId:customer.id, businessDate:draft.businessDate,
       depositRequired:customer.empties_deposit_required === true, empties:match, rates:depositRates,
     }) : null;
   const oweOffer = (match: ReturnType<typeof matchSaleEmpties>) =>
-    scope.kind === "depot" && customer && activeId ? oweEmptiesForSaleOffer({
-      enabled: allowOptionalDeposit,businessId:scope.businessId,draftId:activeId,customerId:customer.id,
+    scope.kind === "depot" && customer && saleRequestId ? oweEmptiesForSaleOffer({
+      enabled: allowOptionalDeposit,businessId:scope.businessId,draftId:saleRequestId,customerId:customer.id,
       businessDate:draft.businessDate,empties:match,
     }) : null;
   const owesThisSale = typeof draft.oweEmptiesKey === "string" && !!emptiesReview &&
