@@ -1,4 +1,5 @@
 "use client";
+import { businessDateInLagos } from "@/domain/opening-business-date";
 import { SetupNewCustomerForm } from "@/components/setup-new-customer-form";
 import { WALK_IN, walkInPaymentMessage } from "@/domain/walk-in-sale";
 import Link from "next/link";
@@ -713,18 +714,21 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   // activeId is a UI coordination key (request ID plus resume time).
   // Settlement choices are bound to the UUID that the save uses.
   const saleRequestId = sales.state.active?.id;
+  // Older drafts choose a date at Review. Bind a one-off choice now to
+  // the same Lagos business date that the request will carry at save.
+  const emptiesChoiceDate = draft.businessDate || businessDateInLagos();
   const allowOptionalDeposit = runtime.optionalDepositEnabled === true &&
     !runtime.readOnly && !walkIn && scope.kind === "depot" && Boolean(customer && saleRequestId);
   const optionalOffer = (match: ReturnType<typeof matchSaleEmpties>) =>
     scope.kind === "depot" && customer && saleRequestId ? optionalSaleDepositOffer({
       enabled: allowOptionalDeposit, businessId:scope.businessId, draftId:saleRequestId,
-      customerId:customer.id, businessDate:draft.businessDate,
+      customerId:customer.id, businessDate:emptiesChoiceDate,
       depositRequired:customer.empties_deposit_required === true, empties:match, rates:depositRates,
     }) : null;
   const oweOffer = (match: ReturnType<typeof matchSaleEmpties>) =>
     scope.kind === "depot" && customer && saleRequestId ? oweEmptiesForSaleOffer({
       enabled: allowOptionalDeposit,businessId:scope.businessId,draftId:saleRequestId,customerId:customer.id,
-      businessDate:draft.businessDate,empties:match,
+      businessDate:emptiesChoiceDate,empties:match,
     }) : null;
   const owesThisSale = typeof draft.oweEmptiesKey === "string" && !!emptiesReview &&
     oweOffer(emptiesReview) === draft.oweEmptiesKey && draft.optionalDepositKey === undefined;
@@ -2070,7 +2074,9 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
           <SaleEmptiesStep
             draft={draft}
             catalog={catalog}
-            update={update}
+            update={(patch) => update(patch.optionalDepositKey || patch.oweEmptiesKey
+              ? {...patch,businessDate:emptiesChoiceDate}
+              : patch)}
             onBack={() => update({ step: "drinks" })}
             {...(scope.kind==="depot" ? {
               businessId:scope.businessId,
