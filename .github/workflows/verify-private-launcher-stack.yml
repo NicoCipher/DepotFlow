@@ -20,6 +20,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Check the one-device alert sender offline
+        run: node --test validation/phone_alerts_v1/transport/private-launch/private-phone-one-shot-sender.test.mjs
       - name: Start and verify isolated loopback stack
         run: |
           args=()

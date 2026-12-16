@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { createCipheriv, createECDH, createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { exactOperatorProgram } from "../../validation/phone_alerts_v1/transport/private-launch/trusted-private-program.mjs";
+import { makePrivatePilotVapid,privateOnceFixtureSql,privateOneShotSender } from "../../validation/phone_alerts_v1/transport/private-launch/private-phone-one-shot-sender.mjs";
 
 const api="http://127.0.0.1:54321", db="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 const schema="phone_enrollment_stage";
@@ -119,14 +120,18 @@ export async function stageDisposableEnrollmentStore(ownerId,depotId,ticket,orig
   return stageStore({ownerId,depotId,ticket,origin,until:Date.now()+12*60_000,checkScope:guard});
 }
 
-export async function stageOperatorEnrollmentStore({ownerId,depotId,ticket,lease}){
+export async function stageOperatorEnrollmentStore({ownerId,depotId,ticket,lease,oneShot}){
   const exact=lease.admit();
   if(!exact||!/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,55}[a-z0-9])?-3167[.]app[.]github[.]dev$/.test(exact.origin))throw Error("Exact operator enrollment origin refused");
   const checkScope=()=>lease.admit()?.origin===exact.origin;
-  return stageStore({ownerId,depotId,ticket,origin:exact.origin,until:exact.cutoff,checkScope,operator:true});
+  if(oneShot!==undefined&&(oneShot?.mode!=="REVIEWED_PRIVATE_ANDROID_ONE_SHOT"||
+    ![oneShot.authorizeOne,oneShot.createTransport,oneShot.request].every(x=>typeof x==="function")))
+    throw Error("Private operator sender refused");
+  return stageStore({ownerId,depotId,ticket,origin:exact.origin,until:exact.cutoff,checkScope,operator:true,
+    oneShot:oneShot&&Object.freeze({...oneShot,lease})});
 }
 
-async function stageStore({ownerId,depotId,ticket,origin,until,checkScope,operator=false}){
+async function stageStore({ownerId,depotId,ticket,origin,until,checkScope,operator=false,oneShot}){
   assert.match(ownerId,uuid);
   assert.match(depotId,uuid);
   assert.match(ticket,/^[A-Za-z0-9_-]{43}$/);
@@ -140,7 +145,8 @@ async function stageStore({ownerId,depotId,ticket,origin,until,checkScope,operat
   const password=randomBytes(32).toString("base64url"), deniedPassword=randomBytes(32).toString("base64url");
   const deployment="fixture_"+randomBytes(12).toString("hex");
   const sealKey=randomBytes(32).toString("base64url");
-  const publicKey=(()=>{
+  const vapid=oneShot?await makePrivatePilotVapid(oneShot.reviewedContact):null;
+  const publicKey=vapid?.publicKey??(()=>{
     const curve=createECDH("prime256v1");
     curve.generateKeys();
     const point=curve.getPublicKey();
@@ -153,6 +159,7 @@ async function stageStore({ownerId,depotId,ticket,origin,until,checkScope,operat
   const candidate=await readFile(new URL("../../validation/phone_alerts_v1/transport/private-enrollment-store.sql",import.meta.url),"utf8");
   sql(candidate);
   try{
+    if(oneShot)sql(privateOnceFixtureSql);
     // These disposable grants are intentionally not part of the candidate.
     sql("begin; create role "+login+" login password "+quote(password)+" nosuperuser noinherit; "+
       "create role "+deniedLogin+" login password "+quote(deniedPassword)+" nosuperuser noinherit; "+
@@ -163,6 +170,10 @@ async function stageStore({ownerId,depotId,ticket,origin,until,checkScope,operat
       "insert into "+schema+".device_consent(pin_id,owner_id,depot_id,device_id,ticket_hash,ticket_expires_at) values ("+
       [pin,ownerId,depotId,deviceId,digest(ticket)].map(quote).join(",")+","+expiry+"); commit");
     if(operator)return {
+      ...(oneShot?{sendOnePrivateAlert:privateOneShotSender({sql,lease:oneShot.lease,
+        scope:{deployment,origin,pinId:pin,ownerId,depotId,deviceId},sealKey,vapid,
+        reviewedContact:oneShot.reviewedContact,createTransport:oneShot.createTransport,request:oneShot.request,
+        authorizeOne:oneShot.authorizeOne})}:{}),
       env:{DEPOTFLOW_TEST_PHONE_DB_LOGIN:login,DEPOTFLOW_TEST_PHONE_DB_PASSWORD:password,
         DEPOTFLOW_TEST_PHONE_PIN:deployment,DEPOTFLOW_TEST_PHONE_SEAL_KEY:sealKey},
       revoke(){return clean("update "+schema+".preview_pin set enabled=false,revision=revision+1 where id="+quote(pin));},
