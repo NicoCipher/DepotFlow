@@ -1924,9 +1924,33 @@ try{
          }
          await proceed.click();
          assert.deepEqual(savedState(),baseline,"Review must not create a sale or movement");
+         const sameRoute=url=>url.pathname===route;
+         const isWriter=req=>req.method()==="POST"&&Boolean(req.headers()["next-action"]);
+         let dropped=false;
+         const dropCommit=async intercepted=>{
+           if(dropped||!isWriter(intercepted.request())) return intercepted.continue();
+           dropped=true;
+           const committed=await intercepted.fetch();
+           assert.equal(committed.status(),200);
+           await intercepted.abort();
+         };
+         await phone.route(sameRoute,dropCommit);
+         const lost=phone.waitForEvent("requestfailed",{
+           predicate:req=>sameRoute(new URL(req.url()))&&isWriter(req),
+         });
          await form.getByRole("button",{name:"Confirm & save sale",exact:true}).click();
-         await phone.getByRole("heading",{name:"Sale recorded",exact:true}).waitFor();
-         await phone.getByRole("link",{name:"View receipt",exact:true}).click();
+         await lost;
+         await phone.unroute(sameRoute,dropCommit);
+         assert.equal(dropped,true);
+         const interrupted=form.getByRole("region",{name:"Check interrupted sale",exact:true});
+         const check=interrupted.getByRole("button",{name:"Check Sale",exact:true});
+         await check.waitFor();
+         const afterLostResponse=savedState();
+         assert.equal(afterLostResponse[0],baseline[0]+1,"The save must commit before its response is lost");
+         await check.click();
+         await phone.getByRole("heading",{name:"Sale already recorded",exact:true}).waitFor();
+         await phone.getByRole("link",{name:"View original receipt",exact:true}).click();
+         assert.deepEqual(savedState(),afterLostResponse,"Checking the original sale must not write again");
          const receipt=phone.getByRole("heading",{name:"Sale receipt",exact:true});
          await receipt.waitFor();
          const receiptPath=new URL(phone.url()).pathname.split("/");
@@ -1945,7 +1969,7 @@ try{
          await phone.reload();
          await receipt.waitFor();
          assert.deepEqual(savedState(),after,"Opening the saved receipt must not post twice");
-         console.log("PASS: signed per-sale empties choice saved once: "+choice);
+         console.log("PASS: signed per-sale empties choice saved once and recovered: "+choice);
        } finally { await phone.context().close(); }
      }
    } finally {sql("update private.empties_settlement_checkout_pilot set enabled=false,business_id=null where singleton");}
