@@ -1989,16 +1989,18 @@ try{
        const source=readFileSync(new URL("../docs/release-evidence/"+file,import.meta.url),"utf8");
        assert.match(source,/^begin;$/m);
        assert.match(source,/^commit;\s*$/m);
-       return source.replace(/^begin;$/m,"").replace(/^commit;\s*$/,"");
+       return source.replace(/^begin;$/m,"").replace(/^commit;[ \t]*$/m,"");
      });
      const reserve=readFileSync(new URL("../validation/empties-settlement/candidate-protect-deposit-backed-empties.sql",import.meta.url),"utf8");
      assert.match(reserve,/^begin;$/m);
      assert.match(reserve,/^rollback;\s*$/m);
-     sql("begin;\n"+patches.join("\n")+"\n"+reserve.replace(/^begin;$/m,"").replace(/^rollback;\s*$/,"")
+     sql("begin;\n"+patches.join("\n")+"\n"+reserve.replace(/^begin;$/m,"").replace(/^rollback;[ \t]*$/m,"")
        +`\ninsert into private.customer_return_v2_gate(business_id,enabled) values ('${depot}',true);
        update private.business_crate_count_gate set enabled=true where singleton;
        update private.business_bottle_count_gate set enabled=true where singleton;
        notify pgrst, 'reload schema'; commit;`);
+     assert.equal(sql("select to_regprocedure('private.deposit_reserved_empty_units(uuid,uuid,text,text)') is not null"),"t",
+       "The disposable return guard must be installed before checking reserved balances");
      const signed=clients.get(depot);
      let gate;
      for(let i=0;i<12;i++){
