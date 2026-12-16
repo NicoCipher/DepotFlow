@@ -72,7 +72,7 @@ export function renderCanonicalSyntheticKong(source){
   }));
 }
 
-const opensslConf=Buffer.from("[req]\nprompt=no\ndistinguished_name=dn\n[dn]\nCN=depotflow-kong-material.invalid\n");
+const opensslConf=Buffer.from("[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\nCN=depotflow-kong-material.invalid\n[ext]\nsubjectAltName=DNS:depotflow-kong-material.invalid\n");
 async function issueSyntheticPair({keyFd,certFd,config}){
   await new Promise((resolve,reject)=>{
     const child=spawn("/usr/bin/openssl",["req","-new","-x509","-newkey","ec","-pkeyopt","ec_paramgen_curve:P-256",
