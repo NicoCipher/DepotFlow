@@ -2177,7 +2177,10 @@ try{
        await form.getByRole("button",{name:"Full",exact:true}).click();
        await form.getByRole("button",{name:/^Review · Collect /}).click();
        await form.getByLabel("How was the deposit paid?").selectOption("transfer");
-       await form.getByRole("checkbox",{name:"I collected the ₦3,100 deposit",exact:true}).check();
+       // Tap the visible label, the larger touch target on a real phone.
+       const confirmation="I collected the ₦3,100 deposit";
+       await form.getByText(confirmation,{exact:true}).click();
+       assert.equal(await form.getByRole("checkbox",{name:confirmation,exact:true}).isChecked(),true);
        await form.getByRole("button",{name:"Continue to save",exact:true}).click();
        await form.getByRole("button",{name:"Confirm & save sale",exact:true}).click();
        await phone.getByRole("heading",{name:"Sale recorded",exact:true}).waitFor();
