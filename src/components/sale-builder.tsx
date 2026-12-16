@@ -736,18 +736,6 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     }) : null;
   const splitEntryNeedsSync = !!splitEntry && splitEntry.issue === null &&
     splitEntry.salePaid !== Number(draft.paid);
-  const paymentBreakdown = (() => {
-    if (splitEntry && (splitEntry.issue || splitEntryNeedsSync)) return null;
-    if (draft.paymentMode === "multi" && (!multiEnabled || !multiEntry || multiEntry.issue || multiEntryNeedsSync))
-      return null;
-    if (total === undefined || paymentInputError || oldDebtInputError) return null;
-    // Until a fresh balance arrives, use zero ONLY to preview what is
-    // collected today when no old debt is being paid. Never display the
-    // unverified final customer balance as though it were authoritative.
-    if (oldDebtAmount === null && Number(draft.oldDebtPaid) !== 0) return null;
-    try { return salePaymentTotals(total, Number(draft.paid), oldDebtAmount ?? 0, Number(draft.oldDebtPaid)); }
-    catch { return null; }
-  })();
   // activeId is a UI coordination key (request ID plus resume time).
   // Settlement choices are bound to the UUID that the save uses.
   const saleRequestId = sales.state.active?.id;
@@ -784,15 +772,28 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
         : {state:"blocked"} as const;
   const oneOffPaymentBlocked = (owesThisSale || optionalDeposit.status==="optional") &&
     (draft.paymentMode!=="single" || Number(draft.oldDebtPaid)!==0);
-  const collectTotal=paymentBreakdown&&depotDeposit.state!=="blocked"
-    ? scope.kind==="shop" ? paymentBreakdown.collectNow
-      : sharedCheckoutCollectTotal(Number(draft.paid),Number(draft.oldDebtPaid),depotDeposit.state==="ready"?depotDeposit.amount:0)
-    : null;
-  const cashChange = scope.kind === "depot" && !runtime.readOnly && !saveUncertain
+  const cashChange = step === "payment" && scope.kind === "depot" && !runtime.readOnly && !saveUncertain
     ? returnedCashChange({
       method: draft.paymentMethod, mode: draft.paymentMode, amount: draft.paid,
       saleTotal: total, oldDebtPaid: draft.oldDebtPaid, depositState: depotDeposit.state,
     })
+    : null;
+  const reviewSalePaid = cashChange ? String(cashChange.salePaid) : draft.paid;
+  const paymentBreakdown = (() => {
+    if (splitEntry && (splitEntry.issue || splitEntryNeedsSync)) return null;
+    if (draft.paymentMode === "multi" && (!multiEnabled || !multiEntry || multiEntry.issue || multiEntryNeedsSync))
+      return null;
+    if (total === undefined || (paymentInputError && !cashChange) || oldDebtInputError) return null;
+    // Until a fresh balance arrives, use zero ONLY to preview what is
+    // collected today when no old debt is being paid. Never display the
+    // unverified final customer balance as though it were authoritative.
+    if (oldDebtAmount === null && Number(draft.oldDebtPaid) !== 0) return null;
+    try { return salePaymentTotals(total, Number(reviewSalePaid), oldDebtAmount ?? 0, Number(draft.oldDebtPaid)); }
+    catch { return null; }
+  })();
+  const collectTotal=paymentBreakdown&&depotDeposit.state!=="blocked"
+    ? scope.kind==="shop" ? paymentBreakdown.collectNow
+      : sharedCheckoutCollectTotal(Number(reviewSalePaid),Number(draft.oldDebtPaid),depotDeposit.state==="ready"?depotDeposit.amount:0)
     : null;
   const splitLegsPreview = (() => {
     if (!splitEnabled || draft.paymentMode !== "split") return null;
@@ -815,7 +816,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   })();
   const basePaymentIssue = paymentReviewIssue({
     saleTotal: total,
-    paymentInputError,
+    paymentInputError: cashChange ? "" : paymentInputError,
     oldDebtInputError,
     oldDebtAmount,
     oldDebtPaid: draft.oldDebtPaid,
@@ -823,7 +824,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     debtErrorMessage,
     breakdown: paymentBreakdown,
     paymentMethod: draft.paymentMode === "multi" ? "cash" : draft.paymentMethod,
-    salePaid: draft.paid,
+    salePaid: reviewSalePaid,
     paymentMode: draft.paymentMode === "multi" ? "single" : draft.paymentMode,
     splitCash: draft.splitCash,
     splitTransfer: draft.splitTransfer,
@@ -2273,8 +2274,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                     <div className="flex min-w-0 gap-2">
                       <input id="sale-paid" inputMode="numeric" pattern="[0-9]+" maxLength={12}
                         onFocus={selectDefaultZero} onClick={selectDefaultZero}
-                        value={draft.paid} aria-invalid={Boolean(paymentInputError)}
-                        aria-describedby={paymentInputError ? "sale-paid-error" : undefined}
+                        value={draft.paid} aria-invalid={Boolean(paymentInputError && !cashChange)}
+                        aria-describedby={paymentInputError || cashChange ? "sale-paid-error" : undefined}
                         onChange={(event) => update({ paid: event.target.value })} />
                       <button type="button" className="secondary min-h-11 shrink-0 px-3 text-sm"
                         disabled={total === undefined || cashChange !== null}
@@ -2285,11 +2286,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                     {cashChange ? (
                       <div id="sale-paid-error" className="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
                         <p className="font-semibold">Change to give back: {formatNaira(cashChange.change)}</p>
-                        <p className="mt-1">The sale records only {formatNaira(cashChange.salePaid)}. Confirm only after giving the change back.</p>
-                        <button type="button" className="secondary mt-2 min-h-11 w-full"
-                          onClick={() => update({ paid: String(cashChange.salePaid) })}>
-                          I gave back {formatNaira(cashChange.change)}
-                        </button>
+                        <p className="mt-1">Give back {formatNaira(cashChange.change)} before tapping Review. The sale records only {formatNaira(cashChange.salePaid)}. If you still owe the change, don&apos;t continue.</p>
                       </div>
                     ) : paymentInputError && <p id="sale-paid-error" role="alert" className="mt-1 text-sm text-red-800">{paymentInputError}</p>}
                     {Number(draft.paid) === 0 && <p className="mt-1 text-xs text-stone-500">{walkIn ? "A walk-in sale must be paid in full." : "₦0 means the customer will pay later."}</p>}
@@ -2600,9 +2597,9 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                       debtPreviewAbort.current = null;
                       if (debtKey) setOldDebt({ key: debtKey, amount: latestDebt });
                       setDebtError(null);
-                      salePaymentTotals(total!, Number(draft.paid), latestDebt, Number(draft.oldDebtPaid));
+                      salePaymentTotals(total!, Number(reviewSalePaid), latestDebt, Number(draft.oldDebtPaid));
                       setCatalog(fresh);
-                      matchSaleEmpties(draft, fresh);
+                      const freshEmpties = matchSaleEmpties(draft, fresh);
                       const lines = draft.lines.map((line) => {
                         const p = fresh.products.find(
                           (item) => item.id === line.productId,
@@ -2613,8 +2610,19 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                       });
                       if(exactPricing&&Number(exactDraftQuote(lines,fresh.products,exactPriceVersion).totalKobo)/100!==total)
                         throw new Error("The sale total changed. Check the new price and confirm payment before reviewing.");
+                      if (cashChange) {
+                        const freshCustomer = fresh.customers.find((item) => item.id === customerForReview);
+                        const freshTotal = exactPricing
+                          ? Number(exactDraftQuote(lines,fresh.products,exactPriceVersion).totalKobo)/100
+                          : saleTotal(lines, fresh.products);
+                        if (!freshCustomer || freshTotal !== total ||
+                            (freshCustomer.empties_deposit_required && freshEmpties.hasShortage)) {
+                          throw new Error("The price or deposit changed. Check this sale again before giving back change.");
+                        }
+                      }
                       const moved = await sales.enterReview(draft, {
                         lines,
+                        ...(cashChange ? { returnedCashSaleTotal: cashChange.salePaid } : {}),
                         businessDate:
                           draft.businessDate ||
                           new Date().toLocaleDateString("sv-SE"),

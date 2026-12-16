@@ -2077,22 +2077,18 @@ try{
          await form.getByRole("button",{name:takeDeposit?"Continue with deposit":"Let customer owe the empties",exact:true}).click();
          await form.getByRole("group",{name:"How the customer paid"}).getByRole("button",{name:"Cash",exact:true}).click();
          const tender=form.getByLabel(/Received for today's sale/);
-         const changeToReturn=form.getByRole("button",{name:"I gave back "+format(400),exact:true});
+         const changeToReturn=form.getByText("Change to give back: "+format(400),{exact:true});
          await tender.fill(String(price+400));
          if(takeDeposit){
            assert.equal(await changeToReturn.count(),0,"Deposit is paid separately; don't reuse that cash as change");
            await form.getByRole("button",{name:"Full",exact:true}).click();
          }else{
            await changeToReturn.waitFor();
-           await form.getByRole("button",{name:"Fix payment details to continue",exact:true}).click();
-           await tender.waitFor();
-           assert.equal(await tender.evaluate(input=>input===document.activeElement),true,"Unconfirmed cash change must focus Payment instead of advancing");
-           assert.equal(await form.getByRole("button",{name:"Continue to save",exact:true}).count(),0);
-           assert.deepEqual(savedState(),baseline,"Unconfirmed change must not create a sale or movement");
-           await changeToReturn.click();
-           assert.equal(await tender.inputValue(),String(price));
+           assert.equal(await form.getByRole("button",{name:/I gave back/}).count(),0);
+           assert.equal(await tender.inputValue(),String(price+400),"The tender is not rewritten before normal Review");
+           assert.deepEqual(savedState(),baseline,"Reading change must not create a sale or movement");
          }
-         await form.getByRole("button",{name:/^Review · Collect /}).click();
+         await form.getByRole("button",{name:takeDeposit?/^Review · Collect /:"Review · Collect "+format(price),exact:!takeDeposit}).click();
          const proceed=form.getByRole("button",{name:"Continue to save",exact:true});
          const method=form.getByLabel("How was the deposit paid?");
          if(takeDeposit){

@@ -105,3 +105,27 @@ test("multi-method Review is fenced against changes to each received or old-debt
     assert.equal(changed.active?.draft.step,"payment");
   }
 });
+
+test("returned cash is reduced only inside the exact Payment-to-Review transition", () => {
+  const cash = { ...draft, paid: "1500" };
+  const ready = { ...reviewed, returnedCashSaleTotal: 1100 };
+  const source = { ...state, active: { ...state.active!, draft: cash } };
+  const next = transitionSaleToReview(source, state.active!.id, cash, ready, crypto.randomUUID());
+  assert.equal(source.active.draft.paid,"1500");
+  assert.equal(next.active?.draft.step,"review");
+  assert.equal(readSaleDrafts(JSON.stringify(next)).active?.draft.paid,"1100");
+  for (const updated of [
+    { ...cash, paid: "1600" }, { ...cash, oweEmptiesKey: "new-choice" }, { ...cash, optionalDepositKey: "deposit" },
+  ]) {
+    assert.throws(() => transitionSaleToReview(
+      { ...source, active: { ...source.active, draft: updated } },
+      state.active!.id, cash, ready, crypto.randomUUID()), /sale changed/i);
+  }
+  for (const incompatible of [
+    { ...cash, paymentMethod: "transfer" }, { ...cash, oldDebtPaid: "1" }, { ...cash, optionalDepositKey: "deposit" },
+  ]) {
+    assert.throws(() => transitionSaleToReview(
+      { ...source, active: { ...source.active, draft: incompatible } },
+      state.active!.id, incompatible, ready, crypto.randomUUID()), /check the cash received/i);
+  }
+});
