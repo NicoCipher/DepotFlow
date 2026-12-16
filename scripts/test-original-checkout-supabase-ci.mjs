@@ -1985,7 +1985,18 @@ try{
          const takeDeposit=choice==="deposit";
          await form.getByRole("button",{name:takeDeposit?"Continue with deposit":"Let customer owe the empties",exact:true}).click();
          await form.getByRole("group",{name:"How the customer paid"}).getByRole("button",{name:"Cash",exact:true}).click();
-         await form.getByRole("button",{name:"Full",exact:true}).click();
+         const tender=form.getByLabel(/Received for today's sale/);
+         const changeToReturn=form.getByRole("button",{name:"I gave back "+format(400),exact:true});
+         await tender.fill(String(price+400));
+         if(takeDeposit){
+           assert.equal(await changeToReturn.count(),0,"Deposit is paid separately; don't reuse that cash as change");
+           await form.getByRole("button",{name:"Full",exact:true}).click();
+         }else{
+           await changeToReturn.waitFor();
+           assert.equal(await form.getByRole("button",{name:"Fix payment details to continue",exact:true}).isDisabled(),true);
+           await changeToReturn.click();
+           assert.equal(await tender.inputValue(),String(price));
+         }
          await form.getByRole("button",{name:/^Review · Collect /}).click();
          const proceed=form.getByRole("button",{name:"Continue to save",exact:true});
          const method=form.getByLabel("How was the deposit paid?");
