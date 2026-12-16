@@ -25,7 +25,7 @@ export type SaleProduct = {
   bottles_returnable: boolean;
   bottle_type: string | null;
 };
-export function saleProductSetupIssue(product: SaleProduct): string | null {
+export function saleProductSetupIssue(product: Pick<SaleProduct, "crate_type" | "bottles_per_crate" | "bottles_returnable" | "bottle_type">): string | null {
   if (
     !product.crate_type ||
     product.crate_type.is_legacy ||

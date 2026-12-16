@@ -21,11 +21,10 @@ type Props = {
   businessId: string; businessName: string; prices: DepotCrateSellingPrice[] | null;
   initialQuery: string; initialPending: boolean; status: string; unit?: "crate" | "bottle"; selectedProduct?: string;
   retailReminderIds?: string[] | null; retailPending?: boolean;
-  reminderAction?: (businessId: string, productId: string, enabled: boolean, form: FormData) => Promise<void>;
   savePriceAction: (businessId: string, productId: string, form: FormData) => Promise<void>;
 };
 
-export function DepotSellingPricesView({ businessId, businessName, prices, initialQuery, initialPending, status, unit = "crate", selectedProduct = "", retailReminderIds = null, retailPending = false, reminderAction, savePriceAction }: Props) {
+export function DepotSellingPricesView({ businessId, businessName, prices, initialQuery, initialPending, status, unit = "crate", selectedProduct = "", retailReminderIds = null, retailPending = false, savePriceAction }: Props) {
   const [query, setQuery] = useState(initialQuery);
   const [pending, setPending] = useState(initialPending);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -64,7 +63,7 @@ export function DepotSellingPricesView({ businessId, businessName, prices, initi
         <Link href={urlFor("bottle")} aria-current={bottle ? "page" : undefined} className={filterClass(bottle)}>Retail bottle</Link>
       </nav>
       <p className="mt-2 text-sm text-[var(--review-muted)]">{bottle
-        ? "Per bottle for Retail sales. Leave it unset for drinks you only sell at wholesale prices."
+        ? "Per bottle for Retail sales. Stocked drinks missing a retail price show up under Needs attention."
         : "Per crate. Bottle prices and purchase costs stay the same."}</p>
     </header>
     {Object.hasOwn(messages,status) && <p role={status === "saved" || status === "reminder-added" || status === "reminder-removed" ? "status" : "alert"}
@@ -120,20 +119,11 @@ export function DepotSellingPricesView({ businessId, businessName, prices, initi
                 </label>
                 <button type="submit" className="primary min-h-11 w-full sm:w-auto">Save price</button>
               </form>
-              {bottle && reminderAction && needsRetailPriceReminder(p.price, reminders.has(p.id)) && (
-                <form action={reminderAction.bind(null,businessId,p.id,false)} className="px-3 pb-3">
-                  {selectedProduct && <input type="hidden" name="product" value={p.id} />}
-                  {retailPending && <input type="hidden" name="retailPending" value="1" />}
-                  <button type="submit" className="quiet-link min-h-11 text-sm">
-                    Remove Home reminder
-                  </button>
-                </form>
-              )}
             </details>
           </li>;
         })}
       </ul> : <p role="status" className="border-y border-[var(--rule)] px-1 py-5 text-sm text-[var(--review-muted)]">
-        {retailPending && retailReminderIds === null ? "Couldn’t load Home reminders." : retailPending && !search ? "No bottle prices need attention." : selectedProduct ? "This drink is not available to price here." : search ? "No drinks match that search." : pending ? "All caught up. No drinks need a first selling price." : bottle ? "No active drinks are ready to price." : "No returnable crate drinks are ready to price."}
+        {retailPending && retailReminderIds === null ? "Couldn’t check for missing retail bottle prices." : retailPending && !search ? "No bottle prices need attention." : selectedProduct ? "This drink is not available to price here." : search ? "No drinks match that search." : pending ? "All caught up. No drinks need a first selling price." : bottle ? "No active drinks are ready to price." : "No returnable crate drinks are ready to price."}
       </p>}
     </>}
   </main>;

@@ -141,6 +141,8 @@ jobs:
           node scripts/seed-full-checkout-ci.mjs
           # This test database is disposable loopback only; no production install.
           test "${DB_URL}" = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+          sed '$s/^rollback;$/commit;/' docs/release-evidence/candidate-owner-depot-bottle-selling-prices.sql \
+            | psql "$DB_URL" -X -v ON_ERROR_STOP=1
           sed '$s/^rollback;$/commit;/' docs/release-evidence/candidate-owner-retail-price-reminders.sql \
             | psql "$DB_URL" -X -v ON_ERROR_STOP=1
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -c "notify pgrst, 'reload schema'"

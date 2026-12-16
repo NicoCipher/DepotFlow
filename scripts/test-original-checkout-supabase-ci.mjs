@@ -599,6 +599,14 @@ try{
    commit;`);
  try {
    setFixtureRetailPrice("null");
+   await blockedRetail.goto(app+"/businesses/"+depot);
+   const pendingHref="/businesses/"+depot+"/prices/manage?unit=bottle&retailPending=1";
+   await blockedRetail.locator(`a[href="${pendingHref}"]`).first().click();
+   await blockedRetail.waitForURL(app+pendingHref);
+   await blockedRetail.getByRole("list",{name:"Retail bottle selling prices"})
+     .getByText("Goldberg 60 cl",{exact:true}).waitFor();
+   assert.equal(sql(`select count(*) from private.depot_retail_price_reminders where business_id='${depot}'`),"0",
+     "Opening Home and the filtered price list must not store a reminder or require opening checkout");
    await blockedRetail.goto(rehearsal);
    const blockedForm=blockedRetail.getByRole("region",{name:"Original depot checkout"});
    await blockedForm.getByRole("button",{name:/No Opening Balance/}).click();
@@ -615,7 +623,12 @@ try{
    assert.equal(ordinaryStock(),ordinaryBefore);
    await blockedRetail.goto(app+"/businesses/"+depot);
    await blockedRetail.locator(`a[href="/businesses/${depot}/prices/manage?unit=bottle&retailPending=1"]`).first().waitFor();
-   console.log("PASS: choosing a specific unpriced Retail drink creates the Home reminder without adding a sale line.");
+   setFixtureRetailPrice(String(retailPriceBefore));
+   await blockedRetail.goto(app+pendingHref);
+   await blockedRetail.getByRole("heading",{name:"Selling prices",exact:true}).waitFor();
+   assert.equal(await blockedRetail.getByText("Goldberg 60 cl",{exact:true}).count(),0,
+     "Setting a retail price removes the drink even if an old reminder marker remains");
+   console.log("PASS: Home finds a missing retail price before checkout and stops listing it after pricing.");
  } finally {
    setFixtureRetailPrice(String(retailPriceBefore));
    sql(`delete from private.depot_retail_price_reminders where business_id='${depot}' and product_id='${ordinaryProduct}'`);

@@ -862,33 +862,31 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`),"0");
   await saveRetailFixturePrice("500","₦500");
   console.log("PASS: the owner can edit the exact retail bottle price without changing crate price, stock or sales.");
-  const retail33 = sql(`select id from public.products where business_id='${businessId}' and is_active and name='33'`);
-  assert.match(retail33,/^[0-9a-f-]{36}$/);
   const reminderHref = depot + "/prices/manage?unit=bottle&retailPending=1";
-  const reminderLink = page.locator(`a[href="${reminderHref}"]`).first();
+  sql(`begin;
+    alter table public.products disable trigger legacy_scope_business_write;
+    update public.products set bottle_price=null where id='${retailGoldberg}';
+    alter table public.products enable trigger legacy_scope_business_write;
+    commit;`);
   await page.goto(APP+depot);
-  assert.equal(await reminderLink.count(),0,"An optional blank price should not be flagged");
-  await page.goto(APP + depot + "/prices/manage?unit=bottle&product=" + retail33);
-  assert.equal(await page.getByRole("button",{name:"Remind me on Home",exact:true}).count(),0);
-  // This local test seeds the marker after the independent signed checkout
-  // workflow proves a real Retail selection creates it automatically.
-  sql(`begin; select set_config('request.jwt.claim.sub',
-    (select user_id::text from private.business_memberships
-      where business_id='${businessId}' and member_kind='owner' and status='active'), true);
-    set local role authenticated;
-    select public.set_owner_retail_price_reminder('${businessId}','${retail33}',true); commit;`);
-  await page.goto(APP+depot);
-  await reminderLink.click();
+  await page.locator(`a[href="${reminderHref}"]`).first().click();
   await page.waitForURL(APP+reminderHref);
-  const reminderList = page.getByRole("list",{name:"Retail bottle selling prices"});
-  assert.equal(await reminderList.getByRole("listitem").count(),1);
-  await reminderList.getByRole("textbox",{name:/^New retail bottle price .*33/}).waitFor();
-  await reminderList.getByRole("button",{name:"Remove Home reminder",exact:true}).click();
-  await page.getByRole("status").filter({hasText:"Reminder removed from Home."}).waitFor();
-  await page.goto(APP+depot);
-  assert.equal(await reminderLink.count(),0);
+  const missingRetail = page.getByRole("list",{name:"Retail bottle selling prices"});
+  const missingGoldberg = missingRetail.locator("details").filter({hasText:"Goldberg"});
+  await missingGoldberg.waitFor();
+  assert.equal(await missingRetail.getByRole("button",{name:"Remind me on Home",exact:true}).count(),0);
+  assert.equal(await missingRetail.getByRole("button",{name:"Remove Home reminder",exact:true}).count(),0);
+  const otherPendingRetail=await otherOwnerPage.goto(APP+reminderHref);
+  assert.equal(otherPendingRetail?.status(),404);
+  const missingGoldbergInput=missingGoldberg.getByRole("textbox",{name:/^New retail bottle price .*Goldberg/});
+  if (!(await missingGoldbergInput.isVisible())) await missingGoldberg.locator("summary").click();
+  await missingGoldbergInput.fill("500");
+  await missingGoldberg.getByRole("button",{name:"Save price",exact:true}).click();
+  await page.getByRole("status").filter({hasText:"Selling price saved."}).waitFor();
+  assert.equal(await missingGoldberg.count(),0);
+  assert.equal(sql(`select sum(total_bottles) from public.stock where business_id='${businessId}'`),"43");
   assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`),"0");
-  console.log("PASS: Home shows only the named retail reminder and clears it without changing prices or recording a sale.");
+  console.log("PASS: Home notices missing retail pricing without checkout, clears the priced drink and keeps the other owner out.");
   await page.goto(APP+depot);
   console.log("PASS: an active owner can change a confirmed crate selling price without changing stock or opening checkout; a different owner sees 404.");
   const reviewOwnerId=sql(`select user_id from private.business_memberships where business_id='${businessId}' and status='active' and member_kind='owner'`);
