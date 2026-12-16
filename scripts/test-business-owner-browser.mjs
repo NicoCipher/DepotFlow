@@ -1051,12 +1051,13 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     if (await stockViews.isVisible()) await stockViews.getByRole("button", { name: /^Drinks/ }).click();
     const receivePath = depot + "/stock/receive?drink=" + openingProductId;
     const receiveUrl = APP + receivePath;
-    const receiveLink = receivingTab.getByRole("link", { name: /^Add stock:/ })
-      .and(receivingTab.locator(`a[href="${receivePath}"]`));
-    await receiveLink.waitFor();
-    assert.equal(new URL(await receiveLink.getAttribute("href"), APP).href, receiveUrl);
-    await receiveLink.click();
-    await receivingTab.waitForURL(receiveUrl);
+    assert.equal(await receivingTab.getByRole("link", { name: /^Add stock:/ }).count(), 0);
+    const recordPurchase = receivingTab.getByRole("link", { name: "Record purchase", exact: true });
+    await recordPurchase.waitFor();
+    const purchaseURL = new URL(await recordPurchase.getAttribute("href"), APP).href;
+    await recordPurchase.click();
+    await receivingTab.waitForURL(purchaseURL);
+    assert.equal((await receivingTab.goto(receiveUrl))?.status(), 200);
     await receivingTab.getByLabel("Full crates", { exact: true }).waitFor();
   } finally {
     sql("update private.business_receiving_gate set enabled=false where singleton");
@@ -1788,11 +1789,19 @@ try {
     await lowStock.waitFor();
     assert.equal(await depotHomePage.evaluate(() =>
       document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1), true);
-    assert.equal(await lowStock.getAttribute("href"), homeA + "/stock#stock-drinks");
+    assert.equal(await lowStock.getAttribute("href"), homeA + "/stock?filter=low#stock-drinks");
     await lowStock.click();
-    await depotHomePage.waitForURL(APP + homeA + "/stock#stock-drinks");
+    await depotHomePage.waitForURL(APP + homeA + "/stock?filter=low#stock-drinks");
     await depotHomePage.getByRole("heading", { name: "Drinks", exact: true }).waitFor();
-    await depotHomePage.getByText("E2E Lager", { exact: true }).waitFor();
+    const stockFilters = depotHomePage.getByRole("group", { name: "Filter drinks by stock" });
+    assert.equal(await stockFilters.getByRole("button", { name: "Low stock", exact: true }).getAttribute("aria-pressed"), "true");
+    const lowRows = depotHomePage.getByRole("list", { name: "Drinks on hand" }).getByRole("listitem");
+    await lowRows.getByText("E2E Lager", { exact: true }).waitFor();
+    await lowRows.getByText("Low stock", { exact: true }).waitFor();
+    assert.equal(await lowRows.count(), 1);
+    assert.equal(await lowRows.getByRole("link", { name: /Add stock:|Set count|Set selling price/ }).count(), 0);
+    await stockFilters.getByRole("button", { name: "All", exact: true }).click();
+    assert.equal(await stockFilters.getByRole("button", { name: "All", exact: true }).getAttribute("aria-pressed"), "true");
 
     // The first-price rollout is optional in this browser stack. When absent,
     // use a disposable fixture with its existing owner-scoped scalar shape to
@@ -1826,7 +1835,7 @@ try {
         assert.equal(await depotHomePage.evaluate(() =>
           document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1), true);
         assert.equal(await tasks.getByRole("listitem").count(), 2);
-        assert.equal(await tasks.getByRole("link", { name: /Low stock/ }).getAttribute("href"), homeA + "/stock#stock-drinks");
+        assert.equal(await tasks.getByRole("link", { name: /Low stock/ }).getAttribute("href"), homeA + "/stock?filter=low#stock-drinks");
         assert.equal(await tasks.getByRole("link", { name: /Set selling prices/ }).getAttribute("href"), homeA + "/prices/manage?pending=1");
       } finally {
         sql("drop function public.owner_depot_first_crate_price_count(uuid); notify pgrst, 'reload schema';");

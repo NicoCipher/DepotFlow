@@ -13,6 +13,10 @@ function stockInteger(value: unknown): value is number {
     value >= 0 && value <= 2_147_483_647;
 }
 
+export function isMeasuredDepotLowStock(stock: unknown, units: unknown): boolean {
+  return stockInteger(stock) && stockInteger(units) && units > 0 && stock <= units;
+}
+
 /** Count only recorded quantities of the depot's active returnable-crate
  * drinks. A missing/hidden stock relation proves neither zero nor uncounted. */
 export function depotLowStockCount(businessId: string, rows: unknown, expectedCount: unknown): number | null {
@@ -33,7 +37,7 @@ export function depotLowStockCount(businessId: string, rows: unknown, expectedCo
     if (!record(row.stock) || row.stock.product_id !== row.id || !stockInteger(row.stock.total_bottles)) {
       return null;
     }
-    if (row.stock.total_bottles <= row.bottles_per_crate) count += 1;
+    if (isMeasuredDepotLowStock(row.stock.total_bottles, row.bottles_per_crate)) count += 1;
   }
   return count;
 }

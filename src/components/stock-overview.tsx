@@ -3,19 +3,22 @@
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { breweries, breweryLabels, type BreweryCounts } from "@/domain/brewery-surplus-empty-stock";
+import { isMeasuredDepotLowStock } from "@/domain/depot-low-stock-attention";
 import { splitBottles } from "@/domain/quantity";
 import { ProductImage } from "@/components/product-image";
 import { CustomerIcon } from "@/components/customer-icon";
 
 type Drink = { purchaseOnly?: boolean; id: string; name: string; size?: string | null; image: string | null; stock: number | null; units: number; returnable: boolean; receive?: string; count?: string; price?: string };
 export type StockCount = { id: string; name: string; detail?: string | null; quantity: number };
-type Filter = "all" | "available" | "empty" | "uncounted";
+type Filter = "all" | "available" | "empty" | "uncounted" | "low";
 type View = "drinks" | "empties";
 
 const number = (n: number) => n.toLocaleString("en-NG");
 const measured = (n: number | null): n is number => n !== null && Number.isSafeInteger(n) && n >= 0;
 const labelled = (n: number, label: string) => `${number(n)} ${label}${n === 1 ? "" : "s"}`;
 const chip = "min-h-11 shrink-0 rounded-lg px-2 text-xs sm:px-3 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700";
+
+const lowStockDrink = (d: Drink) => !d.purchaseOnly && d.returnable && isMeasuredDepotLowStock(d.stock, d.units);
 
 function DrinkQuantity({ drink: d }: { drink: Drink }) {
   if (!measured(d.stock)) return <span className="text-xs font-semibold text-amber-800">Not counted</span>;
@@ -56,13 +59,13 @@ function CountDisclosure({title, count, rows, empty, unit}: {title: string; coun
   </details>;
 }
 
-export function StockOverview({ name, drinks, drinkCount, complete, crates, bottles, actions, emptiesLink, children, purchasesEnabled = true }: {
+export function StockOverview({ name, drinks, drinkCount, complete, crates, bottles, actions, emptiesLink, children, purchasesEnabled = true, depotLowStock }: {
   name: string; drinks: Drink[]; drinkCount: number; complete?: BreweryCounts | null;
   crates: StockCount[] | null; bottles: StockCount[] | null; actions: ReactNode;
-  emptiesLink?: string; children?: ReactNode; purchasesEnabled?: boolean;
+  emptiesLink?: string; children?: ReactNode; purchasesEnabled?: boolean; depotLowStock?: "low" | "all";
 }) {
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<Filter>("all");
+  const [filter, setFilter] = useState<Filter>(depotLowStock ?? "all");
   const [view, setView] = useState<View>("drinks");
   const tokens = search.trim().toLocaleLowerCase("en-NG").split(/\s+/).filter(Boolean);
   const canFilter = drinks.length > 0;
@@ -72,13 +75,15 @@ export function StockOverview({ name, drinks, drinkCount, complete, crates, bott
     return tokens.every(token => haystack.includes(token))
       && (filter === "all" || (filter === "uncounted" && !measured(d.stock))
       || (filter === "available" && measured(d.stock) && d.stock > 0)
-      || (filter === "empty" && d.stock === 0));
+      || (filter === "empty" && d.stock === 0)
+      || (filter === "low" && lowStockDrink(d)));
   });
   const completeTotal = complete ? breweries.reduce((n, code) => n + (complete[code] ?? 0), 0) : null;
   const bottleTotal = bottles ? bottles.reduce((n, row) => n + row.quantity, 0) : null;
   const crateTotal = crates ? crates.reduce((n, row) => n + row.quantity, 0) : null;
   const filtered = tokens.length > 0 || filter !== "all";
   const filters: [Filter, string][] = [["all","All"],["available","In stock"],["empty","Out of stock"],["uncounted","Not counted"]];
+  if (depotLowStock) filters.splice(1, 0, ["low","Low stock"]);
   const switchClass = "flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-lg px-2 text-sm font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700";
   return <section className="mx-auto w-full min-w-0 max-w-6xl space-y-3 pb-8 sm:space-y-4">
     <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2.5">
@@ -123,13 +128,14 @@ export function StockOverview({ name, drinks, drinkCount, complete, crates, bott
             <div className="min-w-0"><h3 className="break-words text-sm font-semibold leading-5 sm:text-base">{d.name}</h3>{d.size && <p className="text-xs text-[var(--review-muted)]">{d.size}</p>}{d.price ? <Link href={d.price} aria-label={`Set selling price for ${d.name}`} className="mt-1 inline-flex min-h-6 items-center text-xs font-semibold text-emerald-900 underline underline-offset-2">Set selling price</Link>
               : d.purchaseOnly && <p className="text-xs text-[var(--review-muted)]">Selling price not set</p>}</div>
             <div className="max-w-24 text-right sm:max-w-none">
+              {depotLowStock && lowStockDrink(d) && <span className="block text-xs font-semibold text-amber-800 dark:text-amber-300">Low stock</span>}
               <DrinkQuantity drink={d} />
               {d.count && <Link href={d.count} className="inline-flex min-h-11 items-center text-xs font-semibold text-emerald-900">Set count</Link>}
             </div>
             {d.receive && <Link href={d.receive} aria-label={`Add stock: ${d.name}`} className="grid size-11 place-items-center rounded-lg text-emerald-900 hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-emerald-700"><span className="text-xl leading-none" aria-hidden="true">+</span></Link>}
           </li>)}
         </ul> : <div className="p-4 text-sm text-[var(--review-muted)]">
-          <p>{filtered ? "No drinks match your search or filter." : "No drinks are listed yet."}</p>
+          <p>{filter === "low" && !tokens.length ? "No low-stock drinks." : filtered ? "No drinks match your search or filter." : "No drinks are listed yet."}</p>
           {filtered && <button type="button" className="min-h-11 font-semibold text-emerald-900" onClick={() => { setSearch(""); setFilter("all"); }}>Clear search and filter</button>}
         </div>}
         {children}
