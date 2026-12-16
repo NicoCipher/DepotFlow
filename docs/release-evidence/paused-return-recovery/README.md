@@ -109,22 +109,23 @@ form is unchanged. Selecting an audited runtime integration, checking
 production schema/ACL prerequisites, and approval to stage or activate remain
 separate.
 
-## Staged held-return routing contract (disposable only)
+## Read-only held-return routing contract (disposable only)
 
-No app runtime caller is checked in. The protected fixture overlay uses the
-original signed V2 capability as a positive **open** signal for a held retry.
-A capability error, non-boolean result, or unexpected session keeps the same
-request pending without a writer call. A false result is not proof of pause;
-it can try only the exact signed reader. The staged reader now requires an
-actual disabled row as well as current scope, original actor and exact committed
-receipt. Missing enrollment, revoked scope and mismatched input all stay held.
-A race after positive open is still checked by the real writer gate.
+No app runtime caller is checked in. The protected fixture overlay takes a
+held V2 **Check same return** to the exact authenticated paused-receipt reader.
+It never calls the record action or writer, even if the write gate is open.
+The reader independently requires an explicit disabled gate row, current
+owner/depot/customer scope, the original signed actor, and the exact committed
+input and receipt. Missing configuration and a NULL or failed receipt lookup
+keep the same request pending.
 
-The browser reuses byte-identical held input with its original UUID, under
-Web Locks; this staged check refuses if the lock is missing. A delayed result
-cannot clear a changed marker or a changed claim epoch. The disposable synthetic
-owner test deliberately makes the signed capability fail while the writer is
-available, verifies no write, then restores it and loses the real successful
-response. It checks absent configuration, paused mismatch and delayed epoch,
-followed by one exact signed receipt and no further ledger change. All runtime
-files are restored; no SQL migration, active capability, or production caller.
+The browser reuses byte-identical held input and its original UUID under Web
+Locks. A delayed result cannot clear a changed marker or claim epoch. The
+disposable browser drops the original Save before arrival, checks with both an
+open gate and a failing capability, and requires no write, no false success,
+and no clearing. A separate one-time signed fixture call then records the same
+held input without handing the original browser a response. In the paused
+phase, missing configuration, differing input, and stale replies stay held;
+only the exact read clears the marker, without ledger changes. This is not UI
+retry support for an unsaved operation. It never installs a migration, production
+caller, grant, or live configuration.

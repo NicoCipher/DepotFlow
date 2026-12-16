@@ -45,7 +45,7 @@ export async function verifyPausedReturnPhone({page,sql,writerPage,depot,custome
     const waiting=page.waitForRequest(req=>Boolean(action(req)));
     await check(page).click();
     const id=action(await waiting);
-    assert.notEqual(id,writeId,"Held V2 must enter the capability-aware server action");
+    assert.notEqual(id,writeId,"Held V2 must enter the read-only server action");
     if(checkingId)assert.equal(id,checkingId);
     else checkingId=id;
     return id;
@@ -98,8 +98,7 @@ export async function verifyPausedReturnPhone({page,sql,writerPage,depot,custome
     }
 
     // Deliberately fail the signed capability while the real writer remains
-    // enabled. If the held action incorrectly falls back, this valid pending
-    // return would commit; the next positive-open control proves that.
+    // enabled. The held action must never fall back to that writer.
     const gateSignature="public.can_record_customer_return_v2(uuid)";
     const originalGate=sql(`select pg_get_functiondef('${gateSignature}'::regprocedure)`);
     assert.ok(originalGate.includes("can_record_customer_return_v2"));
@@ -118,21 +117,23 @@ export async function verifyPausedReturnPhone({page,sql,writerPage,depot,custome
     assert.ifError(open.error);
     assert.equal(open.data,true);
 
-    const dropAfterCommit=async intercepted=>{
-      if(action(intercepted.request())!==checkingId)return intercepted.continue();
-      const upstream=await intercepted.fetch();
-      assert.equal(upstream.status(),200);
-      assert.deepEqual(facts(),committed,"A positive open check must commit the exact held return before losing the reply");
-      await intercepted.abort();
-    };
-    await page.route(matcher,dropAfterCommit);
-    try {
-      const failed=page.waitForEvent("requestfailed",{predicate:req=>action(req)===checkingId});
-      await genuineCheck();
-      await failed;
-    } finally {await page.unroute(matcher,dropAfterCommit);}
-    await page.getByRole("alert").getByText("Return not confirmed. Check this same return before entering it again.").waitFor();
-    assert.equal(await marker(page),original,"Even a lost committed response keeps byte-identical input");
+    await genuineCheck();
+    await page.getByRole("alert").getByText("Return not confirmed yet. Keep checking this same return.").waitFor();
+    assert.equal(await marker(page),original);
+    assert.equal(await page.getByRole("heading",{name:"Return recorded",exact:true}).count(),0);
+    assert.deepEqual(facts(),before,"An open gate and a valid held return must not allow Check to commit");
+    // The fixture now explicitly enters the original signed writer once. This is
+    // not an app fallback. The browser never receives that committed receipt.
+    const saved=await ownerClient.rpc("record_customer_return_v2",{
+      p_business_id:depot,p_customer_id:customer,p_request_id:held.requestId,
+      p_business_date:held.date,p_complete:held.plan.complete,p_bare:held.plan.bare,
+      p_loose:held.plan.loose,p_bottle_credits:held.plan.credits,p_crate_credit:held.crateCredit,
+    });
+    assert.ifError(saved.error);
+    assert.equal(saved.data?.requestId,held.requestId);
+    assert.equal(saved.data?.stockPostingVersion,2);
+    assert.deepEqual(facts(),committed,"The explicit fixture save must post the exact held input once");
+    assert.equal(await marker(page),original,"Without a browser write response the held input stays byte-identical");
     assert.equal(sql(`select count(*) from private.customer_empty_intake_receipts
       where business_id='${depot}' and customer_id='${customer}' and actor_id='${actorId}'
         and request_id='${held.requestId}'`),"1");
@@ -203,7 +204,7 @@ export async function verifyPausedReturnPhone({page,sql,writerPage,depot,custome
     assert.equal(peerPosts,0);
     assert.equal(await marker(peer),null);
     assert.deepEqual(facts(),committed);
-    console.log("PASS: signed held return did not write during a real capability outage; positive open committed once; missing gate/NULL/late epoch stayed held; explicit pause recovered the exact receipt and rejected the stale peer.");
+    console.log("PASS: signed held return did not write during a real capability outage; open Check stayed read-only; explicit fixture write committed once; missing gate/NULL/late epoch stayed held; explicit pause recovered the exact receipt and rejected the stale peer.");
     return {id:held.requestId,date:held.date};
   } finally {await peer.close();active(true);}
 }

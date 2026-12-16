@@ -84,15 +84,8 @@ export async function checkHeldV2ReturnFixture(input: Parameters<typeof saveCust
   if(session.error||session.data.user?.id!==actorId)return unresolved;
   const call=client.rpc.bind(client) as unknown as (name:string,args:Record<string,unknown>)=>
     Promise<{data:unknown;error:unknown}>;
-  // Scoped positive open evidence is required before calling the writer.
-  // False is not a paused assertion; only the exact scoped reader can prove it.
-  const capability=await call("can_record_customer_return_v2",{p_business_id:businessId});
-  if(capability.error || typeof capability.data!=="boolean")return unresolved;
-  if(capability.data===true){
-    const saved=await saveCustomerActualReturn(input);
-    // No outcome from a held writer check may discard the pending input.
-    return saved.ok && saved.stockPosted ? saved : unresolved;
-  }
+  // Checking is never another save. The exact reader establishes a pause
+  // using its own signed scope and returns no result outside that scope.
   const result=await call("find_paused_customer_return_v2",{
     p_business_id:businessId,p_customer_id:customerId,p_request_id:requestId,p_business_date:date,
     p_complete:plan.complete,p_bare:plan.bare,p_loose:plan.loose,
