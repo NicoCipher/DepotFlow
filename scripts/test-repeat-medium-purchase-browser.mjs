@@ -332,13 +332,18 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient, foreig
   assert.equal((await page.goto(`${depotHome}/stock`)).status(),200);
   const stockItem=page.getByRole("list",{name:"Drinks on hand",exact:true})
     .getByRole("listitem").filter({has:page.getByRole("heading",{name:"Medium Heineken",exact:true})});
-  await stockItem.getByRole("link",{name:"Set selling price for Medium Heineken",exact:true}).waitFor();
+  await stockItem.getByText("Selling price not set",{exact:true}).waitFor();
+  assert.equal(await stockItem.getByRole("link",{name:/Add stock:|Set selling price/}).count(),0,
+    "Current stock drink rows are read-only; set prices from Home.");
   assert.equal(readStock(sql),60,"An unpriced drink must still be in current stock.");
   assert.equal((await page.goto(depotHome)).status(),200);
   const attention=page.getByRole("region",{name:"Needs attention",exact:true});
   // This rehearsal signs in a new phone context. Seed only that exact signed-in
   // user's synthetic draft; the earlier checkout test separately covers real pause.
-  await attention.getByRole("link",{name:/^Needs attention: Set selling prices/}).waitFor();
+  const pendingPricesHref=`/businesses/${depot}/prices/manage?pending=1`;
+  const visibleFirstPrices=attention.getByRole("link",{name:/^(Needs attention: Set selling prices|Set prices:)/});
+  await visibleFirstPrices.waitFor();
+  assert.equal(await visibleFirstPrices.getAttribute("href"),pendingPricesHref);
   const fixtureOwner=await ownerClient.auth.getUser();
   assert.ifError(fixtureOwner.error);
   const draftOwner=fixtureOwner.data.user?.id;
