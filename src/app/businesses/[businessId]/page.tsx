@@ -1,6 +1,7 @@
 import { customerEmptiesRpc } from "@/lib/depot/customer-empties-access";
 import { readSalePayments } from "@/lib/depot/sale-payments";
 import { getDepotPageSession, readDepotPageMemberships, depotPageSalesAvailable, readPageOriginalPilotAccess } from "@/lib/businesses/depot-page-session";
+import { readRetailPriceReminderIds } from "@/domain/depot-retail-price-reminders";
 import { parseOwnerStartingStock } from "@/domain/owner-starting-stock";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -32,8 +33,8 @@ export default async function DepotHome({ params }: {
   if (!settingUp) {
     const now = new Date();
     const day = businessDateInLagos(now);
-    const readFirstPriceCount = supabase.rpc.bind(supabase) as unknown as (
-      name: "owner_depot_first_crate_price_count", args: { p_business_id: string }
+    const readPriceAttention = supabase.rpc.bind(supabase) as unknown as (
+      name: "owner_depot_first_crate_price_count" | "owner_retail_price_reminder_ids", args: { p_business_id: string }
     ) => PromiseLike<{ data: unknown; error: unknown }>;
     // Only after owner/depot authorization. Start totals in parallel, but
     // do not block operational shortcuts on these separate financial reads.
@@ -47,13 +48,14 @@ export default async function DepotHome({ params }: {
       const checkout = result.error || allocations.failed ? null : summarizeDepotSalesDay(businessId, result.data, result.count);
       return checkout ? { ...checkout, paid: (Math.round(checkout.paid * 100) + (allocations.data?.dayAmount ?? 0) * 100) / 100 } : null;
     }).catch(() => null);
-    const [canSell, receiving, payment, intake, originalAccess, firstPrices] = await Promise.all([
+    const [canSell, receiving, payment, intake, originalAccess, firstPrices, retailPrices] = await Promise.all([
       depotPageSalesAvailable(supabase, businessId),
       supabase.rpc("can_receive_business_stock", { p_business_id: businessId }),
       supabase.rpc("can_record_business_customer_payment", { p_business_id: businessId }),
       customerEmptiesRpc(supabase)("can_record_customer_empty_intake", { p_business_id: businessId }),
       readPageOriginalPilotAccess(supabase, businessId),
-      readFirstPriceCount("owner_depot_first_crate_price_count", { p_business_id: businessId }),
+      readPriceAttention("owner_depot_first_crate_price_count", { p_business_id: businessId }),
+      readPriceAttention("owner_retail_price_reminder_ids", { p_business_id: businessId }),
     ]);
     const dayLabel = new Intl.DateTimeFormat("en-NG", {
       timeZone: "Africa/Lagos", weekday: "long", day: "numeric", month: "long",
@@ -61,6 +63,7 @@ export default async function DepotHome({ params }: {
     return <DepotDashboard businessId={businessId} businessName={depot.business_name} canSell={canSell} ownerId={user.id} canResume={originalAccess === "ready"}
       canSwitch={owned.length > 1} dayLabel={dayLabel} today={today}
       firstPriceCount={!firstPrices.error && typeof firstPrices.data === "number" && Number.isSafeInteger(firstPrices.data) && firstPrices.data > 0 ? firstPrices.data : 0}
+      retailPriceCount={!retailPrices.error ? readRetailPriceReminderIds(retailPrices.data)?.length ?? 0 : 0}
       canReceive={!receiving.error && receiving.data === true}
       canPay={!payment.error && payment.data === true}
       canIntake={!intake.error && intake.data === true} />;
