@@ -8,6 +8,7 @@ on:
       - "validation/phone_alerts_v1/transport/private-setup/**"
       - "supabase/migrations/**"
       - "docs/release-evidence/candidate-owner-depot-crate-selling-prices.sql"
+      - "docs/release-evidence/candidate-owner-depot-bottle-selling-prices.sql"
       - "docs/release-evidence/candidate-confirm-saved-opening-crates.sql"
       - "docs/release-evidence/candidate-auto-link-exact-opening-crates.sql"
       - "docs/release-evidence/candidate-invited-depot-setup.sql"
@@ -112,6 +113,9 @@ jobs:
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f supabase/tests/business-browser/verify_confirm_saved_opening_crates.sql
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f docs/release-evidence/candidate-owner-depot-crate-selling-prices.sql
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f supabase/tests/business-browser/verify_owner_crate_selling_prices.sql
+          # Install this additionally only in the already-guarded disposable CI database.
+          sed '$s/^rollback;$/commit;/' docs/release-evidence/candidate-owner-depot-bottle-selling-prices.sql \
+            | psql "$DB_URL" -X -v ON_ERROR_STOP=1
           echo "All repository migrations applied to disposable Supabase PostgreSQL 17."
       - name: Install browser runner
         run: bash scripts/install-ci-chromium.sh

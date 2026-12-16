@@ -839,6 +839,29 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   assert.equal(sql(`select sum(total_bottles) from public.stock where business_id='${businessId}'`),"43");
   assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`),"0");
   await saveGoldbergPrice("8000","₦8,000");
+  const retailGoldberg = sql(`select id from public.products where business_id='${businessId}' and is_active and name='Goldberg'`);
+  assert.match(retailGoldberg,/^[0-9a-f-]{36}$/);
+  const focusedRetailUrl = APP + depot + "/prices/manage?unit=bottle&product=" + retailGoldberg;
+  const foreignRetail = await otherOwnerPage.goto(focusedRetailUrl);
+  assert.equal(foreignRetail?.status(),404);
+  await page.goto(focusedRetailUrl);
+  const retailList = page.getByRole("list",{name:"Retail bottle selling prices"});
+  assert.equal(await retailList.getByRole("listitem").count(),1);
+  const retailPrice = retailList.getByRole("textbox",{name:/^New retail bottle price .*Goldberg/});
+  await retailPrice.waitFor();
+  async function saveRetailFixturePrice(value, rendered) {
+    await retailPrice.fill(value);
+    await retailList.getByRole("button",{name:"Save price",exact:true}).click();
+    await page.getByRole("status").filter({hasText:"Selling price saved."}).waitFor();
+    await retailList.getByText(rendered,{exact:true}).waitFor();
+    assert.equal(new URL(page.url()).searchParams.get("product"),retailGoldberg);
+  }
+  await saveRetailFixturePrice("650","₦650");
+  assert.equal(sql(`select bottle_price||':'||full_crate_price from public.products where id='${retailGoldberg}'`),"650:8000");
+  assert.equal(sql(`select sum(total_bottles) from public.stock where business_id='${businessId}'`),"43");
+  assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`),"0");
+  await saveRetailFixturePrice("500","₦500");
+  console.log("PASS: the owner can edit the exact retail bottle price without changing crate price, stock or sales.");
   await page.goto(APP+depot);
   console.log("PASS: an active owner can change a confirmed crate selling price without changing stock or opening checkout; a different owner sees 404.");
   const reviewOwnerId=sql(`select user_id from private.business_memberships where business_id='${businessId}' and status='active' and member_kind='owner'`);

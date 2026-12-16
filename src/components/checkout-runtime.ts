@@ -38,6 +38,7 @@ export type CheckoutRuntime = {
     receipt(id: string): string;
     customer(id: string): string;
     product(id: string): string;
+    sellingPrices?(productId: string, unit: "crate" | "bottle"): string;
     paymentReceipt?(id: string): string;
     customers?: string;
   };

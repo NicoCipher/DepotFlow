@@ -1762,7 +1762,10 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                           </span>}
                         </button>
                         {(setupIssue || shownPrice?.available === false) && (
-                          <Link className="quiet-link mx-3 mb-2 inline-block text-sm" href={links.product(p.id)}>
+                          <Link className="quiet-link mx-3 mb-2 inline-block text-sm"
+                            href={!setupIssue && links.sellingPrices
+                              ? links.sellingPrices(p.id,cardMode === "retail" ? "bottle" : "crate")
+                              : links.product(p.id)}>
                             {setupIssue ? "Finish drink setup" : cardMode === "retail" ? "Set retail bottle price" : "Set wholesale crate price"}
                           </Link>
                         )}
@@ -1872,7 +1875,13 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                   </div>
                 )}
                 {!pricingMode && savedEditingLine && <p className="pb-2 text-xs font-medium text-amber-900">Confirm pricing for this drink. Its quantity stays the same.</p>}
-                {product.bottle_price === null && <p className="pb-2 text-xs font-medium text-amber-900">Bottle price not set. Retail is unavailable.</p>}
+                {product.bottle_price === null && <div className="space-y-1 pb-2 text-xs font-medium text-amber-900">
+                  <p>Retail bottle price not set. This does not change Wholesale pricing.</p>
+                  {links.sellingPrices && <Link className="quiet-link text-sm"
+                    href={links.sellingPrices(product.id,"bottle")}>
+                    Set retail bottle price
+                  </Link>}
+                </div>}
               </details>
               {quantitySummary}
               {pricingMode === "wholesale" && (

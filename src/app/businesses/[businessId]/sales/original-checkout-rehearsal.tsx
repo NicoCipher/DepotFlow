@@ -57,6 +57,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
         receipt:id=>`${root}/sales/${id}/receipt`,
         customer:id=>`${root}/customers/${id}`,
         product:()=>`${root}/drinks`,
+        sellingPrices: (product, unit) => `${root}/prices/manage?${new URLSearchParams({ product, unit })}`,
         customers:`${root}/customers`,
       },
     };

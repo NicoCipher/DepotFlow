@@ -7,6 +7,14 @@ import { parseDepotPriceInput, parseExpectedDepotPrice } from "@/domain/depot-cr
 import { createClient } from "@/lib/supabase/server";
 
 export async function saveCrateSellingPrice(businessId: string, productId: string, form: FormData) {
+  return saveScopedSellingPrice("crate", businessId, productId, form);
+}
+
+export async function saveBottleSellingPrice(businessId: string, productId: string, form: FormData) {
+  return saveScopedSellingPrice("bottle", businessId, productId, form);
+}
+
+async function saveScopedSellingPrice(unit: "crate" | "bottle", businessId: string, productId: string, form: FormData) {
   if (!isUuid(businessId) || !isUuid(productId)) notFound();
   const path = "/businesses/" + businessId + "/prices/manage";
   const queryValue = form.get("q");
@@ -14,7 +22,9 @@ export async function saveCrateSellingPrice(businessId: string, productId: strin
   const finish = (status: string): never => {
     const params = new URLSearchParams({ status });
     if (query) params.set("q", query);
-    if (form.get("pending") === "1") params.set("pending", "1");
+    if (form.get("product") === productId) params.set("product", productId);
+    if (unit === "bottle") params.set("unit", "bottle");
+    else if (form.get("pending") === "1") params.set("pending", "1");
     redirect(path + "?" + params.toString());
   };
   const nextPrice = parseDepotPriceInput(form.get("price"));
@@ -30,7 +40,12 @@ export async function saveCrateSellingPrice(businessId: string, productId: strin
 
   // Rechecks the active owner and depot and compares both price and revision
   // inside the same transaction that changes the selling price.
-  const { error } = await supabase.rpc("save_depot_crate_selling_price", {
+  const savePrice = supabase.rpc.bind(supabase) as unknown as (
+    name: "save_depot_crate_selling_price" | "save_depot_bottle_selling_price",
+    args: { p_business_id: string; p_product_id: string; p_expected_price: number | null;
+      p_expected_revision: string | null; p_price: number },
+  ) => PromiseLike<{ error: { code: string } | null }>;
+  const { error } = await savePrice(unit === "bottle" ? "save_depot_bottle_selling_price" : "save_depot_crate_selling_price", {
     p_business_id: businessId, p_product_id: productId, p_expected_price: oldPrice,
     p_expected_revision: revision || null, p_price: nextPrice,
   });
