@@ -1,13 +1,13 @@
 // Review-only #451 pilot sender seam. The existing phone launcher does not import this file.
 // All SQL is for the exact disposable enrollment schema, never a deployed migration.
 import { createDecipheriv, createHash, randomUUID, webcrypto } from "node:crypto";
+import { isPrivatePilotVapidSubject } from "../private-pilot-vapid-contact.mjs";
 
 const schema="phone_enrollment_stage";
 const table=schema+".pilot_single_send";
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 const fixture=/^fixture_[a-f0-9]{24}$/u;
 const privateOrigin=/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,55}[a-z0-9])?-3167\.app\.github\.dev$/u;
-const mailto=/^mailto:[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/u;
 const hash=/^[a-f0-9]{64}$/u;
 const json=(s)=>JSON.parse(s);
 const held=()=>({status:"held"});
@@ -30,8 +30,8 @@ export const privateOnceFixtureSql="create table "+table+" ("+
   "alter table "+table+" enable row level security; "+
   "revoke all on "+table+" from public,anon,authenticated,service_role;";
 
-export async function makePrivatePilotVapid(subject){
-  if(typeof subject!=="string"||subject.length>180||!mailto.test(subject))throw Error("Pilot contact refused");
+export async function makePrivatePilotVapid(subject,contactMode){
+  if(!isPrivatePilotVapidSubject(subject,contactMode))throw Error("Pilot contact refused");
   const pair=await webcrypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
   const publicKey=Buffer.from(await webcrypto.subtle.exportKey("raw",pair.publicKey)).toString("base64url");
   const {d:privateKey}=await webcrypto.subtle.exportKey("jwk",pair.privateKey);
@@ -65,12 +65,12 @@ const fenceKeys=["workId","ownerId","depotId","deviceId","episodeId",
   "authorityRevision","consentRevision","bindingRevision"];
 const matches=(a,b)=>a&&b&&fenceKeys.every(k=>a[k]===b[k]);
 
-export function privateOneShotSender({sql,lease,scope,sealKey,vapid,reviewedContact,createTransport,request,
+export function privateOneShotSender({sql,lease,scope,sealKey,vapid,reviewedContact,contactMode,createTransport,request,
   authorizeOne,clock=Date.now,nextId=randomUUID}){
   if(!scope||!fixture.test(scope.deployment??"")||!privateOrigin.test(scope.origin??"")||
     ![scope.pinId,scope.ownerId,scope.depotId,scope.deviceId].every(exactUuid)||
     !base64url(sealKey,32)||typeof reviewedContact!=="string"||reviewedContact!==vapid?.subject||
-    !mailto.test(reviewedContact)||!base64url(vapid?.publicKey,65)||!base64url(vapid?.privateKey,32)||
+    !isPrivatePilotVapidSubject(reviewedContact,contactMode)||!base64url(vapid?.publicKey,65)||!base64url(vapid?.privateKey,32)||
     ![sql,createTransport,request,authorizeOne,clock,nextId].every(x=>typeof x==="function")||
     typeof lease?.admit!=="function")throw Error("Private pilot sender refused");
   scope=Object.freeze({...scope});
@@ -107,7 +107,7 @@ export function privateOneShotSender({sql,lease,scope,sealKey,vapid,reviewedCont
         "on conflict (pin_id) do nothing returning work_id");
       if(armed!==workId)return held();
       let snapshot;
-      const run=createTransport({enabled:true,request,
+      const run=createTransport({enabled:true,contactMode,request,
         loadVapid:()=>vapid,
         async readPending(id){
           if(id!==workId||live()?.cutoff!==release.cutoff)return null;

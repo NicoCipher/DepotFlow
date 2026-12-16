@@ -1,6 +1,7 @@
 // Private, server-only candidate. No app, job, route, or deployed caller imports it.
 import { request as httpsRequest } from "node:https";
 import { buildPushPayload } from "@block65/webcrypto-web-push";
+import { isPrivatePilotContactMode,isPrivatePilotVapidSubject } from "./private-pilot-vapid-contact.mjs";
 
 const HOST = "fcm.googleapis.com";
 const ORIGIN = "https://" + HOST;
@@ -42,12 +43,10 @@ function exactFence(work, workId) {
   });
 }
 
-async function prepare(endpoint, keys, vapid) {
+async function prepare(endpoint, keys, vapid, contactMode) {
   if (!keys || !canonicalKey(keys.p256dh, 65, true) || !canonicalKey(keys.auth, 16) ||
       !vapid || !canonicalKey(vapid.publicKey, 65, true) || !canonicalKey(vapid.privateKey, 32) ||
-      typeof vapid.subject !== "string" || vapid.subject.length > 180 ||
-      !/^mailto:[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(vapid.subject) ||
-      /[\r\n]/.test(vapid.subject)) return null;
+      !isPrivatePilotVapidSubject(vapid.subject,contactMode)) return null;
   const payload = await buildPushPayload(
     { data: PAYLOAD, options: { ttl: TTL, urgency: "normal" } },
     { endpoint: endpoint.href, expirationTime: null, keys: { p256dh: keys.p256dh, auth: keys.auth } },
@@ -108,10 +107,10 @@ function sendDirectlyOnce(prepared, request) {
  * only after a successful durable commit. Unknown commit is not permission.
  */
 export function createPushTransport({
-  enabled = false, readPending, loadVapid, consumeIfCurrent, request = httpsRequest,
+  enabled = false, contactMode, readPending, loadVapid, consumeIfCurrent, request = httpsRequest,
 } = {}) {
   return async function dispatch(workId) {
-    if (enabled !== true) return status("disabled");
+    if (enabled !== true || !isPrivatePilotContactMode(contactMode)) return status("disabled");
     if (typeof workId !== "string" || workId.length !== 36 || !UUID.test(workId)) return status("held");
 
     let fence;
@@ -123,7 +122,7 @@ export function createPushTransport({
       const endpoint = allowedEndpoint(work.endpoint);
       if (!endpoint) return status("held");
       const keys = { p256dh: work.keys?.p256dh, auth: work.keys?.auth };
-      prepared = await prepare(endpoint, keys, await loadVapid());
+      prepared = await prepare(endpoint, keys, await loadVapid(), contactMode);
     } catch {
       // No private material escapes via a library/adapter exception.
       return status("held");

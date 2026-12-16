@@ -7,8 +7,8 @@ const pinId="f5423eac-477d-4db1-b2a2-81c520b2b021", ownerId="aa542f8c-07d3-4f74-
   depotId="4510f81e-bd89-4bee-9790-2c282e51c7cb",deviceId="4510aa1e-bd89-4bee-9790-2c282e51c7cb",
   workId="75b95bef-8899-4b7c-84f2-63bee6c14e7a";
 const scope={pinId,ownerId,depotId,deviceId,deployment:"fixture_"+"e".repeat(24),origin:"https://synthetic-3167.app.github.dev"};
-const contact="mailto:synthetic@example.test";
-const vapid=await makePrivatePilotVapid(contact), sealKey=randomBytes(32).toString("base64url");
+const contact="mailto:synthetic@example.test", contactMode="public-project-mail-v1";
+const vapid=await makePrivatePilotVapid(contact,contactMode), sealKey=randomBytes(32).toString("base64url");
 const fcm="https://fcm.googleapis.com/fcm/send/only_a_synthetic_fixture";
 const s={endpoint:fcm,p256dh:vapid.publicKey,auth:randomBytes(16).toString("base64url")};
 const sha=(v)=>createHash("sha256").update(v).digest("hex");
@@ -59,7 +59,7 @@ function setup({grant=true,postRead,unknownClaim=false,message=s,wrongHash,work=
       return request(x.endpoint);
     };
   }
-  const args={sql,scope,sealKey,vapid,reviewedContact:contact,createTransport,clock:()=>now,nextId:()=>work,
+  const args={sql,scope,sealKey,vapid,reviewedContact:contact,contactMode,createTransport,clock:()=>now,nextId:()=>work,
     lease:{admit:()=>({origin:scope.origin,cutoff:db.cutoff})},authorizeOne:async()=>{recorder.approvals++;return grant;},
     request:async ep=>{assert.equal(ep,fcm);recorder.requests++;return {status:"accepted",secret:"canary"};}};
   return {db,recorder,args};

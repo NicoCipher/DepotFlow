@@ -26,6 +26,12 @@ jobs:
         run: |
           node --check validation/phone_alerts_v1/transport/private-launch/codespace-enrollment-entry.mjs
           node --test validation/phone_alerts_v1/transport/private-launch/supervisor-private-phone-release.test.mjs
+      - name: Verify the pinned package signs the public contact without sending
+        if: github.repository == 'NicoCipher/DepotFlow' && github.event.pull_request.number == 451 && github.event.pull_request.draft == true && github.head_ref == 'review/private-phone-operator-enrollment-runtime-20261215'
+        working-directory: validation/phone_alerts_v1/transport
+        run: |
+          npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+          node --test private-pilot-vapid-contact.test.mjs
       - name: Start and verify isolated loopback stack
         run: |
           args=()

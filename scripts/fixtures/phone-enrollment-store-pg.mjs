@@ -145,7 +145,7 @@ async function stageStore({ownerId,depotId,ticket,origin,until,checkScope,operat
   const password=randomBytes(32).toString("base64url"), deniedPassword=randomBytes(32).toString("base64url");
   const deployment="fixture_"+randomBytes(12).toString("hex");
   const sealKey=randomBytes(32).toString("base64url");
-  const vapid=oneShot?await makePrivatePilotVapid(oneShot.reviewedContact):null;
+  const vapid=oneShot?await makePrivatePilotVapid(oneShot.reviewedContact,oneShot.contactMode):null;
   const publicKey=vapid?.publicKey??(()=>{
     const curve=createECDH("prime256v1");
     curve.generateKeys();
@@ -172,7 +172,7 @@ async function stageStore({ownerId,depotId,ticket,origin,until,checkScope,operat
     if(operator)return {
       ...(oneShot?{sendOnePrivateAlert:privateOneShotSender({sql,lease:oneShot.lease,
         scope:{deployment,origin,pinId:pin,ownerId,depotId,deviceId},sealKey,vapid,
-        reviewedContact:oneShot.reviewedContact,createTransport:oneShot.createTransport,request:oneShot.request,
+        reviewedContact:oneShot.reviewedContact,contactMode:oneShot.contactMode,createTransport:oneShot.createTransport,request:oneShot.request,
         authorizeOne:oneShot.authorizeOne})}:{}),
       env:{DEPOTFLOW_TEST_PHONE_DB_LOGIN:login,DEPOTFLOW_TEST_PHONE_DB_PASSWORD:password,
         DEPOTFLOW_TEST_PHONE_PIN:deployment,DEPOTFLOW_TEST_PHONE_SEAL_KEY:sealKey},

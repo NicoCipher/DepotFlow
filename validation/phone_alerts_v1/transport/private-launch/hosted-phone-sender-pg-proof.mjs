@@ -13,7 +13,7 @@ import { verifyHostedPg17ReadonlyFit } from "./hosted-pg17-readonly-fit.mjs";
 import { makePrivatePilotVapid,privateOnceFixtureSql,privateOneShotSender } from "./private-phone-one-shot-sender.mjs";
 
 const s="phone_enrollment_stage", out=s+".pilot_single_send", app="phone_native_proof_app";
-const origin="https://synthetic-3167.app.github.dev", subject="mailto:synthetic@example.test";
+const origin="https://synthetic-3167.app.github.dev", subject="mailto:synthetic@example.test", contactMode="public-project-mail-v1";
 const quote=x=>"'"+String(x).replaceAll("'","''")+"'";
 const digest=x=>createHash("sha256").update(x).digest("hex");
 const failure=phase=>Error("PRIVATE_PG_SENDER_PROOF phase="+phase);
@@ -64,7 +64,7 @@ async function init(exec,selfSource,syntheticPassword){
 
 async function newScope(db){
   const scope={pinId:randomUUID(),ownerId:randomUUID(),depotId:randomUUID(),deviceId:randomUUID(),
-    deployment:"fixture_"+randomBytes(12).toString("hex"),origin,vapid:await makePrivatePilotVapid(subject)};
+    deployment:"fixture_"+randomBytes(12).toString("hex"),origin,vapid:await makePrivatePilotVapid(subject,contactMode)};
   const cutoff=Date.now()+90_000, stamp=quote(new Date(cutoff).toISOString())+"::timestamptz";
   const {sealKey,sealed,endpointHash}=sealedFixture(scope), proofHash=digest(randomBytes(32));
   await db("insert into auth.users(id) values("+quote(scope.ownerId)+"); "+
@@ -111,7 +111,7 @@ async function exercise(exec,scenario){
   let calls=0,claims=0,reads=0,observedArm=false;
   const workId=randomUUID();
   const workState=()=>db("select concat_ws(',',count(*),count(consumed_at)) from "+out+" where pin_id="+quote(scope.pinId));
-  const run=privateOneShotSender({scope,sealKey,vapid:scope.vapid,reviewedContact:subject,
+  const run=privateOneShotSender({scope,sealKey,vapid:scope.vapid,reviewedContact:subject,contactMode,
     lease:{admit:()=>({origin,cutoff})},nextId:()=>workId,authorizeOne:()=>true,
     async sql(q){
       if(!q.startsWith("with pin as materialized"))return db(q);

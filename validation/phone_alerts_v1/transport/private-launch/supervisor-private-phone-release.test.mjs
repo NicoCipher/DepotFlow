@@ -69,7 +69,7 @@ test("revocation between DNS and TLS, invalid certificate, peer mismatch and pri
 const t=1_900_000_000_000, hostOrigin="https://fixture-3167.app.github.dev";
 const exact={origin:hostOrigin,sha:"e".repeat(40),cutoff:t+90_000};
 const plan={kind:"depotflow-private-android-send-plan-v1",...exact,approvedAt:t-1,
-  reviewedContact:"mailto:project@confirmed-pilot.synthetictld",contactIsApprovedPublic:true,explicitOwnerPilotApproval:true,oneAndroid:true,noWalnik:true,noCost:true};
+  reviewedContact:"mailto:project@confirmed-pilot.synthetictld",contactMode:"public-project-mail-v1",contactIsApprovedPublic:true,explicitOwnerPilotApproval:true,oneAndroid:true,noWalnik:true,noCost:true};
 function gate(mod={},leaseChange){
   let reads=0, time=t, nowExact=exact;
   const a=openExplicitPrivateAlertGate({plan:validatePrivateAlertPlan(plan,exact,t),lease:{admit:()=>nowExact},
@@ -101,4 +101,16 @@ test("wrong challenge, stale receipt, unclosed site, and lost lease all refuse",
     assert.equal(await a.authorizeOne(exact),false);assert.equal(await a.authorizeOne(exact),false);
     assert.equal(a.maySend(),false);assert.equal(n(),1);
   }
+});
+
+test("one exact public HTTPS contact requires matching mode plus explicit consent",()=>{
+  const root="https://github.com/NicoCipher/DepotFlow";
+  const candidate={...plan,reviewedContact:root,contactMode:"public-project-url-v1"};
+  assert.equal(validatePrivateAlertPlan(candidate,exact,t).reviewedContact,root);
+  for(const change of [{contactMode:undefined},{contactMode:"public-project-mail-v1"},
+    {contactIsApprovedPublic:false},{explicitOwnerPilotApproval:false},{reviewedContact:root+"/"},
+    {reviewedContact:root+"?redirect=1"},{reviewedContact:root+"#contact"},
+    {reviewedContact:"https://user@github.com/NicoCipher/DepotFlow"},{reviewedContact:"https://github.com/Other/DepotFlow"},
+    {reviewedContact:"https://github.com/NicoCipher/%44epotFlow"},{reviewedContact:"mailto:project@confirmed-pilot.synthetictld"}])
+    assert.throws(()=>validatePrivateAlertPlan({...candidate,...change},exact,t),/refused/u);
 });

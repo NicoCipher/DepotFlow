@@ -2,11 +2,11 @@
 import { randomBytes } from "node:crypto";
 import { constants,closeSync,fstatSync,lstatSync,openSync,readSync,realpathSync,unlinkSync } from "node:fs";
 import { dirname,isAbsolute,join } from "node:path";
+import { PRIVATE_PILOT_MAIL_MODE,isPrivatePilotVapidSubject } from "../private-pilot-vapid-contact.mjs";
 
 const maxBytes=4096, freshness=60_000;
 const sha=/^[a-f0-9]{40}$/u, nonce=/^[a-f0-9]{48}$/u;
 const origin=/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,55}[a-z0-9])?-3167\.app\.github\.dev$/u;
-const mailto=/^mailto:[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/u;
 const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino;
 const no=()=>Error("Private alert authorization refused");
 const validTime=(n)=>Number.isSafeInteger(n)&&n>0;
@@ -47,15 +47,15 @@ function match(plan,exact){
   return expected(exact)&&plan.origin===exact.origin&&plan.sha===exact.sha&&plan.cutoff===exact.cutoff;
 }
 export function validatePrivateAlertPlan(raw,exact,now){
-  if(!equalsKeys(raw,["kind","origin","sha","cutoff","approvedAt","reviewedContact","contactIsApprovedPublic",
+  if(!equalsKeys(raw,["kind","origin","sha","cutoff","approvedAt","reviewedContact","contactMode","contactIsApprovedPublic",
     "explicitOwnerPilotApproval","oneAndroid","noWalnik","noCost"])||
     raw.kind!=="depotflow-private-android-send-plan-v1"||!match(raw,exact)||raw.cutoff<=now||raw.cutoff-now>10*60_000||
     !fresh(raw.approvedAt,now)||raw.oneAndroid!==true||raw.noWalnik!==true||raw.noCost!==true||
     raw.explicitOwnerPilotApproval!==true||raw.contactIsApprovedPublic!==true||
-    typeof raw.reviewedContact!=="string"||raw.reviewedContact.length>180||!mailto.test(raw.reviewedContact)||
-    /\.(?:test|invalid|localhost|example)$/iu.test(raw.reviewedContact)||
-    /@example\.(?:com|org|net)$/iu.test(raw.reviewedContact))throw no();
-  return Object.freeze({origin:raw.origin,sha:raw.sha,cutoff:raw.cutoff,reviewedContact:raw.reviewedContact});
+    !isPrivatePilotVapidSubject(raw.reviewedContact,raw.contactMode)||
+    (raw.contactMode===PRIVATE_PILOT_MAIL_MODE&&(/\.(?:test|invalid|localhost|example)$/iu.test(raw.reviewedContact)||
+      /@example\.(?:com|org|net)$/iu.test(raw.reviewedContact))))throw no();
+  return Object.freeze({origin:raw.origin,sha:raw.sha,cutoff:raw.cutoff,reviewedContact:raw.reviewedContact,contactMode:raw.contactMode});
 }
 
 export function openExplicitPrivateAlertGate({plan,lease,privateDir,clock=Date.now,

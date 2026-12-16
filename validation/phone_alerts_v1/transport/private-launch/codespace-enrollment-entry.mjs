@@ -17,7 +17,8 @@ const localDb="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 const run=promisify(execFile);
 const handoffModes=new Set(["--prepare-private-phone-device","--prepare-private-phone-alert"]);
 const senderTransportFiles=Object.freeze({
-  "web-push-transport.mjs":"62a7be11ee1924c90592398213a889172b4bb3e5",
+  "web-push-transport.mjs":"4cc9e1289fa2280c57c2af55a4708321444cddd3",
+  "private-pilot-vapid-contact.mjs":"c66a21388a158c160ae402d3a896008420b41ae1",
   "package.json":"75b2c4f86d5427e53f22dd6fbe90ddf22d7c8ec6",
   "package-lock.json":"eca6d020e405ee6379ab59474eff24ab7bed8008",
 });
@@ -184,6 +185,7 @@ async function runPilot({receipt,alertPlanPath}){
       state.alertGate=openExplicitPrivateAlertGate({plan:state.alertPlan,lease:state.gate,privateDir:state.dir});
       const request=createPrivateFcmRequest({isStillAuthorized:state.alertGate.maySend,lifetime:lifetime.signal});
       oneShot={mode:"REVIEWED_PRIVATE_ANDROID_ONE_SHOT",reviewedContact:state.alertPlan.reviewedContact,
+        contactMode:state.alertPlan.contactMode,
         authorizeOne:state.alertGate.authorizeOne,createTransport:createPushTransport,request};
     }
     state.store=await privateStore.stageOperatorEnrollmentStore({ownerId:owner,depotId:depot,ticket,lease:state.gate,oneShot});
