@@ -1864,8 +1864,16 @@ try{
  // End-to-end proof of the two new choices, after historic checkout baselines.
  if (runEmptiesFixture) {
    const id="a7300000-0000-4000-9000-000000000041";
+   const mixedCustomer="a7300000-0000-4000-9000-00000000d901";
+   sql(`begin;
+     alter table public.customers disable trigger legacy_scope_business_write;
+     insert into public.customers(id,name,phone,business_id,empties_deposit_required)
+       values ('${mixedCustomer}','Mixed Returns Fixture','08000009991','${depot}',false);
+     alter table public.customers enable trigger legacy_scope_business_write;
+     commit;`);
+   const receipts=new Map();
    const item=JSON.parse(sql(`select json_build_object('name',name,'crate',crate_type_id,
-     'units',bottles_per_crate,'price',full_crate_price) from public.products
+     'units',bottles_per_crate,'price',full_crate_price,'bottle',bottle_type) from public.products
      where id='${id}' and business_id='${depot}'`));
    const {data:rates,error:rateError}=await clients.get(depot).rpc(
      "owner_checkout_deposit_rates",{p_business_id:depot});
@@ -1875,11 +1883,11 @@ try{
    assert.ok(Number.isSafeInteger(deposit)&&deposit>0&&price>0&&item.units>0);
    const format=value=>"₦"+value.toLocaleString("en-NG");
    const savedState=()=>JSON.parse(sql(`select json_build_array(
-     (select count(*) from public.sales where business_id='${depot}' and customer_id='${noOpeningCustomer}'),
+     (select count(*) from public.sales where business_id='${depot}' and customer_id='${mixedCustomer}'),
      (select total_bottles from public.stock where product_id='${id}' and business_id='${depot}'),
-     (select empties_deposit_required from public.customers where id='${noOpeningCustomer}'),
+     (select empties_deposit_required from public.customers where id='${mixedCustomer}'),
      (select coalesce(sum(quantity),0) from public.crate_obligations where business_id='${depot}'
-       and customer_id='${noOpeningCustomer}' and crate_type_id='${item.crate}')
+       and customer_id='${mixedCustomer}' and crate_type_id='${item.crate}')
    )`));
    // Earlier price tests consume some of the 40 seeded bottles. Reset only
    // this disposable drink so both checkout cases have a full crate.
@@ -1899,7 +1907,7 @@ try{
        try {
          assert.equal((await phone.goto(rehearsal)).status(),200);
          const form=phone.getByRole("region",{name:"Original depot checkout"});
-         await form.getByRole("button",{name:/No Opening Balance/}).click();
+         await form.getByRole("button",{name:/Mixed Returns Fixture/}).click();
          await pickPrice(form,"Wholesale");
          await form.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:item.name}).click();
          await form.getByLabel(/Whole crates/).fill("1");
@@ -1957,9 +1965,10 @@ try{
          assert.deepEqual(receiptPath.slice(-3).filter((_,index)=>index!==1),["sales","receipt"]);
          const saleId=receiptPath.at(-2);
          assert.match(saleId,/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+         receipts.set(choice,saleId);
          const amounts=JSON.parse(sql(`select json_build_array(total_amount,paid_amount,customer_id)
            from public.sales where id='${saleId}' and business_id='${depot}'`));
-         assert.deepEqual(amounts,[price,price,noOpeningCustomer],"Refundable deposit must not add to drink totals");
+         assert.deepEqual(amounts,[price,price,mixedCustomer],"Refundable deposit must not add to drink totals");
          const liabilities=JSON.parse(sql(`select coalesce(json_agg(json_build_array(amount,payment_method,optional_checkout)),'[]')
            from private.sale_deposit_liabilities where sale_id='${saleId}' and business_id='${depot}'`));
          assert.deepEqual(liabilities,takeDeposit?[[deposit,"transfer",true]]:[],
@@ -1972,6 +1981,92 @@ try{
          console.log("PASS: signed per-sale empties choice saved once and recovered: "+choice);
        } finally { await phone.context().close(); }
      }
+     // The mixed-return proof reuses the actual two sales just saved through
+     // the phone. These scripts are staged only inside the isolated runner.
+     const ordinaryCandidates=["candidate-customer-empty-intake.sql",
+       "candidate-fix-empty-intake-grouping.sql","candidate-customer-return-v2.sql"];
+     const patches=ordinaryCandidates.map(file=>{
+       const source=readFileSync(new URL("../docs/release-evidence/"+file,import.meta.url),"utf8");
+       assert.match(source,/^begin;$/m);
+       assert.match(source,/^commit;\s*$/m);
+       return source.replace(/^begin;$/m,"").replace(/^commit;\s*$/,"");
+     });
+     const reserve=readFileSync(new URL("../validation/empties-settlement/candidate-protect-deposit-backed-empties.sql",import.meta.url),"utf8");
+     assert.match(reserve,/^begin;$/m);
+     assert.match(reserve,/^rollback;\s*$/m);
+     sql("begin;\n"+patches.join("\n")+"\n"+reserve.replace(/^begin;$/m,"").replace(/^rollback;\s*$/,"")
+       +`\ninsert into private.customer_return_v2_gate(business_id,enabled) values ('${depot}',true);
+       update private.business_crate_count_gate set enabled=true where singleton;
+       update private.business_bottle_count_gate set enabled=true where singleton;
+       notify pgrst, 'reload schema'; commit;`);
+     const signed=clients.get(depot);
+     let gate;
+     for(let i=0;i<12;i++){
+       gate=await signed.rpc("can_record_customer_return_v2",{p_business_id:depot});
+       if(gate.error?.code!=="PGRST202") break;
+       await delay(250);
+     }
+     assert.ifError(gate.error);
+     assert.equal(gate.data,true);
+     const productStock=()=>Number(sql(`select coalesce((select quantity from public.empty_bottle_stock
+       where business_id='${depot}' and bottle_type='${item.bottle}'),0)`));
+     assert.match(item.bottle,/^[A-Za-z0-9 -]+$/);
+     const stockBefore=productStock();
+     const balances=()=>JSON.parse(sql(`select json_build_array(
+       (select coalesce(sum(quantity),0) from public.crate_obligations where business_id='${depot}'
+         and customer_id='${mixedCustomer}' and crate_type_id='${item.crate}'),
+       (select coalesce(sum(quantity),0) from public.bottle_obligations where business_id='${depot}'
+         and customer_id='${mixedCustomer}' and bottle_type='${item.bottle}')
+     )`));
+     const normal=(id,crates,bottles,owedCrates,owedBottles)=>({
+       p_business_id:depot,p_customer_id:mixedCustomer,p_request_id:id,p_business_date:reportDay(),p_complete:[],
+       p_bare:crates?[{crateId:item.crate,quantity:crates}]:[],
+       p_loose:bottles?[{bottleType:item.bottle,quantity:bottles}]:[],
+       p_bottle_credits:bottles?[{bottleType:item.bottle,quantity:bottles,expectedOwed:owedBottles,fromFullSets:0}]:[],
+       p_crate_credit:crates?{crateId:item.crate,quantity:crates,expectedOwed:owedCrates}:null,
+     });
+     const refundable=(sale,request,crates,bottles,owedCrates,owedBottles)=>({
+       p_business_id:depot,p_customer_id:mixedCustomer,p_sale_id:sale,p_product_id:id,p_request_id:request,
+       p_parts:[{kind:"complete-set",crates,bottles,expectedCrates:owedCrates,expectedBottles:owedBottles}],
+     });
+     assert.deepEqual(balances(),[2,item.units*2]);
+     const apply=normal(randomUUID(),1,item.units,2,item.units*2);
+     const foreign=await clients.get(second).rpc("record_customer_return_v2",apply);
+     assert.equal(foreign.error?.code,"42501");
+     const ordinary=await signed.rpc("record_customer_return_v2",apply);
+     assert.ifError(ordinary.error);
+     assert.equal(ordinary.data?.stockPostingVersion,2);
+     assert.deepEqual(balances(),[1,item.units]);
+     assert.equal(productStock(),stockBefore+item.units);
+     const replay=await signed.rpc("record_customer_return_v2",apply);
+     assert.ifError(replay.error);
+     assert.deepEqual(replay.data,ordinary.data);
+     for(const [crates,bottles,word] of [[1,0,"crates"],[0,1,"bottles"]]){
+       const denied=await signed.rpc("record_customer_return_v2",normal(randomUUID(),crates,bottles,1,item.units));
+       assert.equal(denied.error?.code,"40001");
+       assert.equal(denied.error?.message,"Check the original deposit receipt for these "+word);
+     }
+     assert.deepEqual(balances(),[1,item.units]);
+     assert.equal(productStock(),stockBefore+item.units);
+     const wrongSale=await signed.rpc("record_customer_deposit_return",refundable(receipts.get("owe"),randomUUID(),1,item.units-1,1,item.units));
+     assert.equal(wrongSale.error?.code,"42501");
+     const part=await signed.rpc("record_customer_deposit_return",refundable(receipts.get("deposit"),randomUUID(),1,item.units-1,1,item.units));
+     assert.ifError(part.error);
+     assert.deepEqual(part.data,{cratesStillOwed:0,bottlesStillOwed:1,refundDue:0});
+     const lastArgs=refundable(receipts.get("deposit"),randomUUID(),0,1,0,1);
+     const last=await signed.rpc("record_customer_deposit_return",lastArgs);
+     assert.ifError(last.error);
+     assert.deepEqual(last.data,{cratesStillOwed:0,bottlesStillOwed:0,refundDue:deposit});
+     const retry=await signed.rpc("record_customer_deposit_return",lastArgs);
+     assert.ifError(retry.error);
+     assert.deepEqual(retry.data,last.data);
+     assert.deepEqual(balances(),[0,0]);
+     assert.equal(productStock(),stockBefore+item.units*2);
+     assert.equal(sql(`select count(*) from private.deposit_return_credits where business_id='${depot}'
+       and sale_id='${receipts.get("deposit")}'`),"1");
+     assert.equal(sql(`select count(*) from private.deposit_refund_payout_receipts where business_id='${depot}'
+       and sale_id='${receipts.get("deposit")}'`),"0");
+     console.log("PASS: signed mixed return protected reserved empties and earned the original refund exactly once");
    } finally {sql("update private.empties_settlement_checkout_pilot set enabled=false,business_id=null where singleton");}
  }
 
