@@ -2024,7 +2024,11 @@ try{
            await form.getByRole("button",{name:"Full",exact:true}).click();
          }else{
            await changeToReturn.waitFor();
-           assert.equal(await form.getByRole("button",{name:"Fix payment details to continue",exact:true}).isDisabled(),true);
+           await form.getByRole("button",{name:"Fix payment details to continue",exact:true}).click();
+           await tender.waitFor();
+           assert.equal(await tender.evaluate(input=>input===document.activeElement),true,"Unconfirmed cash change must focus Payment instead of advancing");
+           assert.equal(await form.getByRole("button",{name:"Continue to save",exact:true}).count(),0);
+           assert.deepEqual(savedState(),baseline,"Unconfirmed change must not create a sale or movement");
            await changeToReturn.click();
            assert.equal(await tender.inputValue(),String(price));
          }
