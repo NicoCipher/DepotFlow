@@ -544,6 +544,9 @@ try{
      for(const enabled of [false,true]) {
        sql(`update private.empties_settlement_checkout_pilot
          set business_id='${depot}',enabled=${enabled} where singleton`);
+       const capability=await clients.get(depot).rpc("owner_empties_settlement_available",{p_business_id:depot});
+       assert.equal(capability.error?.code??null,null,"Signed fixture could not read its empties gate");
+       assert.equal(capability.data,enabled,"Signed fixture gate should match the SQL setting");
        await checkShortageChoices({
          env:process.env, appUrl:app, depot, read:baseline, enabled,
          openEmpties:async()=>{

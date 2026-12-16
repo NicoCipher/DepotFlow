@@ -50,8 +50,19 @@ export async function checkShortageChoices({
         await input.fill(String(expected - 1));
       }
       if (mode !== "All returned" && enabled) {
-        await owe.waitFor();
-        await deposit.waitFor();
+        try {
+          await owe.waitFor({timeout:7000});
+          await deposit.waitFor({timeout:7000});
+        } catch(cause) {
+          const phase={
+            mode,
+            chosen:await answer(mode).getAttribute("aria-pressed"),
+            depositSection:await surface.getByRole("region",{name:"Refundable deposit",exact:true}).count(),
+            oweOptions:await owe.count(),
+            depositOptions:await deposit.count(),
+          };
+          throw new Error("Signed synthetic shortage did not show both choices: "+JSON.stringify(phase),{cause});
+        }
         assert.equal(await owe.isEnabled(), true);
         assert.equal(await deposit.isEnabled(), true);
         if (edited) {
