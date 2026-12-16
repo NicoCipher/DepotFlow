@@ -120,12 +120,12 @@ export function DepotSellingPricesView({ businessId, businessName, prices, initi
                 </label>
                 <button type="submit" className="primary min-h-11 w-full sm:w-auto">Save price</button>
               </form>
-              {bottle && retailReminderIds !== null && reminderAction && (p.price === null || p.price === 0) && (
-                <form action={reminderAction.bind(null,businessId,p.id,!reminders.has(p.id))} className="px-3 pb-3">
+              {bottle && reminderAction && needsRetailPriceReminder(p.price, reminders.has(p.id)) && (
+                <form action={reminderAction.bind(null,businessId,p.id,false)} className="px-3 pb-3">
                   {selectedProduct && <input type="hidden" name="product" value={p.id} />}
                   {retailPending && <input type="hidden" name="retailPending" value="1" />}
                   <button type="submit" className="quiet-link min-h-11 text-sm">
-                    {reminders.has(p.id) ? "Remove Home reminder" : "Remind me on Home"}
+                    Remove Home reminder
                   </button>
                 </form>
               )}
