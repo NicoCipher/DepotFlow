@@ -2150,7 +2150,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 },
               } : {}),
               describeDepositIssue: (match: ReturnType<typeof matchSaleEmpties>) => {
-                const issue = checkoutDeposit(Boolean(customer?.empties_deposit_required), match, depositRates);
+                const issue = checkoutDeposit(Boolean(customer?.empties_deposit_required) || allowOptionalDeposit, match, depositRates);
                 if (issue.state !== "blocked" || issue.reason === "review-empties") return null;
                 const crateName = "crateTypeId" in issue
                   ? catalog.crateTypes.find(crate => crate.id === issue.crateTypeId)?.name : undefined;

@@ -590,6 +590,60 @@ try{
          },
        });
      }
+     // No assumption about other catalogue rates: remove only the disposable
+     // depot's single-bottle rate, exercise one exact bottle shortage, then restore.
+     const fixtureOwner=sql(`select user_id from private.business_memberships
+       where business_id='${depot}' and member_kind='owner' and status='active'`);
+     assert.match(fixtureOwner,/^[0-9a-f-]{36}$/);
+     const fixtureCrates=pricedRates.crates.map(({crateTypeId,completeAmount,crateOnlyAmount})=>({crateTypeId,completeAmount,crateOnlyAmount}));
+     for(const x of fixtureCrates) assert.match(x.crateTypeId,/^[0-9a-f-]{36}$/);
+     const setBottleRate=async amount=>{
+       assert.ok(amount===null || Number.isSafeInteger(amount));
+       const {data:current,error}=await clients.get(depot).rpc("owner_checkout_deposit_rates",{p_business_id:depot});
+       assert.ifError(error);
+       assert.ok(Number.isSafeInteger(current?.revision));
+       sql(`begin;
+         select set_config('request.jwt.claim.sub','${fixtureOwner}',true);
+         select private.save_owner_depot_deposit_terms('${depot}',${current.revision},${amount},
+           '${JSON.stringify(fixtureCrates)}');
+         commit;`);
+       const {data:after,error:afterError}=await clients.get(depot).rpc("owner_checkout_deposit_rates",{p_business_id:depot});
+       assert.ifError(afterError);
+       assert.equal(after?.bottleAmount,amount);
+     };
+     let noRate;
+     try {
+       await setBottleRate(null);
+       const before=await baseline();
+       noRate=await signIn("rehearsal-owner-a@example.test");
+       assert.equal((await noRate.goto(rehearsal)).status(),200);
+       const surface=noRate.getByRole("region",{name:"Original depot checkout"});
+       await surface.getByRole("button",{name:/No Opening Balance/}).click();
+       await pickPrice(surface,"Wholesale");
+       await surface.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:pricedName}).click();
+       await surface.getByLabel(/Whole crates/).fill("1");
+       await surface.getByRole("button",{name:"Add to sale",exact:true}).click();
+       await surface.getByRole("button",{name:"Next: Empty returns"}).click();
+       await surface.getByRole("button",{name:"Something different",exact:true}).click();
+       const input=surface.getByRole("region",{name:"Count what came back",exact:true})
+         .getByRole("textbox",{name:/^Empty bottles · /});
+       const expected=Number(await input.inputValue());
+       assert.ok(Number.isSafeInteger(expected)&&expected>=2);
+       await input.fill(String(expected-1));
+       const quote=surface.getByRole("region",{name:"Refundable deposit",exact:true});
+       await quote.getByRole("button",{name:"Let customer owe the empties",exact:true}).waitFor();
+       assert.equal(await quote.getByRole("button",{name:"Continue with deposit",exact:true}).count(),0);
+       const why=quote.getByText("Set the deposit price for one missing bottle.",{exact:true});
+       assert.equal(await why.isVisible(),true,"Displayed deposit reason: "+(await quote.innerText()).slice(0,260));
+       const rateLink=quote.getByRole("link",{name:"Open deposit prices",exact:true});
+       assert.equal(await rateLink.getAttribute("href"),"/businesses/"+depot+"/deposit-prices");
+       assert.equal(await rateLink.getAttribute("target"),"_blank");
+       assert.deepEqual(await baseline(),before,"Reading missing deposit prices must not write a sale or deposit");
+     } finally {
+       if(noRate) await noRate.context().close();
+       await setBottleRate(pricedRates.bottleAmount);
+     }
+     console.log("PASS: optional deposit explains missing fixture prices and keeps the owe choice available.");
      console.log("PASS: missing empties offer both choices only for the selected disposable depot.");
    } finally {
      sql(`update private.empties_settlement_checkout_pilot set enabled=false where business_id='${depot}'`);
