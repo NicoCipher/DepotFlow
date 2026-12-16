@@ -108,3 +108,24 @@ This is an isolated candidate wiring proof, not an app release. The deployed
 form is unchanged. Selecting an audited runtime integration, checking
 production schema/ACL prerequisites, and approval to stage or activate remain
 separate.
+
+## Read-only held-return routing contract (disposable only)
+
+No app runtime caller is checked in. The protected fixture overlay takes a
+held V2 **Check same return** to the exact authenticated paused-receipt reader.
+It never calls the record action or writer, even if the write gate is open.
+The reader independently requires an explicit disabled gate row, current
+owner/depot/customer scope, the original signed actor, and the exact committed
+input and receipt. Missing configuration and a NULL or failed receipt lookup
+keep the same request pending.
+
+The browser reuses byte-identical held input and its original UUID under Web
+Locks. A delayed result cannot clear a changed marker or claim epoch. The
+disposable browser drops the original Save before arrival, checks with both an
+open gate and a failing capability, and requires no write, no false success,
+and no clearing. A separate one-time signed fixture call then records the same
+held input without handing the original browser a response. In the paused
+phase, missing configuration, differing input, and stale replies stay held;
+only the exact read clears the marker, without ledger changes. This is not UI
+retry support for an unsaved operation. It never installs a migration, production
+caller, grant, or live configuration.
