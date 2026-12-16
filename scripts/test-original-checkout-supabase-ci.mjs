@@ -1861,6 +1861,25 @@ try{
 
 
 
+ // Run after the original checkout assertions so the purchase fixtures don't
+ // change those historical baselines. Use the same real GoTrue session and phone viewport.
+ const medium = await signIn("rehearsal-owner-a@example.test");
+ try {
+   await verifyRepeatMediumBrowser({
+    page:medium,sql,ownerClient:clients.get(depot),foreignClient:clients.get(second),otherDepot:second,homeTotalsControl,
+    anonymousClient:createClient(api,process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+      {auth:{persistSession:false,autoRefreshToken:false}}),
+   });
+ } finally { await medium.context().close(); }
+ const savedPurchase=await signIn("rehearsal-owner-b@example.test");
+ const otherPurchase=await signIn("rehearsal-owner-a@example.test");
+ try {
+   await verifySavedPurchaseReceiptBrowser({page:savedPurchase,outsider:otherPurchase,sql,ownerClient:clients.get(second)});
+ } finally {
+   await savedPurchase.context().close();
+   await otherPurchase.context().close();
+ }
+
  // End-to-end proof of the two new choices, after historic checkout baselines.
  if (runEmptiesFixture) {
    const id="a7300000-0000-4000-9000-000000000041";
@@ -1983,19 +2002,14 @@ try{
      }
      // The mixed-return proof reuses the actual two sales just saved through
      // the phone. These scripts are staged only inside the isolated runner.
-     const ordinaryCandidates=["candidate-customer-empty-intake.sql",
-       "candidate-fix-empty-intake-grouping.sql","candidate-customer-return-v2.sql"];
-     const patches=ordinaryCandidates.map(file=>{
-       const source=readFileSync(new URL("../docs/release-evidence/"+file,import.meta.url),"utf8");
-       assert.match(source,/^begin;$/m);
-       assert.match(source,/^commit;\s*$/m);
-       return source.replace(/^begin;$/m,"").replace(/^commit;[ \t]*$/m,"");
-     });
+     assert.equal(sql("select to_regprocedure('public.can_record_customer_return_v2(uuid)') is not null"),"t",
+       "The existing signed return suite must install its candidates first");
      const reserve=readFileSync(new URL("../validation/empties-settlement/candidate-protect-deposit-backed-empties.sql",import.meta.url),"utf8");
      assert.match(reserve,/^begin;$/m);
      assert.match(reserve,/^rollback;\s*$/m);
-     sql("begin;\n"+patches.join("\n")+"\n"+reserve.replace(/^begin;$/m,"").replace(/^rollback;[ \t]*$/m,"")
-       +`\ninsert into private.customer_return_v2_gate(business_id,enabled) values ('${depot}',true);
+     sql("begin;\n"+reserve.replace(/^begin;$/m,"").replace(/^rollback;[ \t]*$/m,"")
+       +`\ninsert into private.customer_return_v2_gate(business_id,enabled) values ('${depot}',true)
+       on conflict (business_id) do update set enabled=excluded.enabled;
        update private.business_crate_count_gate set enabled=true where singleton;
        update private.business_bottle_count_gate set enabled=true where singleton;
        notify pgrst, 'reload schema'; commit;`);
@@ -2074,24 +2088,7 @@ try{
    } finally {sql("update private.empties_settlement_checkout_pilot set enabled=false,business_id=null where singleton");}
  }
 
- // Run after the original checkout assertions so the purchase fixtures don't
- // change those historical baselines. Use the same real GoTrue session and phone viewport.
- const medium = await signIn("rehearsal-owner-a@example.test");
- try {
-   await verifyRepeatMediumBrowser({
-    page:medium,sql,ownerClient:clients.get(depot),foreignClient:clients.get(second),otherDepot:second,homeTotalsControl,
-    anonymousClient:createClient(api,process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
-      {auth:{persistSession:false,autoRefreshToken:false}}),
-   });
- } finally { await medium.context().close(); }
- const savedPurchase=await signIn("rehearsal-owner-b@example.test");
- const otherPurchase=await signIn("rehearsal-owner-a@example.test");
- try {
-   await verifySavedPurchaseReceiptBrowser({page:savedPurchase,outsider:otherPurchase,sql,ownerClient:clients.get(second)});
- } finally {
-   await savedPurchase.context().close();
-   await otherPurchase.context().close();
- }
+
 }finally{
  try{if(b) await b.close();}
  finally{child.kill();rmSync(homeTotalsControl,{recursive:true,force:true});await restorePausedReturnUi();}
