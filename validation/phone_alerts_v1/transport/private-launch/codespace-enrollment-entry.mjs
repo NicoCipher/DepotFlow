@@ -1,26 +1,35 @@
 // Private staging executable. Does not launch, resume, forward or stop Codespaces itself.
 // An independent operator must arm outside shutdown first, and authorize one device only.
 import { execFile, spawn } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash,randomBytes,randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { exactOperatorProgram,exactOperatorBinary,localOperatorDockerEnv } from "./trusted-private-program.mjs";
 import { openReviewedOperatorEnrollmentGate } from "./codespace-enrollment-operator-gate.mjs";
+import { openExplicitPrivateAlertGate,privateSupervisorReceipt,validatePrivateAlertPlan } from "./supervisor-private-phone-release.mjs";
+import { createPrivateFcmRequest } from "./private-phone-fcm-request.mjs";
 
 const repoPath=fileURLToPath(new URL("../../../../",import.meta.url));
 const localApi="http://127.0.0.1:54321";
 const localDb="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 const run=promisify(execFile);
-const handoffModes=new Set(["--prepare-private-phone-device"]);
+const handoffModes=new Set(["--prepare-private-phone-device","--prepare-private-phone-alert"]);
+const senderTransportFiles=Object.freeze({
+  "web-push-transport.mjs":"62a7be11ee1924c90592398213a889172b4bb3e5",
+  "package.json":"75b2c4f86d5427e53f22dd6fbe90ddf22d7c8ec6",
+  "package-lock.json":"eca6d020e405ee6379ab59474eff24ab7bed8008",
+});
 const systemEnv={SUPABASE_NO_UPDATE_NOTIFIER:"1",DO_NOT_TRACK:"1",PATH:"/usr/local/bin:/usr/bin:/bin:/usr/lib/postgresql/16/bin:/usr/lib/postgresql/17/bin",
   PGCONNECT_TIMEOUT:"3",GIT_OPTIONAL_LOCKS:"0",GIT_CONFIG_NOSYSTEM:"1",GIT_CONFIG_GLOBAL:"/dev/null"};
 const sourceArgs=["archive","--format=tar"];
 function boundedArgs(){
   const [mode,receipt,...extra]=process.argv.slice(2);
-  if(!handoffModes.has(mode)||extra.length||typeof receipt!=="string"||!isAbsolute(receipt))throw Error("arguments");
-  return receipt;
+  const alert=mode==="--prepare-private-phone-alert";
+  if(!handoffModes.has(mode)||typeof receipt!=="string"||!isAbsolute(receipt)||
+    (alert?(extra.length!==1||!isAbsolute(extra[0])):extra.length!==0))throw Error("arguments");
+  return {receipt,alertPlanPath:alert?extra[0]:null};
 }
 const sqlSettings=["-XAtq","-v","ON_ERROR_STOP=1"];
 const quote=x=>"'"+String(x).replaceAll("'","''")+"'";
@@ -64,6 +73,15 @@ async function prepArtifact(state){
   if(cache!=="/usr/local/share/depotflow-phone-pilot/npm-cache"||info.uid!==0||!info.isDirectory()||(info.mode&0o022)!==0)throw Error("Reviewed offline dependency cache missing");
   await cp(cache,join(home,".npm"),{recursive:true,verbatimSymlinks:true});
   await call("npm",["ci","--offline","--ignore-scripts","--no-audit","--no-fund"],{cwd:source,timeout:90_000});
+  if(state.alertPlan){
+    const cwd=join(source,"validation/phone_alerts_v1/transport");
+    for(const [name,want] of Object.entries(senderTransportFiles)){
+      const bytes=await readFile(join(cwd,name));
+      if(bytes.length>32_768||createHash("sha1").update("blob "+bytes.length+"\0").update(bytes).digest("hex")!==want)
+        throw Error("Unreviewed private transport");
+    }
+    await call("npm",["ci","--omit=dev","--offline","--ignore-scripts","--no-audit","--no-fund"],{cwd,timeout:25_000});
+  }
   const file=join(source,"src/lib/phone-alerts/private-enrollment-adapter.ts");
   const ordinary=await readFile(file,"utf8"), anchor="  return null;\n}";
   if(ordinary.split(anchor).length!==2)throw Error("adapter seam changed");
@@ -87,11 +105,21 @@ async function buildArtifact(state,key){
   state.build=null;
   if(result!==0||!state.gate.admit())throw Error("private standalone build");
 }
-async function runPilot(receipt){
-  const state={phase:"admission",ingress:null,runner:null,store:null,stopStack:null,gate:null,build:null,dir:null};
+async function runPilot({receipt,alertPlanPath}){
+  const state={phase:"admission",ingress:null,runner:null,store:null,stopStack:null,gate:null,build:null,dir:null,
+    alertPlan:null,alertGate:null,send:null,sendTask:null};
+  const lifetime=new AbortController();
+  const explicitSend=()=>{
+    if(!state.send||state.sendTask||!state.gate?.admit())return;
+    state.sendTask=Promise.resolve().then(()=>state.send()).then(({status}={})=>{
+      const label=["held","accepted","endpoint-revoked","uncertain-consumed","uncertain-claim"].includes(status)?status:"held";
+      process.stdout.write("DEPOTFLOW_PRIVATE_ALERT_PROVIDER_STATUS="+label+"\n");
+    }).catch(()=>process.stdout.write("DEPOTFLOW_PRIVATE_ALERT_PROVIDER_STATUS=held\n"));
+  };
   let stopping, wake;
   const aborted=new Promise(resolve=>{wake=resolve;});
   const closeIngress=()=>{
+    lifetime.abort();
     wake();
     state.build?.kill("SIGTERM");
     if(state.ingress&&!stopping)stopping=state.ingress.stop();
@@ -99,10 +127,12 @@ async function runPilot(receipt){
   let deadline;
   const handle=()=>{state.gate?.stop();closeIngress();};
   process.once("SIGINT",handle);process.once("SIGTERM",handle);
+  if(alertPlanPath)process.on("SIGUSR2",explicitSend);
   try{
     state.gate=await openReviewedOperatorEnrollmentGate({receiptPath:receipt,cwd:repoPath,revoke:closeIngress});
     const exact=state.gate.admit();
     if(!exact)throw Error("admission");
+    if(alertPlanPath)state.alertPlan=validatePrivateAlertPlan(privateSupervisorReceipt(alertPlanPath),exact,Date.now());
     exactOperatorBinary(process.execPath);
     deadline=setTimeout(handle,exact.cutoff-Date.now());
     state.phase="isolated_source";
@@ -147,7 +177,16 @@ async function runPilot(receipt){
       [depot,"Test depot","Disposable Android phone pilot","08000000099"].map(quote).join(",")+"); "+
       "update private.business_selection_gate set enabled=true where singleton; commit;");
     const privateStore=await import(join(state.source,"scripts/fixtures/phone-enrollment-store-pg.mjs"));
-    state.store=await privateStore.stageOperatorEnrollmentStore({ownerId:owner,depotId:depot,ticket,lease:state.gate});
+    let oneShot;
+    if(state.alertPlan){
+      state.phase="private_sender_staging";
+      const {createPushTransport}=await import(join(state.source,"validation/phone_alerts_v1/transport/web-push-transport.mjs"));
+      state.alertGate=openExplicitPrivateAlertGate({plan:state.alertPlan,lease:state.gate,privateDir:state.dir});
+      const request=createPrivateFcmRequest({isStillAuthorized:state.alertGate.maySend,lifetime:lifetime.signal});
+      oneShot={mode:"REVIEWED_PRIVATE_ANDROID_ONE_SHOT",reviewedContact:state.alertPlan.reviewedContact,
+        authorizeOne:state.alertGate.authorizeOne,createTransport:createPushTransport,request};
+    }
+    state.store=await privateStore.stageOperatorEnrollmentStore({ownerId:owner,depotId:depot,ticket,lease:state.gate,oneShot});
     state.phase="isolated_app";
     process.chdir(state.source);
     const container=await import(join(state.source,"scripts/fixtures/private-phone-container-ci.mjs"));
@@ -169,6 +208,15 @@ async function runPilot(receipt){
     // Local supervisor-only handoff. Do not print/upload credentials.
     await writeFile(join(state.dir,"one-device.json"),JSON.stringify({email,password,ticket,expiresAt:exact.cutoff}),
       {flag:"wx",mode:0o600});
+    if(state.alertGate){
+      const send=state.store.sendOnePrivateAlert;
+      if(typeof send!=="function")throw Error("private sender not staged");
+      await writeFile(join(state.dir,"one-alert-review.json"),JSON.stringify(state.alertGate.review),{flag:"wx",mode:0o600});
+      if(!state.gate.admit())throw Error("post-review lease");
+      // Only a supervisor SIGUSR2 after this point invokes send; a receipt, enrolment
+      // or a browser request cannot cause a send. First valid/invalid attempt is final.
+      state.send=send;
+    }
     process.stdout.write("DEPOTFLOW_PRIVATE_ENROLLMENT_STAGED\n");
     await aborted;
   }catch{process.stderr.write("DEPOTFLOW_PRIVATE_ENROLLMENT_FAILED phase="+state.phase+"\n");process.exitCode=1;}
@@ -177,12 +225,14 @@ async function runPilot(receipt){
     const cleanup=async task=>{try{await task?.();}catch{process.exitCode=1;}};
     await cleanup(()=>stopping);
     await cleanup(()=>state.store?.revoke());
+    await cleanup(()=>state.sendTask);
     await cleanup(()=>state.runner?.stop());
     await cleanup(()=>state.store?.restore());
     process.chdir(repoPath);
     await cleanup(state.stopStack);
     if(state.dir)await cleanup(()=>rm(state.dir,{recursive:true,force:true}));
     process.removeListener("SIGINT",handle);process.removeListener("SIGTERM",handle);
+    if(alertPlanPath)process.removeListener("SIGUSR2",explicitSend);
   }
 }
 

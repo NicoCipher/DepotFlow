@@ -22,6 +22,10 @@ jobs:
           node-version: 22
       - name: Check the one-device alert sender offline
         run: node --test validation/phone_alerts_v1/transport/private-launch/private-phone-one-shot-sender.test.mjs
+      - name: Check the private supervisor and FCM adapter with mocks
+        run: |
+          node --check validation/phone_alerts_v1/transport/private-launch/codespace-enrollment-entry.mjs
+          node --test validation/phone_alerts_v1/transport/private-launch/supervisor-private-phone-release.test.mjs
       - name: Start and verify isolated loopback stack
         run: |
           args=()
