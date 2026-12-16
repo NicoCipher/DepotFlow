@@ -14,7 +14,7 @@ export type ConfirmedDepotPayment = {
   exactPricing?: boolean;
   exactPriceVersion?: ExactCheckoutPriceVersion;
   /** Only provided after the operator confirms collecting this exact quote. */
-  deposit?: ReviewedDeposit & { method: DrinkMethod };
+  deposit?: ReviewedDeposit & { method: DrinkMethod; intent?: "one-off" };
 };
 
 function checkedMoney(value: string, label: string) {
@@ -54,8 +54,21 @@ export function prepareSharedDepotSale(
   draft: SaleDraft,
   confirmed: ConfirmedDepotPayment,
   exactPricing=false,
+  allowOneOff=false,
 ) {
   const {businessId,sessionOwnerId}=scope;
+  const choseOneOff = draft.optionalDepositKey !== undefined;
+  const oneOff = confirmed?.deposit?.intent === "one-off";
+  // An unconfirmed or disabled choice must not fall through to a plain sale.
+  if ((choseOneOff || oneOff) && (!allowOneOff || !choseOneOff || !oneOff ||
+    typeof draft.optionalDepositKey !== "string" || !draft.optionalDepositKey))
+    throw new Error("This one-off deposit is not confirmed for recording.");
+  const oweEmpties = draft.oweEmptiesKey !== undefined;
+  if (oweEmpties && (!allowOneOff || choseOneOff || confirmed?.deposit !== undefined ||
+    typeof draft.oweEmptiesKey !== "string" || !draft.oweEmptiesKey.startsWith('["owe-empties-this-sale-v1",')))
+    throw new Error("Confirm the empties owed before recording this sale.");
+  if ((oneOff || oweEmpties) && (draft.paymentMode !== "single" || Number(draft.oldDebtPaid) !== 0))
+    throw new Error("Use one payment method for the drinks and record old-debt payments separately.");
   if (![businessId,sessionOwnerId,requestId].every(isUuid) || (draft.customerId !== WALK_IN && !isUuid(draft.customerId)))
     throw new Error("Choose the depot and customer again.");
   if (draft.step!=="review"||!/^\d{4}-\d{2}-\d{2}$/.test(draft.businessDate))
@@ -125,8 +138,9 @@ export function prepareSharedDepotSale(
   return {
     businessId,sessionOwnerId,requestId,customerId:draft.customerId,businessDate:draft.businessDate,
     paid,paymentMethod,lines,emptiesV2:draft.emptiesV2,
+    ...(oweEmpties?{emptiesSettlement:"owe-this-sale" as const}:{}),
     ...(tenders?{tenders}:{}),...(previous?{previous}:{}),
-    ...(deposit?{deposit:{amount:deposit.amount,revision:deposit.revision,method:deposit.method}}:{}),
+    ...(deposit?{deposit:{amount:deposit.amount,revision:deposit.revision,method:deposit.method,...(oneOff?{intent:"one-off" as const}:{})}}:{}),
   };
 }
 

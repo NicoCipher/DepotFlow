@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
+import { checkShortageChoices } from "../validation/empties-settlement/signed-phone-cases.mjs";
 import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
 import { verifySavedPurchaseReceiptBrowser } from "./test-saved-purchase-receipt-browser.mjs";
 import { installPausedReturnUiOverlay } from "../docs/release-evidence/paused-return-recovery/phone-overlay.mjs";
@@ -53,6 +54,18 @@ for(const [expected,email] of [[depot,"rehearsal-owner-a@example.test"],[second,
  assert.ifError(own.error);
  assert.deepEqual(own.data.map(row=>row.business_id),[expected]);
  clients.set(expected,auth);
+}
+const runEmptiesFixture = process.env.DEPOTFLOW_TEST_EMPTIES_CHOICES === "synthetic-only";
+if (runEmptiesFixture) {
+  assert.equal(process.env.DEPOTFLOW_OPTIONAL_DEPOSIT_PILOT_DEPOT,depot);
+  const candidates = ["candidate-optional-deposit.sql","candidate-owe-empties-for-sale.sql","candidate-gate-empties-settlement.sql"];
+  const packageSql = candidates.map(file=>{
+    const fixture=readFileSync(new URL(`../validation/empties-settlement/${file}`,import.meta.url),"utf8");
+    assert.match(fixture,/^begin;$/m);
+    assert.match(fixture,/^rollback;\s*$/m);
+    return fixture.replace(/^begin;$/m,"").replace(/^rollback;\s*$/m,"");
+  });
+  sql("begin;\n"+packageSql.join("\n")+"\nnotify pgrst, 'reload schema';\ncommit;");
 }
 let before=Number(sql("select count(*) from public.sales where business_id='"+depot+"'"));
 const route="/businesses/"+depot+"/sales";
@@ -520,6 +533,45 @@ try{
  const ordinaryPrice=Number(sql("select full_crate_price from public.products where id='"+ordinaryProduct+"'"));
  const pack=Number(sql("select bottles_per_crate from public.products where id='"+ordinaryProduct+"'"));
  assert.ok(ordinaryPrice>0 && pack>0 && ordinaryBefore>=pack);
+ if (runEmptiesFixture) {
+   const baseline=async()=>sql(`select jsonb_build_object(
+      'sales',(select count(*) from public.sales where business_id='${depot}'),
+      'deposits',(select count(*) from private.sale_deposit_liabilities where business_id='${depot}'),
+      'stock',(select total_bottles from public.stock where product_id='${ordinaryProduct}'),
+      'terms',(select empties_deposit_required from public.customers where id='${noOpeningCustomer}')
+   )`);
+   try {
+     for(const enabled of [false,true]) {
+       sql(`update private.empties_settlement_checkout_pilot
+         set business_id='${depot}',enabled=${enabled} where singleton`);
+       const phone=await signIn("rehearsal-owner-a@example.test");
+       const mobile=phone.getByRole("region",{name:"Original depot checkout"});
+       try {
+         await checkShortageChoices({
+           env:process.env, appUrl:app, depot, page:phone, surface:mobile, read:baseline, enabled,
+           openEmpties:async()=>{
+             assert.equal((await phone.goto(rehearsal)).status(),200);
+             const cancel=mobile.getByRole("button",{name:"Cancel sale",exact:true});
+             if(await cancel.count()){
+               await cancel.click();
+               await mobile.getByRole("button",{name:"Discard sale",exact:true}).click();
+             }
+             await mobile.getByRole("button",{name:/No Opening Balance/}).click();
+             await pickPrice(mobile,"Wholesale");
+             await mobile.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:ordinaryName}).click();
+             await mobile.getByLabel(/Whole crates/).fill("1");
+             await mobile.getByRole("button",{name:"Add to sale",exact:true}).click();
+             await mobile.getByRole("button",{name:"Next: Empty returns"}).click();
+           },
+         });
+       } finally { await phone.context().close(); }
+     }
+     console.log("PASS: missing empties offer both choices only for the selected disposable depot.");
+   } finally {
+     sql("update private.empties_settlement_checkout_pilot set enabled=false,business_id=null where singleton");
+   }
+ }
+
  const retailLayout=await signIn("rehearsal-owner-a@example.test");
  try {
    await retailLayout.goto(rehearsal);

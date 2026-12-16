@@ -24,6 +24,7 @@ import {
 } from "@/domain/sale-empties";
 import type { SaleCatalog, SaleDraft } from "@/domain/sale-builder";
 import { wholeNumberInputMessage } from "@/domain/sale-input";
+import { formatSaleTicketNaira } from "@/domain/sale-ticket-money";
 
 type Props = {
   draft: SaleDraft;
@@ -32,6 +33,9 @@ type Props = {
   onBack: () => void;
   businessId?: string;
   allowDepositCheckout?: (result: EmptiesMatchResult) => boolean;
+  oweEmptiesOffer?: (result: EmptiesMatchResult) => string | null;
+  optionalDepositOffer?: (result: EmptiesMatchResult) => { selectionKey: string; amount: number } | null;
+  quoteDepositAmount?: (result: EmptiesMatchResult) => number | null;
   describeDepositIssue?: (result: EmptiesMatchResult) => { message: string; canOpenPrices: boolean } | null;
   refreshDepositPrices?: () => void;
 };
@@ -45,7 +49,7 @@ function selectDefaultZero(event: { currentTarget: HTMLInputElement }) {
   if (event.currentTarget.value === "0") event.currentTarget.select();
 }
 
-export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, allowDepositCheckout, describeDepositIssue, refreshDepositPrices }: Props) {
+export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, allowDepositCheckout, oweEmptiesOffer, optionalDepositOffer, quoteDepositAmount, describeDepositIssue, refreshDepositPrices }: Props) {
   const state = draft.emptiesV2;
   const [choice, setChoice] = useState({
     productId: "",
@@ -301,6 +305,59 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
     }
   }
 
+  const returnVerified = !hasFieldErrors && !!result && !error &&
+    !(state.mode === "exact" && !exactConfirmed) &&
+    !(state.mode === "actual" && !actualHasException) &&
+    !hasUnmatchedSaleEmpties(result);
+  const oweOffer = returnVerified && result ? oweEmptiesOffer?.(result) ?? null : null;
+  const canEnterPayment = returnVerified && !depositBlocked;
+  const requiredDeposit = Boolean(customer?.empties_deposit_required);
+  const showDepositHere = Boolean(returnVerified && result?.hasShortage &&
+    (quoteDepositAmount && requiredDeposit || (optionalDepositOffer || oweEmptiesOffer) && customer));
+  const oneOffOffer = showDepositHere && !requiredDeposit && result && canEnterPayment
+    ? optionalDepositOffer?.(result) ?? null : null;
+  const depositAmount = showDepositHere && result && canEnterPayment
+    ? requiredDeposit ? quoteDepositAmount?.(result) ?? null : oneOffOffer?.amount ?? null : null;
+  const startPayment = (choice?: string, oweKey?: string) => {
+    if (result && (oweKey ? oweKey === oweOffer : canEnterPayment))
+      update({ ...paymentStepAfterEmpties(draft, result), optionalDepositKey: choice, oweEmptiesKey: oweKey });
+  };
+
+  const depositPanel = showDepositHere ? (
+          <section aria-label="Refundable deposit" className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] px-3 py-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <p className="text-sm font-bold">Refundable deposit</p>
+              {depositAmount !== null && <p className="font-bold tabular-nums">{formatSaleTicketNaira(depositAmount)}</p>}
+            </div>
+            {depositAmount !== null ? (
+              <>
+                <p className="mt-1 text-xs">For the missing empties. You’ll record it in Payment.</p>
+                <button type="button" onClick={() => startPayment(oneOffOffer?.selectionKey)} className="primary mt-2 min-h-11 w-full">
+                  Continue with deposit
+                </button>
+              </>
+            ) : scopedDepositIssue ? (
+              <div className="mt-1 space-y-2 text-sm text-amber-950" role="alert">
+                <p>{scopedDepositIssue.message}</p>
+                {businessId && scopedDepositIssue.canOpenPrices && <Link href={`/businesses/${businessId}/deposit-prices`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-white px-3 text-sm font-bold text-[#104e3a] no-underline">Open deposit prices <SaleIcon name="arrow" className="size-4"/></Link>}
+                {scopedDepositIssue.canOpenPrices && refreshDepositPrices && <button type="button" onClick={refreshDepositPrices} className="ml-2 inline-flex min-h-11 items-center rounded-lg px-2 text-sm font-bold">Refresh prices</button>}
+              </div>
+            ) : (
+              <p className="mt-1 text-xs">
+                {result && (exactConfirmed || editReturns) && !result.hasShortage &&
+                  !hasUnmatchedSaleEmpties(result) ? "No deposit needed."
+                  : !requiredDeposit && result && canEnterPayment && result.hasShortage
+                    ? "Can’t verify a deposit yet. You can continue without one."
+                    : "Choose what came back to see if a deposit is due."}
+              </p>
+            )}
+            {oweOffer && (
+              <button type="button" className="secondary mt-2 min-h-11 w-full"
+                onClick={() => startPayment(undefined,oweOffer)}>Let customer owe the empties</button>
+            )}
+          </section>
+  ) : null;
+
   return (
     <>
       <section aria-labelledby="empties-choice-heading" className="space-y-2">
@@ -349,6 +406,8 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
               setExtraBottles([]);
               update({
                 ...(quickRetailSale ? { step: "payment" as const } : {}),
+                optionalDepositKey: undefined,
+                oweEmptiesKey: undefined,
                 emptiesV2: {
                   ...state,
                   mode: "exact",
@@ -405,6 +464,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
             </span>
           </button>
         </div>
+        {!editReturns && depositPanel}
         {state.mode === "exact" && !exactConfirmed && (
           <p role="status" className="flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-950">
             <SaleIcon name="shield" className="h-4 w-4 shrink-0" />
@@ -793,6 +853,8 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
         </div>
       )}
 
+      {editReturns && depositPanel}
+
       {hasFieldErrors && (
         <p role="alert" className="text-red-800">
           Check the highlighted fields. Everything you entered is still here.
@@ -810,7 +872,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
           className="rounded-lg border border-stone-200 bg-white p-4"
         >
           <summary className="cursor-pointer py-1 font-semibold text-emerald-900">
-            {depositBlocked ? "Return details · Deposit requires attention" : "See detailed empty-return breakdown"}
+            {depositBlocked && returnVerified ? "Return details · Deposit requires attention" : "See detailed empty-return breakdown"}
           </summary>
 
           {result.swaps.map((swap) => (
@@ -945,7 +1007,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
           Resolve the different {unmatchedCrateTypes.length ? "empty crates" : "empty bottles"} above before payment. Your sale is still saved as a draft.
         </p>
       )}
-      {scopedDepositIssue && <section role="alert" className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-amber-950">
+      {scopedDepositIssue && returnVerified && !showDepositHere && <section role="alert" className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-amber-950">
         <p className="text-sm font-extrabold">Check the deposit before taking payment</p>
         <p className="text-sm leading-5">{scopedDepositIssue.message}</p>
         {businessId && scopedDepositIssue.canOpenPrices && <Link href={`/businesses/${businessId}/deposit-prices`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-white px-3 text-sm font-bold text-[#104e3a] no-underline">Open deposit prices <SaleIcon name="arrow" className="size-4"/></Link>}
@@ -959,18 +1021,14 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
         >
           Back
         </button>
-        <button
+        {!oweOffer && (depositAmount === null || oneOffOffer) && <button
           type="button"
           className="primary min-w-0 flex-1"
-          disabled={
-            hasFieldErrors || !result || (state.mode === "exact" && !exactConfirmed) || (state.mode === "actual" && !actualHasException) || hasUnmatchedSaleEmpties(result) || Boolean(error) || depositBlocked
-          }
-          onClick={() => {
-            if (result) update(paymentStepAfterEmpties(draft, result));
-          }}
+          disabled={!canEnterPayment}
+          onClick={() => startPayment()}
         >
-          Next: Enter payment
-        </button>
+          {oneOffOffer ? "Continue without deposit" : "Next: Enter payment"}
+        </button>}
       </div>
     </>
   );

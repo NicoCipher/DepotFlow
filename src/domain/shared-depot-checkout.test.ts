@@ -129,3 +129,29 @@ test("the original depot adapter keeps the rounded quote and wholesale mode in t
   assert.equal(prepareSharedDepotSale(scope,request,snapshot,{}).lines[0].quotedTotalKobo,undefined);
   assert.throws(()=>prepareSharedDepotSale(scope,request,{...snapshot,lines:[{...rounded,priceMode:undefined}]},{},true),/reopen each drink/i);
 });
+
+test("one-off choice reaches its own intent only when the exact feature is enabled",()=>{
+  const chosen=draft({optionalDepositKey:"fixture-confirmed-one-off"});
+  const confirmed={deposit:{amount:4500,revision:7,method:"cash" as const,intent:"one-off" as const}};
+  assert.throws(()=>prepareSharedDepotSale(scope,request,chosen,confirmed),/not confirmed/);
+  assert.throws(()=>prepareSharedDepotSale(scope,request,chosen,{},false,true),/not confirmed/);
+  assert.throws(()=>prepareSharedDepotSale(scope,request,draft(),confirmed,false,true),/not confirmed/);
+  assert.throws(()=>prepareSharedDepotSale(scope,request,{...chosen,paymentMode:"split"},confirmed,false,true),/one payment method/);
+  assert.throws(()=>prepareSharedDepotSale(scope,request,{...chosen,oldDebtPaid:"5"},confirmed,false,true),/old-debt payments/);
+  const result=prepareSharedDepotSale(scope,request,chosen,confirmed,false,true);
+  assert.deepEqual(result.deposit,{amount:4500,revision:7,method:"cash",intent:"one-off"});
+  assert.equal(result.paid,8000);
+  assert.equal(result.previous,undefined);
+});
+
+test("choosing to owe empties is explicit and doesn't add a deposit payment",()=>{
+  const chosen=draft({oweEmptiesKey:'["owe-empties-this-sale-v1","fixture"]'});
+  assert.throws(()=>prepareSharedDepotSale(scope,request,chosen,{}),/Confirm the empties owed/);
+  assert.throws(()=>prepareSharedDepotSale(scope,request,chosen,{
+    deposit:{amount:4500,revision:1,method:"cash"},
+  },false,true),/Confirm the empties owed/);
+  const result=prepareSharedDepotSale(scope,request,chosen,{},false,true);
+  assert.equal(result.emptiesSettlement,"owe-this-sale");
+  assert.equal(result.deposit,undefined);
+  assert.equal(result.paid,8000);
+});

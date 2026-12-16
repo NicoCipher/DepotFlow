@@ -2,6 +2,7 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 import { EXACT_CHECKOUT_PRICE_VERSION, LEGACY_BASKET_PRICE_VERSION, type ExactCheckoutPriceVersion } from "@/domain/exact-checkout-review";
+import { optionalDepositPilotEnabled } from "@/domain/optional-sale-deposit";
 import type { createClient } from "@/lib/supabase/server";
 
 type SupabaseClient = Awaited<ReturnType<typeof createClient>>;
@@ -69,4 +70,18 @@ export async function readDepotCheckoutPriceVersion(client:SupabaseClient,busine
   if(error.code==="PGRST202" || error.code==="42883")
     return await readExactDepotCheckout(client,businessId) ? LEGACY_BASKET_PRICE_VERSION : null;
   return null;
+}
+
+export async function readEmptiesSettlementAvailability(
+  supabase: SupabaseClient,
+  businessId: string,
+): Promise<boolean> {
+  if (!optionalDepositPilotEnabled(businessId,process.env.DEPOTFLOW_OPTIONAL_DEPOSIT_PILOT_DEPOT)) return false;
+  try {
+    const gate=await supabase.rpc("owner_empties_settlement_available",{p_business_id:businessId});
+    return !gate.error&&gate.data===true;
+  } catch {
+    // Ordinary checkout remains available if the add-on gate is absent.
+    return false;
+  }
 }

@@ -12,6 +12,7 @@ import { actualSaleEmpties, assertSaleEmptiesResolved, cratesTakenFor, hasConfir
 
 import { EXACT_CHECKOUT_PRICE_VERSION, reviewExactCheckout } from "@/domain/exact-checkout-review";
 import { canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
+import { optionalDepositPilotEnabled } from "@/domain/optional-sale-deposit";
 import { readDepotSaleQuantity } from "@/domain/shared-depot-checkout";
 
 type ReviewedTerms = Omit<NonNullable<DraftLine["reviewExpected"]>, "stock">;
@@ -20,7 +21,8 @@ type Input = {
   businessId: string; requestId: string; sessionOwnerId: string; customerId: string; businessDate: string;
   paid: number; paymentMethod: DrinkMethod | "mixed"; tenders?: DrinkTender[]; lines: Line[];
   emptiesV2: SaleDraft["emptiesV2"];
-  deposit?: ReviewedDeposit & { method: DrinkMethod };
+  emptiesSettlement?: "owe-this-sale";
+  deposit?: ReviewedDeposit & { method: DrinkMethod; intent?: "one-off" };
   previous?: { opening: number; amount: number; method: DrinkMethod };
 };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -225,10 +227,21 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
   if (walkIn && (input.paid <= 0 || input.paid !== (exactTotal??reviewedTotal(draftLines)) ||
       input.previous || input.deposit || split || empties.hasShortage || empties.decisions.length > 0))
     return rejectBeforeWrite(walkInPaymentMessage);
-  const required=customer.empties_deposit_required;
-  const latest=required&&empties.hasShortage
+  const oweEmpties=input.emptiesSettlement==="owe-this-sale";
+  if (input.emptiesSettlement!==undefined && (!oweEmpties || walkIn || input.deposit || input.previous ||
+      split || !empties.hasShortage ||
+      !optionalDepositPilotEnabled(input.businessId,process.env.DEPOTFLOW_OPTIONAL_DEPOSIT_PILOT_DEPOT)))
+    return rejectBeforeWrite("Review the empties owed before saving this sale.");
+  const required=customer.empties_deposit_required && !oweEmpties;
+  const oneOff=input.deposit?.intent==="one-off";
+  if (input.deposit?.intent!==undefined&&!oneOff)
+    return rejectBeforeWrite("Choose how to record this deposit again.");
+  if (oneOff && (required || walkIn || input.previous || split || !empties.hasShortage ||
+      !optionalDepositPilotEnabled(input.businessId,process.env.DEPOTFLOW_OPTIONAL_DEPOSIT_PILOT_DEPOT)))
+    return rejectBeforeWrite("Review the one-off deposit on the Empties screen before saving.");
+  const latest=(required||oneOff)&&empties.hasShortage
     ? await supabase.rpc("owner_checkout_deposit_rates",{p_business_id:input.businessId}) : null;
-  const quote=checkoutDeposit(required,empties,latest&&!latest.error?readCheckoutDepositRates(latest.data):null);
+  const quote=checkoutDeposit(required||oneOff,empties,latest&&!latest.error?readCheckoutDepositRates(latest.data):null);
   if (quote.state==="blocked") return rejectBeforeWrite(depositCheckoutIssueText(quote,
     "crateTypeId" in quote ? fresh.crateTypes.find(crate=>crate.id===quote.crateTypeId)?.name : undefined));
   if ((quote.state==="ready" && (input.deposit?.amount!==quote.amount || input.deposit.revision!==quote.revision)) ||
@@ -294,9 +307,9 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
       p_deposit_revision:quote.state==="ready"?quote.revision:null,
       p_deposit_received:quote.state==="ready"?quote.amount:null,p_deposit_method:input.deposit?.method??null})
     : quote.state==="ready" && input.deposit
-      ? await supabase.rpc("save_business_sale_with_deposit",{...commonSaleArgs,p_payment_method:paymentMethodForRpc,
+      ? await supabase.rpc(oneOff?"save_business_sale_with_optional_deposit":"save_business_sale_with_deposit",{...commonSaleArgs,p_payment_method:paymentMethodForRpc,
         p_deposit_revision:quote.revision,p_deposit_received:quote.amount,p_deposit_method:input.deposit.method})
-      : await supabase.rpc("save_business_sale_v2",saleArgs);
+      : await supabase.rpc(oweEmpties?"save_business_sale_with_empties_owed":"save_business_sale_v2",saleArgs);
   if (error) {
     if (error.code==="22023" && error.message==="Checkout pricing changed. Refresh and review the sale again.")
       return rejectBeforeWrite(error.message);
@@ -335,7 +348,7 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
 }
 
 export async function checkBusinessSale(input: {
-  businessId: string; requestId: string; sessionOwnerId: string; close: boolean;
+  businessId: string; requestId: string; sessionOwnerId: string; close: boolean; requireDeposit?: boolean;
 }): Promise<
   | { kind: "saved"; saleId: string; amounts?: SavedAmounts }
   | { kind: "closed" }
@@ -351,12 +364,12 @@ export async function checkBusinessSale(input: {
   if (authError || !user || user.id !== input.sessionOwnerId) return { kind: "unavailable" };
   const args={p_business_id:input.businessId,p_request_id:input.requestId,p_close:input.close};
   const rich=await supabase.rpc("check_business_deposit_sale_request",args);
-  const {data,error}=rich.error&&["PGRST202","42883"].includes(rich.error.code)
+  const {data,error}=!input.requireDeposit&&rich.error&&["PGRST202","42883"].includes(rich.error.code)
     ? await supabase.rpc("check_business_sale_request",args) : rich;
   if (error || !data || typeof data !== "object" || Array.isArray(data)) return { kind: "unavailable" };
   if (data.status === "saved" && typeof data.saleId === "string" && isUuid(data.saleId)) {
     const deposit=readSavedDeposit(data.deposit);
-    if (data.deposit!=null&&!deposit) return {kind:"unavailable"};
+    if ((input.requireDeposit||data.deposit!=null)&&!deposit) return {kind:"unavailable"};
     const account=readAccountReceipt(data.account);
     if (data.account!=null && (!account || account.paidSale!==data.paid || account.saleTotal!==data.total)) return {kind:"unavailable"};
     const {total,paid,owing}=data;

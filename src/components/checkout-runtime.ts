@@ -18,6 +18,7 @@ export type CheckoutRuntime = {
   kind: "shop" | "depot";
   /** Rehearsal must never claim a request ID or show a save control. */
   readOnly?: boolean;
+  optionalDepositEnabled?: boolean;
   /** Current exact checkout is available only in the isolated rehearsal. */
   exactPricing?: boolean;
   exactPriceVersion?: ExactCheckoutPriceVersion;
@@ -25,10 +26,11 @@ export type CheckoutRuntime = {
   readBalance(customerId: string, signal: AbortSignal): Promise<Response>;
   requestSaleReview(customerId:string,signal?:AbortSignal):Promise<SaleReviewResult & {depositRates?:CheckoutDepositRates|null}>;
   initialDepositRates?:CheckoutDepositRates|null;
+  refreshDepositPrices?(): Promise<CheckoutDepositRates | null>;
   saveSale(requestId:string,draft:Parameters<typeof saveSale>[1],confirmed:ConfirmedDepotPayment):Promise<CheckoutSaveResponse>;
   recoverSale(requestId:string,draft:Parameters<typeof saveSale>[1]):Promise<CheckoutSaveResponse>;
   /** Optional explicit close; the existing request is checked and fenced atomically. */
-  closeMissingSale?(requestId:string):Promise<CheckoutSaveResponse>;
+  closeMissingSale?(requestId:string,draft:Parameters<typeof saveSale>[1]):Promise<CheckoutSaveResponse>;
   splitEnabled: boolean;
   multiEnabled: boolean;
   links: {
