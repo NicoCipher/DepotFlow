@@ -2140,11 +2140,13 @@ try{
    const current=await secondOwner.rpc("owner_checkout_deposit_rates",{p_business_id:second});
    assert.ifError(current.error);
    assert.equal(Number.isSafeInteger(current.data?.revision),true);
-   const saveRates=await secondOwner.rpc("save_owner_depot_deposit_terms",{
-     p_business_id:second,p_expected_revision:current.data.revision,p_bottle_amount:150,
-     p_crates:[{crateTypeId:crate,completeAmount:3100,crateOnlyAmount:1300}],
-   });
-   assert.ifError(saveRates.error);
+   // Seed rate setup in loopback as this test owner; the actual sale must
+   // still quote, confirm, and save through the signed phone.
+   sql(`begin;
+     select set_config('request.jwt.claim.sub','${user.id}',true);
+     select private.save_owner_depot_deposit_terms('${second}',${current.data.revision},150,
+       '[{"crateTypeId":"${crate}","completeAmount":3100,"crateOnlyAmount":1300}]');
+     commit;`);
    assert.equal((await secondOwner.rpc("owner_empties_settlement_available",{p_business_id:second})).data,false);
    sql(`insert into private.empties_settlement_checkout_pilot values('${second}',true)
      on conflict (business_id) do update set enabled=true`);
