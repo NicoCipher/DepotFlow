@@ -97,6 +97,8 @@ try{
  const browserFailures={hydration:0,chunk:0,worker:0,socket:0,otherPageError:0};
  const until=phoneEnrollmentFixture.store.bindingExpiry();
  const builtPilot=await startPackagedDisposablePhoneApp({scopeEnv:phoneEnrollmentFixture.env,depot,until});
+ assert.equal(builtPilot.relayLogDriver,"none");
+ console.log("PASS: the exact attached private relay had Docker daemon logging disabled before signed requests.");
  const relay=builtPilot.relay;
  let pilot;
  try{

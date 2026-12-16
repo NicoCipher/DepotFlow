@@ -65,3 +65,22 @@ test("real operator entry refuses a missing/untrusted receipt before it can run 
   await assert.rejects(openReviewedOperatorEnrollmentGate({receiptPath:"relative",cwd:"/",revoke:()=>{}}),
     /Invalid operator receipt/);
 });
+
+test("operator CLI authenticates before it creates any private local project",async()=>{
+  const {spawnSync}=await import("node:child_process");
+  const file=new URL("./codespace-enrollment-entry.mjs",import.meta.url);
+  const {fileURLToPath}=await import("node:url");
+  const missing=spawnSync(process.execPath,[fileURLToPath(file),"--prepare-private-phone-device","/nonexistent-depotflow-operator-receipt"],{
+    timeout:4000,encoding:"utf8",env:{PATH:"/usr/bin:/bin"},stdio:["ignore","pipe","pipe"],
+  });
+  assert.equal(missing.status,1);
+  assert.equal(missing.stdout,"");
+  assert.equal(missing.stderr,"DEPOTFLOW_PRIVATE_ENROLLMENT_FAILED phase=admission\n");
+});
+
+test("operator program resolution is independent of mutable PATH, and rejects arbitrary commands",async()=>{
+  const {exactOperatorProgram,exactOperatorBinary}=await import("./trusted-private-program.mjs");
+  assert.throws(()=>exactOperatorProgram("sh"),/Unknown private operator executable/);
+  assert.throws(()=>exactOperatorBinary("/tmp/not-a-reviewed-system-tool"));
+  assert.match(exactOperatorProgram("git"),/^\/usr\/(?:local\/)?bin\/git$/);
+});

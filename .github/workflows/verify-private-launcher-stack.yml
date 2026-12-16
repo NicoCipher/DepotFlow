@@ -12,6 +12,7 @@ jobs:
     timeout-minutes: 25
     env:
       DEPOTFLOW_SETUP_STACK_SMOKE: DISPOSABLE_HOSTED_RUNNER_ONLY
+      DEPOTFLOW_KONG_DRAFT_EVENT: ${{ github.event.pull_request.draft == true }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,5 +20,29 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Check the one-device alert sender offline
+        run: node --test validation/phone_alerts_v1/transport/private-launch/private-phone-one-shot-sender.test.mjs
+      - name: Check the private supervisor and FCM adapter with mocks
+        run: |
+          node --check validation/phone_alerts_v1/transport/private-launch/codespace-enrollment-entry.mjs
+          node --test validation/phone_alerts_v1/transport/private-launch/supervisor-private-phone-release.test.mjs
+      - name: Verify the pinned package signs the public contact without sending
+        if: github.repository == 'NicoCipher/DepotFlow' && github.event.pull_request.number == 451 && github.event.pull_request.draft == true && github.head_ref == 'review/private-phone-operator-enrollment-runtime-20261215'
+        working-directory: validation/phone_alerts_v1/transport
+        run: |
+          npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+          node --test private-pilot-vapid-contact.test.mjs
       - name: Start and verify isolated loopback stack
-        run: bash validation/phone_alerts_v1/transport/private-launch/hosted-launcher-stack-smoke.sh
+        run: |
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == pull_request &&
+                "$GITHUB_REPOSITORY" == NicoCipher/DepotFlow &&
+                "$GITHUB_REF" == refs/pull/451/merge &&
+                "$GITHUB_HEAD_REF" == review/private-phone-operator-enrollment-runtime-20261215 ]]; then
+            [[ "$DEPOTFLOW_KONG_DRAFT_EVENT" == true ]] || exit 1
+            printf '%s\n' 'Scope: disposable PostgreSQL sender claim only; no host listener, provider or phone.'
+            export DEPOTFLOW_PG17_SENDER_PROOF=REVIEWED_PG17_SINGLE_CLAIM_ONLY
+            export DEPOTFLOW_PG17_SYNTHETIC_CHILDREN=REVIEWED_ISOLATED_CHILDREN
+            args=(--pg17-sender-proof)
+          fi
+          bash validation/phone_alerts_v1/transport/private-launch/hosted-launcher-stack-smoke.sh "${args[@]}"
