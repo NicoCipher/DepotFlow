@@ -1860,6 +1860,81 @@ try{
 
 
 
+
+ // End-to-end proof of the two new choices, after historic checkout baselines.
+ if (runEmptiesFixture) {
+   const id="a7300000-0000-4000-9000-000000000041";
+   const item=JSON.parse(sql(`select json_build_object('name',name,'crate',crate_type_id,
+     'units',bottles_per_crate,'price',full_crate_price) from public.products
+     where id='${id}' and business_id='${depot}'`));
+   const {data:rates,error:rateError}=await clients.get(depot).rpc(
+     "owner_checkout_deposit_rates",{p_business_id:depot});
+   assert.ifError(rateError);
+   const deposit=Number(rates.crates.find(row=>row.crateTypeId===item.crate)?.completeAmount);
+   const price=Number(item.price);
+   assert.ok(Number.isSafeInteger(deposit)&&deposit>0&&price>0&&item.units>0);
+   const format=value=>"₦"+value.toLocaleString("en-NG");
+   const savedState=()=>JSON.parse(sql(`select json_build_array(
+     (select count(*) from public.sales where business_id='${depot}' and customer_id='${noOpeningCustomer}'),
+     (select total_bottles from public.stock where product_id='${id}' and business_id='${depot}'),
+     (select empties_deposit_required from public.customers where id='${noOpeningCustomer}'),
+     (select coalesce(sum(quantity),0) from public.crate_obligations where business_id='${depot}'
+       and customer_id='${noOpeningCustomer}' and crate_type_id='${item.crate}')
+   )`));
+   sql(`update private.empties_settlement_checkout_pilot
+     set enabled=true,business_id='${depot}' where singleton`);
+   try {
+     for(const choice of ["owe","deposit"]){
+       const baseline=savedState();
+       const phone=await signIn("rehearsal-owner-a@example.test");
+       try {
+         assert.equal((await phone.goto(rehearsal)).status(),200);
+         const form=phone.getByRole("region",{name:"Original depot checkout"});
+         await form.getByRole("button",{name:/No Opening Balance/}).click();
+         await pickPrice(form,"Wholesale");
+         await form.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:item.name}).click();
+         await form.getByLabel(/Whole crates/).fill("1");
+         await form.getByRole("button",{name:"Add to sale",exact:true}).click();
+         await form.getByRole("button",{name:"Next: Empty returns"}).click();
+         await form.getByRole("group",{name:"Empties returned",exact:true})
+           .getByRole("button",{name:"Nothing returned",exact:true}).click();
+         const takeDeposit=choice==="deposit";
+         await form.getByRole("button",{name:takeDeposit?"Continue with deposit":"Let customer owe the empties",exact:true}).click();
+         await form.getByRole("group",{name:"How the customer paid"}).getByRole("button",{name:"Cash",exact:true}).click();
+         await form.getByRole("button",{name:"Full",exact:true}).click();
+         await form.getByRole("button",{name:/^Review · Collect /}).click();
+         await form.getByRole("button",{name:"Continue to save",exact:true}).click();
+         const method=form.getByLabel("How was the deposit paid?");
+         if(takeDeposit){
+           await method.selectOption("transfer");
+           await form.getByRole("checkbox",{name:"I collected the "+format(deposit)+" deposit",exact:true}).check();
+         }else{
+           assert.equal(await method.count(),0,"Owing empties must not ask for refundable money");
+         }
+         assert.deepEqual(savedState(),baseline,"Review must not create a sale or movement");
+         await form.getByRole("button",{name:"Confirm & save sale",exact:true}).click();
+         await phone.getByRole("heading",{name:"Sale recorded",exact:true}).waitFor();
+         await phone.getByRole("link",{name:"View receipt",exact:true}).click();
+         const receipt=phone.getByRole("heading",{name:"Sale receipt",exact:true});
+         await receipt.waitFor();
+         const saleId=new URL(phone.url()).pathname.match(/\\/sales\\/([0-9a-f-]{36})\\/receipt$/)?.[1];
+         assert.ok(saleId);
+         const amounts=JSON.parse(sql(`select json_build_array(total_amount,paid_amount,customer_id)
+           from public.sales where id='${saleId}' and business_id='${depot}'`));
+         assert.deepEqual(amounts,[price,price,noOpeningCustomer],"Refundable deposit must not add to drink totals");
+         assert.equal(sql(`select count(*) from private.sale_deposit_liabilities where sale_id='${saleId}'
+           and business_id='${depot}' and optional_checkout`),takeDeposit?"1":"0");
+         const after=savedState();
+         assert.deepEqual(after,[baseline[0]+1,baseline[1]-item.units,false,baseline[3]+1]);
+         await phone.reload();
+         await receipt.waitFor();
+         assert.deepEqual(savedState(),after,"Opening the saved receipt must not post twice");
+         console.log("PASS: signed per-sale empties choice saved once: "+choice);
+       } finally { await phone.context().close(); }
+     }
+   } finally {sql("update private.empties_settlement_checkout_pilot set enabled=false,business_id=null where singleton");}
+ }
+
  // Run after the original checkout assertions so the purchase fixtures don't
  // change those historical baselines. Use the same real GoTrue session and phone viewport.
  const medium = await signIn("rehearsal-owner-a@example.test");
