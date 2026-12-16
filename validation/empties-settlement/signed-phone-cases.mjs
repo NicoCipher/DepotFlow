@@ -43,7 +43,7 @@ export async function checkShortageChoices({
         await counted.waitFor();
         assert.equal(await owe.count(), 0, "Opening the count editor alone does not make a shortage");
         assert.equal(await deposit.count(), 0);
-        const input = counted.getByLabel(/^Empty bottles · /);
+        const input = counted.getByRole("textbox", { name: /^Empty bottles · / });
         assert.equal(await input.count(),1,"One returnable drink is required in this fixture");
         const expected = Number(await input.inputValue());
         assert.ok(Number.isInteger(expected) && expected >= 2);
