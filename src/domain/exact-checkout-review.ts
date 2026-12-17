@@ -19,10 +19,31 @@ export function reviewExactCheckout(
   selections: readonly ExactReviewSelection[], products: readonly SaleProduct[],
   version: ExactCheckoutPriceVersion = EXACT_CHECKOUT_PRICE_VERSION,
 ) {
+  return quoteReviewedCheckout(selections, products, version, false);
+}
+
+/**
+ * Draft-only entry point for a future writer that understands separate price modes.
+ * Do not route a real save here until its stock, empties and receipt contract is ready.
+ */
+export function reviewMixedRetailWholesaleCheckout(
+  selections: readonly ExactReviewSelection[], products: readonly SaleProduct[],
+) {
+  return quoteReviewedCheckout(selections, products, EXACT_CHECKOUT_PRICE_VERSION, true);
+}
+
+function quoteReviewedCheckout(
+  selections: readonly ExactReviewSelection[], products: readonly SaleProduct[],
+  version: ExactCheckoutPriceVersion, allowTwoPriceModes: boolean,
+) {
+  const key = (line: ExactReviewSelection) => allowTwoPriceModes
+    ? JSON.stringify([line.productId, line.mode])
+    : line.productId;
   if (selections.length < 1 || selections.length > 100 ||
-      new Set(selections.map(line => line.productId)).size !== selections.length)
+      new Set(selections.map(key)).size !== selections.length)
     throw new Error("Check the drinks in this sale.");
   const catalogue = new Map(products.map(p => [p.id, p]));
+  const bottlesByProduct = new Map<string, number>();
   const q = selections.map(({ productId, mode, quantity }) => {
     const product = catalogue.get(productId);
     if (!isUuid(productId) || !product || (mode !== "wholesale" && mode !== "retail"))
@@ -34,8 +55,10 @@ export function reviewExactCheckout(
     const { crates, fraction, bottles } = quantity;
     const eighths = quantity.eighths ?? 0;
     const totalBottles = toBottles(crates + (eighths ? eighths / 8 : fraction / 4), product.bottles_per_crate, bottles);
-    const stock = validateStock(totalBottles, product.available);
+    const combinedBottles = (bottlesByProduct.get(productId) ?? 0) + totalBottles;
+    const stock = validateStock(combinedBottles, product.available);
     if (!stock.valid) throw new Error(stock.message);
+    bottlesByProduct.set(productId, combinedBottles);
     return {
       ratio,
       line: {

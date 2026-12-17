@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canRehearseOriginalCheckout,canWriteOriginalCheckoutRehearsal } from "./original-checkout-rehearsal.ts";
+import { canRehearseOriginalCheckout,canWriteMixedOriginalCheckoutRehearsal,canWriteOriginalCheckoutRehearsal } from "./original-checkout-rehearsal.ts";
 
 test("only the explicitly selected disposable loopback rehearsal can mount",()=>{
   const flag="I_VERIFY_DISPOSABLE_LOOPBACK_ONLY",loopback="http://127.0.0.1:54321";
@@ -20,4 +20,18 @@ test("writing requires loopback, a second explicit CI switch and the synthetic d
   assert.equal(canWriteOriginalCheckoutRehearsal(flag,url,undefined,safe,depot),false);
   assert.equal(canWriteOriginalCheckoutRehearsal(flag,"https://example.supabase.co","true",safe,depot),false);
   assert.equal(canWriteOriginalCheckoutRehearsal(flag,url,"true",safe,"a7300000-0000-4000-9000-000000000002"),false);
+});
+
+test("the mixed writer requires an independent opt-in and the existing disposable scope",()=>{
+  const scope=["I_VERIFY_MIXED_SYNTHETIC_WRITES_ONLY","I_VERIFY_DISPOSABLE_LOOPBACK_ONLY",
+    "http://127.0.0.1:54321","true","I_VERIFY_SYNTHETIC_WRITES_ONLY",
+    "a7300000-0000-4000-9000-000000000001"] as const;
+  assert.equal(canWriteMixedOriginalCheckoutRehearsal(...scope),true);
+  for(const i of [0,1,2,3,4,5]){
+    const changed:[unknown,unknown,unknown,unknown,unknown,unknown]=[...scope];
+    changed[i]=undefined;
+    assert.equal(canWriteMixedOriginalCheckoutRehearsal(...changed),false);
+  }
+  const [selection,flag,,ci,write,depot]=scope;
+  assert.equal(canWriteMixedOriginalCheckoutRehearsal(selection,flag,"https://hosted.supabase.co",ci,write,depot),false);
 });

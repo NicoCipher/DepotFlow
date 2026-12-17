@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - ".github/workflows/rehearse-original-checkout-write.yml"
+      - "docs/release-evidence/test-signed-mixed-checkout-ci.mjs"
+      - "docs/release-evidence/seed-mixed-checkout-signed-ci.mjs"
       - "scripts/install-ci-chromium.sh"
       - "scripts/test-original-checkout-supabase-ci.mjs"
       - "validation/empties-settlement/**"
@@ -138,6 +140,14 @@ jobs:
           export NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="${PUBLISHABLE_KEY}"
           export NEXT_PUBLIC_SITE_URL=http://127.0.0.1:3000
           npm install --no-save --package-lock=false pg@8.16.3 playwright@1.58.2
+          if [[ "${GITHUB_HEAD_REF:-}" == "test/depotflow-signed-mixed-write" ]]; then
+            test "${API_URL}" = "http://127.0.0.1:54321"
+            test "${DB_URL}" = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+            export DEPOTFLOW_MIXED_CHECKOUT_E2E=I_VERIFY_MIXED_SYNTHETIC_WRITES_ONLY
+            node docs/release-evidence/seed-mixed-checkout-signed-ci.mjs
+            node docs/release-evidence/test-signed-mixed-checkout-ci.mjs
+            exit 0
+          fi
           node scripts/seed-full-checkout-ci.mjs
           # This test database is disposable loopback only; no production install.
           test "${DB_URL}" = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"

@@ -8,10 +8,11 @@ import { readAccountReceipt, type AccountReceipt } from "@/domain/account-receip
 import { isUuid } from "@/domain/ids";
 import { WALK_IN, walkInChoice, walkInPaymentMessage } from "@/domain/walk-in-sale";
 import { emptySaleDraft, priceQuantity, reviewedLine, reviewedTotal, saleProductSetupIssue, type SaleCatalog, type SaleDraft, type DraftLine, type SaleQuantity } from "@/domain/sale-builder";
-import { actualSaleEmpties, assertSaleEmptiesResolved, cratesTakenFor, hasConfirmedAllReturned, matchSaleEmpties } from "@/domain/sale-empties";
+import { actualEmptiesFromMatch, actualSaleEmpties, assertSaleEmptiesResolved, cratesTakenFor, hasConfirmedAllReturned, matchMixedSaleEmpties, matchSaleEmpties } from "@/domain/sale-empties";
 
-import { EXACT_CHECKOUT_PRICE_VERSION, reviewExactCheckout } from "@/domain/exact-checkout-review";
-import { canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
+import { EXACT_CHECKOUT_PRICE_VERSION, reviewExactCheckout, reviewMixedRetailWholesaleCheckout } from "@/domain/exact-checkout-review";
+import { previewMixedDepotSubmission } from "@/domain/mixed-depot-write-preview";
+import { canWriteMixedOriginalCheckoutRehearsal, canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
 import { readDepotSaleQuantity } from "@/domain/shared-depot-checkout";
 
 type ReviewedTerms = Omit<NonNullable<DraftLine["reviewExpected"]>, "stock">;
@@ -43,6 +44,12 @@ export async function getCheckoutPreviousBalance(businessId: string, customerId:
 
 export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> {
   const walkIn = input?.customerId === WALK_IN;
+  const productIds = Array.isArray(input?.lines) ? [...new Set(input.lines.map(line => line?.productId))] : [];
+  const repeatedProduct = Array.isArray(input?.lines) && productIds.length !== input.lines.length;
+  const mixedRehearsal = repeatedProduct && canWriteMixedOriginalCheckoutRehearsal(
+    process.env.DEPOTFLOW_MIXED_CHECKOUT_E2E,
+    process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY, process.env.NEXT_PUBLIC_SUPABASE_URL,
+    process.env.GITHUB_ACTIONS, process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE, input.businessId);
   if (!input || !isUuid(input.businessId) || !uuid.test(input.requestId) ||
       !isUuid(input.sessionOwnerId) || (!walkIn && !uuid.test(input.customerId)) || !/^\d{4}-\d{2}-\d{2}$/.test(input.businessDate) ||
       !Number.isSafeInteger(input.paid) || input.paid < 0 ||
@@ -51,10 +58,15 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
       !Array.isArray(input.lines) || input.lines.length < 1 || input.lines.length > 100 ||
       input.lines.some((line) => !line || !uuid.test(line.productId) ||
         !readDepotSaleQuantity(line) || !line.reviewed || typeof line.reviewed !== "object" || Array.isArray(line.reviewed)) ||
-      new Set(input.lines.map((line) => line.productId)).size !== input.lines.length ||
+      (repeatedProduct && !mixedRehearsal) ||
       !input.emptiesV2 || !["exact","actual"].includes(input.emptiesV2.mode)) {
     return unresolved("Check the customer, quantities, returned empties and payment details.");
   }
+
+  if (mixedRehearsal && (walkIn || input.paymentMethod !== "cash" || input.paid <= 0 ||
+      input.previous !== undefined || input.deposit !== undefined || input.emptiesSettlement !== undefined ||
+      input.lines.some(line => !line.mode || line.priceVersion !== EXACT_CHECKOUT_PRICE_VERSION)))
+    return unresolved("The mixed checkout rehearsal requires a named customer and a single cash payment.");
 
   if (input.previous !== undefined && (!input.previous || !Number.isSafeInteger(input.previous.opening) ||
       input.previous.opening > 2147483647 || !Number.isSafeInteger(input.previous.amount) ||
@@ -108,7 +120,7 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
   const customer = walkIn ? walkInChoice :
     !customerResult?.error && customerResult?.data?.business_id === input.businessId ? customerResult.data : null;
   if (!customer) return rejectBeforeWrite("Choose an active customer from this depot.");
-  if (productResult.error || !productResult.data || productResult.data.length !== input.lines.length ||
+  if (productResult.error || !productResult.data || productResult.data.length !== productIds.length ||
       productResult.data.some((p) => p.business_id !== input.businessId ||
         !p.crate_type || p.crate_type.business_id !== input.businessId))
     return rejectBeforeWrite("One or more drinks or crate types are no longer available in this depot.");
@@ -163,7 +175,9 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
     if(setupIssue) return rejectBeforeWrite(product.name+": "+setupIssue);
     const quantity=readDepotSaleQuantity(line);
     if(!quantity) return rejectBeforeWrite("Check the drink quantities.");
-    const checkedLine=reviewedLine({productId:product.id,quantity},product);
+    const checkedLine=reviewedLine({productId:product.id,quantity,
+      ...(mixedRehearsal && line.mode ? {priceMode:line.mode,confirmedPriceMode:line.mode} : {}),
+    },product);
     const expected=checkedLine.reviewExpected;
     if(!expected) return rejectBeforeWrite("Review current prices and stock before saving.");
     // Don't replace terms the owner reviewed with current prices. The SQL
@@ -188,7 +202,8 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
   let exactTotal:number|undefined;
   if(exactVersion) {
     try {
-      const quote=reviewExactCheckout(input.lines.map((line,i)=>{
+      const review= mixedRehearsal ? reviewMixedRetailWholesaleCheckout : reviewExactCheckout;
+      const quote=review(input.lines.map((line,i)=>{
         if ((line.mode!=="retail"&&line.mode!=="wholesale")||line.priceVersion!==exactVersion)
           throw new Error("Review each drink’s selling mode before recording this sale.");
         return {productId:line.productId,mode:line.mode,quantity:draftLines[i].quantity};
@@ -214,11 +229,11 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
   let empties;
   let actual;
   try{
-    empties=matchSaleEmpties(draft,fresh);
+    empties=mixedRehearsal ? matchMixedSaleEmpties(draft,fresh) : matchSaleEmpties(draft,fresh);
     if(draft.emptiesV2.mode==="exact"&&!hasConfirmedAllReturned(draft,empties))
       return rejectBeforeWrite("Confirm that all expected empty crates and bottles came back, or enter the actual amounts returned.");
     assertSaleEmptiesResolved(empties);
-    actual=actualSaleEmpties(draft,fresh);
+    actual=mixedRehearsal ? actualEmptiesFromMatch(draft,empties) : actualSaleEmpties(draft,fresh);
   }catch(cause){
     return rejectBeforeWrite(cause instanceof Error?cause.message:"Check the returned empty containers.");
   }
@@ -261,9 +276,21 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
     if (recovery.data.status!=="unknown") return unresolved("Check the original sale status before starting another.");
   }
 
+  let mixedWrite: ReturnType<typeof previewMixedDepotSubmission> | undefined;
+  if (mixedRehearsal) {
+    if (empties.hasShortage || input.paid !== exactTotal)
+      return rejectBeforeWrite("The mixed checkout rehearsal requires a complete return and full payment.");
+    try {
+      mixedWrite=previewMixedDepotSubmission({...draft,step:"review"},input.lines.map((line,index)=>({
+        ...line,...draftLines[index].quantity,
+      })),fresh);
+    } catch (cause) {
+      return rejectBeforeWrite(cause instanceof Error?cause.message:"Check the mixed sale before saving.");
+    }
+  }
   const resolutions=new Map(empties.lines.map(line=>[line.productId,line]));
   const submittedLines=new Map(input.lines.map(line=>[line.productId,line]));
-  const rpcLines=draft.lines.map(line=>{
+  const rpcLines=mixedWrite?.lines ?? draft.lines.map(line=>{
     if(!line.reviewExpected) throw new Error("Review current prices and stock before saving.");
     const resolved=resolutions.get(line.productId);
     if(!resolved) throw new Error("Check the returned empties.");
@@ -287,8 +314,8 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
     p_customer_id: input.customerId, p_business_date: input.businessDate,
     p_paid: input.paid, p_payment_method: input.paid > 0 ? input.paymentMethod : "not_recorded",
     p_lines: rpcLines,
-    p_returned_crates: actual.crates,
-    p_returned_bottles: actual.bottles,
+    p_returned_crates: mixedWrite?.returnedCrates ?? actual.crates,
+    p_returned_bottles: mixedWrite?.returnedBottles ?? actual.bottles,
   };
   const {p_payment_method: paymentMethodForRpc, ...commonSaleArgs} = saleArgs;
   const {data,error}=walkIn
