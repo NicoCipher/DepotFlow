@@ -114,8 +114,9 @@ try {
   assert.equal(depotCount(),1);
   assert.equal(stock(),19);
   await button("Check synthetic checkout").click();
-  await page.getByRole("status").filter({hasText:/saved · [0-9a-f-]{36}/}).waitFor();
-  const recovered=await page.getByRole("status").textContent();
+  const checkoutStatus=page.getByRole("status").filter({hasText:/^saved · [0-9a-f-]{36}$/});
+  await checkoutStatus.waitFor();
+  const recovered=await checkoutStatus.textContent();
   // The app deliberately refuses to resend a request with a saved status.
   await page.reload();
   await cart();
