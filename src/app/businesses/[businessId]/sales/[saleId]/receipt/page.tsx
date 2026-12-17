@@ -1,3 +1,4 @@
+import { canRehearseIssuedCrateSale, readIssuedCrateOwnerReceipt } from "@/domain/depot-issued-crate-recovery";
 import { randomUUID } from "node:crypto";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import { readSalePayments } from "@/lib/depot/sale-payments";
@@ -71,6 +72,16 @@ export default async function BusinessSaleReceiptPage({
   const accountValue=hasSnapshot && detail && typeof detail==="object" && !Array.isArray(detail) ? detail.account : null;
   const account=readCheckoutAccountReceipt(accountValue,sale.total_amount,sale.paid_amount);
   if (accountValue!=null&&!account) throw new Error("Could not verify the saved previous balance.");
+  const issuedFacts = sale.request_id && sale.receipt_status === "valid" && canRehearseIssuedCrateSale({
+    businessId,
+    disposable: process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
+    supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL,
+    ci: process.env.GITHUB_ACTIONS,
+    writes: process.env.DEPOTFLOW_ISSUED_CRATE_E2E_WRITE,
+  }) ? await supabase.rpc("check_business_sale_change_and_extra_crate", {
+    p_business_id: businessId, p_request_id: sale.request_id,
+  }).then(({ data, error }) =>
+    readIssuedCrateOwnerReceipt(error ? null : data, sale.id, sale.paid_amount)) : null;
   const deposit=readDepositReceiptPayment({
     total:sale.total_amount,paid:sale.paid_amount,balance:sale.total_amount-sale.paid_amount,deposit:savedDeposit,priorBalancePaid:account?.paidOld,
   });
@@ -190,6 +201,14 @@ export default async function BusinessSaleReceiptPage({
         </dl>
       </section>}
       {deposit && <DepositReceiptSummary formatAmount={formatSaleTicketNaira} payment={deposit} voided={sale.receipt_status==="voided"} empties={empties} />}
+      {issuedFacts?.kind === "verified" && <section aria-label="Crate and change at checkout" className="rounded-2xl border border-[var(--rule)] p-4 text-sm">
+        <h2 className="font-extrabold">Crate and change at checkout</h2>
+        <dl className="mt-2 space-y-2">
+          <div className="flex justify-between gap-3"><dt>Change still owed at checkout</dt><dd className="font-bold">{formatSaleTicketNaira(issuedFacts.changeOwed)}</dd></div>
+          <div className="flex justify-between gap-3"><dt>Empty crate taken</dt><dd className="font-bold">1 × {issuedFacts.pocketCount}-pocket</dd></div>
+        </dl>
+      </section>}
+      {issuedFacts?.kind === "unavailable" && <p role="status" className="text-sm">Could not verify the crate and change details.</p>}
       {account&&<AccountReceiptSummary formatAmount={formatSaleTicketNaira} account={account} voided={sale.receipt_status==="voided"} />}
       {allocations?.failed && <p role="status" className="text-sm">Later payments couldn’t load. The original checkout is shown.</p>}
       {later > 0 && <section aria-label="Payment after checkout" className="rounded-2xl border border-[var(--rule)] px-4 py-3 text-sm">

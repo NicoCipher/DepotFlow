@@ -50,3 +50,25 @@ export function readIssuedCrateSaleRecovery(value: unknown, expected: PendingFac
     extraEmptyCrate: { crateTypeId: crate.crateTypeId, family: crate.family, pocketCount: crate.pocketCount, quantity: 1 as const },
   };
 }
+
+/** The RPC verifies its pinned ledger rows. The receipt reader additionally
+ * binds those facts to the owner page's exact sale and net paid amount. */
+export function readIssuedCrateOwnerReceipt(value: unknown, saleId: string, paid: number) {
+  const source = record(value);
+  if (!source || !isUuid(saleId) || source.status !== "saved" || source.saleId !== saleId)
+    return { kind: "unavailable" } as const;
+  if (source.unpaidCashChange == null && source.extraEmptyCrate == null)
+    return { kind: "none" } as const;
+  const change = record(source.unpaidCashChange);
+  const crate = record(source.extraEmptyCrate);
+  if (!change || !crate || !integer(paid, 1) ||
+      !integer(change.receivedCash, 1) || !integer(change.receivedTransfer, 1) ||
+      !integer(change.amount, 1, change.receivedCash - 1) ||
+      change.receivedCash + change.receivedTransfer - change.amount !== paid ||
+      change.receivedCash + change.receivedTransfer > MAX_TENDER_NAIRA ||
+      crate.quantity !== 1 || !integer(crate.pocketCount, 1, 120) ||
+      typeof crate.crateTypeId !== "string" || !isUuid(crate.crateTypeId) ||
+      typeof crate.family !== "string" || !crate.family.trim())
+    return { kind: "unavailable" } as const;
+  return { kind: "verified", changeOwed: change.amount, pocketCount: crate.pocketCount } as const;
+}

@@ -203,7 +203,20 @@ try{
     'bottles_owed',(select sum(quantity) from public.bottle_obligations where business_id='${depot}' and customer_id='${customer}'),
     'debt_payments',(select count(*) from public.customer_payments where business_id='${depot}'))`));
   assert.deepEqual(confirmed,{sales:1,old_debt:7200,change_owed:300,crate_stock:2,crates_owed:1,bottles_owed:18,debt_payments:0});
-  console.log("PASS: genuine disposable sign-in, combined phone checkout, reload and exact one-sale recovery");
+  const receiptLink=page.getByRole("link",{name:"View original receipt",exact:true});
+  await receiptLink.click();
+  await page.waitForURL(url=>url.pathname.startsWith(route+"/") && url.pathname.endsWith("/receipt"));
+  const receiptFacts=page.getByRole("region",{name:"Crate and change at checkout",exact:true});
+  await receiptFacts.getByText("Change still owed at checkout",{exact:true}).waitFor();
+  await receiptFacts.getByText("₦300",{exact:true}).waitFor();
+  await receiptFacts.getByText("1 × 12-pocket",{exact:true}).waitFor();
+  assert.equal(sql(`select count(*) from public.sales where business_id='${depot}'`),"1");
+  const anonymous=await browser.newPage();
+  await anonymous.goto(page.url());
+  await anonymous.waitForURL(url=>url.pathname.startsWith("/sign-in"));
+  assert.equal(await anonymous.getByRole("region",{name:"Crate and change at checkout",exact:true}).count(),0);
+  await anonymous.close();
+  console.log("PASS: genuine disposable sign-in, one-sale recovery and owner-only reopened receipt");
 }finally{
   await browser?.close();
   child.kill("SIGTERM");
