@@ -1,0 +1,909 @@
+diff --git a/scripts/test-issued-crate-owner-release-ci.mjs b/scripts/test-issued-crate-owner-release-ci.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..93a53360e694e316dd45c4fd43d79d6db4f47238
+--- /dev/null
++++ b/scripts/test-issued-crate-owner-release-ci.mjs
+@@ -0,0 +1,256 @@
++// Standalone lane after seed-full-checkout-ci.mjs, on a fresh disposable
++// Supabase stack. Do not run beside the general checkout fixture on its DB.
++import assert from "node:assert/strict";
++import { execFileSync, spawn } from "node:child_process";
++import { readFileSync } from "node:fs";
++import { randomUUID } from "node:crypto";
++import { setTimeout as delay } from "node:timers/promises";
++import { createClient } from "@supabase/supabase-js";
++import { chromium } from "playwright";
++
++const env=process.env;
++const db="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
++const api="http://127.0.0.1:54321",app="http://127.0.0.1:3000";
++assert.equal(env.GITHUB_ACTIONS,"true");
++assert.equal(env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,"I_VERIFY_DISPOSABLE_LOOPBACK_ONLY");
++assert.equal(env.DEPOTFLOW_ISSUED_CRATE_E2E_WRITE,undefined);
++assert.equal(env.DEPOTFLOW_OWNER_RELEASE_E2E,"I_VERIFY_SYNTHETIC_OWNER_RELEASE_ONLY");
++assert.equal(env.DB_URL,db);
++assert.equal(env.API_URL,api);
++assert.equal(env.NEXT_PUBLIC_SUPABASE_URL,api);
++assert.equal(env.NEXT_PUBLIC_SITE_URL,app);
++assert.match(env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,/^sb_publishable_/);
++assert.ok(env.SECRET_KEY??env.SERVICE_ROLE_KEY,"Missing disposable Auth admin key");
++const sql=statement=>execFileSync("psql",[db,"-X","-At","-v","ON_ERROR_STOP=1","-c",statement],{encoding:"utf8",timeout:30000}).trim();
++assert.match(sql("show server_version"),/^17\./);
++
++const depot="a7410000-0000-4000-9000-000000000001";
++const customer="a7410000-0000-4000-9000-000000000051";
++const crateA="a7410000-0000-4000-9000-000000000031",crateB="a7410000-0000-4000-9000-000000000032";
++const drinkA="a7410000-0000-4000-9000-000000000041",drinkB="a7410000-0000-4000-9000-000000000042";
++assert.equal(sql(`select count(*) from private.businesses where id='${depot}'`),"0","Use a fresh fixture database");
++const admin=createClient(api,env.SECRET_KEY??env.SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
++const email="issued-crate-"+randomUUID()+"@example.test",password=randomUUID()+"!Ab9";
++const otherEmail="issued-crate-other-"+randomUUID()+"@example.test",otherPassword=randomUUID()+"!Ab9";
++const otherDepot="a7410000-0000-4000-9000-000000000002";
++const signup=sql("select enabled from private.business_auth_signup_gate where singleton");
++assert.match(signup,/^[tf]$/);
++let owner,otherOwner;
++try{
++  sql("update private.business_auth_signup_gate set enabled=true where singleton");
++  const {data,error}=await admin.auth.admin.createUser({email,password,email_confirm:true});
++  assert.ifError(error);
++  owner=data.user.id;
++  assert.match(owner,/^[0-9a-f-]{36}$/);
++  const outsider=await admin.auth.admin.createUser({email:otherEmail,password:otherPassword,email_confirm:true});
++  assert.ifError(outsider.error);
++  otherOwner=outsider.data.user.id;
++  assert.match(otherOwner,/^[0-9a-f-]{36}$/);
++}finally{
++  sql("update private.business_auth_signup_gate set enabled="+(signup==="t"?"true":"false")+" where singleton");
++}
++const candidates=["optional-deposit","owe-empties-for-sale","gate-empties-settlement","unpaid-split-change",
++ "checkout-extra-empty-crate","sale-with-change-and-extra-crate","extra-crate-operational-guard"];
++const paths=[
++ ...candidates.map(name=>"../validation/empties-settlement/candidate-"+name+".sql"),
++ ...["candidate-issued-crate-release-gate","candidate-bind-issued-crate-release-gate","candidate-issued-crate-release-reads"]
++   .map(name=>"../validation/issued-crate-release/"+name+".sql"),
++];
++const scopedPatch=paths.map(path=>{
++ const code=readFileSync(new URL(path,import.meta.url),"utf8");
++ assert.match(code,/^begin;$/m);assert.match(code,/\nrollback;\s*$/);
++ return code.replace(/^begin;$/m,"").replace(/\nrollback;\s*$/,"");
++});
++sql(`begin;
++${scopedPatch.join("\n")}
++insert into private.businesses(id,status) values('${depot}','active'),('${otherDepot}','active');
++insert into private.business_memberships(business_id,user_id,status,member_kind) values
++ ('${depot}','${owner}','active','owner'),('${otherDepot}','${otherOwner}','active','owner');
++insert into public.business_profiles(business_id,name,address,phone)
++ values('${depot}','Synthetic crate checkout','Fixture road','08000000001');
++alter table public.crate_types disable trigger legacy_scope_business_write;
++alter table public.products disable trigger legacy_scope_business_write;
++alter table public.customers disable trigger legacy_scope_business_write;
++alter table public.stock disable trigger legacy_scope_business_write;
++alter table public.empty_crate_stock disable trigger legacy_scope_business_write;
++alter table public.money_owed disable trigger legacy_scope_business_write;
++insert into public.crate_types(id,business_id,name,empty_family,pocket_count) values
++ ('${crateA}','${depot}','Fixture 24-pocket','NBL',24),('${crateB}','${depot}','Fixture 12-pocket','IB',12);
++insert into public.products(id,business_id,name,size,bottles_per_crate,full_crate_price,half_crate_price,quarter_crate_price,
++ bottle_price,bottles_returnable,empty_family,crate_type,bottle_type,crate_type_id,is_active) values
++ ('${drinkA}','${depot}','Fixture Lager A','50cl',24,18000,9000,4500,800,true,'NBL','Fixture 24-pocket','Fixture bottle A','${crateA}',true),
++ ('${drinkB}','${depot}','Fixture Lager B','50cl',12,6000,3000,1500,600,true,'IB','Fixture 12-pocket','Fixture bottle B','${crateB}',true);
++insert into public.customers(id,business_id,name,phone,empties_deposit_required)
++ values('${customer}','${depot}','Fixture buyer','08000000051',false);
++insert into public.stock(product_id,business_id,total_bottles) values('${drinkA}','${depot}',40),('${drinkB}','${depot}',24);
++insert into public.empty_crate_stock(crate_type_id,business_id,quantity) values('${crateB}','${depot}',3);
++insert into public.money_owed(customer_id,business_id,amount) values('${customer}','${depot}',7200);
++alter table public.crate_types enable trigger legacy_scope_business_write;
++alter table public.products enable trigger legacy_scope_business_write;
++alter table public.customers enable trigger legacy_scope_business_write;
++alter table public.stock enable trigger legacy_scope_business_write;
++alter table public.empty_crate_stock enable trigger legacy_scope_business_write;
++alter table public.money_owed enable trigger legacy_scope_business_write;
++update private.business_selection_gate set enabled=true where singleton;
++update private.full_checkout_pilot set business_id='${depot}',enabled=true where singleton;
++insert into private.empties_settlement_checkout_pilot values('${depot}',true);
++update private.business_crate_count_gate set enabled=false where singleton;
++update private.business_receiving_gate set enabled=false where singleton;
++grant execute on function public.owner_empties_settlement_available(uuid) to authenticated;
++-- Disposable pricing contract: prove explicit legacy, never assume missing means off.
++create table if not exists private.exact_checkout_gate (
++ singleton boolean primary key default true check(singleton), enabled boolean not null default false
++);
++insert into private.exact_checkout_gate(singleton,enabled) values(true,false)
++ on conflict(singleton) do update set enabled=false;
++insert into private.issued_crate_checkout_release_gate(business_id,enabled,pricing_contract)
++ values('${depot}',true,'legacy-v1');
++notify pgrst, 'reload schema';
++commit;`);
++const client=createClient(api,env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
++assert.ifError((await client.auth.signInWithPassword({email,password})).error);
++const membership=await client.rpc("list_my_businesses_for_setup");
++assert.ifError(membership.error);assert.deepEqual(membership.data.map(row=>row.business_id),[depot]);
++const cap=await client.rpc("owner_issued_crate_checkout_capability",{p_business_id:depot});
++assert.ifError(cap.error);assert.deepEqual(cap.data,{canReadReceipt:true,canRecord:true,writerContract:"owner-issued-legacy-v1"});
++assert.equal(sql("select has_function_privilege('authenticated','public.save_business_sale_with_change_and_extra_crate(uuid,uuid,uuid,date,integer,jsonb,jsonb,integer,integer,integer,uuid,integer,text,integer)','EXECUTE')"),"f");
++const child=spawn(process.execPath,["node_modules/next/dist/bin/next","dev","--webpack","--hostname","127.0.0.1","--port","3000"],{stdio:"inherit",env});
++let browser;
++try{
++  let ready=false;
++  for(let i=0;i<90;i++){
++    try{if((await fetch(app+"/sign-in",{signal:AbortSignal.timeout(2500)})).ok){ready=true;break}}catch{}
++    await delay(1000);
++  }
++  assert.ok(ready,"Disposable app did not start");
++  browser=await chromium.launch();
++  const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,timezoneId:"Africa/Lagos"});
++  const page=await ctx.newPage();
++  const route="/businesses/"+depot+"/sales";
++  await page.goto(app+"/sign-in");
++  await page.getByLabel("Email").fill(email);
++  await page.getByLabel("Password").fill(password);
++  await page.getByRole("button",{name:"Sign in",exact:true}).click();
++  await page.waitForURL(u=>!u.pathname.startsWith("/sign-in"));
++  const checkoutScripts=url=>url.origin===app && url.pathname.startsWith("/_next/static/") && url.pathname.endsWith(".js");
++  let releaseScripts;
++  const scriptGate=new Promise(resolve=>{ releaseScripts=resolve; });
++  let heldScripts=0;
++  const holdScripts=async route=>{
++    heldScripts++;
++    await scriptGate;
++    await route.continue();
++  };
++  await page.route(checkoutScripts,holdScripts);
++  const screen=page.getByRole("region",{name:"Original depot checkout"});
++  const button=name=>screen.getByRole("button",{name,exact:true});
++  const customerButton=screen.getByRole("button",{name:/Fixture buyer/});
++  try {
++    const response=await page.goto(app+route,{waitUntil:"commit"});
++    assert.equal(response.status(),200);
++    await customerButton.waitFor();
++    assert.ok(heldScripts>0,"Checkout scripts must be held for the cold-load proof");
++    assert.equal(await customerButton.isEnabled(),false,"An unhydrated customer choice must not appear enabled");
++  } finally {
++    releaseScripts();
++  }
++  await page.waitForLoadState("load");
++  await page.unroute(checkoutScripts,holdScripts);
++  await screen.locator('[data-sale-draft][aria-busy="false"]').waitFor();
++  assert.equal(await customerButton.isEnabled(),true);
++  await customerButton.click();
++  await screen.getByRole("group",{name:"Pricing for the next drink"}).waitFor();
++  console.log("PASS: cold checkout enables the first customer tap only when ready");
++  await screen.getByRole("button",{name:/^Wholesale\b/}).click();
++  for(const [name,bottles] of [["Fixture Lager A",12],["Fixture Lager B",6]]){
++    await screen.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name}).click();
++    await screen.getByRole("group",{name:"Part of a crate"}).getByRole("button",{name:new RegExp("1/2 crate, "+bottles+" bottles")}).click();
++    await button("Add to sale").click();
++  }
++  await button("Next: Empty returns").click();
++  await button("Nothing returned").click();
++  await button("Let customer owe the empties").click();
++  await button("Multiple methods").click();
++  const methods=screen.getByRole("group",{name:"Select methods received"});
++  for(const name of ["Cash","Transfer"]){
++    const method=methods.getByRole("button",{name,exact:true});
++    assert.equal(await method.getAttribute("aria-pressed"),"false");
++    await method.click();
++    await methods.getByRole("button",{name,exact:true,pressed:true}).waitFor();
++  }
++  const cashField=screen.getByLabel("Cash received (₦)");
++  const transferField=screen.getByLabel("Transfer received (₦)");
++  await cashField.waitFor();
++  await transferField.waitFor();
++  assert.equal(await methods.getByRole("button",{pressed:true}).count(),2);
++  await cashField.fill("8000");
++  const remaining=screen.getByText("Left to pay for today’s drinks",{exact:true}).locator("..");
++  await remaining.getByText("₦4,000",{exact:true}).waitFor();
++  await methods.getByRole("button",{name:"Transfer",exact:true,pressed:true}).waitFor();
++  await transferField.fill("4300");
++  await screen.getByLabel("Empty crate the customer took").selectOption(crateB);
++  await screen.getByRole("checkbox",{name:/We still owe the customer.*300.*change/}).click();
++  await remaining.getByText("₦0",{exact:true}).waitFor();
++  await screen.getByRole("button",{name:/^Review · Collect/}).click();
++  await screen.getByText("No deposit or old-debt payment.",{exact:true}).waitFor();
++  assert.equal(sql(`select count(*) from public.sales where business_id='${depot}'`),"0");
++  await button("Continue to save").click();
++  let dropped=false;
++  const match=url=>url.pathname===route;
++  const intercept=async exchange=>{
++    if(dropped||exchange.request().method()!=="POST"||!exchange.request().headers()["next-action"])
++      return exchange.continue();
++    const rsp=await exchange.fetch();
++    assert.equal(rsp.status(),200);
++    dropped=true;
++    return exchange.abort("failed");
++  };
++  await page.route(match,intercept);
++  await button("Confirm & save sale").click();
++  await screen.getByRole("button",{name:"Check Sale",exact:true}).waitFor();
++  await page.unroute(match,intercept);
++  assert.equal(dropped,true);
++  // Freeze new writes before recovering the already committed owner receipt.
++  sql("update private.issued_crate_checkout_release_gate set enabled=false where singleton");
++  const paused=await client.rpc("owner_issued_crate_checkout_capability",{p_business_id:depot});
++  assert.ifError(paused.error); assert.equal(paused.data.canRecord,false); assert.equal(paused.data.canReadReceipt,true);
++  await page.reload();
++  await screen.getByRole("button",{name:"Check Sale",exact:true}).click();
++  await page.getByRole("heading",{name:"Sale already recorded",exact:true}).waitFor();
++  await page.getByText("1 × 12-pocket",{exact:true}).waitFor();
++  await page.getByText("Change we still owe",{exact:true}).locator("..").getByText("₦300",{exact:true}).waitFor();
++  const confirmed=JSON.parse(sql(`select json_build_object(
++    'sales',(select count(*) from public.sales where business_id='${depot}'),
++    'old_debt',(select amount from public.money_owed where customer_id='${customer}'),
++    'change_owed',(select amount from private.unpaid_sale_change_receipts where business_id='${depot}'),
++    'crate_stock',(select quantity from public.empty_crate_stock where business_id='${depot}' and crate_type_id='${crateB}'),
++    'crates_owed',(select quantity from public.crate_obligations where business_id='${depot}' and customer_id='${customer}' and crate_type_id='${crateB}'),
++    'bottles_owed',(select sum(quantity) from public.bottle_obligations where business_id='${depot}' and customer_id='${customer}'),
++    'debt_payments',(select count(*) from public.customer_payments where business_id='${depot}'))`));
++  assert.deepEqual(confirmed,{sales:1,old_debt:7200,change_owed:300,crate_stock:2,crates_owed:1,bottles_owed:18,debt_payments:0});
++  const receiptLink=page.getByRole("link",{name:"View original receipt",exact:true});
++  await receiptLink.click();
++  await page.waitForURL(url=>url.pathname.startsWith(route+"/") && url.pathname.endsWith("/receipt"));
++  const receiptFacts=page.getByRole("region",{name:"Crate and change at checkout",exact:true});
++  await receiptFacts.getByText("Change still owed at checkout",{exact:true}).waitFor();
++  await receiptFacts.getByText("₦300",{exact:true}).waitFor();
++  await receiptFacts.getByText("1 × 12-pocket",{exact:true}).waitFor();
++  assert.equal(sql(`select count(*) from public.sales where business_id='${depot}'`),"1");
++  const anonymous=await browser.newPage();
++  await anonymous.goto(page.url());
++  await anonymous.waitForURL(url=>url.pathname.startsWith("/sign-in"));
++  assert.equal(await anonymous.getByRole("region",{name:"Crate and change at checkout",exact:true}).count(),0);
++  await anonymous.close();
++  const foreign=createClient(api,env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
++  assert.ifError((await foreign.auth.signInWithPassword({email:otherEmail,password:otherPassword})).error);
++  const foreignCap=await foreign.rpc("owner_issued_crate_checkout_capability",{p_business_id:depot});
++  assert.ifError(foreignCap.error);assert.deepEqual(foreignCap.data,{canRecord:false,canReadReceipt:false});
++  const requestId=sql(`select request_id from public.sales where business_id=${depot}'`);
++  assert.match(requestId,/^[0-9a-f-]{36}$/);
++  const foreignRead=await foreign.rpc("owner_read_issued_crate_checkout_receipt",{p_business_id:depot,p_request_id:requestId});
++  assert.equal(foreignRead.error?.code,"42501");assert.equal(foreignRead.data,null);
++  console.log("PASS: signed normal-route save and paused-write recovery; isolated two-owner receipt; exactly one sale.");
++}finally{
++  await browser?.close();
++  child.kill("SIGTERM");
++}
+diff --git a/src/app/businesses/[businessId]/sales/[saleId]/receipt/page.tsx b/src/app/businesses/[businessId]/sales/[saleId]/receipt/page.tsx
+index fbf7c54f15ca37cc785bd6bd1544f309f17ccb05..906bde0b20ffafca1dc9cd04bc18ff41bdaaa8c6 100644
+--- a/src/app/businesses/[businessId]/sales/[saleId]/receipt/page.tsx
++++ b/src/app/businesses/[businessId]/sales/[saleId]/receipt/page.tsx
+@@ -1,3 +1,4 @@
++import { readDepotIssuedCrateCapability } from "@/lib/businesses/sales-availability";
+ import { canRehearseIssuedCrateSale, readIssuedCrateOwnerReceipt } from "@/domain/depot-issued-crate-recovery";
+ import { randomUUID } from "node:crypto";
+ import { businessDateInLagos } from "@/domain/opening-business-date";
+@@ -72,16 +73,27 @@ export default async function BusinessSaleReceiptPage({
+   const accountValue=hasSnapshot && detail && typeof detail==="object" && !Array.isArray(detail) ? detail.account : null;
+   const account=readCheckoutAccountReceipt(accountValue,sale.total_amount,sale.paid_amount);
+   if (accountValue!=null&&!account) throw new Error("Could not verify the saved previous balance.");
+-  const issuedFacts = sale.request_id && sale.receipt_status === "valid" && canRehearseIssuedCrateSale({
++  const testIssuedReceipt = canRehearseIssuedCrateSale({
+     businessId,
+     disposable: process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
+     supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL,
+     ci: process.env.GITHUB_ACTIONS,
+     writes: process.env.DEPOTFLOW_ISSUED_CRATE_E2E_WRITE,
+-  }) ? await supabase.rpc("check_business_sale_change_and_extra_crate", {
+-    p_business_id: businessId, p_request_id: sale.request_id,
+-  }).then(({ data, error }) =>
+-    readIssuedCrateOwnerReceipt(error ? null : data, sale.id, sale.paid_amount)) : null;
++  });
++  const receiptRequestId = sale.receipt_status === "valid" ? sale.request_id : null;
++  const readIssuedFacts = async (requestId: string) => {
++    if (!testIssuedReceipt && !(await readDepotIssuedCrateCapability(supabase,businessId)).canReadReceipt) return null;
++    const args={p_business_id:businessId,p_request_id:requestId};
++    try {
++      const {data,error}=testIssuedReceipt
++        ? await supabase.rpc("check_business_sale_change_and_extra_crate",args)
++        : await supabase.rpc("owner_read_issued_crate_checkout_receipt",args);
++      return readIssuedCrateOwnerReceipt(error ? null : data,sale.id,sale.paid_amount);
++    } catch {
++      return null;
++    }
++  };
++  const issuedFacts = receiptRequestId ? await readIssuedFacts(receiptRequestId) : null;
+   const deposit=readDepositReceiptPayment({
+     total:sale.total_amount,paid:sale.paid_amount,balance:sale.total_amount-sale.paid_amount,deposit:savedDeposit,priorBalancePaid:account?.paidOld,
+   });
+diff --git a/src/app/businesses/[businessId]/sales/actions.ts b/src/app/businesses/[businessId]/sales/actions.ts
+index 70394690190de6d767c3ad73744ca053b1dab4a2..6e15e9f9cd579a203f4946c61155fcd9df3b4c31 100644
+--- a/src/app/businesses/[businessId]/sales/actions.ts
++++ b/src/app/businesses/[businessId]/sales/actions.ts
+@@ -1,5 +1,5 @@
+ "use server";
+-import { readDepotCheckoutPriceVersion, readEmptiesSettlementAvailability } from "@/lib/businesses/sales-availability";
++import { readDepotCheckoutPriceVersion, readDepotIssuedCrateCapability, readEmptiesSettlementAvailability } from "@/lib/businesses/sales-availability";
+ import { revalidatePath } from "next/cache";
+ import { createClient } from "@/lib/supabase/server";
+ import { checkoutDeposit, depositCheckoutIssueText, readCheckoutDepositRates, readSavedDeposit, type ReviewedDeposit, type SavedDeposit } from "@/domain/checkout-deposit";
+@@ -28,7 +28,7 @@ type Input = {
+   emptiesSettlement?: "owe-this-sale";
+   deposit?: ReviewedDeposit & { method: DrinkMethod; intent?: "one-off" };
+   previous?: { opening: number; amount: number; method: DrinkMethod };
+-  /** Exact explicit cash and crate choices, accepted only by the isolated rehearsal. */
++  /** Exact explicit cash and crate choices, accepted only by the scoped owner writer or disposable rehearsal. */
+   issuedCrate?: ConfirmedIssuedCrate;
+ };
+ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+@@ -68,11 +68,13 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse>
+       input.previous.amount <= 0 || input.previous.amount > input.previous.opening || !isDrinkMethod(input.previous.method)))
+     return unresolved("Check the previous-balance payment before recording this sale.");
+   const issued=readConfirmedIssuedCrate(input.issuedCrate);
+-  if (input.issuedCrate!==undefined && (!issued || !canRehearseIssuedCrateSale({
++  if (input.issuedCrate!==undefined && !issued)
++    return unresolved("Check the original crate and change before continuing.");
++  const issuedRehearsal=Boolean(issued && canRehearseIssuedCrateSale({
+         businessId:input.businessId,disposable:process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
+         supabaseUrl:process.env.NEXT_PUBLIC_SUPABASE_URL,ci:process.env.GITHUB_ACTIONS,
+         writes:process.env.DEPOTFLOW_ISSUED_CRATE_E2E_WRITE,
+-      }))) return unresolved("This exact crate-and-change sale is only available in the disposable rehearsal.");
++      }));
+   const split = input.paymentMethod === "mixed" ? readSplitDrinkPayment(input.tenders,input.paid) : null;
+   if ((input.paymentMethod === "mixed" && !split) || (input.paymentMethod !== "mixed" && input.tenders !== undefined))
+     return unresolved("Check that the split payments add up to the amount paid for drinks.");
+@@ -89,6 +91,9 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse>
+     return unresolved("This depot is not available for sales on this account.");
+   }
+ 
++  if (issued && !issuedRehearsal && !(await readDepotIssuedCrateCapability(supabase,input.businessId)).canRecord)
++    return unresolved("Crate and change checkout is unavailable. Keep the original sale to check its status.");
++
+   // The recovery RPC and its write fence are installed by one migration.
+   // Never reach the old writer if the app deploys ahead of that migration.
+   const statusArgs = { p_business_id: input.businessId, p_request_id: input.requestId };
+@@ -336,13 +341,13 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse>
+         split[0].amount!==issuedArgs.p_received_cash-issuedArgs.p_change_owed ||
+         split[1].amount!==issuedArgs.p_received_transfer)
+       return rejectBeforeWrite("The split amounts and unpaid change no longer match the reviewed sale.");
+-    const status=await supabase.rpc("check_business_sale_change_and_extra_crate",statusArgs);
++    const status=await supabase.rpc(issuedRehearsal?"check_business_sale_change_and_extra_crate":"owner_read_issued_crate_checkout_receipt",statusArgs);
+     if (status.error || !status.data || typeof status.data!=="object" ||
+         Array.isArray(status.data) || status.data.status!=="unknown")
+       return unresolved("Check the original crate and change receipt before starting another sale.");
+   }
+   const {data,error}=issuedArgs
+-    ? await supabase.rpc("save_business_sale_with_change_and_extra_crate",{
++    ? await supabase.rpc(issuedRehearsal?"save_business_sale_with_change_and_extra_crate":"owner_save_issued_crate_checkout",{
+       ...issuedArgs,p_lines:rpcLines,p_returned_bottles:actual.bottles,
+     })
+     : walkIn
+diff --git a/src/app/businesses/[businessId]/sales/issued-crate-rehearsal-actions.ts b/src/app/businesses/[businessId]/sales/issued-crate-rehearsal-actions.ts
+index 3d5b936600ce14f54c64a9185c332d678774c2c0..63d2b1fec0257155d7a49893c199a4ec91cb73c6 100644
+--- a/src/app/businesses/[businessId]/sales/issued-crate-rehearsal-actions.ts
++++ b/src/app/businesses/[businessId]/sales/issued-crate-rehearsal-actions.ts
+@@ -2,7 +2,7 @@
+ 
+ import { canRehearseIssuedCrateSale, readIssuedCrateSaleRecovery } from "@/domain/depot-issued-crate-recovery";
+ import { isUuid } from "@/domain/ids";
+-import { prepareIssuedCrateRehearsalSale, sharedDepotReceiptPath } from "@/domain/shared-depot-checkout";
++import { prepareIssuedCrateRehearsalSale, reviewedIssuedCrateDraft, sharedDepotReceiptPath } from "@/domain/shared-depot-checkout";
+ import type { SaleDraft } from "@/domain/sale-builder";
+ import { saveBusinessSale } from "./actions";
+ import { createClient } from "@/lib/supabase/server";
+@@ -64,3 +64,44 @@ export async function saveIssuedCrateSaleRehearsal(
+     return {error:result.message,code:result.kind==="rejected"?"sale_not_saved":"save_uncertain"} as const;
+   } catch { return uncertain; }
+ }
++
++
++/** The signed owner route does not use the raw rehearsal RPCs. There is no
++ * ordinary-save fallback for an attempted crate and unpaid-change sale. */
++export async function saveIssuedCrateSale(
++  scope:{businessId:string;sessionOwnerId:string},requestId:string,draft:SaleDraft,
++) {
++  try {
++    const input=prepareIssuedCrateRehearsalSale(scope,requestId,draft);
++    const result=await saveBusinessSale(input);
++    if (result.kind==="saved") return {recovered:{saleId:result.sale.id,newlySaved:true}} as const;
++    return {error:result.message,code:result.kind==="rejected"?"sale_not_saved":"save_uncertain"} as const;
++  } catch {
++    return {error:"Check the original sale before trying it again.",code:"save_uncertain"} as const;
++  }
++}
++
++export async function recoverIssuedCrateSale(
++  scope:{businessId:string;sessionOwnerId:string},requestId:string,draft:SaleDraft,
++) {
++  const uncertain={error:"The original crate and change receipt could not be confirmed.",code:"save_uncertain"} as const;
++  if(!scope || !draft || !isUuid(scope.businessId) || !isUuid(scope.sessionOwnerId) || !isUuid(requestId)) return uncertain;
++  try {
++    const reviewed=reviewedIssuedCrateDraft(draft);
++    if(!reviewed) return uncertain;
++    const supabase=await createClient();
++    const {data:{user},error:authError}=await supabase.auth.getUser();
++    if(authError||user?.id!==scope.sessionOwnerId) return uncertain;
++    const {data,error}=await supabase.rpc("owner_read_issued_crate_checkout_receipt",{
++      p_business_id:scope.businessId,p_request_id:requestId,
++    });
++    if(error) return uncertain;
++    const exact=readIssuedCrateSaleRecovery(data,{
++      ...reviewed.crate,amount:reviewed.change.changeOwed,
++      receivedCash:Number(reviewed.crate.cashReceived),receivedTransfer:Number(reviewed.crate.transferReceived),
++    });
++    return exact ? {recovered:{saleId:exact.saleId,confirmedCrateAndChange:{
++      changeOwed:exact.unpaidCashChange.amount,pocketCount:exact.extraEmptyCrate.pocketCount,
++    }}} as const : uncertain;
++  } catch { return uncertain; }
++}
+diff --git a/src/app/businesses/[businessId]/sales/original-checkout-rehearsal.tsx b/src/app/businesses/[businessId]/sales/original-checkout-rehearsal.tsx
+index 23b3e2fb1e02a10594bec54503db5d49c0338aa3..5876aebb0dc6a47578dff198259cc9beb97c57de 100644
+--- a/src/app/businesses/[businessId]/sales/original-checkout-rehearsal.tsx
++++ b/src/app/businesses/[businessId]/sales/original-checkout-rehearsal.tsx
+@@ -11,7 +11,7 @@ import type { CheckoutRuntime } from "@/components/checkout-runtime";
+ import { requestSharedDepotBalance,requestSharedDepotReview } from "@/domain/shared-depot-review";
+ import type { SaleCatalog } from "@/domain/sale-builder";
+ import type { CheckoutDepositRates } from "@/domain/checkout-deposit";
+-import { recoverIssuedCrateSaleRehearsal, saveIssuedCrateSaleRehearsal } from "./issued-crate-rehearsal-actions";
++import { recoverIssuedCrateSale, recoverIssuedCrateSaleRehearsal, saveIssuedCrateSale, saveIssuedCrateSaleRehearsal } from "./issued-crate-rehearsal-actions";
+ import { reviewedIssuedCrateDraft } from "@/domain/shared-depot-checkout";
+ import { saveOriginalCheckoutRehearsal,recoverOriginalCheckoutRehearsal,saveOriginalDepotPilotSale,recoverOriginalDepotPilotSale,closeMissingOriginalDepotPilotSale } from "./shared-checkout-actions";
+ 
+@@ -33,7 +33,8 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
+       exactPriceVersion: exactPriceVersion ?? undefined,
+       initialDepositRates:depositRates,
+       optionalDepositEnabled:(pilot||crateRehearsal)&&optionalDepositEnabled,
+-      issuedCrates:crateRehearsal?issuedCrates:undefined,
++      issuedCrates,
++      requireIssuedCrateForRehearsal:crateRehearsal,
+       rememberBlockedRetailPrice:pilot ? (productId)=>rememberBlockedRetailPrice(businessId,productId,sessionOwnerId) : undefined,
+       refreshDepositPrices: async () => (await requestSharedDepotReview(scope,null)).depositRates,
+       refreshSaleCatalog:async()=>({catalog:(await requestSharedDepotReview(scope,null)).catalog}),
+@@ -55,8 +56,10 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
+       },
+       saveSale:canWrite ? (requestId,draft,confirmed)=>crateRehearsal
+         ? saveIssuedCrateSaleRehearsal(scope,requestId,draft)
++        : pilot&&draft.issuedCrate!==undefined ? saveIssuedCrateSale(scope,requestId,draft)
+         : save(scope,requestId,draft,confirmed) : noWrite,
+       recoverSale:canWrite ? async (requestId,draft)=>{
++        if (pilot&&draft.issuedCrate!==undefined) return recoverIssuedCrateSale(scope,requestId,draft);
+         if (!crateRehearsal) return recover(scope,requestId,draft.optionalDepositKey!==undefined);
+         const held=reviewedIssuedCrateDraft(draft);
+         if (!held) return {error:"Review the original crate and change details.",code:"save_uncertain"};
+@@ -66,7 +69,9 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
+         return replay.kind==="saved" ? {recovered:{saleId:replay.saleId,confirmedCrateAndChange:{changeOwed:replay.unpaidCashChange.amount,pocketCount:replay.extraEmptyCrate.pocketCount}}} :
+           {error:"The original crate and change receipt could not be confirmed.",code:"save_uncertain"};
+       } : noWrite,
+-      closeMissingSale:pilot ? (requestId,draft)=>closeMissingOriginalDepotPilotSale(scope,requestId,draft.optionalDepositKey!==undefined) : undefined,
++      closeMissingSale:pilot ? async (requestId,draft)=>draft.issuedCrate!==undefined
++        ? {error:"Check the original crate and change receipt before starting another sale.",code:"save_uncertain"}
++        : closeMissingOriginalDepotPilotSale(scope,requestId,draft.optionalDepositKey!==undefined) : undefined,
+       splitEnabled:canWrite,
+       multiEnabled:canWrite,
+       links:{
+@@ -112,7 +117,10 @@ export function PausedOriginalCheckoutRehearsal({businessId,sessionOwnerId,pilot
+         setMessage("");
+         try {
+           const recover=pilot?recoverOriginalDepotPilotSale:recoverOriginalCheckoutRehearsal;
+-          const result=await recover({businessId,sessionOwnerId},resumeId,sales.state.active?.draft.optionalDepositKey!==undefined);
++          const draft=sales.state.active?.draft;
++          const result=pilot&&draft&&draft.issuedCrate!==undefined
++            ? await recoverIssuedCrateSale({businessId,sessionOwnerId},resumeId,draft)
++            : await recover({businessId,sessionOwnerId},resumeId,draft?.optionalDepositKey!==undefined);
+           if("recovered" in result && result.recovered) {
+             setReceiptId(result.recovered.saleId);
+             // Keep the original reference after failed cleanup rather than replacing it.
+diff --git a/src/app/businesses/[businessId]/sales/page.tsx b/src/app/businesses/[businessId]/sales/page.tsx
+index 6e82a4a00e77b7d2ceec706bbe8ad0200e919cd7..6909d203b5abbde85962c8a83bb6e1bd0db09217 100644
+--- a/src/app/businesses/[businessId]/sales/page.tsx
++++ b/src/app/businesses/[businessId]/sales/page.tsx
+@@ -1,5 +1,5 @@
+ import { EXACT_CHECKOUT_PRICE_VERSION } from "@/domain/exact-checkout-review";
+-import { readDepotCheckoutPriceVersion,readEmptiesSettlementAvailability } from "@/lib/businesses/sales-availability";
++import { readDepotCheckoutPriceVersion,readDepotIssuedCrateCapability,readEmptiesSettlementAvailability } from "@/lib/businesses/sales-availability";
+ import { getDepotPageSession, readDepotPageMemberships, readPageOriginalPilotAccess, readPageSalesReadiness } from "@/lib/businesses/depot-page-session";
+ import Link from "next/link";
+ import { notFound, redirect } from "next/navigation";
+@@ -75,17 +75,19 @@ export default async function BusinessSalesPage({params,searchParams}:{
+     </section>;
+   }
+ 
+-  const [checkout,liveExact,optionalDepositEnabled]=await Promise.all([
++  const [checkout,liveExact,optionalDepositEnabled,issuedRelease]=await Promise.all([
+     loadDepotCheckoutCatalogue(supabase,businessId),
+     pilot==="ready" ? readDepotCheckoutPriceVersion(supabase,businessId) : null,
+     readEmptiesSettlementAvailability(supabase,businessId),
++    pilot==="ready" && !rehearse ? readDepotIssuedCrateCapability(supabase,businessId) : null,
+   ]);
+   if(checkout.kind==="unavailable") return checkoutUnavailable(checkout.message);
+   const {catalog,depositRates}=checkout;
+ 
+   if(pilot==="ready"&&(!catalog.products.length||!catalog.customers.length))
+     return checkoutUnavailable("Add available drinks and a customer before recording a sale.");
+-  const issuedStock=allowIssuedCrate&&issuedAccess==="ready" ? await supabase.from("empty_crate_stock")
++  const releaseCrates=pilot==="ready" && liveExact===null && optionalDepositEnabled && issuedRelease?.canRecord===true;
++  const issuedStock=(allowIssuedCrate&&issuedAccess==="ready") || releaseCrates ? await supabase.from("empty_crate_stock")
+     .select("crate_type_id,quantity,crate_types!empty_crate_stock_crate_type_id_fkey(name,pocket_count,empty_family,business_id,is_legacy)")
+     .eq("business_id",businessId).gt("quantity",0) : undefined;
+   if(allowIssuedCrate&&(!issuedStock||issuedStock.error))
+@@ -98,7 +100,7 @@ export default async function BusinessSalesPage({params,searchParams}:{
+   });
+   if(rehearse||pilot==="ready") return <OriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId}
+     businessName={business.business_name} catalog={catalog} depositRates={depositRates}
+-    allowSyntheticWrite={allowSyntheticWrite} issuedCrates={issuedCrates} optionalDepositEnabled={optionalDepositEnabled} exactPriceVersion={liveExact ?? (allowSyntheticWrite&&search.exactPricing==="1"&&process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true" ? EXACT_CHECKOUT_PRICE_VERSION : undefined)} pilot={pilot==="ready"} initiallyShowPaused={pilot==="ready" && search.paused==="1"}/>;
++    allowSyntheticWrite={allowSyntheticWrite} issuedCrates={allowIssuedCrate||issuedCrates?.length?issuedCrates:undefined} optionalDepositEnabled={optionalDepositEnabled} exactPriceVersion={liveExact ?? (allowSyntheticWrite&&search.exactPricing==="1"&&process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true" ? EXACT_CHECKOUT_PRICE_VERSION : undefined)} pilot={pilot==="ready"} initiallyShowPaused={pilot==="ready" && search.paused==="1"}/>;
+ 
+   return <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
+     <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
+diff --git a/src/components/checkout-runtime.ts b/src/components/checkout-runtime.ts
+index f0d522f7f164335e4e3a4efc980aabe085acc575..fbd194315060a997b05bca6ef23430f542c80f1e 100644
+--- a/src/components/checkout-runtime.ts
++++ b/src/components/checkout-runtime.ts
+@@ -25,8 +25,9 @@ export type CheckoutRuntime = {
+   /** Rehearsal must never claim a request ID or show a save control. */
+   readOnly?: boolean;
+   optionalDepositEnabled?: boolean;
+-  /** Available only in the signed disposable crate rehearsal. */
++  /** Exact depot crate stock allowed for the issued-crate checkout option. */
+   issuedCrates?: (IssuedCrateSelection & {name:string})[];
++  requireIssuedCrateForRehearsal?: boolean;
+   /** Current exact checkout is available only in the isolated rehearsal. */
+   exactPricing?: boolean;
+   exactPriceVersion?: ExactCheckoutPriceVersion;
+diff --git a/src/components/sale-builder.tsx b/src/components/sale-builder.tsx
+index 965de0ed4600533b11cea2ce0ed9e93e289eb009..3ae0d8b5a9cf0e6823003883f16fdfd014b27c8e 100644
+--- a/src/components/sale-builder.tsx
++++ b/src/components/sale-builder.tsx
+@@ -1,4 +1,5 @@
+ "use client";
++import { issuedCrateReviewIssue } from "@/domain/depot-issued-crate-review-policy";
+ import { businessDateInLagos } from "@/domain/opening-business-date";
+ import { SetupNewCustomerForm } from "@/components/setup-new-customer-form";
+ import { WALK_IN, walkInPaymentMessage } from "@/domain/walk-in-sale";
+@@ -727,7 +728,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+   const debtErrorMessage = debtError?.key === debtKey ? debtError.message : "";
+   const debtChecking = Boolean(debtKey && oldDebt?.key !== debtKey && !debtErrorMessage);
+   const oldDebtAmount = debtKey && oldDebt?.key === debtKey ? oldDebt.amount : null;
+-  const [selectedExtraCrate,setSelectedExtraCrate]=useState("");
++  const [extraCrateChoice,setExtraCrateChoice]=useState<{draftId:string;crateTypeId:string}|null>(null);
++  const selectedExtraCrate=activeId!==null && extraCrateChoice?.draftId===activeId ? extraCrateChoice.crateTypeId : "";
+   const pickedExtraCrate=runtime.issuedCrates?.find(c=>c.crateTypeId===(draft.issuedCrate?.crateTypeId??selectedExtraCrate));
+   const candidateIssuedChange=runtime.issuedCrates && draft.paymentMode==="multi" && draft.oldDebtPaid==="0" &&
+     draft.multiMethods.length===2 && draft.multiMethods.includes("cash") && draft.multiMethods.includes("transfer")
+@@ -857,9 +859,13 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+     splitEntryIssue: splitEntry?.issue || (splitEntryNeedsSync
+       ? "Use the received Cash + Transfer amount to update this unfinished sale." : null),
+   });
+-  const paymentIssue = runtime.issuedCrates && (!owesThisSale || !issuedChange)
+-    ? {message:"For this test sale, choose to owe the empties and confirm the outgoing crate and change owed.",target:"sale-issued-extra-crate" as const}
+-    : draft.paymentMode === "multi"
++  const cratePaymentIssue = issuedCrateReviewIssue({
++    available:Boolean(runtime.issuedCrates?.length) && draft.paymentMode==="multi",
++    requiredForRehearsal:runtime.requireIssuedCrateForRehearsal===true,
++    selected:Boolean(selectedExtraCrate) || draft.issuedCrate!==undefined,
++    complete:Boolean(owesThisSale&&issuedChange),
++  });
++  const paymentIssue = cratePaymentIssue ?? (draft.paymentMode === "multi"
+     ? !multiEnabled
+       ? { message: "Multiple payment methods are temporarily unavailable. Pause this sale until they return.", target: "sale-method" as const }
+       : multiEntry?.issue
+@@ -867,7 +873,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+         : multiEntryNeedsSync
+           ? { message: "Check the money received before continuing.", target: "sale-split-payment" as const }
+           : basePaymentIssue
+-    : basePaymentIssue;
++    : basePaymentIssue);
+   const navigationBusy = pending || reviewBusy;
+   const reviewKey = saleSaveConfirmationKey(draft, oldDebtAmount, reviewTotal);
+   const depositConfirmationKey=depotDeposit.state==="ready"&&depotDepositMethod
+@@ -2500,7 +2506,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+                 aria-label="Separate empty crate and change" className="mt-3 space-y-2 rounded-xl border border-stone-200 p-3">
+                 <label htmlFor="extra-crate-choice" className="block font-semibold">Empty crate the customer took</label>
+                 <select id="extra-crate-choice" className="min-h-11 w-full" value={pickedExtraCrate?.crateTypeId??""} onChange={event=>{
+-                  setSelectedExtraCrate(event.target.value); update({issuedCrate:undefined});
++                  setExtraCrateChoice(activeId!==null ? {draftId:activeId,crateTypeId:event.target.value} : null);
++                  update({issuedCrate:undefined});
+                 }}>
+                   <option value="">Choose a crate</option>
+                   {runtime.issuedCrates.map(crate=><option key={crate.crateTypeId} value={crate.crateTypeId}>{crate.name} · {crate.pocketCount} pockets</option>)}
+diff --git a/src/domain/depot-issued-crate-review-policy.test.ts b/src/domain/depot-issued-crate-review-policy.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..2d03622132691eaf1575e08bc4fae8fce3e07bdf
+--- /dev/null
++++ b/src/domain/depot-issued-crate-review-policy.test.ts
+@@ -0,0 +1,20 @@
++import assert from "node:assert/strict";
++import test from "node:test";
++import { issuedCrateReviewIssue } from "./depot-issued-crate-review-policy.ts";
++
++const ordinary = {available:true,requiredForRehearsal:false,selected:false,complete:false};
++
++test("a depot with the feature and a depot without it keep ordinary checkout", () => {
++  assert.equal(issuedCrateReviewIssue(ordinary), null);
++  assert.equal(issuedCrateReviewIssue({...ordinary,available:false}), null);
++});
++
++test("a confirmed or selected crate cannot silently become an ordinary sale", () => {
++  assert.equal(issuedCrateReviewIssue({...ordinary,selected:true})?.target, "sale-issued-extra-crate");
++  assert.equal(issuedCrateReviewIssue({...ordinary,selected:true,complete:true}), null);
++  assert.equal(issuedCrateReviewIssue({...ordinary,selected:true,complete:true,available:false})?.target, "sale-method");
++});
++
++test("the disposable rehearsal still requires the intended checkout path", () => {
++  assert.equal(issuedCrateReviewIssue({...ordinary,requiredForRehearsal:true})?.target, "sale-issued-extra-crate");
++});
+diff --git a/src/domain/depot-issued-crate-review-policy.ts b/src/domain/depot-issued-crate-review-policy.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ca3192188a61ab209b1f556fa9f2b7e82b7eb0ad
+--- /dev/null
++++ b/src/domain/depot-issued-crate-review-policy.ts
+@@ -0,0 +1,21 @@
++/** A rehearsal must exercise the crate path. A production checkout keeps it
++ * optional, but cannot silently discard an existing crate-and-change intent. */
++export function issuedCrateReviewIssue({
++  available, requiredForRehearsal, selected, complete,
++}: {
++  available: boolean;
++  requiredForRehearsal: boolean;
++  selected: boolean;
++  complete: boolean;
++}): {message:string;target:"sale-issued-extra-crate"|"sale-method"}|null {
++  if (!requiredForRehearsal && !selected) return null;
++  if (!available) return {
++    message:"Crate and change checkout is unavailable. Pause this sale to keep its details.",
++    target:"sale-method",
++  };
++  if (complete) return null;
++  return {
++    message:"Choose to owe the empties and confirm the outgoing crate and change owed.",
++    target:"sale-issued-extra-crate",
++  };
++}
+diff --git a/src/domain/issued-crate-release-capability.ts b/src/domain/issued-crate-release-capability.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..b3133ca2a0f0188b32fa025623a43da3e5851fc9
+--- /dev/null
++++ b/src/domain/issued-crate-release-capability.ts
+@@ -0,0 +1,19 @@
++export type IssuedCrateCapability = Readonly<{
++  canRecord: boolean;
++  canReadReceipt: boolean;
++}>;
++
++/** A capability is only UI availability. The signed writer still takes its
++ * own current database lease. Fail closed when the RPC is absent or malformed. */
++export function readIssuedCrateCapability(result: {
++  data: unknown;
++  error: unknown;
++}): IssuedCrateCapability {
++  const data=result?.data;
++  const unavailable={canRecord:false,canReadReceipt:false};
++  if(result?.error || !data || typeof data!=="object" || Array.isArray(data)) return unavailable;
++  const {canRecord,canReadReceipt,writerContract}=data as Record<string,unknown>;
++  if(typeof canReadReceipt!=="boolean" || typeof canRecord!=="boolean" ||
++      (canRecord&&!canReadReceipt)) return unavailable;
++  return {canRecord:canRecord&&writerContract==="owner-issued-legacy-v1",canReadReceipt};
++}
+diff --git a/src/lib/businesses/sales-availability.ts b/src/lib/businesses/sales-availability.ts
+index 03595727367db9a15ebb15f2b1c04fb49d5c104d..0251e99a6ac1a83b662ab85496faf052dbe7ff31 100644
+--- a/src/lib/businesses/sales-availability.ts
++++ b/src/lib/businesses/sales-availability.ts
+@@ -2,6 +2,7 @@ import "server-only";
+ 
+ import { randomUUID } from "node:crypto";
+ import { EXACT_CHECKOUT_PRICE_VERSION, LEGACY_BASKET_PRICE_VERSION, type ExactCheckoutPriceVersion } from "@/domain/exact-checkout-review";
++import { readIssuedCrateCapability } from "@/domain/issued-crate-release-capability";
+ import { isUuid } from "@/domain/ids";
+ import type { createClient } from "@/lib/supabase/server";
+ 
+@@ -85,3 +86,16 @@ export async function readEmptiesSettlementAvailability(
+     return false;
+   }
+ }
++
++
++/** Use the signed owner client; an absent migration must not break older depots. */
++export async function readDepotIssuedCrateCapability(client:SupabaseClient,businessId:string) {
++  try {
++    if (isUuid(businessId)) {
++      return readIssuedCrateCapability(await client.rpc("owner_issued_crate_checkout_capability", {p_business_id:businessId}));
++    }
++  } catch {
++    // This is an optional capability, not the ordinary checkout gate.
++  }
++  return {canRecord:false,canReadReceipt:false};
++}
+diff --git a/src/types/database.ts b/src/types/database.ts
+index 49d45e509f163a6d59182a9c7857fbeca44566e2..0c8788642cde0f7c68902207c77d4ba70cd9d53c 100644
+--- a/src/types/database.ts
++++ b/src/types/database.ts
+@@ -1380,6 +1380,14 @@ export type Database = {
+         };
+         Returns: Json;
+       };
++      owner_issued_crate_checkout_capability: {
++        Args: { p_business_id: string };
++        Returns: Json;
++      };
++      owner_read_issued_crate_checkout_receipt: {
++        Args: { p_business_id: string; p_request_id: string };
++        Returns: Json;
++      };
+       owner_empties_settlement_available: {
+         Args: { p_business_id: string };
+         Returns: boolean;
+@@ -1453,6 +1461,13 @@ export type Database = {
+           p_crate_family: string; p_reviewed_crate_stock: number }
+         Returns: Json
+       }
++      owner_save_issued_crate_checkout: {
++        Args: { p_business_id: string; p_request_id: string; p_customer_id: string; p_business_date: string;
++          p_sale_paid: number; p_lines: Json; p_returned_bottles: Json; p_received_cash: number;
++          p_received_transfer: number; p_change_owed: number; p_crate_type_id: string; p_crate_pockets: number;
++          p_crate_family: string; p_reviewed_crate_stock: number }
++        Returns: Json
++      }
+       check_business_sale_change_and_extra_crate: {
+         Args: { p_business_id: string; p_request_id: string }
+         Returns: Json
+diff --git a/validation/issued-crate-release/candidate-bind-issued-crate-release-gate.sql b/validation/issued-crate-release/candidate-bind-issued-crate-release-gate.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..b3a2ee69c0945404d0225a5befe507e62ac2ec54
+--- /dev/null
++++ b/validation/issued-crate-release/candidate-bind-issued-crate-release-gate.sql
+@@ -0,0 +1,18 @@
++-- Review-only and rollback-only, pinned to the proven disposable combined writer.
++-- No role grants, no enabled row, and no patch to the owner receipt recovery RPC.
++begin;
++set local lock_timeout = '5s';
++set local statement_timeout = '60s';
++do $gate$
++declare
++ target regprocedure := 'public.save_business_sale_with_change_and_extra_crate(uuid,uuid,uuid,date,integer,jsonb,jsonb,integer,integer,integer,uuid,integer,text,integer)'::regprocedure;
++ definition text := pg_catalog.pg_get_functiondef(target);
++ anchor constant text := E'\nbegin\n if actor is null or p_business_id is null';
++ added constant text := E'\nbegin\n if private.lock_issued_crate_checkout_release(p_business_id) is distinct from true then\n   raise exception using errcode=''42501'',message=''Issued crate checkout is paused for this depot.'';\n end if;\n if actor is null or p_business_id is null';
++begin
++ if pg_catalog.md5(definition) is distinct from '79749924606a7f8c066b7f3565999215'
++    or (length(definition)-length(replace(definition,anchor,'')))/length(anchor)<>1
++ then raise exception 'Combined writer changed; review exact schema and writer definition'; end if;
++ execute replace(definition,anchor,added);
++end $gate$;
++rollback;
+diff --git a/validation/issued-crate-release/candidate-issued-crate-release-gate.sql b/validation/issued-crate-release/candidate-issued-crate-release-gate.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..7c30aa74a96b55d154c3ce520635d7bb9eec2b0c
+--- /dev/null
++++ b/validation/issued-crate-release/candidate-issued-crate-release-gate.sql
+@@ -0,0 +1,40 @@
++-- Review-only. Default empty and inaccessible. Not a migration or a writer.
++begin;
++set local lock_timeout = '5s';
++set local statement_timeout = '60s';
++
++create table private.issued_crate_checkout_release_gate (
++  singleton boolean primary key default true check (singleton),
++  business_id uuid not null references private.businesses(id) on delete restrict,
++  enabled boolean not null default false,
++  pricing_contract text check (pricing_contract='legacy-v1')
++);
++alter table private.issued_crate_checkout_release_gate enable row level security;
++revoke all on private.issued_crate_checkout_release_gate from public, anon, authenticated, service_role;
++
++-- Only the exact active depot owner can take a fresh write lease. The caller
++-- still must invoke the original sale/empties authority and writer unchanged.
++-- Do not call this function from read-only receipt or recovery actions.
++create function private.lock_issued_crate_checkout_release(p_business_id uuid)
++returns boolean language plpgsql volatile security definer set search_path = '' as $fn$
++begin
++  if auth.uid() is null or p_business_id is null then return false; end if;
++  perform 1
++    from private.business_memberships m
++    join private.businesses b on b.id=m.business_id
++   where b.id=p_business_id and m.user_id=auth.uid()
++     and m.status='active' and m.member_kind='owner'
++     and b.status='active' and b.legacy_singleton is null
++     for share of m,b;
++  if not found then return false; end if;
++  if not private.lock_full_checkout_pilot(p_business_id) then return false; end if;
++  if not private.lock_empties_settlement_checkout_pilot(p_business_id) then return false; end if;
++  perform 1 from private.issued_crate_checkout_release_gate
++    where singleton and enabled and business_id=p_business_id
++    for share;
++  return found;
++end $fn$;
++revoke all on function private.lock_issued_crate_checkout_release(uuid)
++  from public, anon, authenticated, service_role;
++
++rollback;
+diff --git a/validation/issued-crate-release/candidate-issued-crate-release-reads.sql b/validation/issued-crate-release/candidate-issued-crate-release-reads.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..f7e6571641268740e413632890566c39576a20ca
+--- /dev/null
++++ b/validation/issued-crate-release/candidate-issued-crate-release-reads.sql
+@@ -0,0 +1,99 @@
++-- Review-only SQL. No scope row, activation, raw writer grant, or public receipt.
++begin;
++set local lock_timeout='5s';
++set local statement_timeout='60s';
++
++create function private.issued_crate_receipt_in_scope(p_business_id uuid)
++returns boolean language sql stable security definer set search_path='' as $readscope$
++  select auth.uid() is not null and exists (
++    select 1 from private.issued_crate_checkout_release_gate g
++    join private.businesses b on b.id=g.business_id
++    join private.business_memberships m on m.business_id=b.id
++    where g.singleton and b.id=p_business_id and b.status='active' and b.legacy_singleton is null
++      and m.user_id=auth.uid() and m.status='active' and m.member_kind='owner'
++  );
++$readscope$;
++revoke all on function private.issued_crate_receipt_in_scope(uuid) from public, anon, authenticated, service_role;
++
++-- This rollout is deliberately legacy-only. Absent current evidence does not
++-- mean legacy is safe. Until signed exact-price parity is tested, allow only
++-- an affirmatively disabled exact-price gate, even if used by another depot.
++create function private.issued_crate_legacy_pricing_ready(p_business_id uuid,p_lock boolean)
++returns boolean language plpgsql volatile security definer set search_path='' as $pricing$
++declare off boolean;
++begin
++  if pg_catalog.to_regclass('private.exact_checkout_gate') is null then return false; end if;
++  if not exists (select 1 from private.issued_crate_checkout_release_gate g
++    where g.singleton and g.business_id=p_business_id and g.enabled
++      and g.pricing_contract='legacy-v1') then return false; end if;
++  if p_lock then
++    select e.enabled is false into off from private.exact_checkout_gate e
++      where e.singleton for share;
++  else
++    select e.enabled is false into off from private.exact_checkout_gate e where e.singleton;
++  end if;
++  return coalesce(off,false);
++end
++$pricing$;
++revoke all on function private.issued_crate_legacy_pricing_ready(uuid,boolean) from public,anon,authenticated,service_role;
++
++create function public.owner_save_issued_crate_checkout(
++ p_business_id uuid,p_request_id uuid,p_customer_id uuid,p_business_date date,p_sale_paid integer,
++ p_lines jsonb,p_returned_bottles jsonb,p_received_cash integer,p_received_transfer integer,p_change_owed integer,
++ p_crate_type_id uuid,p_crate_pockets integer,p_crate_family text,p_reviewed_crate_stock integer
++) returns jsonb language plpgsql volatile security definer set search_path='' as $ownerwrite$
++begin
++  if private.lock_issued_crate_checkout_release(p_business_id) is distinct from true then
++    raise exception using errcode='42501',message='Issued crate checkout is paused for this depot.';
++  end if;
++  if private.issued_crate_legacy_pricing_ready(p_business_id,true) is distinct from true
++    or pg_catalog.jsonb_typeof(p_lines) is distinct from 'array'
++    or exists(select 1 from pg_catalog.jsonb_array_elements(p_lines) l
++      where l ?| array['mode','priceVersion','quotedTotalKobo']) then
++    raise exception using errcode='42501',message='Issued crate checkout cannot verify the pricing mode.';
++  end if;
++  return public.save_business_sale_with_change_and_extra_crate(
++    p_business_id,p_request_id,p_customer_id,p_business_date,p_sale_paid,p_lines,p_returned_bottles,
++    p_received_cash,p_received_transfer,p_change_owed,p_crate_type_id,p_crate_pockets,p_crate_family,p_reviewed_crate_stock
++  );
++end
++$ownerwrite$;
++revoke all on function public.owner_save_issued_crate_checkout(uuid,uuid,uuid,date,integer,jsonb,jsonb,integer,integer,integer,uuid,integer,text,integer)
++  from public,anon,authenticated,service_role;
++grant execute on function public.owner_save_issued_crate_checkout(uuid,uuid,uuid,date,integer,jsonb,jsonb,integer,integer,integer,uuid,integer,text,integer)
++  to authenticated;
++revoke all on function public.save_business_sale_with_change_and_extra_crate(uuid,uuid,uuid,date,integer,jsonb,jsonb,integer,integer,integer,uuid,integer,text,integer)
++  from public,anon,authenticated,service_role;
++
++create function public.owner_issued_crate_checkout_capability(p_business_id uuid)
++returns jsonb language sql stable security definer set search_path='' as $cap$
++  select case when not private.issued_crate_receipt_in_scope(p_business_id)
++    then pg_catalog.jsonb_build_object('canRecord',false,'canReadReceipt',false)
++    else pg_catalog.jsonb_build_object('canReadReceipt',true,'writerContract','owner-issued-legacy-v1','canRecord',
++      private.full_checkout_pilot_allowed(p_business_id)
++      and exists(select 1 from private.empties_settlement_checkout_pilot e
++        where e.business_id=p_business_id and e.enabled)
++      and private.issued_crate_legacy_pricing_ready(p_business_id,false))
++  end;
++$cap$;
++revoke all on function public.owner_issued_crate_checkout_capability(uuid)
++  from public, anon, authenticated, service_role;
++grant execute on function public.owner_issued_crate_checkout_capability(uuid) to authenticated;
++
++create function public.owner_read_issued_crate_checkout_receipt(p_business_id uuid,p_request_id uuid)
++returns jsonb language plpgsql volatile security definer set search_path='' as $ownerread$
++begin
++  if p_request_id is null or not private.issued_crate_receipt_in_scope(p_business_id)
++  then raise exception using errcode='42501',message='Could not read this depot receipt.'; end if;
++  -- Existing authorized status read uses p_close=false and preserves already committed receipts.
++  return public.check_business_sale_change_and_extra_crate(p_business_id,p_request_id);
++end;
++$ownerread$;
++revoke all on function public.owner_read_issued_crate_checkout_receipt(uuid,uuid)
++  from public, anon, authenticated, service_role;
++grant execute on function public.owner_read_issued_crate_checkout_receipt(uuid,uuid) to authenticated;
++-- Only the scoped owner reader is externally callable in this release.
++revoke all on function public.check_business_sale_change_and_extra_crate(uuid,uuid)
++  from public,anon,authenticated,service_role;
++
++rollback;
