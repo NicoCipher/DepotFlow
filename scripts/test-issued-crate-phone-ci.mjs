@@ -122,22 +122,22 @@ try{
   await page.route(checkoutScripts,holdScripts);
   const screen=page.getByRole("region",{name:"Original checkout rehearsal"});
   const button=name=>screen.getByRole("button",{name,exact:true});
-  const customer=screen.getByRole("button",{name:/Fixture buyer/});
+  const customerButton=screen.getByRole("button",{name:/Fixture buyer/});
   try {
     const response=await page.goto(app+route+"?rehearseOriginal=1",{waitUntil:"commit"});
     assert.equal(response.status(),200);
     await screen.getByText("Synthetic sales only.",{exact:false}).waitFor();
-    await customer.waitFor();
+    await customerButton.waitFor();
     assert.ok(heldScripts>0,"Checkout scripts must be held for the cold-load proof");
-    assert.equal(await customer.isEnabled(),false,"An unhydrated customer choice must not appear enabled");
+    assert.equal(await customerButton.isEnabled(),false,"An unhydrated customer choice must not appear enabled");
   } finally {
     releaseScripts();
   }
   await page.waitForLoadState("load");
   await page.unroute(checkoutScripts,holdScripts);
   await screen.locator('[data-sale-draft][aria-busy="false"]').waitFor();
-  assert.equal(await customer.isEnabled(),true);
-  await customer.click();
+  assert.equal(await customerButton.isEnabled(),true);
+  await customerButton.click();
   await screen.getByRole("group",{name:"Pricing for the next drink"}).waitFor();
   console.log("PASS: cold checkout enables the first customer tap only when ready");
   await screen.getByRole("button",{name:/^Wholesale\b/}).click();
