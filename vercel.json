@@ -6,7 +6,8 @@
   "git": {
     "deploymentEnabled": {
       "rehearsal/issued-crate-phone-checkout": false,
-      "rehearsal/issued-crate-owner-release": false
+      "rehearsal/issued-crate-owner-release": false,
+      "rehearsal/issued-crate-owner-exact": false
     }
   }
 }
