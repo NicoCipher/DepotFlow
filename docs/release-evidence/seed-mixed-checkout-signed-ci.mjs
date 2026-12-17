@@ -33,21 +33,25 @@ const full=read("supabase/tests/business-browser/verify_checkout_recovery_releas
 assert.equal(full.split(anchor).length,2);
 sql(full.split(anchor)[0]+"\ncommit;");
 sql(read("docs/release-evidence/candidate-mixed-mode-stock-preflight.sql"));
+const depot="a7300000-0000-4000-9000-000000000001";
+const rpcFence=`or current_setting('depotflow.mixed_sale_rehearsal',true) is distinct from 'disposable-writer-fit-v1'
+       or p_business_id::text is distinct from current_setting('depotflow.mixed_sale_rehearsal_depot',true)`;
+const rehearsal=read("docs/release-evidence/rehearse-mixed-mode-existing-checkout.sql");
+// Replace only the local replay's session flag with the fixed synthetic
+// depot. The disposable server's REST sessions have no such flags, and
+// its managed Postgres role may not set configuration on a function.
+// The common writer's membership, price, and stock gates remain unchanged.
+assert.equal(rehearsal.split(rpcFence).length,2);
+const signedRehearsal=rehearsal.replace(rpcFence,
+  `or p_business_id is distinct from '${depot}'::uuid`);
 sql(`
   select set_config('depotflow.mixed_sale_rehearsal','disposable-writer-fit-v1',false);
-  ${read("docs/release-evidence/rehearse-mixed-mode-existing-checkout.sql")}
+  ${signedRehearsal}
 `);
-const depot="a7300000-0000-4000-9000-000000000001";
 sql(`
   update private.business_sales_gate set enabled=true,pilot_business_id='${depot}' where singleton;
   update private.exact_checkout_gate set enabled=true,business_id='${depot}',price_version='exact-naira10-per-line-v4' where singleton;
   update private.business_selection_gate set enabled=true where singleton;
-  -- psql's setup connection is not the REST worker's connection.
-  -- Scope the two test settings to this one RPC call in the disposable instance.
-  alter function public.save_business_sale_v2(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb)
-    set "depotflow.mixed_sale_rehearsal" to 'disposable-writer-fit-v1';
-  alter function public.save_business_sale_v2(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb)
-    set "depotflow.mixed_sale_rehearsal_depot" to '${depot}';
   notify pgrst, 'reload schema';
 `);
 assert.equal(sql(`select count(*) from public.sales where business_id='${depot}';`).trim(),"0");
