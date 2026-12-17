@@ -131,6 +131,17 @@ jobs:
           set +a
           export NEXT_PUBLIC_SUPABASE_URL="${API_URL}"
           export NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="${PUBLISHABLE_KEY}"
+          if [[ "${GITHUB_HEAD_REF:-}" == "test/depotflow-mixed-cart-signed" ]]; then
+            test "${API_URL}" = "http://127.0.0.1:54321"
+            test "${DB_URL}" = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+            fixture='src/app/businesses/[businessId]/mixed-cart-fixture'
+            test ! -e "$fixture"
+            mkdir "$fixture"
+            trap 'rm -f "$fixture/page.tsx" "$fixture/mixed-cart-mobile-fixture.tsx"; rmdir "$fixture"' EXIT
+            cp docs/release-evidence/mixed-cart-signed-fixture-page.tsx "$fixture/page.tsx"
+            cp docs/release-evidence/mixed-cart-mobile-fixture.tsx "$fixture/"
+            export DEPOTFLOW_MIXED_CART_SIGNED_FIXTURE=1
+          fi
           node scripts/test-business-owner-browser.mjs
       - name: Exercise signed Android setup with isolated Auth and DB
         timeout-minutes: 3

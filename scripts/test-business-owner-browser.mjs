@@ -1690,6 +1690,42 @@ try {
   const businessB = await registerDepot(ownerBPage, owners[1].name, owners[1].address, owners[1].phone);
   assert.notEqual(businessA, businessB, "Owners were assigned the same business ID");
 
+  if (process.env.DEPOTFLOW_MIXED_CART_SIGNED_FIXTURE === "1") {
+    // Optional rehearsal: fixture route is copied into the throwaway checkout only.
+    assertLoopback();
+    const fixturePath = APP + `/businesses/${businessA}/mixed-cart-fixture`;
+    assert.match(businessA, /^[0-9a-f-]{36}$/);
+    const count = () => sql(`select count(*) from public.sales where business_id='${businessA}'`);
+    const before = count();
+    const anonymous = await browser.newContext();
+    try {
+      const anonymousPage = await anonymous.newPage();
+      await anonymousPage.goto(fixturePath);
+      await anonymousPage.waitForURL("**/sign-in?**");
+      assert.equal(await anonymousPage.getByRole("heading", { name: "Mixed sale test" }).count(), 0);
+    } finally {
+      await anonymous.close();
+    }
+    await page.goto(fixturePath);
+    await page.getByRole("heading", { name: "Mixed sale test" }).waitFor();
+    await page.getByRole("button", { name: "Add line", exact: true }).click();
+    await page.getByText("Retail bottles: 1", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Select wholesale", exact: true }).click();
+    await page.getByRole("button", { name: "Add line", exact: true }).click();
+    await page.getByText("Wholesale crates: 1", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Store test draft", exact: true }).click();
+    await page.goto(fixturePath + "?depot=other");
+    await page.getByRole("button", { name: "Restore test draft", exact: true }).click();
+    await page.getByText("Retail bottles: 1", { exact: true }).waitFor();
+    await page.getByText("Wholesale crates: 1", { exact: true }).waitFor();
+    const denied = await ownerBPage.goto(fixturePath);
+    assert.equal(denied?.status(), 404, "Owner B must not reach Owner A's mixed fixture");
+    assert.equal(await ownerBPage.getByRole("heading", { name: "Mixed sale test" }).count(), 0);
+    assert.equal(count(), before, "Read-only fixture must never record a sale");
+    console.log("PASS: signed mixed-cart fixture is owner scoped, query-override proof and read-only.");
+  }
+
+
   await ownerBPage.goto(APP + "/businesses");
   await ownerBPage.getByText(owners[1].name, { exact: true }).waitFor();
   assert.equal(await ownerBPage.getByText(owners[0].name, { exact: true }).count(), 0,
