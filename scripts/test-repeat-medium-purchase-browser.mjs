@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { verifyPausedReturnReceiptPostgrest } from "../docs/release-evidence/paused-return-recovery/verify-postgrest.mjs";
 import { verifyPausedReturnPhone } from "../docs/release-evidence/paused-return-recovery/verify-phone.mjs";
 import { verifySignedHomeTotalsLoading } from "./fixtures/verify-home-totals-loading.mjs";
+import { verifySignedHomeAttentionFailure } from "./fixtures/verify-home-attention-failure.mjs";
 
 const base = "http://127.0.0.1:3000";
 const api = "http://127.0.0.1:54321";
@@ -329,6 +330,7 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient, foreig
   console.log("PASS: one Android purchase adds Big Ice, sealed Amstel and a stocked returnable; one declared complete Guinness return leaves once, and retry after a lost response recovers the same receipt.");
   const depotHome = `${base}/businesses/${depot}`;
   await verifySignedHomeTotalsLoading(page,depotHome,homeTotalsControl);
+  await verifySignedHomeAttentionFailure(page,depotHome,homeTotalsControl);
   assert.equal((await page.goto(`${depotHome}/stock`)).status(),200);
   const stockItem=page.getByRole("list",{name:"Drinks on hand",exact:true})
     .getByRole("listitem").filter({has:page.getByRole("heading",{name:"Medium Heineken",exact:true})});
