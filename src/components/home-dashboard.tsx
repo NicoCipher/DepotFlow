@@ -217,9 +217,9 @@ async function DepotTodayMoney({ today, ...props }: Omit<Parameters<typeof Money
   return <MoneyHighlights {...props} snapshot={await today}/>;
 }
 
-export function DepotDashboard({ businessId, businessName, ownerId, canResume, dayLabel, canSell, canSwitch, today, canReceive, canPay, canIntake, firstPriceCount = 0, retailPriceCount = 0, lowStockCount = null }: {
+export function DepotDashboard({ businessId, businessName, ownerId, canResume, dayLabel, canSell, canSwitch, today, canReceive, canPay, canIntake, firstPriceCount = 0, retailPriceCount = 0, lowStockCount = null, attentionStatus = null }: {
   businessId: string; businessName: string; ownerId: string; canResume: boolean; dayLabel: string; canSell: boolean; canSwitch: boolean; today: Promise<TodaySales | null>;
-  canReceive: boolean; canPay: boolean; canIntake: boolean; firstPriceCount?: number; retailPriceCount?: number; lowStockCount?: number | null;
+  canReceive: boolean; canPay: boolean; canIntake: boolean; firstPriceCount?: number; retailPriceCount?: number; lowStockCount?: number | null; attentionStatus?: string | null;
 }) {
   const base = `/businesses/${businessId}`;
   const targets: HomeTargets = depotHomeActionTargets(base,{ canReceive, canPay, canIntake, firstPriceCount });
@@ -238,7 +238,11 @@ export function DepotDashboard({ businessId, businessName, ownerId, canResume, d
             href:`${base}/prices/manage?unit=bottle&retailPending=1` }] : []),
           ...(lowStockCount !== null && lowStockCount > 0 ? [{id:"low-stock", icon:"box" as const, title:"Low stock", action:"Check low stock", amount:lowStockCount,
             note:`${lowStockCount} ${lowStockCount===1?"drink":"drinks"} at one crate or less`, href:`${base}/stock?filter=low#stock-drinks`}] : []),
-        ]}/></>}
+        ]}/>
+      {attentionStatus && <p role="status" className="rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-700">
+        {attentionStatus}
+      </p>}
+    </>}
     money={<Suspense fallback={<MoneyHighlights {...money} snapshot={null} loading/>}>
       <DepotTodayMoney {...money} today={today}/>
     </Suspense>}

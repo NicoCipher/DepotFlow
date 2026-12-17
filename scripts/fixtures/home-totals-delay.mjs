@@ -18,13 +18,26 @@ assert.equal(process.env.DB_URL,"postgresql://postgres:postgres@127.0.0.1:54322/
 assert.match(process.env.RUNNER_TEMP,/^\/home\/runner\/.+/);
 assert.equal(control?.replace(/depotflow-home-[A-Za-z0-9]{6}$/,""),process.env.RUNNER_TEMP+"/");
 const armed=join(control,"hold"), observed=join(control,"observed");
+const failLowStock=join(control,"fail-low-stock"), observedLowStock=join(control,"observed-low-stock");
 const fetchActual=globalThis.fetch.bind(globalThis);
 globalThis.fetch=async (input,init)=>{
   const response=await fetchActual(input,init);
-  if(!existsSync(armed))return response;
+  if(!existsSync(armed) && !existsSync(failLowStock))return response;
   const url=new URL(input instanceof Request?input.url:input);
   const method=init?.method??(input instanceof Request?input.method:"GET");
-  if(method==="GET" && url.origin===api && url.pathname==="/rest/v1/sales" &&
+  if(existsSync(failLowStock) && method==="GET" && url.origin===api && url.pathname==="/rest/v1/products" &&
+    url.searchParams.get("select")==="id,business_id,is_active,bottles_returnable,bottles_per_crate,stock!stock_product_id_fkey(product_id,total_bottles)" &&
+    url.searchParams.get("business_id")==="eq."+depot &&
+    url.searchParams.get("is_active")==="eq.true" &&
+    url.searchParams.get("bottles_returnable")==="eq.true" &&
+    url.searchParams.get("limit")==="250"){
+    assert.ok(response.ok,"The real synthetic low-stock response must be successful before fault injection");
+    writeFileSync(observedLowStock,"GET only\n",{mode:0o600});
+    return new Response(JSON.stringify({message:"Synthetic low-stock response failure"}),{
+      status:503,headers:{"content-type":"application/json"},
+    });
+  }
+  if(existsSync(armed) && method==="GET" && url.origin===api && url.pathname==="/rest/v1/sales" &&
     url.searchParams.get("select")==="business_id,total_amount,paid_amount" &&
     url.searchParams.get("business_id")==="eq."+depot &&
     url.searchParams.get("receipt_status")==="eq.valid" &&
