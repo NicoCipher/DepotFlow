@@ -1446,6 +1446,17 @@ export type Database = {
         Args: { p_business_id: string; p_request_id: string; p_close?: boolean }
         Returns: Json
       }
+      save_business_sale_with_change_and_extra_crate: {
+        Args: { p_business_id: string; p_request_id: string; p_customer_id: string; p_business_date: string;
+          p_sale_paid: number; p_lines: Json; p_returned_bottles: Json; p_received_cash: number;
+          p_received_transfer: number; p_change_owed: number; p_crate_type_id: string; p_crate_pockets: number;
+          p_crate_family: string; p_reviewed_crate_stock: number }
+        Returns: Json
+      }
+      check_business_sale_change_and_extra_crate: {
+        Args: { p_business_id: string; p_request_id: string }
+        Returns: Json
+      }
       check_business_sale_request: {
         Args: { p_business_id: string; p_request_id: string; p_close?: boolean }
         Returns: Json

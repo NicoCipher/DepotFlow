@@ -8,6 +8,7 @@ import { businessDateInLagos } from "@/domain/opening-business-date";
 import { loadDepotCheckoutCatalogue } from "@/lib/businesses/checkout-catalogue";
 import { BusinessCheckout } from "./business-checkout";
 import { OriginalCheckoutRehearsal,PausedOriginalCheckoutRehearsal } from "./original-checkout-rehearsal";
+import { canRehearseIssuedCrateSale } from "@/domain/depot-issued-crate-recovery";
 import { canRehearseOriginalCheckout,canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
 
 export default async function BusinessSalesPage({params,searchParams}:{
@@ -30,10 +31,16 @@ export default async function BusinessSalesPage({params,searchParams}:{
     process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,process.env.NEXT_PUBLIC_SUPABASE_URL);
   const allowSyntheticWrite=rehearse&&canWriteOriginalCheckoutRehearsal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
     process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,businessId);
+  const allowIssuedCrate=rehearse&&canRehearseIssuedCrateSale({
+    businessId,disposable:process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
+    supabaseUrl:process.env.NEXT_PUBLIC_SUPABASE_URL,ci:process.env.GITHUB_ACTIONS,
+    writes:process.env.DEPOTFLOW_ISSUED_CRATE_E2E_WRITE,
+  });
   // The database is the release authority. Do not depend on a public
   // Vercel environment flag that can drift from the tenant write gate.
   const pilot=rehearse?"not_selected":await readPageOriginalPilotAccess(supabase,businessId);
-  const readiness=pilot==="ready"?"ready":pilot==="paused"?"sales_off":pilot==="unavailable"?"recovery_unavailable":await readPageSalesReadiness(supabase,businessId);
+  const issuedAccess=allowIssuedCrate ? await readPageOriginalPilotAccess(supabase,businessId) : null;
+  const readiness=issuedAccess==="ready"?"ready":pilot==="ready"?"ready":pilot==="paused"?"sales_off":pilot==="unavailable"?"recovery_unavailable":await readPageSalesReadiness(supabase,businessId);
   if (readiness !== "ready") {
     if(allowSyntheticWrite||pilot==="paused") return <PausedOriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId}
       pilot={pilot==="paused"} key={accountDepotKey}/>;
@@ -78,9 +85,20 @@ export default async function BusinessSalesPage({params,searchParams}:{
 
   if(pilot==="ready"&&(!catalog.products.length||!catalog.customers.length))
     return checkoutUnavailable("Add available drinks and a customer before recording a sale.");
+  const issuedStock=allowIssuedCrate&&issuedAccess==="ready" ? await supabase.from("empty_crate_stock")
+    .select("crate_type_id,quantity,crate_types!empty_crate_stock_crate_type_id_fkey(name,pocket_count,empty_family,business_id,is_legacy)")
+    .eq("business_id",businessId).gt("quantity",0) : undefined;
+  if(allowIssuedCrate&&(!issuedStock||issuedStock.error))
+    return checkoutUnavailable("The test crate inventory did not load.");
+  const issuedCrates=issuedStock?.data?.flatMap(row=>{
+    const c=row.crate_types;
+    return row.crate_type_id&&c&&c.business_id===businessId&&!c.is_legacy&&c.pocket_count&&c.empty_family
+      ? [{crateTypeId:row.crate_type_id,pocketCount:c.pocket_count,family:c.empty_family,observedStock:row.quantity,name:c.name}]
+      : [];
+  });
   if(rehearse||pilot==="ready") return <OriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId}
     businessName={business.business_name} catalog={catalog} depositRates={depositRates}
-    allowSyntheticWrite={allowSyntheticWrite} optionalDepositEnabled={optionalDepositEnabled} exactPriceVersion={liveExact ?? (allowSyntheticWrite&&search.exactPricing==="1"&&process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true" ? EXACT_CHECKOUT_PRICE_VERSION : undefined)} pilot={pilot==="ready"} initiallyShowPaused={pilot==="ready" && search.paused==="1"}/>;
+    allowSyntheticWrite={allowSyntheticWrite} issuedCrates={issuedCrates} optionalDepositEnabled={optionalDepositEnabled} exactPriceVersion={liveExact ?? (allowSyntheticWrite&&search.exactPricing==="1"&&process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true" ? EXACT_CHECKOUT_PRICE_VERSION : undefined)} pilot={pilot==="ready"} initiallyShowPaused={pilot==="ready" && search.paused==="1"}/>;
 
   return <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
     <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>

@@ -1,4 +1,6 @@
 import { isUuid } from "./ids.ts";
+import { previewCheckoutChangeOwed } from "./checkout-change-owed.ts";
+import { readConfirmedIssuedCrate } from "./depot-issued-crate-checkout.ts";
 import { allocateMultiTender } from "./multi-tenders.ts";
 import { allocateSplitTender, MAX_TENDER_NAIRA } from "./sale-tenders.ts";
 import { WALK_IN, walkInPaymentMessage } from "./walk-in-sale.ts";
@@ -56,6 +58,7 @@ export function prepareSharedDepotSale(
   exactPricing=false,
   allowOneOff=false,
 ) {
+  if (draft.issuedCrate !== undefined) throw new Error("Use the exact reviewed crate and change flow for this sale.");
   const {businessId,sessionOwnerId}=scope;
   const choseOneOff = draft.optionalDepositKey !== undefined;
   const oneOff = confirmed?.deposit?.intent === "one-off";
@@ -147,4 +150,36 @@ export function prepareSharedDepotSale(
 export function sharedDepotReceiptPath(businessId:string,saleId:string) {
   if(!isUuid(businessId)||!isUuid(saleId)) throw new Error("The depot receipt could not be verified.");
   return `/businesses/${businessId}/sales/${saleId}/receipt`;
+}
+
+
+export function reviewedIssuedCrateDraft(draft:SaleDraft) {
+  const crate=readConfirmedIssuedCrate(draft.issuedCrate);
+  if (!crate || draft.oweEmptiesKey!==crate.emptiesKey || draft.optionalDepositKey!==undefined ||
+      draft.paymentMode!=="multi" || draft.oldDebtPaid!=="0" ||
+      draft.multiMethods.length!==2 || !draft.multiMethods.includes("cash") ||
+      !draft.multiMethods.includes("transfer") ||
+      draft.multiReceived.cash!==crate.cashReceived || draft.multiReceived.transfer!==crate.transferReceived) return null;
+  const total=reviewedTotal(draft.lines);
+  const change=previewCheckoutChangeOwed({methods:draft.multiMethods,received:draft.multiReceived,
+    towardOldDebt:draft.multiOldDebt,namedCustomer:isUuid(draft.customerId),changeStillOwed:true,saleTotal:total ?? 0});
+  if (!change || change.salePaid!==Number(draft.paid)) return null;
+  const cash=change.saleTenders.find(leg=>leg.method==="cash")?.saleAmount ?? 0;
+  const transfer=change.saleTenders.find(leg=>leg.method==="transfer")?.saleAmount ?? 0;
+  if (cash<=0 || transfer<=0) return null;
+  return {crate,change,cash,transfer};
+}
+
+export function prepareIssuedCrateRehearsalSale(
+ scope:{businessId:string;sessionOwnerId:string},requestId:string,draft:SaleDraft,
+) {
+  const ready=reviewedIssuedCrateDraft(draft);
+  if (!ready) throw new Error("Review the crate, split payments and change owed again.");
+  // Use the ordinary review validator only on the two amounts actually applied
+  // to the drinks. The original gross payment remains attached to the request.
+  const input=prepareSharedDepotSale(scope,requestId,{
+    ...draft,issuedCrate:undefined,oweEmptiesKey:undefined,
+    multiReceived:{...draft.multiReceived,cash:String(ready.cash)},
+  },{});
+  return {...input,emptiesSettlement:"owe-this-sale" as const,issuedCrate:ready.crate};
 }

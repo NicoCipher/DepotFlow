@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { prepareSharedDepotSale, readDepotSaleQuantity, sharedDepotReceiptPath } from "./shared-depot-checkout.ts";
+import { prepareIssuedCrateRehearsalSale, prepareSharedDepotSale, readDepotSaleQuantity, sharedDepotReceiptPath } from "./shared-depot-checkout.ts";
 import { emptySaleDraft, type SaleDraft } from "./sale-builder.ts";
 
 const id=(suffix:number)=>"a7300000-0000-4000-9000-"+String(suffix).padStart(12,"0");
@@ -154,4 +154,44 @@ test("choosing to owe empties is explicit and doesn't add a deposit payment",()=
   assert.equal(result.emptiesSettlement,"owe-this-sale");
   assert.equal(result.deposit,undefined);
   assert.equal(result.paid,8000);
+});
+
+test("split cash and transfer with old debt is blocked only after choosing to owe empties",()=>{
+  const checkout=draft({
+    lines:[
+      {...recipe,quantity:{crates:0,fraction:2,bottles:0},reviewExpected:{...recipe.reviewExpected!,full:18000,half:9000}},
+      {...recipe,productId:id(7),quantity:{crates:0,fraction:2,bottles:0},
+        reviewExpected:{...recipe.reviewExpected!,full:6000,half:3000,size:12}},
+    ],
+    paid:"12000",oldDebtPaid:"300",paymentMode:"multi",multiMethods:["cash","transfer"],
+    multiReceived:{cash:"8000",transfer:"4300",pos:"0"},
+    multiOldDebt:{cash:"0",transfer:"300",pos:"0"},
+  });
+  const confirmed={previousBalance:7200};
+  const withoutChoice=prepareSharedDepotSale(scope,request,checkout,confirmed,false,true);
+  assert.deepEqual(withoutChoice.tenders,[{method:"cash",amount:8000},{method:"transfer",amount:4000}]);
+  assert.deepEqual(withoutChoice.previous,{opening:7200,amount:300,method:"transfer"});
+  assert.throws(()=>prepareSharedDepotSale(scope,request,{
+    ...checkout,oweEmptiesKey:'["owe-empties-this-sale-v1","synthetic"]',
+  },confirmed,false,true),/Use one payment method for the drinks/);
+});
+
+test("the reviewed crate path keeps gross receipts separate and cannot fall through to an ordinary sale",()=>{
+  const oweEmptiesKey='["owe-empties-this-sale-v1","fixture"]';
+  const held=draft({
+    paymentMode:"multi",paymentMethod:"mixed",multiMethods:["cash","transfer"],
+    multiReceived:{cash:"5400",transfer:"3000",pos:"0"},oweEmptiesKey,
+    issuedCrate:{crateTypeId:id(5),pocketCount:20,family:"IB",observedStock:3,
+      cashReceived:"5400",transferReceived:"3000",changeStillOwed:true,emptiesKey:oweEmptiesKey},
+  });
+  assert.throws(()=>prepareSharedDepotSale(scope,request,held,{}),/exact reviewed crate/);
+  assert.throws(()=>prepareSharedDepotSale(scope,request,{...held,issuedCrate:null},{}),/exact reviewed crate/);
+  const review=prepareIssuedCrateRehearsalSale(scope,request,held);
+  assert.deepEqual(review.tenders,[{method:"cash",amount:5000},{method:"transfer",amount:3000}]);
+  assert.equal(review.issuedCrate.cashReceived,"5400");
+  assert.equal(review.emptiesSettlement,"owe-this-sale");
+  assert.equal(review.previous,undefined);
+  assert.equal(review.deposit,undefined);
+  assert.throws(()=>prepareIssuedCrateRehearsalSale(scope,request,{...held,oweEmptiesKey:null}),/Review the crate/);
+  assert.throws(()=>prepareIssuedCrateRehearsalSale(scope,request,{...held,multiReceived:{...held.multiReceived,cash:"5500"}}),/Review the crate/);
 });

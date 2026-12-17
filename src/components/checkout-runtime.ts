@@ -8,10 +8,16 @@ import {
 import { requestSaleReview, type SaleReviewResult } from "@/domain/sale-review-http";
 import type { ExactCheckoutPriceVersion } from "@/domain/exact-checkout-review";
 import type { ConfirmedDepotPayment } from "@/domain/shared-depot-checkout";
+import type { IssuedCrateSelection } from "@/domain/depot-issued-crate-checkout";
 import type { CheckoutDepositRates } from "@/domain/checkout-deposit";
 
+export type RecoveredCheckoutSale = {  saleId: string;
+  newlySaved?: boolean;
+  confirmedCrateAndChange?: { changeOwed: number; pocketCount: number };
+};
+
 type CheckoutSaveResponse=Awaited<ReturnType<typeof saveSale>> |
-  {recovered:{saleId:string;newlySaved?:boolean};error?:undefined} |
+  {recovered:RecoveredCheckoutSale;error?:undefined} |
   {error:string;code:"sale_not_saved"|"save_uncertain";canCloseMissingRequest?:true};
 
 export type CheckoutRuntime = {
@@ -19,6 +25,8 @@ export type CheckoutRuntime = {
   /** Rehearsal must never claim a request ID or show a save control. */
   readOnly?: boolean;
   optionalDepositEnabled?: boolean;
+  /** Available only in the signed disposable crate rehearsal. */
+  issuedCrates?: (IssuedCrateSelection & {name:string})[];
   /** Current exact checkout is available only in the isolated rehearsal. */
   exactPricing?: boolean;
   exactPriceVersion?: ExactCheckoutPriceVersion;
