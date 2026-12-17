@@ -1,6 +1,6 @@
 diff --git a/scripts/test-issued-crate-owner-release-ci.mjs b/scripts/test-issued-crate-owner-release-ci.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..93a53360e694e316dd45c4fd43d79d6db4f47238
+index 0000000000000000000000000000000000000000..b13b50eecac55e96cc232e3dcfe114bc2099bf8d
 --- /dev/null
 +++ b/scripts/test-issued-crate-owner-release-ci.mjs
 @@ -0,0 +1,256 @@
@@ -251,7 +251,7 @@ index 0000000000000000000000000000000000000000..93a53360e694e316dd45c4fd43d79d6d
 +  assert.ifError((await foreign.auth.signInWithPassword({email:otherEmail,password:otherPassword})).error);
 +  const foreignCap=await foreign.rpc("owner_issued_crate_checkout_capability",{p_business_id:depot});
 +  assert.ifError(foreignCap.error);assert.deepEqual(foreignCap.data,{canRecord:false,canReadReceipt:false});
-+  const requestId=sql(`select request_id from public.sales where business_id=${depot}'`);
++  const requestId=sql(`select request_id from public.sales where business_id='${depot}'`);
 +  assert.match(requestId,/^[0-9a-f-]{36}$/);
 +  const foreignRead=await foreign.rpc("owner_read_issued_crate_checkout_receipt",{p_business_id:depot,p_request_id:requestId});
 +  assert.equal(foreignRead.error?.code,"42501");assert.equal(foreignRead.data,null);
