@@ -110,11 +110,36 @@ try{
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button",{name:"Sign in",exact:true}).click();
   await page.waitForURL(u=>!u.pathname.startsWith("/sign-in"));
-  assert.equal((await page.goto(app+route+"?rehearseOriginal=1")).status(),200);
+  const checkoutScripts=url=>url.origin===app && url.pathname.startsWith("/_next/static/") && url.pathname.endsWith(".js");
+  let releaseScripts;
+  const scriptGate=new Promise(resolve=>{ releaseScripts=resolve; });
+  let heldScripts=0;
+  const holdScripts=async route=>{
+    heldScripts++;
+    await scriptGate;
+    await route.continue();
+  };
+  await page.route(checkoutScripts,holdScripts);
   const screen=page.getByRole("region",{name:"Original checkout rehearsal"});
   const button=name=>screen.getByRole("button",{name,exact:true});
-  await screen.getByText("Synthetic sales only.",{exact:false}).waitFor();
-  await screen.getByRole("button",{name:/Fixture buyer/}).click();
+  const customer=screen.getByRole("button",{name:/Fixture buyer/});
+  try {
+    const response=await page.goto(app+route+"?rehearseOriginal=1",{waitUntil:"commit"});
+    assert.equal(response.status(),200);
+    await screen.getByText("Synthetic sales only.",{exact:false}).waitFor();
+    await customer.waitFor();
+    assert.ok(heldScripts>0,"Checkout scripts must be held for the cold-load proof");
+    assert.equal(await customer.isEnabled(),false,"An unhydrated customer choice must not appear enabled");
+  } finally {
+    releaseScripts();
+  }
+  await page.waitForLoadState("load");
+  await page.unroute(checkoutScripts,holdScripts);
+  await screen.locator('[data-sale-draft][aria-busy="false"]').waitFor();
+  assert.equal(await customer.isEnabled(),true);
+  await customer.click();
+  await screen.getByRole("group",{name:"Pricing for the next drink"}).waitFor();
+  console.log("PASS: cold checkout enables the first customer tap only when ready");
   await screen.getByRole("button",{name:/^Wholesale\b/}).click();
   for(const [name,bottles] of [["Fixture Lager A",12],["Fixture Lager B",6]]){
     await screen.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name}).click();

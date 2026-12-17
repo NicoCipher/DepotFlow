@@ -5,7 +5,7 @@ import { WALK_IN, walkInPaymentMessage } from "@/domain/walk-in-sale";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { isBlockedRetailDrink } from "@/domain/checkout-retail-reminder";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { previewCheckoutChangeOwed } from "@/domain/checkout-change-owed";
 import { originalCheckout, type CheckoutRuntime, type RecoveredCheckoutSale } from "./checkout-runtime";
 import { EXACT_CHECKOUT_PRICE_VERSION, LEGACY_BASKET_PRICE_VERSION } from "@/domain/exact-checkout-review";
@@ -109,7 +109,15 @@ export function CheckoutScreen(props: CheckoutScreenProps) {
   return <CheckoutSurface key={checkoutDraftStorage(props.scope).key} {...props} />;
 }
 
+// Do not let a visible, unhydrated customer choice swallow the first tap.
+const subscribeCheckoutClient = () => () => undefined;
+const checkoutClientSnapshot = () => true;
+const checkoutServerSnapshot = () => false;
+
 function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false}: CheckoutScreenProps) {
+  const checkoutClientReady = useSyncExternalStore(
+    subscribeCheckoutClient, checkoutClientSnapshot, checkoutServerSnapshot,
+  );
   const {ownerId}=scope;
   const {refreshSaleCatalog,saveSale,recoverSale,requestSaleReview,readBalance,links}=runtime;
   const sales = useSaleDrafts(scope);
@@ -1333,8 +1341,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
         </div>
       )}
       <fieldset
-        disabled={shouldDisableSaleDraftControls(step, pending, reviewBusy)}
-        aria-busy={reviewBusy || pending}
+        disabled={!checkoutClientReady || shouldDisableSaleDraftControls(step, pending, reviewBusy)}
+        aria-busy={!checkoutClientReady || reviewBusy || pending}
         aria-label="Sale draft"
         data-sale-draft
         className={(step === "drinks" ? "w-full min-w-0 " : "") + "space-y-3 pb-[calc(1rem_+_var(--customer-keyboard-space,0px))]"}
