@@ -126,11 +126,22 @@ try{
   await button("Let customer owe the empties").click();
   await button("Multiple methods").click();
   const methods=screen.getByRole("group",{name:"Select methods received"});
-  for(const name of ["Cash","Transfer"])await methods.getByRole("button",{name,exact:true}).click();
-  await screen.getByLabel("Cash received (₦)").fill("8000");
+  for(const name of ["Cash","Transfer"]){
+    const method=methods.getByRole("button",{name,exact:true});
+    assert.equal(await method.getAttribute("aria-pressed"),"false");
+    await method.click();
+    await methods.getByRole("button",{name,exact:true,pressed:true}).waitFor();
+  }
+  const cashField=screen.getByLabel("Cash received (₦)");
+  const transferField=screen.getByLabel("Transfer received (₦)");
+  await cashField.waitFor();
+  await transferField.waitFor();
+  assert.equal(await methods.getByRole("button",{pressed:true}).count(),2);
+  await cashField.fill("8000");
   const remaining=screen.getByText("Left to pay for today’s drinks",{exact:true}).locator("..");
   await remaining.getByText("₦4,000",{exact:true}).waitFor();
-  await screen.getByLabel("Transfer received (₦)").fill("4300");
+  await methods.getByRole("button",{name:"Transfer",exact:true,pressed:true}).waitFor();
+  await transferField.fill("4300");
   await screen.getByLabel("Empty crate the customer took").selectOption(crateB);
   await screen.getByRole("checkbox",{name:/We still owe the customer.*300.*change/}).click();
   await remaining.getByText("₦0",{exact:true}).waitFor();
