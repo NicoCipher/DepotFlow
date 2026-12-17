@@ -24,10 +24,29 @@ cleanup() {
 }
 trap 'exit 130' INT
 trap 'exit 143' TERM
+report_listener_failure() {
+  local file="$private_root/listener.failure" bytes pair
+  [[ -f "$file" && ! -L "$file" ]] || return 0
+  bytes=$(stat -c %s "$file") || return 0
+  [[ "$bytes" =~ ^[0-9]{1,3}$ ]] && ((bytes <= 96)) || return 0
+  IFS= read -r pair <"$file" || return 0
+  # Exact length rejects extra lines, trailing bytes and nul filtering.
+  ((bytes == ${#pair}+1)) || return 0
+  case "$pair" in
+    "entry unclassified"|"scope receipt_invalid"|"dependencies sdk_import_failed"|\
+    "origin private_port_unverified"|"origin lease_too_short"|\
+    "local_status record_invalid"|"local_status api_origin_invalid"|"local_status db_origin_invalid"|"local_status key_shape_invalid"|\
+    "fixtures local_client_unavailable"|"fixtures gate_read_failed"|"fixtures signup_enable_failed"|\
+    "fixtures synthetic_owner_rejected"|"fixtures signup_restore_failed"|"fixtures synthetic_depot_rejected"|"fixtures selection_restore_failed"|\
+    "listener lease_unverified"|"listener start_failed"|"listener login_write_failed"|"listener close_failed"|"listener stop_failed")
+      printf 'DEPOTFLOW_SETUP_NODE_FAILED phase=%s reason=%s\n' "${pair%% *}" "${pair#* }" >&3 || true ;;
+  esac
+}
 finish_launch() {
   local status=$?
   if ((status != 0)); then
     printf 'DEPOTFLOW_SETUP_FAILED phase=%s\n' "$launch_phase" >&3 || true
+    if [[ "$launch_phase" == private_listener ]]; then report_listener_failure || true; fi
   fi
   if [[ -n "$private_root" ]]; then cleanup || true; fi
   exit "$status"
@@ -93,7 +112,7 @@ done
 launch_phase=private_listener
 echo "Ephemeral operator folder: $private_root"
 timeout -s TERM 25m "$launch_node" "$proof/codespace-setup-entry.mjs" serve "$scope" "$CODESPACE_NAME" \
-  "$private_root/local-status.env" "$private_root/login.json" 3>&- &
+  "$private_root/local-status.env" "$private_root/login.json" 3>&- 4>"$private_root/listener.failure" &
 app_pid=$!
 wait "$app_pid"
 app_pid=
