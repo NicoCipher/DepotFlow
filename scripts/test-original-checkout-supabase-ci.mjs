@@ -632,7 +632,7 @@ try{
        await input.fill(String(expected-1));
        const quote=surface.getByRole("region",{name:"Refundable deposit",exact:true});
        await quote.getByRole("button",{name:"Let customer owe the empties",exact:true}).waitFor();
-       assert.equal(await quote.getByRole("button",{name:"Continue with deposit",exact:true}).count(),0);
+       assert.equal(await quote.getByRole("button",{name:"Take a deposit",exact:true}).count(),0);
        const why=quote.getByText("Set the deposit price for one missing bottle.",{exact:true});
        assert.equal(await why.isVisible(),true,"Displayed deposit reason: "+(await quote.innerText()).slice(0,260));
        const rateLink=quote.getByRole("link",{name:"Open deposit prices",exact:true});
@@ -1094,7 +1094,7 @@ try{
  await nothingReturned.click();
  await nothingReturned.and(p.locator('[aria-pressed="true"]')).waitFor();
  await countPanel.waitFor({state:"hidden"});
- assert.equal(await screen.getByRole("button",{name:"Continue with deposit",exact:true}).count(),0,
+ assert.equal(await screen.getByRole("button",{name:"Take a deposit",exact:true}).count(),0,
    "Disabled pilot keeps the existing required-deposit checkout button");
  await screen.getByRole("button",{name:"Next: Enter payment"}).click();
  await screen.getByRole("button",{name:"Multiple methods",exact:true}).click();
@@ -2074,7 +2074,7 @@ try{
          await form.getByRole("group",{name:"Empties returned",exact:true})
            .getByRole("button",{name:"Nothing returned",exact:true}).click();
          const takeDeposit=choice==="deposit";
-         await form.getByRole("button",{name:takeDeposit?"Continue with deposit":"Let customer owe the empties",exact:true}).click();
+         await form.getByRole("button",{name:takeDeposit?"Take a deposit":"Let customer owe the empties",exact:true}).click();
          await form.getByRole("group",{name:"How the customer paid"}).getByRole("button",{name:"Cash",exact:true}).click();
          const tender=form.getByLabel(/Received for today's sale/);
          const changeToReturn=form.getByText("Change to give back: "+format(400),{exact:true});
@@ -2325,7 +2325,7 @@ try{
        await form.getByRole("button",{name:"Add to sale",exact:true}).click();
        await form.getByRole("button",{name:"Next: Empty returns",exact:true}).click();
        await form.getByRole("button",{name:"Nothing returned",exact:true}).click();
-       await form.getByRole("button",{name:"Continue with deposit",exact:true}).click();
+       await form.getByRole("button",{name:"Take a deposit",exact:true}).click();
        await form.getByRole("group",{name:"How the customer paid"}).getByRole("button",{name:"Cash",exact:true}).click();
        await form.getByRole("button",{name:"Full",exact:true}).click();
        await form.getByRole("button",{name:/^Review · Collect /}).click();

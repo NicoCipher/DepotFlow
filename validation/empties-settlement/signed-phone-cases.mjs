@@ -30,7 +30,7 @@ export async function checkShortageChoices({
       assert.equal(actual.origin, new URL(appUrl).origin);
       assert.equal(actual.pathname, `/businesses/${depot}/sales`);
       const owe = surface.getByRole("button", { name: "Let customer owe the empties", exact: true });
-      const deposit = surface.getByRole("button", { name: "Continue with deposit", exact: true });
+      const deposit = surface.getByRole("button", { name: "Take a deposit", exact: true });
       const answer = name => surface.getByRole("group", { name: "Empties returned", exact: true })
         .getByRole("button", { name, exact: true });
       await surface.getByRole("heading", { name: "Empties", exact: true }).waitFor();
