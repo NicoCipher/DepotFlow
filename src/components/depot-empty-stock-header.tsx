@@ -10,32 +10,36 @@ const breweries = [
   { code: "GN", name: "Guinness", mark: "G", color: "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200" },
 ] as const;
 
-function DetailList({ label, values }: { label: string; values: EmptyDetail[] | null }) {
+function DetailList({ label, values, packingLinks }: { label: string; values: EmptyDetail[] | null; packingLinks?: ReadonlyMap<string,string> }) {
   return <section aria-label={label}>
     <h3 className="text-sm font-bold">{label}</h3>
     {values === null ? <p className="text-sm text-[var(--review-muted)]">Couldn’t verify this stock. Try reloading.</p> :
       !values.length ? <p className="text-sm text-[var(--review-muted)]">None recorded in stock.</p> :
       <ul className="divide-y divide-[var(--rule)]">
         {values.map(row => <li key={row.id} className="flex gap-2 py-1.5 text-sm">
-          <span className="min-w-0 flex-1 break-words">{row.name}{row.detail && <small className="ml-1 text-[var(--review-muted)]">· {row.detail}</small>}</span>
+          <span className="min-w-0 flex-1 break-words">{row.name}{row.detail && <small className="ml-1 text-[var(--review-muted)]">· {row.detail}</small>}
+            {packingLinks?.has(row.id) && <Link href={packingLinks.get(row.id)!} className="depot-flow-control flex min-h-11 w-fit"
+              prefetch={false} aria-label={`Pack empty sets with ${row.name} bottles`}>Pack empty sets</Link>}
+          </span>
           <strong className="shrink-0 tabular-nums">{row.quantity}</strong>
         </li>)}
       </ul>}
   </section>;
 }
 
-function EmptyDetails({ values }: { values: BreweryEmptyDetails }) {
+function EmptyDetails({ values, packingLinks }: { values: BreweryEmptyDetails; packingLinks?: ReadonlyMap<string,string> }) {
   return <div className="space-y-3 pb-3 pl-11 pr-1">
     <DetailList label="Crates recorded separately" values={values.crates} />
-    <DetailList label="Loose empty bottles" values={values.bottles} />
+    <DetailList label="Loose empty bottles" values={values.bottles} packingLinks={packingLinks} />
   </div>;
 }
 
 export function DepotEmptyStockHeader({
-  stockHref, customerReturnsHref, hasSavedReturns = false, openSavedReturns = false, totals, details, children,
+  stockHref, customerReturnsHref, hasSavedReturns = false, openSavedReturns = false, totals, details, packingLinks, packingRecovery, children,
 }: {
   stockHref: string; customerReturnsHref?: string; hasSavedReturns?: boolean; openSavedReturns?: boolean;
-  totals: BreweryCounts; details?: Record<BreweryCode | "unassigned", BreweryEmptyDetails>; children: ReactNode;
+  totals: BreweryCounts; details?: Record<BreweryCode | "unassigned", BreweryEmptyDetails>;
+  packingLinks?: ReadonlyMap<string,string>; packingRecovery?: ReactNode; children: ReactNode;
 }) {
   return <section className="mx-auto w-full max-w-xl space-y-4 px-1 pb-8">
     <header>
@@ -54,7 +58,7 @@ export function DepotEmptyStockHeader({
             <strong className="text-[1.65rem] font-extrabold leading-none tracking-tight tabular-nums">{totals[row.code] ?? 0}<span className="sr-only"> complete sets</span></strong>
             <CustomerIcon name="chevron" className="size-4 shrink-0 group-open:rotate-90" />
           </summary>
-          <EmptyDetails values={details?.[row.code] ?? { crates:null, bottles:null }} />
+          <EmptyDetails values={details?.[row.code] ?? { crates:null, bottles:null }} packingLinks={packingLinks} />
         </details>)}
       </div>
       <p className="mt-2 text-xs leading-4 text-[var(--review-muted)]">A full crate of empty bottles. Loose empties and anything still owed aren’t counted here.</p>
@@ -64,6 +68,7 @@ export function DepotEmptyStockHeader({
         <summary className="min-h-11 cursor-pointer py-2 text-sm font-bold">Empties without a verified brewery</summary>
         <EmptyDetails values={details.unassigned} />
       </details>}
+    {packingRecovery}
     {customerReturnsHref && <Link href={customerReturnsHref} className="primary flex min-h-11 w-full items-center gap-2.5 px-3.5">
       <CustomerIcon name="empties-return" className="size-5 shrink-0" /> <span className="flex-1">Record returned crates</span>
       <CustomerIcon name="chevron" className="size-4 shrink-0" />
