@@ -8,7 +8,8 @@
       "fix/checkout-crate-change": false,
       "fix/checkout-existing-crate-balance": false,
       "chore/remove-unused-list-components": false,
-      "chore/remove-unused-empties-code": false
+      "chore/remove-unused-empties-code": false,
+      "chore/remove-unused-starter-icons": false
     }
   }
 }
