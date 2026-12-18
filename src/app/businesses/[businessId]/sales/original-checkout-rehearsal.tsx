@@ -14,8 +14,8 @@ import type { CheckoutDepositRates } from "@/domain/checkout-deposit";
 import { closeMissingIssuedCrateSale, recoverIssuedCrateSale, saveIssuedCrateSale } from "./issued-crate-actions";
 import { saveOriginalCheckoutRehearsal,recoverOriginalCheckoutRehearsal,saveOriginalDepotPilotSale,recoverOriginalDepotPilotSale,closeMissingOriginalDepotPilotSale } from "./shared-checkout-actions";
 
-export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite,pilot=false,exactPriceVersion,initiallyShowPaused=false,optionalDepositEnabled=false,issuedCrates}:{
-  businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;depositRates:CheckoutDepositRates|null;allowSyntheticWrite:boolean;optionalDepositEnabled?:boolean;pilot?:boolean;exactPriceVersion?:ExactCheckoutPriceVersion|null;initiallyShowPaused?:boolean;issuedCrates?:CheckoutRuntime["issuedCrates"];
+export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite,pilot=false,exactPriceVersion,initiallyShowPaused=false,optionalDepositEnabled=false,splitOwedEmptiesEnabled=false,issuedCrates}:{
+  businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;depositRates:CheckoutDepositRates|null;allowSyntheticWrite:boolean;optionalDepositEnabled?:boolean;splitOwedEmptiesEnabled?:boolean;pilot?:boolean;exactPriceVersion?:ExactCheckoutPriceVersion|null;initiallyShowPaused?:boolean;issuedCrates?:CheckoutRuntime["issuedCrates"];
 }) {
   const runtime=useMemo<CheckoutRuntime>(()=>{
     const scope={businessId,sessionOwnerId};
@@ -31,6 +31,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
       exactPriceVersion: exactPriceVersion ?? undefined,
       initialDepositRates:depositRates,
       optionalDepositEnabled:pilot&&optionalDepositEnabled,
+      splitOwedEmptiesEnabled:pilot&&splitOwedEmptiesEnabled,
       issuedCrates:pilot?issuedCrates:undefined,
       rememberBlockedRetailPrice:pilot ? (productId)=>rememberBlockedRetailPrice(businessId,productId,sessionOwnerId) : undefined,
       refreshDepositPrices: async () => (await requestSharedDepotReview(scope,null)).depositRates,
@@ -71,7 +72,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
         customers:`${root}/customers`,
       },
     };
-  },[businessId,sessionOwnerId,depositRates,allowSyntheticWrite,pilot,exactPriceVersion,optionalDepositEnabled,issuedCrates]);
+  },[businessId,sessionOwnerId,depositRates,allowSyntheticWrite,pilot,exactPriceVersion,optionalDepositEnabled,splitOwedEmptiesEnabled,issuedCrates]);
   return <section aria-label={pilot?"Original depot checkout":"Original checkout rehearsal"}>
     {pilot ? <>
       <nav aria-label="Depot shortcuts" className="mb-2 hidden flex-wrap gap-x-2 gap-y-1 sm:flex">

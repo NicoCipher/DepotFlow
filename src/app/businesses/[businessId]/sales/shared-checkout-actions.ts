@@ -8,7 +8,7 @@ import type { SaleDraft } from "@/domain/sale-builder";
 import { checkoutPricingIssue } from "@/domain/sale-pricing-choice";
 import { checkBusinessSale, saveBusinessSale } from "./actions";
 import { createClient } from "@/lib/supabase/server";
-import { readDepotOriginalPilotAccess } from "@/lib/businesses/sales-availability";
+import { readDepotOriginalPilotAccess, readSplitOwedEmptiesAvailability } from "@/lib/businesses/sales-availability";
 import { isUuid } from "@/domain/ids";
 
 type SharedScope = {businessId:string;sessionOwnerId:string};
@@ -17,9 +17,9 @@ type SharedScope = {businessId:string;sessionOwnerId:string};
 export async function saveSharedDepotSale(scope:SharedScope,requestId:string,draft:SaleDraft,confirmed:ConfirmedDepotPayment) {
   return submitSharedDepotSale(scope,requestId,draft,confirmed,false);
 }
-async function submitSharedDepotSale(scope:SharedScope,requestId:string,draft:SaleDraft,confirmed:ConfirmedDepotPayment,exactPricing:boolean,allowOneOff=false) {
+async function submitSharedDepotSale(scope:SharedScope,requestId:string,draft:SaleDraft,confirmed:ConfirmedDepotPayment,exactPricing:boolean,allowOneOff=false,allowSplitOwedEmpties=false) {
   let input: ReturnType<typeof prepareSharedDepotSale>;
-  try { input=prepareSharedDepotSale(scope,requestId,draft,{...confirmed,exactPriceVersion:confirmed?.exactPriceVersion ?? LEGACY_BASKET_PRICE_VERSION},exactPricing,allowOneOff); }
+  try { input=prepareSharedDepotSale(scope,requestId,draft,{...confirmed,exactPriceVersion:confirmed?.exactPriceVersion ?? LEGACY_BASKET_PRICE_VERSION},exactPricing,allowOneOff,allowSplitOwedEmpties); }
   catch(cause) {
     // This invocation did not submit a write. That does not prove a previous
     // invocation of the same reference failed; recover it if uncertain.
@@ -56,10 +56,10 @@ export async function saveOriginalCheckoutRehearsal(scope:SharedScope,requestId:
   return runOriginalSale(scope,requestId,draft,confirmed,process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true"&&confirmed?.exactPricing===true);
 }
 
-async function runOriginalSale(scope:SharedScope,requestId:string,draft:SaleDraft,confirmed:ConfirmedDepotPayment,exactPricing=false,allowOneOff=false) {
+async function runOriginalSale(scope:SharedScope,requestId:string,draft:SaleDraft,confirmed:ConfirmedDepotPayment,exactPricing=false,allowOneOff=false,allowSplitOwedEmpties=false) {
   const issue=checkoutPricingIssue(draft,exactPricing?"exact":"legacy");
   if(issue)return {error:issue,code:"pricing_required"} as const;
-  const result=await submitSharedDepotSale(scope,requestId,draft,confirmed,exactPricing,allowOneOff);
+  const result=await submitSharedDepotSale(scope,requestId,draft,confirmed,exactPricing,allowOneOff,allowSplitOwedEmpties);
   if(result.kind==="saved") return {recovered:{saleId:result.sale.id,newlySaved:true}} as const;
   // Only the existing writer's database-fenced refusal may release the
   // request. A local validation error does not prove a prior delivery lost.
@@ -84,8 +84,10 @@ export async function saveOriginalDepotPilotSale(scope:SharedScope,requestId:str
   if(await originalPilotAccess(scope)!=="ready")
     return {error:"New sales are paused. If you already submitted this sale, check it before trying again.",code:"save_uncertain"} as const;
   // Keep the browser's reviewed price version; never silently reprice on save.
-  return runOriginalSale(scope,requestId,draft,confirmed,confirmed?.exactPricing===true,
-    true); // The owner capability and leased writer are both checked again by saveBusinessSale.
+  const splitOwedEmpties=Boolean(draft?.oweEmptiesKey && draft.paymentMode!=="single" &&
+    await readSplitOwedEmptiesAvailability(await createClient(),scope.businessId));
+  // The signed write action and the database independently check capability.
+  return runOriginalSale(scope,requestId,draft,confirmed,confirmed?.exactPricing===true,true,splitOwedEmpties);
 }
 
 /** User-confirmed close of an unsaved request. The database checks for an

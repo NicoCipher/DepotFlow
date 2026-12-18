@@ -10,7 +10,8 @@
       "chore/remove-unused-list-components": false,
       "chore/remove-unused-empties-code": false,
       "chore/remove-unused-starter-icons": false,
-      "fix/customer-money-position": false
+      "fix/customer-money-position": false,
+      "fix/checkout-multiple-outgoing-crates": false
     }
   }
 }

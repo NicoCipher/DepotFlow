@@ -226,3 +226,36 @@ test("an issued crate keeps the rounded quote through transport and repeat revie
   assert.equal(reviewedIssuedCrateDraft({...held,paid:"14700"}),null);
   assert.equal(reviewedIssuedCrateDraft({...held,issuedCrate:{...held.issuedCrate!,exactPriceVersion:"unknown" as never}}),null);
 });
+
+test("reproduces the live restriction for a fully paid split with an explicit empties-owed choice", () => {
+  const entered = draft({
+    paymentMode: "multi", multiMethods: ["cash", "transfer"],
+    multiReceived: { cash: "3000", transfer: "5000", pos: "0" },
+    multiOldDebt: { cash: "0", transfer: "0", pos: "0" },
+  });
+  const normal = prepareSharedDepotSale(scope, request, entered, {}, false, true);
+  assert.deepEqual(normal.tenders, [{ method: "cash", amount: 3000 }, { method: "transfer", amount: 5000 }]);
+  const withOwed = { ...entered, oweEmptiesKey: '["owe-empties-this-sale-v1","fixture"]' };
+  assert.throws(() => prepareSharedDepotSale(scope, request, withOwed, {}, false, true), /one payment method/);
+  assert.equal(withOwed.oldDebtPaid, "0");
+  assert.deepEqual(withOwed.multiReceived, entered.multiReceived);
+});
+
+test("verified split capability preserves exact tender legs and owes only the empties for this sale", () => {
+  const entered = draft({
+    oweEmptiesKey: '["owe-empties-this-sale-v1","fixture"]',
+    paymentMode: "multi", multiMethods: ["cash", "transfer"],
+    multiReceived: { cash: "3000", transfer: "5000", pos: "0" },
+    multiOldDebt: { cash: "0", transfer: "0", pos: "0" },
+  });
+  const out=prepareSharedDepotSale(scope,request,entered,{},false,true,true);
+  assert.equal(out.splitOwedEmptiesReview,entered.oweEmptiesKey);
+  assert.deepEqual(out.tenders, [{ method:"cash",amount:3000 },{ method:"transfer",amount:5000 }]);
+  assert.equal(out.emptiesSettlement,"owe-this-sale");
+  assert.equal(out.previous,undefined);
+  assert.equal(out.deposit,undefined);
+  assert.throws(()=>prepareSharedDepotSale(scope,request,{...entered,oldDebtPaid:"1"},{},false,true,true),/old-debt payments/);
+  assert.throws(()=>prepareSharedDepotSale(scope,request,{...entered,oweEmptiesKey:undefined,optionalDepositKey:"fixture"},{
+    deposit:{amount:4500,revision:7,method:"cash",intent:"one-off"},
+  },false,true,true),/one payment method/);
+});

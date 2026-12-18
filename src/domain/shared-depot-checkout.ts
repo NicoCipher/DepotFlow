@@ -57,6 +57,7 @@ export function prepareSharedDepotSale(
   confirmed: ConfirmedDepotPayment,
   exactPricing=false,
   allowOneOff=false,
+  allowSplitOwedEmpties=false,
 ) {
   if (draft.issuedCrate !== undefined) throw new Error("Use the exact reviewed crate and change flow for this sale.");
   const {businessId,sessionOwnerId}=scope;
@@ -70,7 +71,7 @@ export function prepareSharedDepotSale(
   if (oweEmpties && (!allowOneOff || choseOneOff || confirmed?.deposit !== undefined ||
     typeof draft.oweEmptiesKey !== "string" || !draft.oweEmptiesKey.startsWith('["owe-empties-this-sale-v1",')))
     throw new Error("Confirm the empties owed before recording this sale.");
-  if ((oneOff || oweEmpties) && (draft.paymentMode !== "single" || Number(draft.oldDebtPaid) !== 0))
+  if ((oneOff || oweEmpties) && ((draft.paymentMode !== "single" && (oneOff || !allowSplitOwedEmpties)) || Number(draft.oldDebtPaid) !== 0))
     throw new Error("Use one payment method for the drinks and record old-debt payments separately.");
   if (![businessId,sessionOwnerId,requestId].every(isUuid) || (draft.customerId !== WALK_IN && !isUuid(draft.customerId)))
     throw new Error("Choose the depot and customer again.");
@@ -141,7 +142,8 @@ export function prepareSharedDepotSale(
   return {
     businessId,sessionOwnerId,requestId,customerId:draft.customerId,businessDate:draft.businessDate,
     paid,paymentMethod,lines,emptiesV2:draft.emptiesV2,
-    ...(oweEmpties?{emptiesSettlement:"owe-this-sale" as const}:{}),
+    ...(oweEmpties?{emptiesSettlement:"owe-this-sale" as const,
+      ...(tenders && typeof draft.oweEmptiesKey==="string"?{splitOwedEmptiesReview:draft.oweEmptiesKey}:{})}:{}),
     ...(tenders?{tenders}:{}),...(previous?{previous}:{}),
     ...(deposit?{deposit:{amount:deposit.amount,revision:deposit.revision,method:deposit.method,...(oneOff?{intent:"one-off" as const}:{})}}:{}),
   };
