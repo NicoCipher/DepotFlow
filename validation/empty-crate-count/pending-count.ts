@@ -1,0 +1,84 @@
+/** Unwired candidate for a depot-scoped empty crate count. */
+import { isUuid } from "../../src/domain/ids.ts";
+import { withBoundedSaleDraftLock } from "../../src/domain/sale-draft-lock.ts";
+
+type Scope = { ownerId: string; businessId: string };
+type Count = {
+  requestId: string; crateTypeId: string; businessDate: string;
+  previous: number; quantity: number;
+};
+type Storage = Pick<globalThis.Storage, "getItem" | "setItem" | "removeItem">;
+type Locks = Pick<LockManager,"request">;
+type Pending = { kind: "none" } | { kind: "held" } | { kind: "pending"; count: Count };
+type Recovery = { kind: "none" | "held" | "uncertain" } |
+  { kind: "saved"; count: Count; deviceCleared: boolean };
+
+function isCount(x: unknown): x is Count {
+  if (!x || typeof x !== "object" || Array.isArray(x)) return false;
+  const c=x as Record<string,unknown>;
+  const number=(v:unknown)=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=0&&v<=2147483647;
+  return typeof c.requestId==="string"&&isUuid(c.requestId)&&typeof c.crateTypeId==="string"&&isUuid(c.crateTypeId)&&
+    typeof c.businessDate==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(c.businessDate)&&
+    number(c.previous)&&number(c.quantity);
+}
+
+function key(s: Scope): string {
+  if(!isUuid(s.businessId)||!isUuid(s.ownerId)) throw new Error("Sign in and choose the depot again.");
+  return `depotflow:pending-empty-crate-count:v1:${s.ownerId}:${s.businessId}`;
+}
+
+export function readPendingCount(s: Scope, storage: Storage): Pending {
+  try {
+    const id=key(s);
+    const raw=storage.getItem(id);
+    if(raw===null) return {kind:"none"};
+    const x=JSON.parse(raw);
+    if(!x||x.key!==id||!isCount(x.count)) return {kind:"held"};
+    return {kind:"pending",count:x.count};
+  }catch{return {kind:"held"};}
+}
+
+/** Return permission to post only after the exact request is stored. When
+ * a tab or browser cannot lock or persist the request, no call is allowed. */
+export async function stageCount(s: Scope, storage: Storage, locks: Locks | null, count: Count) {
+  if(!locks||!isCount(count)) return false;
+  try{
+    const id=key(s);
+    let staged=false;
+    await withBoundedSaleDraftLock(locks,id,()=>{
+      if(readPendingCount(s,storage).kind!=="none") return;
+      const raw=JSON.stringify({key:id,count});
+      storage.setItem(id,raw);
+      staged=storage.getItem(id)===raw;
+    });
+    return staged;
+  }catch{return false;}
+}
+
+function sameCount(a:Count,b:Count) {
+  return a.requestId===b.requestId&&a.crateTypeId===b.crateTypeId&&a.businessDate===b.businessDate&&
+    a.previous===b.previous&&a.quantity===b.quantity;
+}
+
+/** The callback is a receipt read by exact request ID, never a writer.
+ * An unknown or mismatched receipt cannot authorize removing or retrying it. */
+export async function recoverCount(s: Scope, storage: Storage, locks: Locks | null,
+  readReceipt: (requestId:string)=>Promise<unknown>):Promise<Recovery> {
+  const pending=readPendingCount(s,storage);
+  if(pending.kind!=="pending") return {kind:pending.kind};
+  try{
+    const result=await readReceipt(pending.count.requestId);
+    if(!isCount(result)||(result as {status?:string}).status!=="saved"||!sameCount(pending.count,result))
+      return {kind:"uncertain"};
+    let deviceCleared=false;
+    try{
+      if(locks) await withBoundedSaleDraftLock(locks,key(s),()=>{
+        const current=readPendingCount(s,storage);
+        if(current.kind!=="pending"||!sameCount(current.count,pending.count)) return;
+        storage.removeItem(key(s));
+        deviceCleared=storage.getItem(key(s))===null;
+      });
+    } catch {/* Receipt remains confirmed, even if local cleanup failed. */}
+    return {kind:"saved",count:pending.count,deviceCleared};
+  }catch{return {kind:"uncertain"};}
+}
