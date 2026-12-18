@@ -63,6 +63,9 @@ export async function checkMultiBareCratePhone({
     commit;`);
   const before=Number(sql(`select count(*) from public.sales where business_id='${second}'`));
   const deposits=Number(sql(`select count(*) from private.sale_deposit_liabilities where business_id='${second}'`));
+  const priorOwed=new Map(JSON.parse(sql(`select coalesce(json_agg(json_build_array(crate_type_id,quantity)),'[]'::json)
+    from public.crate_obligations where business_id='${second}' and customer_id='${customer}'`)));
+  assert.equal(priorOwed.get(packedType),2,"the two preceding signed cases left two crates owed");
   const route="/businesses/"+second+"/sales";
   await phone.goto(app+route);
   await form.getByRole("button",{name:/^Second Empties Customer\b/}).click();
@@ -128,7 +131,14 @@ export async function checkMultiBareCratePhone({
   assert.deepEqual(recorded,{
     count:before+1,depositCount:deposits,salePaid:6000,
     payment:[{method:"cash",amount:2500},{method:"transfer",amount:3500}],
-    crates:types.map(([id])=>[id,id===packedType?5:4,1,id===packedType?1:0]),
+    crates:types.map(([id])=>[id,id===packedType?5:4,(priorOwed.get(id)??0)+1,id===packedType?1:0]),
   });
+  const recordedRequest=sql(`select request_id from private.checkout_bare_crate_receipts where business_id='${second}'`);
+  assert.match(recordedRequest,/^[0-9a-f-]{36}$/);
+  const foreignReceipt=await foreignOwner.rpc("owner_check_checkout_split_with_bare_crates",{
+    p_business_id:second,p_request_id:recordedRequest,
+  });
+  assert.ifError(foreignReceipt.error);
+  assert.deepEqual(foreignReceipt.data,{status:"unknown"});
   console.log("PASS: signed phone selected four separate empty crate types, posted distinct return and issue movements once, preserved both tenders, and recovered the complete receipt.");
 }
