@@ -9,7 +9,8 @@
       "fix/checkout-existing-crate-balance": false,
       "chore/remove-unused-list-components": false,
       "chore/remove-unused-empties-code": false,
-      "chore/remove-unused-starter-icons": false
+      "chore/remove-unused-starter-icons": false,
+      "fix/customer-money-position": false
     }
   }
 }

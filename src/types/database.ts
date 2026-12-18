@@ -1479,6 +1479,14 @@ export type Database = {
           p_crate_family: string; p_reviewed_crate_stock: number; p_price_version: string }
         Returns: Json
       }
+      read_business_customer_money_position: {
+        Args: { p_business_id: string; p_customer_id: string };
+        Returns: Json;
+      };
+      record_business_customer_change_status: {
+        Args: { p_business_id: string; p_customer_id: string; p_sale_id: string; p_request_id: string; p_kind: string };
+        Returns: string;
+      };
       check_business_sale_change_and_extra_crate: {
         Args: { p_business_id: string; p_request_id: string }
         Returns: Json

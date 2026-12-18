@@ -3,6 +3,7 @@ import { useId, type ReactNode } from "react";
 import { CustomerBalanceGrid } from "@/components/customer-balance-grid";
 import { CustomerIcon } from "@/components/customer-icon";
 import { formatNaira } from "@/domain/products";
+import type { CustomerMoneyPosition } from "@/domain/customer-money-position";
 
 type Identity = { name: string; phone?: string | null; subtitle?: string | null };
 type Balances = { money: number | null; crates?: number | null; bottles?: number | null; held?: number };
@@ -109,12 +110,17 @@ export function CustomerAccountHeader({ name, phone, subtitle, archived, manageH
   </header>;
 }
 
-export function CustomerAccountBalances({ money, crates, bottles, attention, deposit, compact, moneyUnavailable, breakdown }: Balances & {
+export function CustomerAccountBalances({ money, crates, bottles, attention, deposit, compact, moneyUnavailable, moneyPosition, breakdown }: Balances & {
   attention?: boolean; deposit?: number; compact?: boolean; moneyUnavailable?: boolean;
+  moneyPosition?: CustomerMoneyPosition;
   breakdown?: Partial<Record<"money" | "crate" | "bottle", ReactNode>>;
 }) {
   const tiles = [
-    { label: "Money owed", icon: "money" as const, value: moneyUnavailable ? "Unavailable" : money === null ? "Not recorded" : formatNaira(money), highlight: (money ?? 0) > 0 },
+    moneyPosition ? {
+      label: moneyPosition.label, icon: "money" as const,
+      value: moneyPosition.amount === null ? "Unavailable" : formatNaira(moneyPosition.amount),
+      tone: moneyPosition.tone,
+    } : { label: "Money owed", icon: "money" as const, value: moneyUnavailable ? "Unavailable" : money === null ? "Not recorded" : formatNaira(money), highlight: (money ?? 0) > 0 },
     ...(crates === undefined ? [] : [{ label: "Empty crates owed", icon: "crate" as const, value: crates ?? "Unavailable" }]),
     ...(bottles === undefined ? [] : [{ label: "Empty bottles owed", icon: "bottle" as const, value: bottles ?? "Unavailable" }]),
   ];

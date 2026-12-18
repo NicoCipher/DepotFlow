@@ -1,3 +1,6 @@
+import { customerMoneyPosition } from "@/domain/customer-money-position";
+import { readCustomerMoneySnapshot } from "@/domain/customer-money-read";
+import { ChangeStatusForm } from "./change-status-form";
 import { CustomerAccountPage } from "@/components/customer-account-page";
 import { customerEmptiesRpc } from "@/lib/depot/customer-empties-access";
 import { Suspense } from "react";
@@ -151,15 +154,49 @@ export default async function BusinessCustomerPaymentPage({
       <p>{paymentAccess.error || balanceFailed ? "The balance couldn’t load. Refresh to try again." : "Money balances aren’t available for this depot yet."}</p>
     )
   );
+  const changeRead = paymentAvailable ? await supabase.rpc("read_business_customer_money_position", {
+    p_business_id: businessId, p_customer_id: customerId,
+  }) : null;
+  // Older schemas continue showing the existing debt, rather than inventing zero change.
+  const changeFeature = Boolean(changeRead && changeRead.error?.code !== "PGRST202" && changeRead.error?.code !== "42883");
+  const change = changeRead && !changeRead.error ? readCustomerMoneySnapshot(changeRead.data) : null;
+  const position = changeFeature ? customerMoneyPosition(change?.customerOwes ?? null,change?.depotOwes ?? null) : undefined;
+  const customerArchived = Boolean(customerResult.data.archived_at);
+  const balanceDetail = changeFeature ? <>
+    {change && <>
+      <p><strong>They owe us:</strong> {formatNaira(change.customerOwes)}</p>
+      <p><strong>We owe them:</strong> {change.depotOwes === null ? "Check earlier change records" : formatNaira(change.depotOwes)}</p>
+      <p className="text-[var(--review-muted)]">This comparison doesn’t cancel either balance. Deposits and empties are separate.</p>
+      {change.reviewCount > 0 && <p role="status">Confirm earlier change before this account can show a net balance.</p>}
+      {change.receipts.length > 0 && <ul className="divide-y divide-[var(--rule)]">
+        {change.receipts.map(receipt => <li key={receipt.sale_id} className="space-y-2 py-2">
+          <p><Link className="underline underline-offset-2" href={`/businesses/${businessId}/sales/${receipt.sale_id}/receipt`}>
+            {receipt.receipt_number ?? "Sale receipt"}</Link> · {formatNaira(receipt.amount)}
+            {receipt.business_date && <> · {formatBusinessDate(receipt.business_date)}</>}</p>
+          {!customerArchived && <>
+            {receipt.status === "review" && <ChangeStatusForm businessId={businessId} customerId={customerId}
+              saleId={receipt.sale_id} requestId={randomUUID()} kind="opened" label="Mark still owed"
+              confirmation="We haven’t paid this change back."/>}
+            <ChangeStatusForm businessId={businessId} customerId={customerId} saleId={receipt.sale_id}
+              requestId={randomUUID()} kind="paid" label="Mark change paid"
+              confirmation="We already gave the full change back. This only records it."/>
+          </>}
+        </li>)}
+      </ul>}
+      {change.openCount + change.reviewCount > change.receipts.length && <p>Showing the first {change.receipts.length}. Refresh after recording these to see more.</p>}
+    </>}
+    {!change && <p role="status">The two-way balance couldn’t load. Refresh to try again.</p>}
+    {moneyDetails}
+  </> : moneyDetails;
   const moneyUnavailable = !paymentAvailable || balanceFailed;
   return <CustomerAccountPage
     customer={{ name: customerResult.data.name, phone: customerResult.data.phone,
       subtitle: customerResult.data.business_name, address: customerResult.data.address, archived: Boolean(customerResult.data.archived_at) }}
     listHref={`/businesses/${businessId}/customers`} manageHref={`${accountPath}/edit`}
     notice={updated === "1" && <p role="status" className="text-sm font-semibold text-emerald-800">Customer details saved.</p>}
-    summary={<Suspense fallback={<CustomerAccountBalances money={owed} moneyUnavailable={moneyUnavailable}/>}>
+    summary={<Suspense fallback={<CustomerAccountBalances money={owed} moneyUnavailable={moneyUnavailable} moneyPosition={position}/>}>
       <DepotCustomerEmptiesOwed businessId={businessId} customerId={customerId} account includeHistory={canReturnEmpties}
-        overview={{money: owed, moneyUnavailable, moneyDetails}}/>
+        overview={{money: owed, moneyUnavailable, moneyPosition:position, moneyDetails:balanceDetail}}/>
     </Suspense>}
     actions={!customerResult.data.archived_at && <>
       {!showPayment && (canReturnEmpties || canReturnDeposits) && <div className="relative flex flex-wrap gap-2" role="group" aria-label="Customer actions">{returnLinks}</div>}
