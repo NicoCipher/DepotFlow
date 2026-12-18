@@ -122,3 +122,12 @@ export async function readSplitOwedEmptiesAvailability(client:SupabaseClient,bus
     return !error && data===true;
   } catch { return false; }
 }
+
+/** Hidden when the full list writer is not installed. */
+export async function readBareCrateCheckoutAvailability(client:SupabaseClient,businessId:string) {
+  if(!isUuid(businessId)) return false;
+  try {
+    const {data,error}=await client.rpc("owner_bare_crate_checkout_available",{p_business_id:businessId});
+    return !error&&data===true;
+  } catch { return false; }
+}

@@ -1,5 +1,6 @@
 import { readDepotIssuedCrateCapability } from "@/lib/businesses/sales-availability";
 import { readIssuedCrateOwnerReceipt } from "@/domain/depot-issued-crate-recovery";
+import { readBareCrateOwnerReceipt } from "@/domain/depot-bare-crate-recovery";
 import { randomUUID } from "node:crypto";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import { readSalePayments } from "@/lib/depot/sale-payments";
@@ -84,7 +85,17 @@ export default async function BusinessSaleReceiptPage({
       return null;
     }
   };
-  const issuedFacts = receiptRequestId ? await readIssuedFacts(receiptRequestId) : null;
+  const [issuedFacts,bareFacts] = receiptRequestId ? await Promise.all([
+    readIssuedFacts(receiptRequestId),
+    sale.payment_method==="mixed" ? (async()=>{
+      try {
+        const {data,error}=await supabase.rpc("owner_check_checkout_split_with_bare_crates",{
+          p_business_id:businessId,p_request_id:receiptRequestId,
+        });
+        return readBareCrateOwnerReceipt(error?null:data,sale.id,sale.paid_amount);
+      } catch { return null; }
+    })() : null,
+  ]) : [null,null];
   const deposit=readDepositReceiptPayment({
     total:sale.total_amount,paid:sale.paid_amount,balance:sale.total_amount-sale.paid_amount,deposit:savedDeposit,priorBalancePaid:account?.paidOld,
   });
@@ -204,6 +215,12 @@ export default async function BusinessSaleReceiptPage({
         </dl>
       </section>}
       {deposit && <DepositReceiptSummary formatAmount={formatSaleTicketNaira} payment={deposit} voided={sale.receipt_status==="voided"} empties={empties} />}
+      {bareFacts && <section aria-label="Saved extra empty crates" className="rounded-2xl border border-[var(--rule)] p-4 text-sm">
+        <h2 className="font-bold">Extra empty crates taken</h2>
+        <ul className="mt-2 space-y-1">
+          {bareFacts.map(row=><li key={row.crateTypeId}>{row.quantity} × {row.family} · {row.pocketCount} pockets</li>)}
+        </ul>
+      </section>}
       {issuedFacts?.kind === "verified" && <section aria-label="Crate and change at checkout" className="rounded-2xl border border-[var(--rule)] p-4 text-sm">
         <h2 className="font-extrabold">Crate and change at checkout</h2>
         <dl className="mt-2 space-y-2">

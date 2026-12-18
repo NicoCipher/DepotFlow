@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
 import { checkShortageChoices } from "../validation/empties-settlement/signed-phone-cases.mjs";
+import { checkMultiBareCratePhone } from "../validation/multi_bare_crate_checkout/signed-phone-case.mjs";
 import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
 import { verifySavedPurchaseReceiptBrowser } from "./test-saved-purchase-receipt-browser.mjs";
 import { installPausedReturnUiOverlay } from "../docs/release-evidence/paused-return-recovery/phone-overlay.mjs";
@@ -2406,6 +2407,7 @@ try{
        assert.equal(sql(`select total_bottles from public.stock where business_id='${second}' and product_id='${drink}'`),"0");
        assert.equal(Number(sql(`select count(*) from public.sales where business_id='${depot}'`)),before);
        console.log("PASS: signed split checkout preserved both tenders, posted current-sale empties once, and recovered one receipt after losing the response.");
+       await checkMultiBareCratePhone({env:process.env,sql,app,second,secondOwner,foreignOwner,phone,form,drink,customer,pickPrice});
 
      } finally {await phone.context().close();}
    } finally {sql(`update private.empties_settlement_checkout_pilot set enabled=false where business_id='${second}'`);}

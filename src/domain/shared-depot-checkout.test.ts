@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { prepareIssuedCrateExactSale, prepareIssuedCrateRehearsalSale, reviewedIssuedCrateDraft, prepareSharedDepotSale, readDepotSaleQuantity, sharedDepotReceiptPath } from "./shared-depot-checkout.ts";
+import { expectedBareCrateReceipt, prepareIssuedCrateExactSale, prepareIssuedCrateRehearsalSale, reviewedIssuedCrateDraft, prepareSharedDepotSale, readDepotSaleQuantity, sharedDepotReceiptPath } from "./shared-depot-checkout.ts";
 import { emptySaleDraft, type SaleDraft } from "./sale-builder.ts";
 
 const id=(suffix:number)=>"a7300000-0000-4000-9000-"+String(suffix).padStart(12,"0");
@@ -258,4 +258,18 @@ test("verified split capability preserves exact tender legs and owes only the em
   assert.throws(()=>prepareSharedDepotSale(scope,request,{...entered,oweEmptiesKey:undefined,optionalDepositKey:"fixture"},{
     deposit:{amount:4500,revision:7,method:"cash",intent:"one-off"},
   },false,true,true),/one payment method/);
+});
+
+
+test("bare crates require the dedicated capability and exact payment, including on restored drafts", () => {
+  const extraEmptyCrates=[{crateTypeId:id(11), family:"IB",pocketCount:20,quantity:1,observedAvailable:5}];
+  const full=draft({bareCrates:extraEmptyCrates,paymentMode:"multi",multiMethods:["cash","transfer"],
+    multiReceived:{cash:"3000",transfer:"5000",pos:"0"},multiOldDebt:{cash:"0",transfer:"0",pos:"0"}});
+  assert.throws(()=>prepareSharedDepotSale(scope,request,full,{}),/Review the separate empty crates/);
+  const result=prepareSharedDepotSale(scope,request,full,{},false,true,true,true);
+  assert.deepEqual(result.bareCrates,extraEmptyCrates);
+  assert.deepEqual(expectedBareCrateReceipt(full),{extraEmptyCrates,tenders:result.tenders});
+  assert.equal(expectedBareCrateReceipt({...full,bareCrates:null}),null);
+  assert.throws(()=>prepareSharedDepotSale(scope,request,{...full,paid:"7000",
+    multiReceived:{cash:"2000",transfer:"5000",pos:"0"}},{},false,true,true,true),/full drinks amount/);
 });
