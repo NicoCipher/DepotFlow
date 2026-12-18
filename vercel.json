@@ -5,7 +5,8 @@
   ],
   "git": {
     "deploymentEnabled": {
-      "fix/checkout-crate-change": false
+      "fix/checkout-crate-change": false,
+      "fix/checkout-existing-crate-balance": false
     }
   }
 }
