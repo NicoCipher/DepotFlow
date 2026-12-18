@@ -2,6 +2,7 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 import { EXACT_CHECKOUT_PRICE_VERSION, LEGACY_BASKET_PRICE_VERSION, type ExactCheckoutPriceVersion } from "@/domain/exact-checkout-review";
+import { readIssuedCrateCapability } from "@/domain/issued-crate-release-capability";
 import { isUuid } from "@/domain/ids";
 import type { createClient } from "@/lib/supabase/server";
 
@@ -84,4 +85,30 @@ export async function readEmptiesSettlementAvailability(
     // Ordinary checkout remains available if the add-on gate is absent.
     return false;
   }
+}
+
+
+/** Use the signed owner client; an absent migration must not break older depots. */
+export async function readDepotIssuedCrateCapability(client:SupabaseClient,businessId:string) {
+  try {
+    if (isUuid(businessId)) {
+      return readIssuedCrateCapability(await client.rpc("owner_issued_crate_checkout_capability", {p_business_id:businessId}));
+    }
+  } catch {
+    // This is an optional capability, not the ordinary checkout gate.
+  }
+  return {canRecord:false,canReadReceipt:false};
+}
+
+
+export async function readDepotIssuedCrateExactAvailability(
+  client:SupabaseClient,businessId:string,version:ExactCheckoutPriceVersion,
+):Promise<boolean> {
+  if(!isUuid(businessId) || (version!==EXACT_CHECKOUT_PRICE_VERSION && version!==LEGACY_BASKET_PRICE_VERSION)) return false;
+  try {
+    const {data,error}=await client.rpc("owner_issued_crate_exact_capability",{
+      p_business_id:businessId,p_price_version:version,
+    });
+    return !error&&data===true;
+  } catch { return false; }
 }

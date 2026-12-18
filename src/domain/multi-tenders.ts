@@ -112,6 +112,15 @@ export function multiPaymentFromReceived(input: MultiPaymentInput & {
   return { received: totalReceived, salePaid, oldDebtPaid: paidOld, issue: null };
 }
 
+/** Display-only amount. A half-entered split can still show the valid
+ * remaining amount, but never infer an allocation if the inputs conflict. */
+export function multiSaleUnpaid(saleTotal: number | undefined, preview: MultiPaymentPreview): number | null {
+  const paid = preview.salePaid;
+  return saleTotal !== undefined && Number.isSafeInteger(saleTotal) && saleTotal >= 0 &&
+    paid !== null && Number.isSafeInteger(paid) && paid >= 0 && paid <= saleTotal
+    ? saleTotal - paid : null;
+}
+
 /** Only the selected methods may carry money. A dropped chip never silently
  * writes a hidden value to a receipt. */
 export function sanitizedMultiPayment(input: MultiPaymentInput): MultiPaymentInput {
