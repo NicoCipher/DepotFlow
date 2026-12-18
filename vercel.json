@@ -2,5 +2,10 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "regions": [
     "dub1"
-  ]
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "test/depotflow-signed-count-receipt": false
+    }
+  }
 }
