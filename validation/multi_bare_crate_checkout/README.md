@@ -1,0 +1,38 @@
+# Separate outgoing empty crates: atomic proof
+
+This is a disposable database rehearsal, not an installable migration. The
+regular writer still owns the drink sale and tender validation. The separate
+private receipt binds each physical crate line, the exact split, customer,
+business and sale request. Each line records the stock deduction and customer
+obligation together under the same transaction. The sale/request lock and
+complete receipt make exact retries read-only and reject changed retries.
+
+The rehearsal composes the checked-in split function with a synthetic standard
+writer and quantity guard. It proves four types can commit with two tenders,
+an invalid fourth row rolls the entire sale and all earlier stock changes
+back, different tenants cannot read or write the receipt, and recovery refuses
+an incomplete crate receipt even if the sale exists. It does not claim hosted
+trigger or signed mobile parity.
+
+Before wiring a public or application entry point:
+
+- Pin and verify the already-installed, owner-scoped stock/obligation trigger.
+  Extend only the exact stock and obligation checks, preserving legacy and
+  already-enabled single-crate routes and existing label protections.
+- Keep the whole outgoing list attached to one reviewed draft; product-packed
+  crates and separately issued bare crates have distinct effects. Never
+  manufacture a charge, deposit, tender, old-debt payment, or unpaid change.
+- Rehearse simultaneous returns and issues against the real writer. The
+  candidate records both events independently; only persisted same-type
+  returns not held by the sale are included in its stock reconciliation.
+- Verify atomic retry/recovery against the exact database writer with two
+  authorized tenants, and through signed phone checkout before release.
+- Do not put this file in the migration path or install it without separate
+  exact approval.
+
+The optional `DEPOTFLOW_TEST_CAPTURED_GUARD` fixture points to a locally retained
+definition of the earlier single-crate predicate. The guarded extension refuses
+a different fingerprint or a second application. In the disposable rehearsal
+it keeps the exact earlier one-crate delta valid, rejects a changed delta, and
+allows the new four-crate proof through the same function entry point. This
+does not confirm production still has that fingerprint.

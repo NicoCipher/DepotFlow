@@ -28,6 +28,7 @@ export type CheckoutRuntime = {
   splitOwedEmptiesEnabled?: boolean;
   /** Exact depot crate stock allowed for the issued-crate checkout option. */
   issuedCrates?: (IssuedCrateSelection & {name:string})[];
+  bareCrates?: (IssuedCrateSelection & {name:string})[];
   requireIssuedCrateForRehearsal?: boolean;
   /** Current exact checkout is available only in the isolated rehearsal. */
   exactPricing?: boolean;

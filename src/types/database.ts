@@ -1396,6 +1396,23 @@ export type Database = {
         Args: { p_business_id: string };
         Returns: boolean;
       };
+      owner_bare_crate_checkout_available: {
+        Args: { p_business_id: string };
+        Returns: boolean;
+      };
+      owner_save_checkout_split_with_bare_crates: {
+        Args: {
+          p_business_id: string; p_request_id: string; p_customer_id: string;
+          p_business_date: string; p_paid: number; p_lines: Json;
+          p_returned_crates: Json; p_returned_bottles: Json; p_tenders: Json;
+          p_selection: Json; p_owes_empties: boolean;
+        };
+        Returns: Json;
+      };
+      owner_check_checkout_split_with_bare_crates: {
+        Args: { p_business_id: string; p_request_id: string };
+        Returns: Json;
+      };
       owner_split_owed_empties_available: {
         Args: { p_business_id: string };
         Returns: boolean;
