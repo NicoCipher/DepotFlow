@@ -4,6 +4,7 @@ on:
     paths:
       - ".github/workflows/rehearse-signed-mixed-route.yml"
       - "validation/mixed-checkout-release/signed-normal-route.patch"
+      - "validation/mixed-checkout-release/rehearse-signed-route.mjs"
 permissions:
   contents: read
 
@@ -29,10 +30,12 @@ jobs:
           set -euo pipefail
           base=687f7b7759d875fa9d2fc96657e80d76cd1e5d65
           cp validation/mixed-checkout-release/signed-normal-route.patch "$RUNNER_TEMP/mixed-route.patch"
+          cp validation/mixed-checkout-release/rehearse-signed-route.mjs "$RUNNER_TEMP/mixed-route-test.mjs"
           git switch --detach "$base"
           test "$(git rev-parse HEAD)" = "$base"
           git apply --check --whitespace=error "$RUNNER_TEMP/mixed-route.patch"
           git apply "$RUNNER_TEMP/mixed-route.patch"
+          cp "$RUNNER_TEMP/mixed-route-test.mjs" validation/mixed-checkout-release/rehearse-signed-route.mjs
       - name: Install application dependencies
         run: npm ci
       - name: Prepare isolated Supabase project with repository migrations
