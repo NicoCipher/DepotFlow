@@ -112,3 +112,13 @@ export async function readDepotIssuedCrateExactAvailability(
     return !error&&data===true;
   } catch { return false; }
 }
+
+/** Only advertise a combinations writer that the signed database can use.
+ * Old schemas and access failures keep the existing checkout restriction. */
+export async function readSplitOwedEmptiesAvailability(client:SupabaseClient,businessId:string) {
+  if (!isUuid(businessId)) return false;
+  try {
+    const { data, error }=await client.rpc("owner_split_owed_empties_available",{p_business_id:businessId});
+    return !error && data===true;
+  } catch { return false; }
+}

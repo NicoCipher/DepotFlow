@@ -797,7 +797,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
       : emptiesReview ? checkoutDeposit(true,emptiesReview,depositRates)
         : {state:"blocked"} as const;
   const oneOffPaymentBlocked = (owesThisSale || optionalDeposit.status==="optional") &&
-    (draft.paymentMode!=="single" || Number(draft.oldDebtPaid)!==0) && !(owesThisSale&&issuedChange);
+    (Number(draft.oldDebtPaid)!==0 || (draft.paymentMode!=="single" &&
+      !(owesThisSale && (issuedChange || runtime.splitOwedEmptiesEnabled===true))));
   const cashChange = step === "payment" && scope.kind === "depot" && !runtime.readOnly && !saveUncertain
     ? returnedCashChange({
       method: draft.paymentMethod, mode: draft.paymentMode, amount: draft.paid,

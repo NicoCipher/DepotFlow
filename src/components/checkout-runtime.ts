@@ -25,6 +25,7 @@ export type CheckoutRuntime = {
   /** Rehearsal must never claim a request ID or show a save control. */
   readOnly?: boolean;
   optionalDepositEnabled?: boolean;
+  splitOwedEmptiesEnabled?: boolean;
   /** Exact depot crate stock allowed for the issued-crate checkout option. */
   issuedCrates?: (IssuedCrateSelection & {name:string})[];
   requireIssuedCrateForRehearsal?: boolean;

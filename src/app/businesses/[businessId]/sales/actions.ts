@@ -1,6 +1,6 @@
 "use server";
 import { knownDepotCheckoutRejection } from "@/domain/depot-checkout-failure";
-import { readDepotCheckoutPriceVersion, readDepotIssuedCrateCapability, readDepotIssuedCrateExactAvailability, readEmptiesSettlementAvailability } from "@/lib/businesses/sales-availability";
+import { readDepotCheckoutPriceVersion, readDepotIssuedCrateCapability, readDepotIssuedCrateExactAvailability, readEmptiesSettlementAvailability, readSplitOwedEmptiesAvailability } from "@/lib/businesses/sales-availability";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { checkoutDeposit, depositCheckoutIssueText, readCheckoutDepositRates, readSavedDeposit, type ReviewedDeposit, type SavedDeposit } from "@/domain/checkout-deposit";
@@ -27,6 +27,7 @@ type Input = {
   paid: number; paymentMethod: DrinkMethod | "mixed"; tenders?: DrinkTender[]; lines: Line[];
   emptiesV2: SaleDraft["emptiesV2"];
   emptiesSettlement?: "owe-this-sale";
+  splitOwedEmptiesReview?: string;
   deposit?: ReviewedDeposit & { method: DrinkMethod; intent?: "one-off" };
   previous?: { opening: number; amount: number; method: DrinkMethod };
   /** Exact explicit cash and crate choices, accepted only by the scoped owner writer or disposable rehearsal. */
@@ -247,10 +248,19 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
   const oweEmpties=input.emptiesSettlement==="owe-this-sale";
   const oneOff=input.deposit?.intent==="one-off";
   const settlementReady=(oweEmpties||oneOff) && await readEmptiesSettlementAvailability(supabase,input.businessId);
+  const splitOwedEmpties=Boolean(oweEmpties && split && !issued && settlementReady &&
+    !walkIn && !input.deposit && !input.previous && empties.hasShortage &&
+    await readSplitOwedEmptiesAvailability(supabase,input.businessId));
   if (input.emptiesSettlement!==undefined && (!oweEmpties || walkIn || input.deposit || input.previous ||
-      (split&&!issued) || !empties.hasShortage ||
+      (split&&!issued&&!splitOwedEmpties) || !empties.hasShortage ||
       !settlementReady))
     return rejectBeforeWrite("Review the empties owed before saving this sale.");
+  if (splitOwedEmpties || input.splitOwedEmptiesReview!==undefined) {
+    const currentOweKey=oweEmptiesForSaleOffer({enabled:splitOwedEmpties,businessId:input.businessId,
+      draftId:input.requestId,customerId:input.customerId,businessDate:input.businessDate,empties});
+    if (!currentOweKey || input.splitOwedEmptiesReview!==currentOweKey)
+      return rejectBeforeWrite("The empties owed have changed. Review them again before saving.");
+  }
   const required=customer.empties_deposit_required && !oweEmpties;
   if (input.deposit?.intent!==undefined&&!oneOff)
     return rejectBeforeWrite("Choose how to record this deposit again.");
@@ -367,6 +377,8 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
       p_opening:input.previous.opening,p_old_amount:input.previous.amount,p_old_method:input.previous.method,
       p_tenders:split,p_deposit_revision:quote.state==="ready"?quote.revision:null,
       p_deposit_received:quote.state==="ready"?quote.amount:null,p_deposit_method:input.deposit?.method??null})
+    : split && splitOwedEmpties
+    ? await supabase.rpc("save_business_split_sale_with_empties_owed",{...commonSaleArgs,p_tenders:split})
     : split
     ? await supabase.rpc("save_business_split_sale",{...commonSaleArgs,p_tenders:split,
       p_deposit_revision:quote.state==="ready"?quote.revision:null,

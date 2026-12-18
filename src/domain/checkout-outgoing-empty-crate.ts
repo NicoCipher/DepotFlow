@@ -49,3 +49,43 @@ export function previewCheckoutOutgoingCrate(
     customerCrateOwedDelta: input.quantity,
   } as const;
 }
+
+/** Review one physical stock entry per selected crate type. This prepares a
+ * stable payload only; the database must recheck and write the entire set in
+ * the sale transaction, not commit individual crates one by one. */
+export function previewCheckoutOutgoingCrates(
+  scope: Pick<OutgoingCrateInput, "businessId" | "customerId">,
+  selections: readonly {
+    crateTypeId: string;
+    family: string;
+    pocketCount: number;
+    quantity: number;
+    observedAvailable: number;
+  }[],
+  stock: ReadonlyMap<string, CrateIdentity & { available: number }>,
+) {
+  if (selections.length < 1 || selections.length > 30)
+    return { kind: "invalid-selection" } as const;
+  const seen = new Set<string>();
+  const crates = [];
+  for (const selection of selections) {
+    if (seen.has(selection.crateTypeId)) return { kind: "invalid-selection" } as const;
+    seen.add(selection.crateTypeId);
+    const current = stock.get(selection.crateTypeId);
+    const checked = previewCheckoutOutgoingCrate({
+      ...scope,
+      selectedCrateId: selection.crateTypeId,
+      confirmedCrateId: selection.crateTypeId,
+      quantity: selection.quantity,
+      observedAvailable: selection.observedAvailable,
+    }, current);
+    if (checked.kind !== "ready")
+      return { kind: checked.kind, crateTypeId: selection.crateTypeId } as const;
+    if (current?.available !== selection.observedAvailable ||
+        checked.family !== selection.family || checked.pocketCount !== selection.pocketCount)
+      return { kind: "review-changed", crateTypeId: selection.crateTypeId } as const;
+    crates.push({ ...checked, observedAvailable: selection.observedAvailable });
+  }
+  crates.sort((a, b) => a.crateTypeId < b.crateTypeId ? -1 : a.crateTypeId > b.crateTypeId ? 1 : 0);
+  return { kind: "ready", crates } as const;
+}
