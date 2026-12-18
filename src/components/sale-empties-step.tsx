@@ -334,7 +334,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
               <>
                 <p className="mt-1 text-xs">Separate from the drinks bill. Return the deposit when the missing empties come back.</p>
                 <button type="button" onClick={() => startPayment(oneOffOffer?.selectionKey)} className="primary mt-2 min-h-11 w-full">
-                  Take a deposit
+                  Continue with deposit
                 </button>
               </>
             ) : scopedDepositIssue ? (
