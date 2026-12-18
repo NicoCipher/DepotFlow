@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  allocateMultiTender, emptyMultiAmounts, multiPaymentFromReceived, sanitizedMultiPayment,
+  allocateMultiTender, emptyMultiAmounts, multiPaymentFromReceived, multiSaleUnpaid, sanitizedMultiPayment,
 } from "./multi-tenders.ts";
 
 const blank = emptyMultiAmounts;
@@ -97,4 +97,24 @@ test("unselected methods are always cleared rather than hidden in a receipt", ()
   });
   assert.equal(sanitized.received.transfer, "0");
   assert.equal(sanitized.towardOldDebt.transfer, "0");
+});
+
+test("shows today’s balance while entering a split without counting debt payments as drinks", () => {
+  const entry = {
+    methods: ["cash", "transfer"] as const,
+    received: { cash: "8000", transfer: "0", pos: "0" },
+    towardOldDebt: blank(),
+    saleTotal: 12000,
+    verifiedOldDebt: 7200,
+  };
+  const partlyEntered = multiPaymentFromReceived(entry);
+  assert.match(partlyEntered.issue ?? "", /two payment amounts/);
+  assert.equal(multiSaleUnpaid(entry.saleTotal, partlyEntered), 4000);
+  const bothMethods = {...entry, received: {...entry.received, transfer: "4300"}};
+  assert.equal(multiSaleUnpaid(entry.saleTotal, multiPaymentFromReceived(bothMethods)), null);
+  const confirmed = multiPaymentFromReceived({
+    ...bothMethods, towardOldDebt: {...entry.towardOldDebt, transfer:"300"},
+  });
+  assert.equal(multiSaleUnpaid(entry.saleTotal, confirmed), 0);
+  assert.equal(confirmed.oldDebtPaid, 300);
 });

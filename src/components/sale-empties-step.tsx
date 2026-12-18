@@ -332,9 +332,9 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
             </div>
             {depositAmount !== null ? (
               <>
-                <p className="mt-1 text-xs">For the missing empties. You’ll record it in Payment.</p>
+                <p className="mt-1 text-xs">Separate from the drinks bill. Return the deposit when the missing empties come back.</p>
                 <button type="button" onClick={() => startPayment(oneOffOffer?.selectionKey)} className="primary mt-2 min-h-11 w-full">
-                  Continue with deposit
+                  Take a deposit
                 </button>
               </>
             ) : scopedDepositIssue ? (
@@ -355,6 +355,9 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
             {oweOffer && (
               <button type="button" className="secondary mt-2 min-h-11 w-full"
                 onClick={() => startPayment(undefined,oweOffer)}>Let customer owe the empties</button>
+            )}
+            {oweOffer && (
+              <p className="mt-1 text-xs">No deposit is collected. The missing crates or bottles stay owed.</p>
             )}
           </section>
   ) : null;
