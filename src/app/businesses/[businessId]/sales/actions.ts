@@ -1,4 +1,5 @@
 "use server";
+import { knownDepotCheckoutRejection } from "@/domain/depot-checkout-failure";
 import { readDepotCheckoutPriceVersion, readDepotIssuedCrateCapability, readDepotIssuedCrateExactAvailability, readEmptiesSettlementAvailability } from "@/lib/businesses/sales-availability";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
@@ -375,6 +376,11 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
         p_deposit_revision:quote.revision,p_deposit_received:quote.amount,p_deposit_method:input.deposit.method})
       : await supabase.rpc(oweEmpties?"save_business_sale_with_empties_owed":"save_business_sale_v2",saleArgs);
   if (error) {
+    const rejection = knownDepotCheckoutRejection(error.code, error.message, Boolean(issuedArgs));
+    if (rejection) {
+      console.warn("[depot-checkout]", { phase: "save", reason: rejection.reason, code: error.code });
+      return rejectBeforeWrite(rejection.message);
+    }
     if (error.code==="22023" && error.message==="Checkout pricing changed. Refresh and review the sale again.")
       return rejectBeforeWrite(error.message);
     if (process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY === "I_VERIFY_DISPOSABLE_LOOPBACK_ONLY") {

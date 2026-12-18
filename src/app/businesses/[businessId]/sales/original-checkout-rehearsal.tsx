@@ -11,7 +11,7 @@ import type { CheckoutRuntime } from "@/components/checkout-runtime";
 import { requestSharedDepotBalance,requestSharedDepotReview } from "@/domain/shared-depot-review";
 import type { SaleCatalog } from "@/domain/sale-builder";
 import type { CheckoutDepositRates } from "@/domain/checkout-deposit";
-import { recoverIssuedCrateSale, saveIssuedCrateSale } from "./issued-crate-actions";
+import { closeMissingIssuedCrateSale, recoverIssuedCrateSale, saveIssuedCrateSale } from "./issued-crate-actions";
 import { saveOriginalCheckoutRehearsal,recoverOriginalCheckoutRehearsal,saveOriginalDepotPilotSale,recoverOriginalDepotPilotSale,closeMissingOriginalDepotPilotSale } from "./shared-checkout-actions";
 
 export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite,pilot=false,exactPriceVersion,initiallyShowPaused=false,optionalDepositEnabled=false,issuedCrates}:{
@@ -58,7 +58,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
         ? recoverIssuedCrateSale(scope,requestId,draft)
         : recover(scope,requestId,draft.optionalDepositKey!==undefined) : noWrite,
       closeMissingSale:pilot ? async (requestId,draft)=>draft.issuedCrate!==undefined
-        ? {error:"Check the original crate and change receipt before starting another sale.",code:"save_uncertain"}
+        ? closeMissingIssuedCrateSale(scope,requestId,draft)
         : closeMissingOriginalDepotPilotSale(scope,requestId,draft.optionalDepositKey!==undefined) : undefined,
       splitEnabled:canWrite,
       multiEnabled:canWrite,
