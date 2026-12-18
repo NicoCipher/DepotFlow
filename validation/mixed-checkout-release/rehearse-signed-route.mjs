@@ -184,8 +184,24 @@ try{
   const methods=screen.getByRole("group",{name:"How the customer paid"});
   assert.deepEqual(await methods.getByRole("button").allTextContents(),["Cash"]);
   await methods.getByRole("button",{name:"Cash",exact:true}).click();
-  await screen.getByLabel("Received for today's sale (₦)").fill("3600");
-  await screen.getByRole("button",{name:/^Review · Collect/}).click();
+  await methods.getByRole("button",{name:"Cash",exact:true,pressed:true}).waitFor();
+  await button("Full").click();
+  const paid=screen.getByLabel("Received for today's sale (₦)");
+  await paid.evaluate(node=>new Promise((resolve,reject)=>{
+    const started=Date.now();
+    const check=()=>{
+      if(node.value==="3600") resolve();
+      else if(Date.now()-started>5000) reject(Error("Displayed full payment was "+node.value));
+      else setTimeout(check,50);
+    };
+    check();
+  }));
+  const review=screen.getByRole("button",{name:/^Review(?: · Collect [^\n]+| sale)$/});
+  try { await review.click({timeout:12000}); } catch(error) {
+    const alerts=await screen.getByRole("alert").allTextContents();
+    const choices=await screen.getByRole("button").allTextContents();
+    throw Error(JSON.stringify({phase:"payment before review",alerts,choices}),{cause:error});
+  }
   await button("Continue to save").click();
   assert.equal(count(),"0");
   console.log("PASS: signed review did not create a sale");
