@@ -112,7 +112,7 @@ declare
   before_stock integer; before_owed integer; input_stock integer; posted_return bigint;
 begin
   if actor is null or p_business_id is null or p_request_id is null or p_customer_id is null
-    or p_owes_empties is null or private.full_checkout_pilot_allowed(p_business_id) is not true
+    or p_owes_empties is null or private.business_sale_write_allowed(p_business_id,actor) is not true
   then raise exception 'Checkout is not available for this owner.' using errcode='42501'; end if;
   selection:=private.checkout_bare_crate_selection(p_selection);
   if jsonb_typeof(p_returned_crates) is distinct from 'array' then
@@ -205,6 +205,9 @@ create function private.check_checkout_split_with_bare_crates(p_business_id uuid
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 declare state jsonb; receipt private.checkout_bare_crate_receipts%rowtype;
 begin
+  if private.business_sale_write_allowed(p_business_id,auth.uid()) is not true then
+    return jsonb_build_object('status','unknown');
+  end if;
   state:=public.check_business_sale_request(p_business_id,p_request_id,false);
   if state->>'status' is distinct from 'saved' then
     return jsonb_build_object('status','unknown');

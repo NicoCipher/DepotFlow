@@ -27,6 +27,18 @@ export async function checkMultiBareCratePhone({
   const outside=await foreignOwner.rpc("owner_bare_crate_checkout_available",{p_business_id:second});
   assert.ifError(outside.error);
   assert.equal(outside.data,false);
+  const foreignRequest="a7300000-0000-4000-9000-00000000d929";
+  const denied=await foreignOwner.rpc("owner_save_checkout_split_with_bare_crates",{
+    p_business_id:second,p_request_id:foreignRequest,p_customer_id:customer,
+    p_business_date:"2026-01-01",p_paid:0,p_lines:[],p_returned_crates:[],
+    p_returned_bottles:[],p_tenders:[],p_selection:[],p_owes_empties:false,
+  });
+  assert.equal(denied.error?.code,"42501");
+  const hidden=await foreignOwner.rpc("owner_check_checkout_split_with_bare_crates",{
+    p_business_id:second,p_request_id:foreignRequest,
+  });
+  assert.ifError(hidden.error);
+  assert.deepEqual(hidden.data,{status:"unknown"});
 
   const packedType="a7300000-0000-4000-9000-00000000d911";
   const types=[

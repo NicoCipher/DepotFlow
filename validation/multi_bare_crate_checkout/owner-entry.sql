@@ -6,7 +6,7 @@ set local lock_timeout='5s';
 create function public.owner_bare_crate_checkout_available(p_business_id uuid)
 returns boolean language sql stable security definer set search_path='' as $$
   select auth.uid() is not null and p_business_id is not null
-    and private.full_checkout_pilot_allowed(p_business_id) is true;
+    and private.business_sale_write_allowed(p_business_id,auth.uid()) is true;
 $$;
 
 create function public.owner_save_checkout_split_with_bare_crates(
