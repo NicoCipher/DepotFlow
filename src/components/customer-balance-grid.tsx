@@ -4,7 +4,8 @@ import { useId, useState, type ReactNode } from "react";
 import { CustomerIcon } from "@/components/customer-icon";
 
 type BalanceKind = "money" | "crate" | "bottle";
-type BalanceTile = { label: string; icon: BalanceKind; value: string | number; highlight?: boolean };
+type DirectionTone = "receivable" | "payable" | "neutral";
+type BalanceTile = { label: string; icon: BalanceKind; value: string | number; highlight?: boolean; tone?: DirectionTone };
 
 export function CustomerBalanceGrid({ tiles, breakdown, oneLine }: {
   tiles: BalanceTile[];
@@ -21,7 +22,7 @@ export function CustomerBalanceGrid({ tiles, breakdown, oneLine }: {
       {tiles.map((tile, i) => {
         const detail = breakdown?.[tile.icon];
         const isOpen = active === tile.icon && Boolean(detail);
-        const tone = tile.highlight ? "due" : "neutral";
+        const tone = tile.tone ?? (tile.highlight ? "due" : "neutral");
         const shell = `customer-account-balance min-w-0 rounded-xl border px-3 py-2.5 ${i === 0 && tiles.length > 1 ? "col-span-2 sm:col-span-1" : ""} ${oneLine ? "flex flex-wrap items-center justify-between gap-x-3 gap-y-1" : "flex flex-col items-start"}`;
         const body = <>
           <span data-balance-label className={`flex min-w-0 items-start gap-1.5 text-left text-sm font-semibold ${oneLine ? "flex-1" : "w-full"}`}>
