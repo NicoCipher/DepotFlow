@@ -1,0 +1,2281 @@
+diff --git a/src/app/businesses/[businessId]/sales/actions.ts b/src/app/businesses/[businessId]/sales/actions.ts
+index 4c4202b..5f91963 100644
+--- a/src/app/businesses/[businessId]/sales/actions.ts
++++ b/src/app/businesses/[businessId]/sales/actions.ts
+@@ -1,5 +1,5 @@
+ "use server";
+-import { readDepotCheckoutPriceVersion, readEmptiesSettlementAvailability } from "@/lib/businesses/sales-availability";
++import { readDepotCheckoutPriceVersion, readDepotMixedCheckoutReady, readEmptiesSettlementAvailability } from "@/lib/businesses/sales-availability";
+ import { revalidatePath } from "next/cache";
+ import { createClient } from "@/lib/supabase/server";
+ import { checkoutDeposit, depositCheckoutIssueText, readCheckoutDepositRates, readSavedDeposit, type ReviewedDeposit, type SavedDeposit } from "@/domain/checkout-deposit";
+@@ -8,9 +8,10 @@ import { readAccountReceipt, type AccountReceipt } from "@/domain/account-receip
+ import { isUuid } from "@/domain/ids";
+ import { WALK_IN, walkInChoice, walkInPaymentMessage } from "@/domain/walk-in-sale";
+ import { emptySaleDraft, priceQuantity, reviewedLine, reviewedTotal, saleProductSetupIssue, type SaleCatalog, type SaleDraft, type DraftLine, type SaleQuantity } from "@/domain/sale-builder";
+-import { actualSaleEmpties, assertSaleEmptiesResolved, cratesTakenFor, hasConfirmedAllReturned, matchSaleEmpties } from "@/domain/sale-empties";
++import { actualEmptiesFromMatch, actualSaleEmpties, assertSaleEmptiesResolved, cratesTakenFor, hasConfirmedAllReturned, matchMixedSaleEmpties, matchSaleEmpties } from "@/domain/sale-empties";
+ 
+-import { EXACT_CHECKOUT_PRICE_VERSION, reviewExactCheckout } from "@/domain/exact-checkout-review";
++import { EXACT_CHECKOUT_PRICE_VERSION, reviewExactCheckout, reviewMixedRetailWholesaleCheckout } from "@/domain/exact-checkout-review";
++import { previewMixedDepotSubmission } from "@/domain/mixed-depot-write-preview";
+ import { canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
+ import { readDepotSaleQuantity } from "@/domain/shared-depot-checkout";
+ 
+@@ -43,6 +44,8 @@ export async function getCheckoutPreviousBalance(businessId: string, customerId:
+ 
+ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> {
+   const walkIn = input?.customerId === WALK_IN;
++  const productIds = Array.isArray(input?.lines) ? [...new Set(input.lines.map(line => line?.productId))] : [];
++  const repeatedProduct = Array.isArray(input?.lines) && productIds.length !== input.lines.length;
+   if (!input || !isUuid(input.businessId) || !uuid.test(input.requestId) ||
+       !isUuid(input.sessionOwnerId) || (!walkIn && !uuid.test(input.customerId)) || !/^\d{4}-\d{2}-\d{2}$/.test(input.businessDate) ||
+       !Number.isSafeInteger(input.paid) || input.paid < 0 ||
+@@ -51,11 +54,15 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse>
+       !Array.isArray(input.lines) || input.lines.length < 1 || input.lines.length > 100 ||
+       input.lines.some((line) => !line || !uuid.test(line.productId) ||
+         !readDepotSaleQuantity(line) || !line.reviewed || typeof line.reviewed !== "object" || Array.isArray(line.reviewed)) ||
+-      new Set(input.lines.map((line) => line.productId)).size !== input.lines.length ||
+       !input.emptiesV2 || !["exact","actual"].includes(input.emptiesV2.mode)) {
+     return unresolved("Check the customer, quantities, returned empties and payment details.");
+   }
+ 
++  if (repeatedProduct && (walkIn || input.paymentMethod !== "cash" || input.paid <= 0 ||
++      input.previous !== undefined || input.deposit !== undefined || input.emptiesSettlement !== undefined ||
++      input.lines.some(line => !line.mode || line.priceVersion !== EXACT_CHECKOUT_PRICE_VERSION)))
++    return unresolved("Use one cash payment for a named customer when the same drink has both prices.");
++
+   if (input.previous !== undefined && (!input.previous || !Number.isSafeInteger(input.previous.opening) ||
+       input.previous.opening > 2147483647 || !Number.isSafeInteger(input.previous.amount) ||
+       input.previous.amount <= 0 || input.previous.amount > input.previous.opening || !isDrinkMethod(input.previous.method)))
+@@ -76,6 +83,12 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse>
+     return unresolved("This depot is not available for sales on this account.");
+   }
+ 
++  // Request data cannot opt into the repeated-product writer. Read the
++  // exact persisted depot gate only after the session and owner checks.
++  const mixedCheckout = repeatedProduct && await readDepotMixedCheckoutReady(supabase,input.businessId);
++  if (repeatedProduct && !mixedCheckout)
++    return unresolved("This checkout can’t combine retail and wholesale for the same drink yet. Keep this sale paused.");
++
+   // The recovery RPC and its write fence are installed by one migration.
+   // Never reach the old writer if the app deploys ahead of that migration.
+   const statusArgs = { p_business_id: input.businessId, p_request_id: input.requestId };
+@@ -103,12 +116,12 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse>
+     supabase.from("products")
+       .select("id,business_id,name,size,image_url,bottles_per_crate,full_crate_price,half_crate_price,quarter_crate_price,bottle_price,bottles_returnable,bottle_type,crate_type_id,crate_type:crate_types!products_crate_type_id_fkey(business_id,name,is_legacy,pocket_count,empty_family),stock!stock_product_id_fkey(total_bottles)")
+       .eq("business_id", input.businessId).eq("is_active", true)
+-      .in("id", input.lines.map((line) => line.productId)),
++      .in("id", productIds),
+   ]);
+   const customer = walkIn ? walkInChoice :
+     !customerResult?.error && customerResult?.data?.business_id === input.businessId ? customerResult.data : null;
+   if (!customer) return rejectBeforeWrite("Choose an active customer from this depot.");
+-  if (productResult.error || !productResult.data || productResult.data.length !== input.lines.length ||
++  if (productResult.error || !productResult.data || productResult.data.length !== productIds.length ||
+       productResult.data.some((p) => p.business_id !== input.businessId ||
+         !p.crate_type || p.crate_type.business_id !== input.businessId))
+     return rejectBeforeWrite("One or more drinks or crate types are no longer available in this depot.");
+@@ -147,7 +160,7 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse>
+     bottleDepositPrice:null,crateDepositPrices:[],
+   };
+   const exact=input.lines.some(line=>line.mode!==undefined||line.priceVersion!==undefined||line.quotedTotalKobo!==undefined);
+-  const syntheticExact=process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true"
++  const syntheticExact=!mixedCheckout && process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true"
+     &&canWriteOriginalCheckoutRehearsal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
+       process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,input.businessId);
+   const exactVersion=exact ? ((await readDepotCheckoutPriceVersion(supabase,input.businessId)) ?? (syntheticExact ? EXACT_CHECKOUT_PRICE_VERSION : null)) : null;
+@@ -163,7 +176,9 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse>
+     if(setupIssue) return rejectBeforeWrite(product.name+": "+setupIssue);
+     const quantity=readDepotSaleQuantity(line);
+     if(!quantity) return rejectBeforeWrite("Check the drink quantities.");
+-    const checkedLine=reviewedLine({productId:product.id,quantity},product);
++    const checkedLine=reviewedLine({productId:product.id,quantity,
++      ...(mixedCheckout && line.mode ? {priceMode:line.mode,confirmedPriceMode:line.mode} : {}),
++    },product);
+     const expected=checkedLine.reviewExpected;
+     if(!expected) return rejectBeforeWrite("Review current prices and stock before saving.");
+     // Don't replace terms the owner reviewed with current prices. The SQL
+@@ -188,7 +203,8 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse>
+   let exactTotal:number|undefined;
+   if(exactVersion) {
+     try {
+-      const quote=reviewExactCheckout(input.lines.map((line,i)=>{
++      const review= mixedCheckout ? reviewMixedRetailWholesaleCheckout : reviewExactCheckout;
++      const quote=review(input.lines.map((line,i)=>{
+         if ((line.mode!=="retail"&&line.mode!=="wholesale")||line.priceVersion!==exactVersion)
+           throw new Error("Review each drink’s selling mode before recording this sale.");
+         return {productId:line.productId,mode:line.mode,quantity:draftLines[i].quantity};
+@@ -214,11 +230,11 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse>
+   let empties;
+   let actual;
+   try{
+-    empties=matchSaleEmpties(draft,fresh);
++    empties=mixedCheckout ? matchMixedSaleEmpties(draft,fresh) : matchSaleEmpties(draft,fresh);
+     if(draft.emptiesV2.mode==="exact"&&!hasConfirmedAllReturned(draft,empties))
+       return rejectBeforeWrite("Confirm that all expected empty crates and bottles came back, or enter the actual amounts returned.");
+     assertSaleEmptiesResolved(empties);
+-    actual=actualSaleEmpties(draft,fresh);
++    actual=mixedCheckout ? actualEmptiesFromMatch(draft,empties) : actualSaleEmpties(draft,fresh);
+   }catch(cause){
+     return rejectBeforeWrite(cause instanceof Error?cause.message:"Check the returned empty containers.");
+   }
+@@ -261,9 +277,21 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse>
+     if (recovery.data.status!=="unknown") return unresolved("Check the original sale status before starting another.");
+   }
+ 
++  let mixedWrite: ReturnType<typeof previewMixedDepotSubmission> | undefined;
++  if (mixedCheckout) {
++    if (empties.hasShortage || input.paid !== exactTotal)
++      return rejectBeforeWrite("Return all expected empties and pay in full to use both prices for the same drink.");
++    try {
++      mixedWrite=previewMixedDepotSubmission({...draft,step:"review"},input.lines.map((line,index)=>({
++        ...line,...draftLines[index].quantity,
++      })),fresh);
++    } catch (cause) {
++      return rejectBeforeWrite(cause instanceof Error?cause.message:"Check the mixed sale before saving.");
++    }
++  }
+   const resolutions=new Map(empties.lines.map(line=>[line.productId,line]));
+   const submittedLines=new Map(input.lines.map(line=>[line.productId,line]));
+-  const rpcLines=draft.lines.map(line=>{
++  const rpcLines=mixedWrite?.lines ?? draft.lines.map(line=>{
+     if(!line.reviewExpected) throw new Error("Review current prices and stock before saving.");
+     const resolved=resolutions.get(line.productId);
+     if(!resolved) throw new Error("Check the returned empties.");
+@@ -287,8 +315,8 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse>
+     p_customer_id: input.customerId, p_business_date: input.businessDate,
+     p_paid: input.paid, p_payment_method: input.paid > 0 ? input.paymentMethod : "not_recorded",
+     p_lines: rpcLines,
+-    p_returned_crates: actual.crates,
+-    p_returned_bottles: actual.bottles,
++    p_returned_crates: mixedWrite?.returnedCrates ?? actual.crates,
++    p_returned_bottles: mixedWrite?.returnedBottles ?? actual.bottles,
+   };
+   const {p_payment_method: paymentMethodForRpc, ...commonSaleArgs} = saleArgs;
+   const {data,error}=walkIn
+diff --git a/src/app/businesses/[businessId]/sales/original-checkout-rehearsal.tsx b/src/app/businesses/[businessId]/sales/original-checkout-rehearsal.tsx
+index e5367e3..db75d3b 100644
+--- a/src/app/businesses/[businessId]/sales/original-checkout-rehearsal.tsx
++++ b/src/app/businesses/[businessId]/sales/original-checkout-rehearsal.tsx
+@@ -11,16 +11,16 @@ import type { CheckoutRuntime } from "@/components/checkout-runtime";
+ import { requestSharedDepotBalance,requestSharedDepotReview } from "@/domain/shared-depot-review";
+ import type { SaleCatalog } from "@/domain/sale-builder";
+ import type { CheckoutDepositRates } from "@/domain/checkout-deposit";
+-import { saveOriginalCheckoutRehearsal,recoverOriginalCheckoutRehearsal,saveOriginalDepotPilotSale,recoverOriginalDepotPilotSale,closeMissingOriginalDepotPilotSale } from "./shared-checkout-actions";
++import { saveOriginalCheckoutRehearsal,recoverOriginalCheckoutRehearsal,saveMixedOriginalDepotPilotSale,saveOriginalDepotPilotSale,recoverOriginalDepotPilotSale,closeMissingOriginalDepotPilotSale } from "./shared-checkout-actions";
+ 
+-export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite,pilot=false,exactPriceVersion,initiallyShowPaused=false,optionalDepositEnabled=false}:{
+-  businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;depositRates:CheckoutDepositRates|null;allowSyntheticWrite:boolean;optionalDepositEnabled?:boolean;pilot?:boolean;exactPriceVersion?:ExactCheckoutPriceVersion|null;initiallyShowPaused?:boolean;
++export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite,pilot=false,exactPriceVersion,initiallyShowPaused=false,optionalDepositEnabled=false,mixedCart=false}:{
++  businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;depositRates:CheckoutDepositRates|null;allowSyntheticWrite:boolean;optionalDepositEnabled?:boolean;pilot?:boolean;exactPriceVersion?:ExactCheckoutPriceVersion|null;initiallyShowPaused?:boolean;mixedCart?:boolean;
+ }) {
+   const runtime=useMemo<CheckoutRuntime>(()=>{
+     const scope={businessId,sessionOwnerId};
+     const root=`/businesses/${businessId}`;
+     const canWrite=pilot||allowSyntheticWrite;
+-    const save=pilot?saveOriginalDepotPilotSale:saveOriginalCheckoutRehearsal;
++    const save=pilot?(mixedCart?saveMixedOriginalDepotPilotSale:saveOriginalDepotPilotSale):saveOriginalCheckoutRehearsal;
+     const recover=pilot?recoverOriginalDepotPilotSale:recoverOriginalCheckoutRehearsal;
+     const noWrite=async()=>{throw new Error("This rehearsal cannot record or recover a sale.");};
+     return {
+@@ -29,7 +29,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
+       exactPricing:canWrite&&Boolean(exactPriceVersion),
+       exactPriceVersion: exactPriceVersion ?? undefined,
+       initialDepositRates:depositRates,
+-      optionalDepositEnabled:pilot&&optionalDepositEnabled,
++      optionalDepositEnabled:pilot&&optionalDepositEnabled&&!mixedCart,
+       rememberBlockedRetailPrice:pilot ? (productId)=>rememberBlockedRetailPrice(businessId,productId,sessionOwnerId) : undefined,
+       refreshDepositPrices: async () => (await requestSharedDepotReview(scope,null)).depositRates,
+       refreshSaleCatalog:async()=>({catalog:(await requestSharedDepotReview(scope,null)).catalog}),
+@@ -52,10 +52,10 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
+       saveSale:canWrite ? (requestId,draft,confirmed)=>save(scope,requestId,draft,confirmed) : noWrite,
+       recoverSale:canWrite ? (requestId,draft)=>recover(scope,requestId,draft.optionalDepositKey!==undefined) : noWrite,
+       closeMissingSale:pilot ? (requestId,draft)=>closeMissingOriginalDepotPilotSale(scope,requestId,draft.optionalDepositKey!==undefined) : undefined,
+-      splitEnabled:canWrite,
+-      multiEnabled:canWrite,
++      splitEnabled:canWrite&&!mixedCart,
++      multiEnabled:canWrite&&!mixedCart,
+       links:{
+-        signIn:`/sign-in?next=${encodeURIComponent(root+"/sales")}`,
++        signIn:`/sign-in?next=${encodeURIComponent(root+"/sales"+(mixedCart?"?mixed=1":""))}`,
+         receipt:id=>`${root}/sales/${id}/receipt`,
+         customer:id=>`${root}/customers/${id}`,
+         product:()=>`${root}/drinks`,
+@@ -63,7 +63,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
+         customers:`${root}/customers`,
+       },
+     };
+-  },[businessId,sessionOwnerId,depositRates,allowSyntheticWrite,pilot,exactPriceVersion,optionalDepositEnabled]);
++  },[businessId,sessionOwnerId,depositRates,allowSyntheticWrite,pilot,exactPriceVersion,optionalDepositEnabled,mixedCart]);
+   return <section aria-label={pilot?"Original depot checkout":"Original checkout rehearsal"}>
+     {pilot ? <>
+       <nav aria-label="Depot shortcuts" className="mb-2 hidden flex-wrap gap-x-2 gap-y-1 sm:flex">
+@@ -73,26 +73,29 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
+       <p className="mb-3 hidden text-sm font-semibold sm:block">{businessName} · Sales</p>
+     </> :
+       <p className="rounded-xl bg-amber-50 p-3 text-sm font-semibold">Test only: {businessName}. {allowSyntheticWrite?"Synthetic sales only.":"Sales cannot be recorded here."}</p>}
+-    <CheckoutScreen scope={{kind:"depot",businessId,ownerId:sessionOwnerId}} runtime={runtime} initialCatalog={catalog} initiallyShowPaused={initiallyShowPaused}/>
++    <CheckoutScreen scope={{kind:"depot",businessId,ownerId:sessionOwnerId}} runtime={runtime} initialCatalog={catalog} initiallyShowPaused={initiallyShowPaused} mixedCart={pilot&&mixedCart}/>
+   </section>;
+ }
+ 
+ /** Same test route after a pause. Check only the pending original-screen
+  * reference; the paused surface has neither a catalogue nor a sale action. */
+-export function PausedOriginalCheckoutRehearsal({businessId,sessionOwnerId,pilot=false}:{businessId:string;sessionOwnerId:string;pilot?:boolean}) {
+-  const sales=useSaleDrafts({kind:"depot",businessId,ownerId:sessionOwnerId});
++export function PausedOriginalCheckoutRehearsal({businessId,sessionOwnerId,pilot=false,mixedCart=false,message:pauseReason}:{businessId:string;sessionOwnerId:string;pilot?:boolean;mixedCart?:boolean;message?:string}) {
++  const sales=useSaleDrafts({kind:"depot",businessId,ownerId:sessionOwnerId},mixedCart?"mixed":"ordinary");
+   const [busy,start]=useTransition();
+   const [message,setMessage]=useState("");
+   const [receiptId,setReceiptId]=useState<string|null>(null);
+   const resumeId=sales.state.active?.saveUncertain===true?sales.state.active.id:null;
+ 
+   return <section aria-label="Paused original checkout" className="mx-auto max-w-xl space-y-3 rounded-xl border p-4">
+-    <h1 className="text-xl font-bold">Original checkout paused</h1>
++    <h1 className="text-xl font-bold">{mixedCart?"Mixed checkout paused":"Original checkout paused"}</h1>
++    {pauseReason&&<p role="alert">{pauseReason}</p>}
++    {mixedCart&&sales.draftHeld&&<p role="alert">This device could not reopen the mixed draft safely. Do not enter a submitted sale again.</p>}
++    {mixedCart&&!pilot&&resumeId&&<p role="status">Receipt checking is unavailable. Keep the original sale reference and do not enter the sale again.</p>}
+     <p>No new sale can be recorded.</p>
+     {receiptId ? <>
+       <p role="status">Sale already recorded. No second sale was recorded.</p>
+       <Link className="primary inline-flex min-h-11 items-center" href={`/businesses/${businessId}/sales/${receiptId}/receipt`}>View original receipt</Link>
+-    </> : resumeId && isUuid(resumeId) &&
++    </> : (!mixedCart||pilot) && resumeId && isUuid(resumeId) &&
+       <button type="button" className="secondary min-h-11" disabled={busy} onClick={()=>start(async()=>{
+         setMessage("");
+         try {
+diff --git a/src/app/businesses/[businessId]/sales/page.tsx b/src/app/businesses/[businessId]/sales/page.tsx
+index 8bdd50e..df36a3b 100644
+--- a/src/app/businesses/[businessId]/sales/page.tsx
++++ b/src/app/businesses/[businessId]/sales/page.tsx
+@@ -1,5 +1,5 @@
+ import { EXACT_CHECKOUT_PRICE_VERSION } from "@/domain/exact-checkout-review";
+-import { readDepotCheckoutPriceVersion,readEmptiesSettlementAvailability } from "@/lib/businesses/sales-availability";
++import { readDepotCheckoutPriceVersion,readDepotMixedCheckoutReady,readEmptiesSettlementAvailability } from "@/lib/businesses/sales-availability";
+ import { getDepotPageSession, readDepotPageMemberships, readPageOriginalPilotAccess, readPageSalesReadiness } from "@/lib/businesses/depot-page-session";
+ import Link from "next/link";
+ import { notFound, redirect } from "next/navigation";
+@@ -12,7 +12,7 @@ import { canRehearseOriginalCheckout,canWriteOriginalCheckoutRehearsal } from "@
+ 
+ export default async function BusinessSalesPage({params,searchParams}:{
+   params:Promise<{businessId:string}>;
+-  searchParams:Promise<{rehearseOriginal?:string|string[];exactPricing?:string|string[];paused?:string|string[]}>;
++  searchParams:Promise<{rehearseOriginal?:string|string[];exactPricing?:string|string[];paused?:string|string[];mixed?:string|string[]}>;
+ }) {
+   const {businessId}=await params;
+   if(!isUuid(businessId)) notFound();
+@@ -26,13 +26,32 @@ export default async function BusinessSalesPage({params,searchParams}:{
+ 
+ 
+   const search=await searchParams;
+-  const rehearse=canRehearseOriginalCheckout(search.rehearseOriginal,
++  const mixedRequested=search.mixed!==undefined;
++  const rehearse=!mixedRequested&&canRehearseOriginalCheckout(search.rehearseOriginal,
+     process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,process.env.NEXT_PUBLIC_SUPABASE_URL);
+   const allowSyntheticWrite=rehearse&&canWriteOriginalCheckoutRehearsal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
+     process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,businessId);
+   // The database is the release authority. Do not depend on a public
+   // Vercel environment flag that can drift from the tenant write gate.
+   const pilot=rehearse?"not_selected":await readPageOriginalPilotAccess(supabase,businessId);
++  if(mixedRequested){
++    // A requested mixed checkout must never open an ordinary cart or its draft.
++    const [exactVersion,enabled]=search.mixed==="1"&&pilot==="ready"
++      ? await Promise.all([readDepotCheckoutPriceVersion(supabase,businessId),readDepotMixedCheckoutReady(supabase,businessId)])
++      : [null,false] as const;
++    const paused=(message:string)=><PausedOriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId}
++      pilot={pilot==="ready"||pilot==="paused"} mixedCart message={message} key={accountDepotKey+":mixed"}/>;
++    if(!enabled||exactVersion!==EXACT_CHECKOUT_PRICE_VERSION)
++      return paused("New mixed sales are not available for this depot.");
++    const checkout=await loadDepotCheckoutCatalogue(supabase,businessId);
++    if(checkout.kind==="unavailable") return paused(checkout.message);
++    const {catalog,depositRates}=checkout;
++    if(!catalog.products.length||!catalog.customers.length)
++      return paused("Add available drinks and a customer before recording a mixed sale.");
++    return <OriginalCheckoutRehearsal key={accountDepotKey+":mixed"} businessId={businessId} sessionOwnerId={sessionOwnerId}
++      businessName={business.business_name} catalog={catalog} depositRates={depositRates} allowSyntheticWrite={false}
++      exactPriceVersion={exactVersion} pilot mixedCart initiallyShowPaused={search.paused==="1"}/>;
++  }
+   const readiness=pilot==="ready"?"ready":pilot==="paused"?"sales_off":pilot==="unavailable"?"recovery_unavailable":await readPageSalesReadiness(supabase,businessId);
+   if (readiness !== "ready") {
+     if(allowSyntheticWrite||pilot==="paused") return <PausedOriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId}
+diff --git a/src/app/businesses/[businessId]/sales/shared-checkout-actions.ts b/src/app/businesses/[businessId]/sales/shared-checkout-actions.ts
+index 47671b2..74ce8de 100644
+--- a/src/app/businesses/[businessId]/sales/shared-checkout-actions.ts
++++ b/src/app/businesses/[businessId]/sales/shared-checkout-actions.ts
+@@ -1,6 +1,6 @@
+ "use server";
+ 
+-import { LEGACY_BASKET_PRICE_VERSION } from "@/domain/exact-checkout-review";
++import { EXACT_CHECKOUT_PRICE_VERSION, LEGACY_BASKET_PRICE_VERSION } from "@/domain/exact-checkout-review";
+ import { prepareSharedDepotSale, sharedDepotReceiptPath, type ConfirmedDepotPayment } from "@/domain/shared-depot-checkout";
+ import { canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
+ import { sharedCheckoutRecovery } from "@/domain/shared-depot-recovery";
+@@ -17,9 +17,9 @@ type SharedScope = {businessId:string;sessionOwnerId:string};
+ export async function saveSharedDepotSale(scope:SharedScope,requestId:string,draft:SaleDraft,confirmed:ConfirmedDepotPayment) {
+   return submitSharedDepotSale(scope,requestId,draft,confirmed,false);
+ }
+-async function submitSharedDepotSale(scope:SharedScope,requestId:string,draft:SaleDraft,confirmed:ConfirmedDepotPayment,exactPricing:boolean,allowOneOff=false) {
++async function submitSharedDepotSale(scope:SharedScope,requestId:string,draft:SaleDraft,confirmed:ConfirmedDepotPayment,exactPricing:boolean,allowOneOff=false,allowMixed=false) {
+   let input: ReturnType<typeof prepareSharedDepotSale>;
+-  try { input=prepareSharedDepotSale(scope,requestId,draft,{...confirmed,exactPriceVersion:confirmed?.exactPriceVersion ?? LEGACY_BASKET_PRICE_VERSION},exactPricing,allowOneOff); }
++  try { input=prepareSharedDepotSale(scope,requestId,draft,{...confirmed,exactPriceVersion:confirmed?.exactPriceVersion ?? LEGACY_BASKET_PRICE_VERSION},exactPricing,allowOneOff,allowMixed); }
+   catch(cause) {
+     // This invocation did not submit a write. That does not prove a previous
+     // invocation of the same reference failed; recover it if uncertain.
+@@ -56,10 +56,10 @@ export async function saveOriginalCheckoutRehearsal(scope:SharedScope,requestId:
+   return runOriginalSale(scope,requestId,draft,confirmed,process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true"&&confirmed?.exactPricing===true);
+ }
+ 
+-async function runOriginalSale(scope:SharedScope,requestId:string,draft:SaleDraft,confirmed:ConfirmedDepotPayment,exactPricing=false,allowOneOff=false) {
++async function runOriginalSale(scope:SharedScope,requestId:string,draft:SaleDraft,confirmed:ConfirmedDepotPayment,exactPricing=false,allowOneOff=false,allowMixed=false) {
+   const issue=checkoutPricingIssue(draft,exactPricing?"exact":"legacy");
+   if(issue)return {error:issue,code:"pricing_required"} as const;
+-  const result=await submitSharedDepotSale(scope,requestId,draft,confirmed,exactPricing,allowOneOff);
++  const result=await submitSharedDepotSale(scope,requestId,draft,confirmed,exactPricing,allowOneOff,allowMixed);
+   if(result.kind==="saved") return {recovered:{saleId:result.sale.id,newlySaved:true}} as const;
+   // Only the existing writer's database-fenced refusal may release the
+   // request. A local validation error does not prove a prior delivery lost.
+@@ -88,6 +88,16 @@ export async function saveOriginalDepotPilotSale(scope:SharedScope,requestId:str
+     true); // The owner capability and leased writer are both checked again by saveBusinessSale.
+ }
+ 
++/** Separate adapter for scoped v4 carts. The ordinary adapter rejects
++ * repeats; the server action and SQL writer independently check readiness. */
++export async function saveMixedOriginalDepotPilotSale(scope:SharedScope,requestId:string,draft:SaleDraft,confirmed:ConfirmedDepotPayment) {
++  if (confirmed?.exactPricing!==true || confirmed.exactPriceVersion!==EXACT_CHECKOUT_PRICE_VERSION)
++    return {error:"Review this sale again using its current prices.",code:"save_uncertain"} as const;
++  if(await originalPilotAccess(scope)!=="ready")
++    return {error:"New sales are paused. Check whether the original sale saved before trying again.",code:"save_uncertain"} as const;
++  return runOriginalSale(scope,requestId,draft,confirmed,true,false,true);
++}
++
+ /** User-confirmed close of an unsaved request. The database checks for an
+  * existing receipt under the writer lock before recording the fence. */
+ export async function closeMissingOriginalDepotPilotSale(scope:SharedScope,requestId:string,requireDeposit=false) {
+diff --git a/src/components/mixed-sale-empties-step.tsx b/src/components/mixed-sale-empties-step.tsx
+new file mode 100644
+index 0000000..ceb6600
+--- /dev/null
++++ b/src/components/mixed-sale-empties-step.tsx
+@@ -0,0 +1,53 @@
++"use client";
++
++import {
++  allReturnedConfirmationKey,
++  hasConfirmedAllReturned,
++  matchMixedSaleEmpties,
++  paymentStepAfterEmpties,
++  type EmptiesMatchResult,
++} from "@/domain/sale-empties";
++import type { SaleCatalog, SaleDraft } from "@/domain/sale-builder";
++
++export function MixedSaleEmptiesStep({draft,catalog,update,onBack}:{
++  draft:SaleDraft;
++  catalog:SaleCatalog;
++  update:(patch:Partial<SaleDraft>)=>void;
++  onBack:()=>void;
++}) {
++  const exactDraft:SaleDraft={...draft,emptiesV2:{
++    mode:"exact", cratesTaken:{}, returnedCrates:{}, returnedBottles:{}, decisions:[],
++    confirmedAllReturned:draft.emptiesV2.mode==="exact" ? draft.emptiesV2.confirmedAllReturned : null,
++  }};
++  let expected:EmptiesMatchResult|undefined;
++  let error="";
++  try { expected=matchMixedSaleEmpties(exactDraft,catalog); }
++  catch(cause) { error=cause instanceof Error?cause.message:"Check the drinks and their empty returns."; }
++  const crates=new Map<string,number>();
++  const bottles=new Map<string,number>();
++  for(const line of expected?.lines??[]){
++    if(line.cratesOut) crates.set(line.crateTypeId,(crates.get(line.crateTypeId)??0)+line.cratesOut);
++    if(line.bottlesOut&&line.bottleType) bottles.set(line.bottleType,(bottles.get(line.bottleType)??0)+line.bottlesOut);
++  }
++  const confirmed=Boolean(expected&&hasConfirmedAllReturned(draft,expected));
++  return <section aria-label="Mixed sale empties" className="space-y-4">
++    <h2 className="text-lg font-bold">Confirm empty returns</h2>
++    <p className="text-sm">This mixed checkout only supports sales where all expected empties came back.</p>
++    {error&&<p role="alert">{error}</p>}
++    {expected&&<ul className="space-y-2 rounded-xl border border-stone-200 p-3">
++      {[...crates].map(([id,quantity])=><li key={"crate:"+id}>{quantity} {catalog.crateTypes.find(crate=>crate.id===id)?.name??"empty"} {quantity===1?"crate":"crates"}</li>)}
++      {[...bottles].map(([type,quantity])=><li key={"bottle:"+type}>{quantity} {type} {quantity===1?"bottle":"bottles"}</li>)}
++      {crates.size===0&&bottles.size===0&&<li>No empties expected</li>}
++    </ul>}
++    {(crates.size>0||bottles.size>0)&&<button type="button" aria-pressed={confirmed} className="secondary min-h-11 w-full"
++      onClick={()=>{if(expected) update({optionalDepositKey:undefined,oweEmptiesKey:undefined,emptiesV2:{
++        ...exactDraft.emptiesV2,confirmedAllReturned:allReturnedConfirmationKey(exactDraft,expected),
++      }});}}>All returned</button>}
++    <div className="flex gap-2">
++      <button type="button" className="secondary min-h-12" onClick={onBack}>Back</button>
++      <button type="button" className="primary min-h-12 flex-1" disabled={!confirmed} onClick={()=>{
++        if(confirmed&&expected) update({optionalDepositKey:undefined,oweEmptiesKey:undefined,...paymentStepAfterEmpties(exactDraft,expected)});
++      }}>Next: Enter payment</button>
++    </div>
++  </section>;
++}
+diff --git a/src/components/sale-builder.tsx b/src/components/sale-builder.tsx
+index 5930743..5189bfa 100644
+--- a/src/components/sale-builder.tsx
++++ b/src/components/sale-builder.tsx
+@@ -8,6 +8,8 @@ import { isBlockedRetailDrink } from "@/domain/checkout-retail-reminder";
+ import { useEffect, useRef, useState, useTransition } from "react";
+ import { originalCheckout, type CheckoutRuntime } from "./checkout-runtime";
+ import { EXACT_CHECKOUT_PRICE_VERSION, LEGACY_BASKET_PRICE_VERSION } from "@/domain/exact-checkout-review";
++import { findMixedCartLine, mixedCartLineRef, putMixedCartLine, removeMixedCartLine, type MixedCartLineRef } from "@/domain/mixed-sale-cart";
++import { depotReviewLine } from "@/domain/depot-review-line";
+ import { exactDraftQuote, exactQuantityPreview } from "@/domain/exact-checkout-draft";
+ import { WholesaleBottleCounter } from "@/components/wholesale-bottle-counter";
+ import { acceptedSaleSellingMode, checkoutPricingIssue, confirmedSaleLineMode, chooseSalePricingMessage, legacyWholesaleLooseMessage, saleLinePricingIssue } from "@/domain/sale-pricing-choice";
+@@ -33,8 +35,10 @@ import { useSaleDrafts } from "./sale-draft-session";
+ import { hasSaleWork } from "@/domain/sale-drafts";
+ import { PausedSales } from "./paused-sales";
+ import { PausedSalesLink } from "./paused-sales-link";
++import { MixedSaleEmptiesStep } from "./mixed-sale-empties-step";
+ import { SaleEmptiesStep } from "./sale-empties-step";
+ import {
++  matchMixedSaleEmpties,
+   matchSaleEmpties,
+   allReturnedConfirmationKey,
+   hasConfirmedAllReturned,
+@@ -101,6 +105,7 @@ type CheckoutScreenProps = {
+   initialCatalog: SaleCatalog;
+   runtime: CheckoutRuntime;
+   initiallyShowPaused?: boolean;
++  mixedCart?: boolean;
+ };
+ export function CheckoutScreen(props: CheckoutScreenProps) {
+   if(props.runtime.kind!==props.scope.kind) throw new Error("Checkout transport does not match the selected depot.");
+@@ -108,10 +113,12 @@ export function CheckoutScreen(props: CheckoutScreenProps) {
+   return <CheckoutSurface key={checkoutDraftStorage(props.scope).key} {...props} />;
+ }
+ 
+-function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false}: CheckoutScreenProps) {
++function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false,mixedCart=false}: CheckoutScreenProps) {
+   const {ownerId}=scope;
+   const {refreshSaleCatalog,saveSale,recoverSale,requestSaleReview,readBalance,links}=runtime;
+-  const sales = useSaleDrafts(scope);
++  const separateModes = mixedCart && scope.kind==="depot" && runtime.exactPricing===true && runtime.exactPriceVersion===EXACT_CHECKOUT_PRICE_VERSION;
++  const sales = useSaleDrafts(scope,separateModes?"mixed":"ordinary");
++  const matchCartEmpties = separateModes ? matchMixedSaleEmpties : matchSaleEmpties;
+   const { draft } = sales;
+   const [newCustomer, setNewCustomer] = useState<{
+     id: string;
+@@ -126,7 +133,10 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+   const [requestedCustomerId, setRequestedCustomerId] = useState<string | null>(null);
+   const [confirmNewCustomer, setConfirmNewCustomer] = useState(false);
+   const [confirmedSaveKey, setConfirmedSaveKey] = useState<string | null>(null);
+-  const savedEditingLine = draft.lines.find((line) => line.productId === draft.editingId);
++  const [mixedEditing, setMixedEditing] = useState<MixedCartLineRef|null>(null);
++  const savedEditingLine = separateModes
++    ? mixedEditing && mixedEditing.productId===draft.editingId ? findMixedCartLine(draft.lines,mixedEditing) : undefined
++    : draft.lines.find((line) => line.productId === draft.editingId);
+   const pricingMode = acceptedSaleSellingMode(draft.editingPricingChoice) ?? confirmedSaleLineMode(savedEditingLine);
+   const browsingMode = acceptedSaleSellingMode(draft.salePricingChoice);
+   const exactPricing = runtime.exactPricing === true;
+@@ -433,8 +443,11 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+     router.push(href);
+   }
+ 
+-  function edit(p: SaleProduct) {
+-    const existing = draft.lines.find((line) => line.productId === p.id);
++  function edit(p: SaleProduct, ref?: MixedCartLineRef) {
++    const mixedRef=ref??(browsingMode?{productId:p.id,mode:browsingMode}:undefined);
++    const existing=separateModes
++      ? mixedRef ? findMixedCartLine(draft.lines,mixedRef) : undefined
++      : draft.lines.find((line) => line.productId === p.id);
+     if (!existing && !browsingMode) {
+       setMessage(chooseSalePricingMessage);
+       return;
+@@ -444,11 +457,12 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+       setMessage(`${p.name}: ${setupIssue}`);
+       return;
+     }
+-    if (draft.editingId === p.id) {
++    if (!separateModes && draft.editingId === p.id) {
+       update({ step: "quantity" });
+       return;
+     }
+     const q = existing?.quantity;
++    if (separateModes) setMixedEditing(existing ? mixedCartLineRef(existing) : null);
+     const mode = existing ? confirmedSaleLineMode(existing) : browsingMode;
+     if (!existing && isBlockedRetailDrink(mode, p.bottle_price, setupIssue)) {
+       reportBlockedRetailPrice(p.id);
+@@ -467,6 +481,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+   }
+   // Leaving the quantity screen never changes a line already in the sale.
+   function backToDrinks() {
++    setMixedEditing(null);
+     update({ step: "drinks", editingId: "", editingPricingChoice: undefined, crates: "0", fraction: 0, eighths: 0, bottles: "0" });
+   }
+   function requestQuantityMode(next: "wholesale" | "retail") {
+@@ -560,7 +575,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+   let total: number | undefined;
+   try {
+     if (!pricingIssue && !saveUncertain) total = exactPricing && draft.lines.length
+-      ? Number(exactDraftQuote(draft.lines,catalog.products,exactPriceVersion).totalKobo)/100
++      ? Number(exactDraftQuote(draft.lines,catalog.products,exactPriceVersion,separateModes).totalKobo)/100
+       : saleTotal(draft.lines, catalog.products);
+   } catch {
+     /* Each affected line is explained below. */
+@@ -571,7 +586,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+   let reviewedExact: ReturnType<typeof exactDraftQuote> | undefined;
+   try {
+     if (!pricingIssue && !saveUncertain) {
+-      if (exactPricing) reviewedExact=exactDraftQuote(draft.lines,undefined,exactPriceVersion);
++      if (exactPricing) reviewedExact=exactDraftQuote(draft.lines,undefined,exactPriceVersion,separateModes);
+       reviewTotal = reviewedExact ? Number(reviewedExact.totalKobo)/100 : reviewedTotal(draft.lines);
+     }
+   } catch {
+@@ -579,7 +594,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+   }
+   let emptiesReview: ReturnType<typeof matchSaleEmpties> | undefined;
+   try {
+-    emptiesReview = matchSaleEmpties(draft, catalog);
++    emptiesReview = matchCartEmpties(draft, catalog);
+   } catch {
+     /* The empties step explains what needs to be corrected. */
+   }
+@@ -599,7 +614,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+         throw new Error("Reopen this drink and select Wholesale or Retail.");
+       return exactQuantityPreview(p,line.quantity,line.priceMode,exactPriceVersion);
+     },
+-    total:()=>Number(exactDraftQuote(draft.lines,catalog.products,exactPriceVersion).totalKobo)/100,
++    total:()=>Number(exactDraftQuote(draft.lines,catalog.products,exactPriceVersion,separateModes).totalKobo)/100,
+   } : undefined);
+ 
+   async function quickCheck() {
+@@ -618,7 +633,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+     }
+     let expected: ReturnType<typeof matchSaleEmpties>;
+     try {
+-      expected = matchSaleEmpties({
++      expected = matchCartEmpties({
+         ...draft, emptiesV2: { ...draft.emptiesV2, mode: "exact", decisions: [] },
+       }, catalog);
+     } catch (cause) {
+@@ -876,10 +891,15 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+       (paymentBreakdown.collectNow === 0 || draft.paymentMode !== "single" ||
+         ["cash", "transfer", "pos"].includes(draft.paymentMethod))),
+   });
++  const repeatedMixedDrink=separateModes && new Set(draft.lines.map(line=>line.productId)).size<draft.lines.length;
++  const mixedPaymentNotice="For both prices on one drink, choose a named customer and pay the whole drinks bill in cash. Record any old balance payment separately.";
++  const mixedPaymentMismatch=(amount:number|undefined,paid:string|number)=>repeatedMixedDrink&&!saveUncertain&&(
++    walkIn||amount===undefined||amount<=0||Number(paid)!==amount||
++    draft.paymentMode!=="single"||draft.paymentMethod!=="cash"||Number(draft.oldDebtPaid)!==0);
+   const walkInBlocked = walkIn && !saveUncertain && (reviewTotal === undefined || reviewTotal <= 0 ||
+     Number(draft.paid) !== reviewTotal || Number(draft.oldDebtPaid) !== 0 || draft.paymentMode !== "single" ||
+     Boolean(emptiesReview?.hasShortage || emptiesReview?.decisions.length));
+-  const reviewSaveBlocked = runtime.readOnly || reviewSaveBlocker !== null || walkInBlocked || (!saveUncertain && pricingIssue !== null) ||
++  const reviewSaveBlocked = runtime.readOnly || reviewSaveBlocker !== null || walkInBlocked || mixedPaymentMismatch(reviewTotal,draft.paid) || (!saveUncertain && pricingIssue !== null) ||
+     (!saveUncertain && scope.kind==="depot" && (oneOffPaymentBlocked || collectTotal===null || depotDeposit.state==="blocked" ||
+       (depotDeposit.state==="ready"&&!confirmedDeposit)));
+   const reviewSaveGuidance = {
+@@ -1648,7 +1668,10 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+                 <ul className="divide-y divide-[var(--rule)] border-t border-[var(--rule)] px-2.5">
+                   {draft.lines.map((line) => {
+                     const item = catalog.products.find((p) => p.id === line.productId);
+-                    const removeOpen = removeLineId === line.productId;
++                    const lineRef=mixedCartLineRef(line);
++                    const cartKey=separateModes?JSON.stringify(lineRef):line.productId;
++                    const modeLabel=separateModes&&lineRef.mode!=="unconfirmed"?(lineRef.mode==="retail"?"Retail · ":"Wholesale · "):"";
++                    const removeOpen = removeLineId === cartKey;
+                     const drinkDetails = (
+                       <>
+                         <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-md bg-[var(--surface-soft)]">
+@@ -1658,7 +1681,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+                           <strong className="block break-words text-sm leading-tight text-stone-950">
+                             {item?.name ?? "Unavailable drink"} {item?.size}
+                           </strong>
+-                          <span className="mt-0.5 block text-xs leading-tight text-stone-600">{saleQuantityLabel(line.quantity)}</span>
++                          <span className="mt-0.5 block text-xs leading-tight text-stone-600">{modeLabel}{saleQuantityLabel(line.quantity)}</span>
+                         </span>
+                         <strong className="max-w-[38%] shrink-0 break-words text-right text-sm leading-tight tabular-nums text-stone-950">
+                           {item ? linePriceLabel(item, line.quantity, confirmedSaleLineMode(line)) : "Check drink"}
+@@ -1666,19 +1689,19 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+                       </>
+                     );
+                     return (
+-                      <li key={line.productId} className="min-w-0 py-1">
++                      <li key={cartKey} className="min-w-0 py-1">
+                         <div className="flex min-w-0 items-center gap-1">
+                           {item ? (
+                             <button type="button" aria-label={`Change quantity for ${[item.name, item.size].filter(Boolean).join(" ")}: ${saleQuantityLabel(line.quantity)}, ${linePriceLabel(item, line.quantity, confirmedSaleLineMode(line))}`}
+                               className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-left hover:bg-[var(--surface-soft)]"
+-                              onClick={() => edit(item)}>
++                              onClick={() => edit(item,lineRef)}>
+                               {drinkDetails}
+                               <SaleIcon name="edit" className="size-4 shrink-0 text-emerald-800" />
+                             </button>
+                           ) : <div className="flex min-h-11 min-w-0 flex-1 items-center gap-2 px-1.5 py-1">{drinkDetails}</div>}
+                           <button type="button" aria-label={`Remove ${item ? [item.name, item.size].filter(Boolean).join(" ") : "unavailable drink"}`} aria-expanded={removeOpen}
+                             className="grid size-11 shrink-0 place-items-center rounded-lg text-red-800 hover:bg-red-50 aria-expanded:bg-red-50"
+-                            onClick={() => setRemoveLineId(removeOpen ? null : line.productId)}>
++                            onClick={() => setRemoveLineId(removeOpen ? null : cartKey)}>
+                             <SaleIcon name="trash" className="size-4" />
+                           </button>
+                         </div>
+@@ -1689,7 +1712,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+                               <button type="button" className="secondary !min-h-11 !px-2 !py-1 text-sm" onClick={() => setRemoveLineId(null)}>Keep drink</button>
+                               <button type="button" className="min-h-11 rounded-lg bg-red-800 px-2 text-sm font-bold text-white" onClick={() => {
+                                 setRemoveLineId(null);
+-                                update({ lines: removeSaleLine(draft.lines, line.productId) });
++                                update({ lines: separateModes ? removeMixedCartLine(draft.lines,lineRef) : removeSaleLine(draft.lines, line.productId) });
+                               }}>Yes, remove</button>
+                             </div>
+                           </div>
+@@ -1882,10 +1905,14 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+                     savedEditingLine.quantity.bottles === selected.bottles;
+                   const keepSnapshot = sameQuantity && (!savedEditingLine?.priceMode || savedEditingLine.priceMode === pricingMode);
+                   const selectedPrice = priceSelection(product, selected);
+-                  const lines = keepSnapshot
++                  if (separateModes && sales.draftHeld) throw new Error("Keep this sale paused. The draft can’t be read.");
++                  const modeLine={productId:product.id,quantity:selected,priceMode:pricingMode,confirmedPriceMode:pricingMode};
++                  const lines = separateModes
++                    ? putMixedCartLine(draft.lines,modeLine,product,priceSelection,mixedEditing??undefined)
++                    : keepSnapshot
+                     ? draft.lines.map((line) => line.productId === product.id ? { ...line, priceMode:pricingMode, confirmedPriceMode:pricingMode } : line)
+                     : putSaleLine(draft.lines, { productId:product.id, quantity:selected, priceMode:pricingMode, confirmedPriceMode:pricingMode }, product, priceSelection);
+-                  const editing = draft.lines.some((line) => line.productId === product.id);
++                  const editing = separateModes ? !!mixedEditing : draft.lines.some((line) => line.productId === product.id);
+                   const amount = (roundPerLine ? formatWholeNaira : formatNaira)(selectedPrice.lineTotal);
+                   startTransition(async () => {
+                     if (await sales.update({
+@@ -2110,7 +2137,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+                   Back to drinks
+                 </button>
+                 <button type="submit" className="primary !min-h-11 min-w-0 flex-1 !py-2" disabled={!preview}>
+-                  {draft.lines.some((l) => l.productId === product.id)
++                  {(separateModes ? Boolean(savedEditingLine) : draft.lines.some((l) => l.productId === product.id))
+                     ? "Save quantity"
+                     : "Add to sale"}
+                 </button>
+@@ -2129,7 +2156,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+             </button>
+           </>
+         )}
+-        {step === "empties" && (
++        {step === "empties" && (separateModes ? <MixedSaleEmptiesStep draft={draft} catalog={catalog} update={update}
++          onBack={() => update({step:"drinks"})}/> :
+           <SaleEmptiesStep
+             draft={draft}
+             catalog={catalog}
+@@ -2206,7 +2234,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+                   <p className="mb-2 text-sm font-semibold tracking-tight text-stone-900">How was it paid?</p>
+                   <div role="group" aria-label="How the customer paid"
+                     className="grid grid-cols-3 gap-1.5 sm:grid-cols-4">
+-                    {(["cash", "transfer", "pos"] as const).map((method) => (
++                    {(["cash", "transfer", "pos"] as const).filter(method=>!repeatedMixedDrink||method==="cash").map((method) => (
+                       <button key={method} type="button"
+                         className={draft.paymentMode !== "split" && draft.paymentMethod === method
+                           ? "flex min-h-12 items-center justify-center gap-2 rounded-xl border border-emerald-800 bg-emerald-900 px-2 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors"
+@@ -2289,7 +2317,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+                         <p className="mt-1">Give back {formatNaira(cashChange.change)} before tapping Review. The sale records only {formatNaira(cashChange.salePaid)}. If you still owe the change, don&apos;t continue.</p>
+                       </div>
+                     ) : paymentInputError && <p id="sale-paid-error" role="alert" className="mt-1 text-sm text-red-800">{paymentInputError}</p>}
+-                    {Number(draft.paid) === 0 && <p className="mt-1 text-xs text-stone-500">{walkIn ? "A walk-in sale must be paid in full." : "₦0 means the customer will pay later."}</p>}
++                    {Number(draft.paid) === 0 && <p className="mt-1 text-xs text-stone-500">{repeatedMixedDrink ? "This sale must be paid in full." : walkIn ? "A walk-in sale must be paid in full." : "₦0 means the customer will pay later."}</p>}
+                   </div>
+                 )}
+ 
+@@ -2356,7 +2384,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+                   </div>
+                 )}
+ 
+-                {(!walkIn || Number(draft.oldDebtPaid) !== 0) && <div id="sale-previous-debt" tabIndex={-1} className="mt-4 border-t border-stone-100 pt-3">
++                {((!walkIn&&!repeatedMixedDrink) || Number(draft.oldDebtPaid) !== 0) && <div id="sale-previous-debt" tabIndex={-1} className="mt-4 border-t border-stone-100 pt-3">
+                   <div className="flex items-center justify-between gap-2 text-sm">
+                     <span className="font-semibold text-stone-800">Previous debt</span>
+                     <strong className="tabular-nums text-stone-900">
+@@ -2516,6 +2544,10 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+                   target?.focus({ preventScroll: true });
+                   return;
+                 }
++                if (mixedPaymentMismatch(total,reviewSalePaid)) {
++                  setMessage(mixedPaymentNotice);
++                  return;
++                }
+                 if (reviewBusyRef.current) return;
+                 reviewBusyRef.current = true;
+                 setReviewBusy(true);
+@@ -2599,7 +2631,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+                       setDebtError(null);
+                       salePaymentTotals(total!, Number(reviewSalePaid), latestDebt, Number(draft.oldDebtPaid));
+                       setCatalog(fresh);
+-                      const freshEmpties = matchSaleEmpties(draft, fresh);
++                      const freshEmpties = matchCartEmpties(draft, fresh);
+                       const lines = draft.lines.map((line) => {
+                         const p = fresh.products.find(
+                           (item) => item.id === line.productId,
+@@ -2608,12 +2640,12 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+                         if (!exactPricing) priceQuantity(p, line.quantity);
+                         return reviewedLine(line, p);
+                       });
+-                      if(exactPricing&&Number(exactDraftQuote(lines,fresh.products,exactPriceVersion).totalKobo)/100!==total)
++                      if(exactPricing&&Number(exactDraftQuote(lines,fresh.products,exactPriceVersion,separateModes).totalKobo)/100!==total)
+                         throw new Error("The sale total changed. Check the new price and confirm payment before reviewing.");
+                       if (cashChange) {
+                         const freshCustomer = fresh.customers.find((item) => item.id === customerForReview);
+                         const freshTotal = exactPricing
+-                          ? Number(exactDraftQuote(lines,fresh.products,exactPriceVersion).totalKobo)/100
++                          ? Number(exactDraftQuote(lines,fresh.products,exactPriceVersion,separateModes).totalKobo)/100
+                           : saleTotal(lines, fresh.products);
+                         if (!freshCustomer || freshTotal !== total ||
+                             (freshCustomer.empties_deposit_required && freshEmpties.hasShortage)) {
+@@ -2694,23 +2726,23 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+                 )}
+               </div>
+               <ul className="divide-y divide-stone-200 rounded-xl border border-stone-200 bg-white px-3 sm:px-4">
+-                {draft.lines.map((line) => {
++                {draft.lines.map((line,index) => {
+                   const p = catalog.products.find((item) => item.id === line.productId);
+-                  const packaging = emptiesReview?.lines.find(
+-                    (item) => item.productId === line.productId,
+-                  );
++                  const lineKey=JSON.stringify([line.productId,line.priceMode??null,index]);
++                  const showMode=exactPricing && draft.lines.some((other,i)=>i!==index && other.productId===line.productId);
+                   try {
+-                    const amount = (roundPerLine ? formatWholeNaira : formatNaira)(reviewedExact
+-                      ? Number(reviewedExact.lines.find(item=>item.productId===line.productId)!.lineKobo)/100
++                    const {priced,empties:packaging}=depotReviewLine(line,index,reviewedExact,emptiesReview??undefined);
++                    const amount = (roundPerLine ? formatWholeNaira : formatNaira)(priced
++                      ? Number(priced.lineKobo)/100
+                       : reviewedLineTotal(line));
+                     return (
+-                      <li key={line.productId} className="flex min-w-0 items-start gap-3 py-3">
++                      <li key={lineKey} className="flex min-w-0 items-start gap-3 py-3">
+                         <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg bg-stone-50 sm:h-20 sm:w-20">
+                           {p ? <ProductImage src={p.image_url} name={p.name} /> : <span className="block p-2 text-xs">No photo</span>}
+                         </div>
+                         <div className="min-w-0 flex-1">
+                           <p className="break-words font-semibold text-stone-950">{p ? p.name + " " + (p.size ?? "") : "Drink unavailable"}</p>
+-                          <p className="mt-1 text-sm text-stone-600">{saleQuantityLabel(line.quantity)}</p>
++                          <p className="mt-1 text-sm text-stone-600">{showMode && (line.priceMode==="retail" ? "Retail · " : "Wholesale · ")}{saleQuantityLabel(line.quantity)}</p>
+                           {packaging && (packaging.cratesOwed > 0 || packaging.bottlesOwed > 0) && (
+                             <p className="mt-2 text-sm font-medium text-amber-900">{missingEmptiesMessage(packaging, p?.name ?? "Drink")}</p>
+                           )}
+@@ -2719,7 +2751,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+                       </li>
+                     );
+                   } catch (e) {
+-                    return <li role="alert" key={line.productId} className="py-3 text-red-800">{(e as Error).message}</li>;
++                    return <li role="alert" key={lineKey} className="py-3 text-red-800">{(e as Error).message}</li>;
+                   }
+                 })}
+               </ul>
+@@ -2846,6 +2878,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+             )}
+             {debtErrorMessage && <p role="alert" className="text-sm text-amber-900">{debtErrorMessage}</p>}
+             <div className="sale-sticky-actions sticky z-10 -mx-4 border-t border-stone-200 bg-background/95 px-4 pb-3 pt-3 shadow-[0_-6px_18px_rgba(0,0,0,0.04)] backdrop-blur-sm sm:mx-0 sm:px-0 sm:shadow-none">
++              {mixedPaymentMismatch(reviewTotal,draft.paid)&&<p role="status" className="text-sm text-amber-900">{mixedPaymentNotice}</p>}
+               {walkInBlocked && <p role="status" className="text-sm text-amber-900">{walkInPaymentMessage}</p>}
+               {reviewSaveBlocker && reviewSaveBlocker !== "pending" && (
+                 <p role="status" id="sale-save-blocker" className="mb-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+diff --git a/src/components/sale-draft-session.ts b/src/components/sale-draft-session.ts
+index cdbca2e..63a3272 100644
+--- a/src/components/sale-draft-session.ts
++++ b/src/components/sale-draft-session.ts
+@@ -1,6 +1,7 @@
+ "use client";
+ import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
+ import { checkoutDraftStorage, type CheckoutDraftScope } from "@/domain/checkout-draft-scope";
++import { mixedDepotDraftKey, packMixedDepotDrafts, unpackMixedDepotDrafts } from "@/domain/mixed-sale-draft-storage";
+ import { withBoundedSaleDraftLock } from "@/domain/sale-draft-lock";
+ import { transitionSaleToReview, type ReviewedSaleDraft } from "@/domain/sale-review-transition";
+ import {
+@@ -32,17 +33,26 @@ function subscribe(callback: () => void) {
+     window.removeEventListener("storage", callback);
+   };
+ }
+-const serverSnapshot = () => "";
+-export function useSaleDrafts(owner: string | CheckoutDraftScope) {
++const serverSnapshot = (): string | null => null;
++export function useSaleDrafts(owner: string | CheckoutDraftScope, draftMode: "ordinary" | "mixed" = "ordinary") {
+   const scope: CheckoutDraftScope = typeof owner === "string" ? {kind:"shop",ownerId:owner} : owner;
+   const { ownerId }=scope;
+-  const { key, previousKey }=checkoutDraftStorage(scope);
++  const mixedScope = draftMode==="mixed" && scope.kind==="depot" ? scope : null;
++  if (draftMode==="mixed" && !mixedScope) throw new Error("Mixed drafts are scoped to a depot.");
++  const ordinary=checkoutDraftStorage(scope);
++  const key=mixedScope ? mixedDepotDraftKey(mixedScope) : ordinary.key;
++  const previousKey=mixedScope ? null : ordinary.previousKey;
++  const decode=useCallback((raw: string | null)=>{
++    if (!mixedScope) return readSaleDrafts(raw);
++    const parsed=unpackMixedDepotDrafts(mixedScope,raw);
++    return parsed.status==="loaded" ? parsed.state : parsed.status==="missing" ? emptySaleDrafts : null;
++  },[mixedScope]);
+   const [error, setError] = useState("");
+   const getSnapshot = useCallback(() => {
+     try {
+       const saved = localStorage.getItem(key);
+       if (saved !== null) return saved;
+-      if (previousKey===null) return "";
++      if (previousKey===null) return null;
+       const previous = readSaleDraft(sessionStorage.getItem(previousKey));
+       return previous !== emptySaleDraft
+         ? JSON.stringify({
+@@ -56,22 +66,28 @@ export function useSaleDrafts(owner: string | CheckoutDraftScope) {
+           })
+         : "";
+     } catch {
+-      return "";
++      return mixedScope ? "{}" : null;
+     }
+-  }, [key, previousKey, ownerId]);
++  }, [key, previousKey, ownerId, mixedScope]);
+   const raw = useSyncExternalStore(subscribe, getSnapshot, serverSnapshot);
+-  const state = useMemo(() => readSaleDrafts(raw), [raw]);
++  const parsedState = useMemo(() => decode(raw), [raw,decode]);
++  const draftHeld = parsedState===null;
++  const state = parsedState ?? emptySaleDrafts;
+   const activeId = state.active?.id ?? null;
+   async function mutate(transform: (current: SaleDrafts) => SaleDrafts) {
+     try {
+       const write = () => {
+-        const current = readSaleDrafts(getSnapshot());
++        // Mixed checkout must prove it can read the existing record. A
++        // blocked storage read or malformed bundle must not become a new sale.
++        const current = decode(mixedScope ? localStorage.getItem(key) : getSnapshot());
++        if (!current) throw new Error("The mixed sale is held and cannot be safely reopened.");
+         const next = transform(current);
+         // A successful storage call is not sufficient if the draft cannot
+         // round-trip through the very parser used by the checkout screen.
+         // Never claim Review opened when its persisted step is unreadable.
+-        const serialized = JSON.stringify(next);
+-        const restored = readSaleDrafts(serialized);
++        const serialized = mixedScope ? packMixedDepotDrafts(mixedScope,next) : JSON.stringify(next);
++        const restored = decode(serialized);
++        if (!restored) throw new Error("The unfinished sale could not be verified on this device.");
+         if ((restored.active?.id ?? null) !== (next.active?.id ?? null) ||
+             restored.active?.draft.step !== next.active?.draft.step ||
+             restored.paused.length !== next.paused.length)
+@@ -109,9 +125,10 @@ export function useSaleDrafts(owner: string | CheckoutDraftScope) {
+     return saved ? requestId : null;
+   }
+   return {
+-    state: state ?? emptySaleDrafts,
++    state,
+     draft: state.active?.draft ?? emptySaleDraft,
+-    error,
++    error: draftHeld ? "This mixed sale is held and cannot be safely reopened." : error,
++    draftHeld,
+     update: (patch: Partial<SaleDraft>) =>
+       mutate((current) =>
+         updateActiveSale(current, activeId, patch, crypto.randomUUID()),
+diff --git a/src/domain/depot-review-line.ts b/src/domain/depot-review-line.ts
+new file mode 100644
+index 0000000..3c6d03c
+--- /dev/null
++++ b/src/domain/depot-review-line.ts
+@@ -0,0 +1,19 @@
++import type { DraftLine } from "./sale-builder.ts";
++import type { exactDraftQuote } from "./exact-checkout-draft.ts";
++import type { EmptiesMatchResult } from "./sale-empties.ts";
++
++/** The quote and packaging allocate in cart order, not by product alone. */
++export function depotReviewLine(
++  line: DraftLine, index: number, quote?: ReturnType<typeof exactDraftQuote>,
++  packaging?: EmptiesMatchResult,
++) {
++  const priced = quote?.lines[index];
++  if (quote && (!priced || priced.productId!==line.productId || priced.mode!==line.priceMode ||
++    priced.quantity.crates!==line.quantity.crates || priced.quantity.fraction!==line.quantity.fraction ||
++    priced.quantity.eighths!==(line.quantity.eighths??0) || priced.quantity.bottles!==line.quantity.bottles))
++    throw new Error("Review this drink’s price and quantity again.");
++  const empties = packaging?.lines[index];
++  if (packaging && (!empties || empties.productId!==line.productId))
++    throw new Error("Review the returned empties again.");
++  return {priced, empties};
++}
+diff --git a/src/domain/exact-checkout-draft.ts b/src/domain/exact-checkout-draft.ts
+index fabcb5d..9615ca6 100644
+--- a/src/domain/exact-checkout-draft.ts
++++ b/src/domain/exact-checkout-draft.ts
+@@ -1,11 +1,29 @@
+ import type { DraftLine, SaleProduct, SaleQuantity } from "./sale-builder.ts";
+-import { reviewExactCheckout, EXACT_CHECKOUT_PRICE_VERSION, LEGACY_BASKET_PRICE_VERSION, type ExactCheckoutPriceVersion } from "./exact-checkout-review.ts";
++import { reviewExactCheckout, reviewMixedRetailWholesaleCheckout, EXACT_CHECKOUT_PRICE_VERSION, LEGACY_BASKET_PRICE_VERSION, type ExactCheckoutPriceVersion } from "./exact-checkout-review.ts";
+ import { quoteExactCheckoutLine, settleExactCheckoutQuote, settlePerLineCheckoutQuote } from "./exact-checkout-price.ts";
+ import { toBottles, validateStock } from "./quantity.ts";
+ 
+ export type CheckoutPriceMode = "wholesale" | "retail";
+ 
+-export function exactDraftQuote(lines: readonly DraftLine[], catalogue?: readonly SaleProduct[], version: ExactCheckoutPriceVersion = EXACT_CHECKOUT_PRICE_VERSION) {
++export function exactDraftQuote(lines: readonly DraftLine[], catalogue?: readonly SaleProduct[], version: ExactCheckoutPriceVersion = EXACT_CHECKOUT_PRICE_VERSION, allowMixed = false) {
++  const repeated = new Set(lines.map(line=>line.productId)).size !== lines.length;
++  if (repeated && (!allowMixed || version !== EXACT_CHECKOUT_PRICE_VERSION)) throw new Error("Review repeated drinks separately.");
++  if (repeated) {
++    const snapshots = new Map<string,string>();
++    for (const line of lines) {
++      const e=line.reviewExpected;
++      if (line.confirmedPriceMode !== line.priceMode || (!e && !catalogue))
++        throw new Error("Confirm the price of each line again.");
++      // Cart totals use the current depot catalogue before there is a
++      // reviewed snapshot. A save quote without a catalogue must still
++      // have a verified snapshot for both lines.
++      if (!e) continue;
++      const fingerprint=JSON.stringify([e.full,e.half,e.quarter,e.bottle,e.size,e.crate,e.returnable,e.bottleType,e.stock]);
++      const prior=snapshots.get(line.productId);
++      if (prior!==undefined && prior!==fingerprint) throw new Error("Review the current price and stock for both lines.");
++      snapshots.set(line.productId,fingerprint);
++    }
++  }
+   const selections = lines.map(({ productId, quantity, priceMode }) => {
+     if (priceMode !== "wholesale" && priceMode !== "retail")
+       throw new Error("Reopen each drink and confirm Wholesale or Retail before reviewing this sale.");
+@@ -20,7 +38,8 @@ export function exactDraftQuote(lines: readonly DraftLine[], catalogue?: readonl
+       crate_type:{name:"Verified crate",is_legacy:false,pocket_count:e.size,empty_family:"Reviewed"},
+     };
+   });
+-  return reviewExactCheckout(selections,products,version);
++  const distinct = repeated ? [...new Map(products.map(product=>[product.id,product])).values()] : products;
++  return (repeated ? reviewMixedRetailWholesaleCheckout : reviewExactCheckout)(selections,distinct,version);
+ }
+ 
+ export function exactQuantityPreview(product: SaleProduct, quantity: SaleQuantity, mode: CheckoutPriceMode, version: ExactCheckoutPriceVersion = EXACT_CHECKOUT_PRICE_VERSION) {
+diff --git a/src/domain/exact-checkout-review.test.ts b/src/domain/exact-checkout-review.test.ts
+index 2a32738..7529a15 100644
+--- a/src/domain/exact-checkout-review.test.ts
++++ b/src/domain/exact-checkout-review.test.ts
+@@ -1,7 +1,9 @@
+ import assert from "node:assert/strict";
+ import test from "node:test";
+-import { reviewExactCheckout, settleExactCheckoutPayment } from "./exact-checkout-review.ts";
+-import type { SaleProduct } from "./sale-builder.ts";
++import { reviewExactCheckout, reviewMixedRetailWholesaleCheckout, settleExactCheckoutPayment } from "./exact-checkout-review.ts";
++import { prepareReviewedDepotSaleLines } from "./shared-depot-checkout.ts";
++import { allReturnedConfirmationKey, matchMixedSaleEmpties, matchSaleEmpties } from "./sale-empties.ts";
++import { emptySaleDraft, reviewedLine, type SaleCatalog, type SaleProduct } from "./sale-builder.ts";
+ 
+ const product: SaleProduct = {
+   id: "a7300000-0000-4000-9000-000000000051", name: "33", size: "60 cl", image_url: null,
+@@ -63,3 +65,136 @@ test("separate ₦101 retail lines cost ₦110 each, not a ₦210 basket", () =>
+   const sameLine = reviewExactCheckout([{ ...selected[0], quantity: { ...selected[0].quantity, bottles: 2 } }], [a,b]);
+   assert.equal(sameLine.totalKobo, "21000");
+ });
++
++test("mixed price quote keeps one bottle and one crate as two immutable price lines", () => {
++  const retail = { ...line, mode: "retail" as const, quantity: { crates: 0, fraction: 0 as const, bottles: 1 } };
++  const wholesale = { ...line, quantity: { crates: 1, fraction: 0 as const, bottles: 0 } };
++  const stock = { ...product, available: 13 };
++  const input = [retail, wholesale];
++  assert.throws(() => reviewExactCheckout(input, [stock]), /Check the drinks/);
++  const quote = reviewMixedRetailWholesaleCheckout(input, [stock]);
++  assert.deepEqual(quote.lines.map(row => [row.mode, row.quantity.crates, row.totalBottles, row.lineKobo]), [
++    ["retail", 0, 1, "110000"], ["wholesale", 1, 12, "1030000"],
++  ]);
++  assert.equal(quote.totalKobo, "1140000");
++  const draft = input.map(({productId, mode, quantity}) =>
++    reviewedLine({productId, priceMode: mode, quantity}, stock));
++  const payload = prepareReviewedDepotSaleLines(draft, quote);
++  assert.deepEqual(payload.map(row => [row.productId, row.mode, row.crates, row.bottles, row.quotedTotalKobo]), [
++    [product.id, "retail", 0, 1, "1140000"], [product.id, "wholesale", 1, 0, "1140000"],
++  ]);
++  assert.throws(() => prepareReviewedDepotSaleLines([...draft].reverse(), quote), /Review/);
++  assert.throws(() => prepareReviewedDepotSaleLines([
++    {...draft[0], quantity: {...draft[0].quantity, bottles: 2}}, draft[1],
++  ], quote), /Review/);
++  const retry = reviewMixedRetailWholesaleCheckout(input, [stock]);
++  assert.deepEqual(retry, quote); // deterministic quote, not writer retry proof
++  assert.equal(reviewMixedRetailWholesaleCheckout([...input].reverse(), [stock]).totalKobo, quote.totalKobo);
++  assert.throws(() => reviewMixedRetailWholesaleCheckout(input, [{ ...stock, available: 12 }]), /stock/i);
++  assert.throws(() => reviewMixedRetailWholesaleCheckout([...input].reverse(), [{ ...stock, available: 12 }]), /stock/i);
++  assert.throws(() => reviewMixedRetailWholesaleCheckout([retail, retail], [stock]), /Check the drinks/);
++  assert.throws(() => reviewMixedRetailWholesaleCheckout(input, [{...stock, bottle_price: null}]), /price/i);
++});
++
++test("mixed lines do not reuse a product-level crate override or double-count empties", () => {
++  const catalog: SaleCatalog = { products: [product], customers: [], swapRules: [], crateTypes: [
++    { id: product.crate_type_id, name: "NB", pocket_count: 12, is_legacy: false },
++  ] };
++  const retail = reviewedLine({productId: product.id, priceMode: "retail",
++    quantity: {crates: 0, fraction: 0, bottles: 1}}, product);
++  const wholesale = reviewedLine({productId: product.id, priceMode: "wholesale",
++    quantity: {crates: 1, fraction: 0, bottles: 0}}, product);
++  const draft = {...emptySaleDraft, lines: [retail, wholesale],
++    emptiesV2: {...emptySaleDraft.emptiesV2, cratesTaken: {[product.id]: "1"}}};
++  assert.throws(() => matchSaleEmpties(draft, catalog), /crates taken/i);
++  const all = matchMixedSaleEmpties(draft, catalog);
++  assert.deepEqual(all.lines.map(row => [row.cratesOut, row.bottlesOut, row.cratesSettled, row.bottlesSettled]), [
++    [0, 1, 0, 1], [1, 12, 1, 12],
++  ]);
++  assert.equal(all.hasShortage, false);
++  const part = matchMixedSaleEmpties({...draft, emptiesV2: {
++    ...draft.emptiesV2, mode: "actual", returnedCrates: {[product.crate_type_id]: "1"},
++    returnedBottles: {"33": "12"},
++  }}, catalog);
++  assert.deepEqual(part.lines.map(row => [row.cratesOwed, row.bottlesOwed]), [[0, 1], [0, 0]]);
++  assert.equal(part.hasShortage, true);
++  assert.throws(() => matchMixedSaleEmpties({...draft, emptiesV2: {
++    ...draft.emptiesV2, mode: "actual", decisions: [{
++      productId: product.id, kind: "bottle", returnedType: "other", quantity: "1", decision: "hold",
++    }],
++  }}, catalog), /separate drink lines/);
++});
++
++test("mixed writer preview binds returns and reviewed price to the correct ordered RPC lines", async () => {
++  const {previewMixedDepotWrite, previewMixedDepotSubmission} = await import("./mixed-depot-write-preview.ts");
++  const catalog: SaleCatalog = {products: [product], customers: [], swapRules: [], crateTypes: [
++    {id: product.crate_type_id, name: "NB", pocket_count: 12, is_legacy: false},
++  ]};
++  const draft = {...emptySaleDraft, step: "review" as const, lines: [
++    reviewedLine({productId: product.id, priceMode: "retail", confirmedPriceMode: "retail", quantity:{crates:0,fraction:0,bottles:1}}, product),
++    reviewedLine({productId: product.id, priceMode: "wholesale", confirmedPriceMode: "wholesale", quantity:{crates:1,fraction:0,bottles:0}}, product),
++  ], emptiesV2: {...emptySaleDraft.emptiesV2, mode:"actual" as const,
++    cratesTaken:{[product.id]:"1"}, returnedCrates:{[product.crate_type_id]:"1"}, returnedBottles:{"33":"12"}}};
++  const out = previewMixedDepotWrite(draft, catalog);
++  assert.deepEqual(out.lines.map(l => [l.productId, l.mode, l.cratesTaken, l.returnedCrates, l.returnedBottles]), [
++    [product.id, "retail", 0, 0, 0], [product.id, "wholesale", 1, 1, 12],
++  ]);
++  assert.deepEqual(out.returnedCrates,[{crateTypeId:product.crate_type_id,quantity:1}]);
++  assert.deepEqual(out.returnedBottles,[{bottleType:"33",quantity:12}]);
++  assert.equal(out.quotedTotalKobo,"1140000");
++  assert.deepEqual(previewMixedDepotWrite(draft, catalog), out);
++  const quote = reviewMixedRetailWholesaleCheckout([
++    {productId: product.id, mode:"retail", quantity:draft.lines[0].quantity},
++    {productId: product.id, mode:"wholesale", quantity:draft.lines[1].quantity},
++  ],catalog.products);
++  const wire=prepareReviewedDepotSaleLines(draft.lines,quote);
++  assert.deepEqual(previewMixedDepotSubmission(draft,wire,catalog),out);
++  assert.throws(() => previewMixedDepotSubmission(draft,
++    [{...wire[0],mode:undefined},wire[1]],catalog),/Review each drink/);
++  assert.throws(() => previewMixedDepotSubmission(draft,
++    [{...wire[0],quotedTotalKobo:"1130000"},wire[1]],catalog),/sale total changed/);
++  assert.throws(() => previewMixedDepotSubmission(draft,
++    [wire[0],{...wire[1],mode:"retail"}],catalog),/Check the drinks in this sale/);
++  assert.throws(() => previewMixedDepotSubmission(draft,wire,
++    {...catalog,products:[{...product,full_crate_price:12000}]}),/price or setup changed/);
++
++  const inferredRetail = {...draft.lines[0], confirmedPriceMode: undefined};
++  assert.throws(() => previewMixedDepotWrite({...draft,lines:[inferredRetail,draft.lines[1]]},catalog), /Confirm/);
++  assert.throws(() => previewMixedDepotWrite(draft,{...catalog,products:[{...product, bottle_price:1200}]}), /changed/);
++  assert.throws(() => previewMixedDepotWrite(draft,{...catalog,products:[{...product, available:12}]}), /stock/i);
++});
++
++test("mixed writer requires a current all-returned confirmation", async () => {
++  const {previewMixedDepotWrite} = await import("./mixed-depot-write-preview.ts");
++  const catalog: SaleCatalog = {products: [product],customers: [],swapRules: [],crateTypes: [
++    {id:product.crate_type_id,name:"NB",pocket_count:12,is_legacy:false},
++  ]};
++  const draft = {...emptySaleDraft,step:"review" as const,lines:[
++    reviewedLine({productId:product.id,priceMode:"retail",confirmedPriceMode:"retail",
++      quantity:{crates:0,fraction:0,bottles:1}},product),
++    reviewedLine({productId:product.id,priceMode:"wholesale",confirmedPriceMode:"wholesale",
++      quantity:{crates:1,fraction:0,bottles:0}},product),
++  ],emptiesV2:{...emptySaleDraft.emptiesV2,mode:"exact" as const,
++    cratesTaken:{[product.id]:"1"},confirmedAllReturned:null}};
++  assert.throws(() => previewMixedDepotWrite(draft,catalog), /Confirm the empty crates and empty bottles/);
++  const confirmation=allReturnedConfirmationKey(draft,matchMixedSaleEmpties(draft,catalog));
++  const confirmed={...draft,emptiesV2:{...draft.emptiesV2,confirmedAllReturned:confirmation}};
++  assert.deepEqual(previewMixedDepotWrite(confirmed,catalog).lines.map(
++    line=>[line.returnedCrates,line.returnedBottles]),[[0,1],[1,12]]);
++  const edited={...confirmed,emptiesV2:{...confirmed.emptiesV2,cratesTaken:{[product.id]:"0"}}};
++  assert.throws(() => previewMixedDepotWrite(edited,catalog), /Confirm the empty crates and empty bottles/);
++});
++
++test("mixed cart previews with current catalogue before saving reviewed snapshots", async () => {
++  const {exactDraftQuote}=await import("./exact-checkout-draft.ts");
++  const lines = [
++    {productId:product.id,priceMode:"retail" as const,confirmedPriceMode:"retail" as const,
++      quantity:{crates:0,fraction:0,bottles:1}},
++    {productId:product.id,priceMode:"wholesale" as const,confirmedPriceMode:"wholesale" as const,
++      quantity:{crates:1,fraction:0,bottles:0}},
++  ];
++  assert.equal(exactDraftQuote(lines,[product],undefined,true).totalKobo,"1140000");
++  assert.throws(()=>exactDraftQuote(lines,undefined,undefined,true),/Confirm the price/);
++  assert.throws(()=>exactDraftQuote(lines,[{...product,available:12}],undefined,true),/stock/i);
++  assert.throws(()=>exactDraftQuote([{...lines[0],confirmedPriceMode:undefined},lines[1]],[product],undefined,true),/Confirm the price/);
++});
+diff --git a/src/domain/exact-checkout-review.ts b/src/domain/exact-checkout-review.ts
+index f6ef109..165e938 100644
+--- a/src/domain/exact-checkout-review.ts
++++ b/src/domain/exact-checkout-review.ts
+@@ -19,10 +19,31 @@ export function reviewExactCheckout(
+   selections: readonly ExactReviewSelection[], products: readonly SaleProduct[],
+   version: ExactCheckoutPriceVersion = EXACT_CHECKOUT_PRICE_VERSION,
+ ) {
++  return quoteReviewedCheckout(selections, products, version, false);
++}
++
++/**
++ * Draft-only entry point for a future writer that understands separate price modes.
++ * Do not route a real save here until its stock, empties and receipt contract is ready.
++ */
++export function reviewMixedRetailWholesaleCheckout(
++  selections: readonly ExactReviewSelection[], products: readonly SaleProduct[],
++) {
++  return quoteReviewedCheckout(selections, products, EXACT_CHECKOUT_PRICE_VERSION, true);
++}
++
++function quoteReviewedCheckout(
++  selections: readonly ExactReviewSelection[], products: readonly SaleProduct[],
++  version: ExactCheckoutPriceVersion, allowTwoPriceModes: boolean,
++) {
++  const key = (line: ExactReviewSelection) => allowTwoPriceModes
++    ? JSON.stringify([line.productId, line.mode])
++    : line.productId;
+   if (selections.length < 1 || selections.length > 100 ||
+-      new Set(selections.map(line => line.productId)).size !== selections.length)
++      new Set(selections.map(key)).size !== selections.length)
+     throw new Error("Check the drinks in this sale.");
+   const catalogue = new Map(products.map(p => [p.id, p]));
++  const bottlesByProduct = new Map<string, number>();
+   const q = selections.map(({ productId, mode, quantity }) => {
+     const product = catalogue.get(productId);
+     if (!isUuid(productId) || !product || (mode !== "wholesale" && mode !== "retail"))
+@@ -34,8 +55,10 @@ export function reviewExactCheckout(
+     const { crates, fraction, bottles } = quantity;
+     const eighths = quantity.eighths ?? 0;
+     const totalBottles = toBottles(crates + (eighths ? eighths / 8 : fraction / 4), product.bottles_per_crate, bottles);
+-    const stock = validateStock(totalBottles, product.available);
++    const combinedBottles = (bottlesByProduct.get(productId) ?? 0) + totalBottles;
++    const stock = validateStock(combinedBottles, product.available);
+     if (!stock.valid) throw new Error(stock.message);
++    bottlesByProduct.set(productId, combinedBottles);
+     return {
+       ratio,
+       line: {
+diff --git a/src/domain/mixed-depot-write-preview.ts b/src/domain/mixed-depot-write-preview.ts
+new file mode 100644
+index 0000000..599bb8b
+--- /dev/null
++++ b/src/domain/mixed-depot-write-preview.ts
+@@ -0,0 +1,80 @@
++import { EXACT_CHECKOUT_PRICE_VERSION, reviewMixedRetailWholesaleCheckout } from "./exact-checkout-review.ts";
++import { actualEmptiesFromMatch, assertAllReturnedConfirmed, assertSaleEmptiesResolved, matchMixedSaleEmpties } from "./sale-empties.ts";
++import { prepareReviewedDepotSaleLines, readDepotSaleQuantity } from "./shared-depot-checkout.ts";
++import { confirmedSaleLineMode } from "./sale-pricing-choice.ts";
++import { reviewedLine, type SaleCatalog, type SaleDraft } from "./sale-builder.ts";
++
++/**
++ * Test-copy payload adapter only. The live action and writer still use
++ * their existing contracts. No RPC, authorisation or ledger effects here.
++ */
++export function previewMixedDepotWrite(draft: SaleDraft, fresh: SaleCatalog) {
++  if (draft.step !== "review") throw new Error("Review the sale before recording it.");
++  if (new Set(draft.lines.map(line => line.productId)).size === draft.lines.length)
++    throw new Error("This sale does not have two price modes for one drink.");
++  const quote = reviewMixedRetailWholesaleCheckout(draft.lines.map(line => {
++    const mode = confirmedSaleLineMode(line);
++    if (!mode) throw new Error("Confirm the prices for each drink.");
++    return {productId: line.productId, mode, quantity: line.quantity};
++  }), fresh.products);
++  const wire = prepareReviewedDepotSaleLines(draft.lines, quote);
++  const empties = matchMixedSaleEmpties(draft, fresh);
++  assertAllReturnedConfirmed(draft, empties);
++  assertSaleEmptiesResolved(empties);
++  // Product-only manual replacement decisions have no line identity in the
++  // existing RPC. Don't silently discard them or apply them to both lines.
++  if (empties.decisions.length) throw new Error("Review the replacement empties for each drink line.");
++  const actual = actualEmptiesFromMatch(draft, empties);
++  return {
++    quotedTotalKobo: quote.totalKobo,
++    lines: quote.lines.map((line, index) => {
++      const reviewed = wire[index];
++      const verifiedTerms = reviewed.reviewed;
++      if ((Object.keys(verifiedTerms) as (keyof typeof verifiedTerms)[]).some(key => line.expected[key] !== verifiedTerms[key]))
++        throw new Error("A drink's price or setup changed. Review the sale again.");
++      const physical = empties.lines[index];
++      if (!physical || physical.productId !== line.productId)
++        throw new Error("Review the returned empties for each drink line.");
++      return { productId: line.productId, quantity: line.quantity, mode: line.mode,
++        priceVersion: quote.priceVersion, quotedTotalKobo: quote.totalKobo,
++        cratesTaken: physical.cratesOut, returnedCrates: physical.cratesSettled,
++        returnedBottles: physical.bottlesSettled, expected: line.expected };
++    }),
++    returnedCrates: actual.crates,
++    returnedBottles: actual.bottles,
++  };
++}
++
++/** Translate the mixed browser submission back to a candidate draft using
++ * authoritative depot products. Reject legacy/partial quotes instead of
++ * guessing modes or silently accepting a newer price. The caller still owns
++ * membership, payment and request checks. */
++export function previewMixedDepotSubmission(
++  draft: Omit<SaleDraft, "lines">,
++  submitted: readonly (Omit<ReturnType<typeof prepareReviewedDepotSaleLines>[number], "priceVersion"> & {priceVersion?: unknown})[],
++  fresh: SaleCatalog,
++) {
++  const byId = new Map(fresh.products.map(product => [product.id, product]));
++  const lines = submitted.map(line => {
++    const product = byId.get(line.productId);
++    const quantity = readDepotSaleQuantity(line);
++    if (!product || !quantity || (line.mode !== "retail" && line.mode !== "wholesale") ||
++        line.priceVersion !== EXACT_CHECKOUT_PRICE_VERSION ||
++        typeof line.quotedTotalKobo !== "string" || !line.reviewed ||
++        typeof line.reviewed !== "object" || Array.isArray(line.reviewed))
++      throw new Error("Review each drink’s price and quantity before saving.");
++    const reviewed = reviewedLine({ productId: line.productId, quantity,
++      priceMode: line.mode, confirmedPriceMode: line.mode }, product);
++    if (!reviewed.reviewExpected ||
++        (Object.keys(line.reviewed) as (keyof typeof line.reviewed)[]).some(
++          key => line.reviewed[key] !== reviewed.reviewExpected?.[key]) ||
++        Object.keys(reviewed.reviewExpected).filter(key => key !== "stock").some(
++          key => !Object.prototype.hasOwnProperty.call(line.reviewed, key)))
++      throw new Error("A drink's price or setup changed. Review the sale again.");
++    return reviewed;
++  });
++  const write = previewMixedDepotWrite({ ...draft, lines }, fresh);
++  if (submitted.some(line => line.quotedTotalKobo !== write.quotedTotalKobo))
++    throw new Error("The sale total changed. Review the sale again.");
++  return write;
++}
+diff --git a/src/domain/mixed-sale-cart.test.ts b/src/domain/mixed-sale-cart.test.ts
+new file mode 100644
+index 0000000..2fbdbdd
+--- /dev/null
++++ b/src/domain/mixed-sale-cart.test.ts
+@@ -0,0 +1,58 @@
++import { test } from "node:test";
++import assert from "node:assert/strict";
++import { findMixedCartLine, mixedCartLineRef, putMixedCartLine, removeMixedCartLine } from "./mixed-sale-cart.ts";
++import type { DraftLine, SaleProduct } from "./sale-builder.ts";
++import type { SaleSellingMode } from "./sale-pricing-choice.ts";
++
++const product = {
++  id: "drink", name: "33", bottles_per_crate: 12, available: 40,
++  full_crate_price: 8_000, half_crate_price: 4_000,
++  quarter_crate_price: 2_000, bottle_price: 500,
++} as SaleProduct;
++const line = (mode: SaleSellingMode, count = 1): DraftLine => ({
++  productId: product.id, priceMode: mode, confirmedPriceMode: mode,
++  quantity: { crates: mode === "wholesale" ? count : 0, fraction: 0, bottles: mode === "retail" ? count : 0 },
++});
++const validate = (_: SaleProduct, q: DraftLine["quantity"]) => ({
++  totalBottles: q.crates * 12 + q.bottles, lineTotal: q.crates * 8_000 + q.bottles * 500,
++});
++const add = (lines: DraftLine[], mode: SaleSellingMode, count = 1) => putMixedCartLine(lines, line(mode, count), product, validate);
++const mixed = () => add(add([], "retail"), "wholesale");
++
++test("bottle and crate keep separate positions and terms in either insertion order", () => {
++  for (const lines of [mixed(), add(add([], "wholesale"), "retail")]) {
++    const retail = findMixedCartLine(lines, { productId: product.id, mode: "retail" });
++    const wholesale = findMixedCartLine(lines, { productId: product.id, mode: "wholesale" });
++    assert.equal(retail.quantity.bottles, 1);
++    assert.equal(wholesale.quantity.crates, 1);
++    assert.notDeepEqual(retail.priceSnapshot, wholesale.priceSnapshot);
++  }
++});
++
++test("editing or removing one price leaves the other unchanged", () => {
++  const before = mixed();
++  const changed = putMixedCartLine(before, line("retail", 2), product, validate, mixedCartLineRef(before[0]));
++  assert.equal(changed[0].quantity.bottles, 2);
++  assert.equal(changed[1], before[1]);
++  assert.deepEqual(removeMixedCartLine(changed, mixedCartLineRef(changed[0])), [before[1]]);
++  assert.throws(() => removeMixedCartLine([before[1]], mixedCartLineRef(before[0])), /has changed/);
++});
++
++test("switching an active editor cannot overwrite the other price or insert a second same-mode line", () => {
++  const before = mixed();
++  assert.throws(() => putMixedCartLine(before, line("wholesale", 2), product, validate, mixedCartLineRef(before[0])), /separately/);
++  assert.throws(() => add(before, "retail"), /existing pricing line/);
++  assert.throws(() => findMixedCartLine([before[0], before[0]], mixedCartLineRef(before[0])), /duplicate/);
++});
++
++test("old inferred mode is not trusted or overwritten; explicitly confirming it preserves the saved terms", () => {
++  const old = { ...mixed()[0], confirmedPriceMode: undefined };
++  const ref = mixedCartLineRef(old);
++  assert.equal(ref.mode, "unconfirmed");
++  assert.throws(() => add([old], "wholesale"), /Confirm the existing/);
++  assert.throws(() => putMixedCartLine([old], line("retail", 2), product, validate, ref), /saved quantity/);
++  const [confirmed] = putMixedCartLine([old], line("retail"), product, validate, ref);
++  assert.equal(confirmed.confirmedPriceMode, "retail");
++  assert.equal(confirmed.priceSnapshot, old.priceSnapshot);
++  assert.throws(() => putMixedCartLine([old, mixed()[1]], line("retail"), product, validate, ref), /has changed/);
++});
+diff --git a/src/domain/mixed-sale-cart.ts b/src/domain/mixed-sale-cart.ts
+new file mode 100644
+index 0000000..8283b06
+--- /dev/null
++++ b/src/domain/mixed-sale-cart.ts
+@@ -0,0 +1,76 @@
++import { putSaleLine, type DraftLine, type SaleProduct } from "./sale-builder.ts";
++import {
++  confirmedSaleLineMode,
++  saleLinePricingIssue,
++  type SaleSellingMode,
++} from "./sale-pricing-choice.ts";
++
++/** Candidate cart identities. Product ID still identifies physical stock. */
++export type MixedCartLineRef = { productId: string; mode: SaleSellingMode | "unconfirmed" };
++export const mixedCartLineRef = (line: DraftLine): MixedCartLineRef => ({
++  productId: line.productId,
++  mode: confirmedSaleLineMode(line) ?? "unconfirmed",
++});
++
++function uniqueLineIndex(lines: readonly DraftLine[], ref: MixedCartLineRef): number {
++  let found = -1;
++  for (const [index, line] of lines.entries()) {
++    const key = mixedCartLineRef(line);
++    if (key.productId !== ref.productId || key.mode !== ref.mode) continue;
++    if (found !== -1) throw new Error("Review duplicate sale lines.");
++    found = index;
++  }
++  return found;
++}
++
++export function findMixedCartLine(lines: readonly DraftLine[], ref: MixedCartLineRef) {
++  return lines[uniqueLineIndex(lines, ref)];
++}
++
++export function removeMixedCartLine(lines: readonly DraftLine[], ref: MixedCartLineRef) {
++  const index = uniqueLineIndex(lines, ref);
++  if (index < 0) throw new Error("This sale line has changed. Open it again.");
++  return lines.filter((_, i) => i !== index);
++}
++
++/**
++ * Add or edit an exact price line. Never treat choosing the other price as
++ * permission to change an existing line. An old unconfirmed line can only be
++ * confirmed by opening it explicitly and keeping its saved quantity and terms.
++ */
++export function putMixedCartLine(
++  lines: readonly DraftLine[],
++  line: DraftLine,
++  product: SaleProduct,
++  validate: NonNullable<Parameters<typeof putSaleLine>[3]>,
++  editing?: MixedCartLineRef,
++): DraftLine[] {
++  const mode = confirmedSaleLineMode(line);
++  if (!mode || product.id !== line.productId) throw new Error("Choose this drink’s pricing.");
++  const issue = saleLinePricingIssue("exact", mode, line.quantity);
++  if (issue) throw new Error(issue);
++
++  const target = { productId: line.productId, mode };
++  const index = uniqueLineIndex(lines, target);
++  const pending = uniqueLineIndex(lines, { productId: line.productId, mode: "unconfirmed" });
++  if (editing?.mode === "unconfirmed") {
++    if (editing.productId !== line.productId || pending < 0 ||
++        lines.some((saved, i) => i !== pending && saved.productId === line.productId))
++      throw new Error("This sale line has changed. Open it again.");
++    const saved = lines[pending];
++    const a = saved.quantity;
++    const b = line.quantity;
++    if (a.crates !== b.crates || a.fraction !== b.fraction ||
++        (a.eighths ?? 0) !== (b.eighths ?? 0) || a.bottles !== b.bottles)
++      throw new Error("Confirm pricing before changing the saved quantity.");
++    validate(product, b);
++    return lines.map((item, i) => i === pending
++      ? { ...saved, priceMode: mode, confirmedPriceMode: mode } : item);
++  }
++  if (pending >= 0) throw new Error("Confirm the existing drink’s pricing before adding another line.");
++  if (editing && (editing.productId !== target.productId || editing.mode !== target.mode || index < 0))
++    throw new Error("Open the other pricing line separately to edit it.");
++  if (!editing && index >= 0) throw new Error("Open the existing pricing line to edit it.");
++  const [saved] = putSaleLine([], line, product, validate);
++  return index < 0 ? [...lines, saved] : lines.map((item, i) => i === index ? saved : item);
++}
+diff --git a/src/domain/mixed-sale-draft-storage.test.ts b/src/domain/mixed-sale-draft-storage.test.ts
+new file mode 100644
+index 0000000..edc86a9
+--- /dev/null
++++ b/src/domain/mixed-sale-draft-storage.test.ts
+@@ -0,0 +1,52 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { checkoutDraftStorage } from "./checkout-draft-scope.ts";
++import { packMixedDepotDrafts, unpackMixedDepotDrafts, mixedDepotDraftKey } from "./mixed-sale-draft-storage.ts";
++import { emptySaleDraft } from "./sale-builder.ts";
++import { readSaleDrafts, type SaleDrafts } from "./sale-drafts.ts";
++
++const scope = { kind: "depot" as const, ownerId: "test-owner", businessId: "test-depot" };
++const drafts: SaleDrafts = {
++  version: 2,
++  active: {
++    id: "a7300000-0000-4000-9000-000000000051", pausedAt: null, saveUncertain: true,
++    draft: { ...emptySaleDraft, step: "drinks", lines: [
++      { productId: "test", priceMode: "retail", confirmedPriceMode: "retail",
++        quantity: { crates: 0, fraction: 0, bottles: 1 } },
++      { productId: "test", priceMode: "wholesale", confirmedPriceMode: "wholesale",
++        quantity: { crates: 1, fraction: 0, bottles: 0 } },
++    ] },
++  },
++  paused: [],
++};
++
++test("mixed draft namespace is separate and preserves the uncertain save marker and request ID", () => {
++  assert.notEqual(mixedDepotDraftKey(scope), checkoutDraftStorage(scope).key);
++  assert.notEqual(mixedDepotDraftKey(scope), checkoutDraftStorage({ kind: "shop", ownerId: scope.ownerId }).key);
++  const raw = packMixedDepotDrafts(scope, drafts);
++  const result = unpackMixedDepotDrafts(scope, raw);
++  assert.equal(result.status, "loaded");
++  assert.equal(result.state.active?.saveUncertain, true);
++  assert.equal(result.state.active?.id, drafts.active?.id);
++  assert.deepEqual(result.state.active?.draft.lines, drafts.active?.draft.lines);
++  assert.equal(readSaleDrafts(raw).active, null);
++});
++
++test("wrong owner, depot or legacy format holds the stored candidate instead of treating it as missing", () => {
++  const raw = packMixedDepotDrafts(scope, drafts);
++  assert.deepEqual(unpackMixedDepotDrafts(scope, null), { status: "missing" });
++  assert.deepEqual(unpackMixedDepotDrafts({ ...scope, businessId: "other" }, raw), { status: "held" });
++  assert.deepEqual(unpackMixedDepotDrafts({ ...scope, ownerId: "other" }, raw), { status: "held" });
++  assert.deepEqual(unpackMixedDepotDrafts(scope, JSON.stringify(drafts)), { status: "held" });
++  assert.deepEqual(unpackMixedDepotDrafts(scope, "{"), { status: "held" });
++  assert.deepEqual(unpackMixedDepotDrafts(scope, ""), { status: "held" });
++});
++
++test("ambiguous recovery cannot be silently turned into an ordinary editable draft", () => {
++  const envelope = JSON.parse(packMixedDepotDrafts(scope, drafts));
++  envelope.state.active.saveUncertain = "true";
++  assert.deepEqual(unpackMixedDepotDrafts(scope, JSON.stringify(envelope)), { status: "held" });
++  envelope.state.active.saveUncertain = true;
++  envelope.state.active.id = "missing-original-request-id";
++  assert.deepEqual(unpackMixedDepotDrafts(scope, JSON.stringify(envelope)), { status: "held" });
++});
+diff --git a/src/domain/mixed-sale-draft-storage.ts b/src/domain/mixed-sale-draft-storage.ts
+new file mode 100644
+index 0000000..edef024
+--- /dev/null
++++ b/src/domain/mixed-sale-draft-storage.ts
+@@ -0,0 +1,36 @@
++import type { CheckoutDraftScope } from "./checkout-draft-scope.ts";
++import { emptySaleDrafts, parseMixedSaleDraftState, type SaleDrafts } from "./sale-drafts.ts";
++
++type DepotScope = Extract<CheckoutDraftScope, { kind: "depot" }>;
++type ReadResult =
++  | { status: "missing" }
++  | { status: "held" }
++  | { status: "loaded"; state: SaleDrafts };
++
++/** Candidate-only storage: never fall back to the operational depot or shop key. */
++export function mixedDepotDraftKey(scope: DepotScope) {
++  return `depotflow:review-mixed-sale:v1:${encodeURIComponent(scope.ownerId)}:${encodeURIComponent(scope.businessId)}`;
++}
++
++export function packMixedDepotDrafts(scope: DepotScope, state: SaleDrafts): string {
++  const raw = JSON.stringify({ key: mixedDepotDraftKey(scope), state });
++  if (unpackMixedDepotDrafts(scope, raw).status !== "loaded") {
++    throw new Error("This mixed-sale draft cannot be reopened safely.");
++  }
++  return raw;
++}
++
++export function unpackMixedDepotDrafts(scope: DepotScope, raw: string | null): ReadResult {
++  if (raw === null) return { status: "missing" };
++  try {
++    const bundle = JSON.parse(raw);
++    if (!bundle || bundle.key !== mixedDepotDraftKey(scope) ||
++        !bundle.state || !("active" in bundle.state))
++      return { status: "held" };
++    const state = parseMixedSaleDraftState(JSON.stringify(bundle.state));
++    if (state === emptySaleDrafts) return { status: "held" };
++    return { status: "loaded", state };
++  } catch {
++    return { status: "held" };
++  }
++}
+diff --git a/src/domain/mixed-sale-draft.test.ts b/src/domain/mixed-sale-draft.test.ts
+new file mode 100644
+index 0000000..43afbe1
+--- /dev/null
++++ b/src/domain/mixed-sale-draft.test.ts
+@@ -0,0 +1,38 @@
++import { test } from "node:test";
++import assert from "node:assert/strict";
++import { emptySaleDraft, readMixedSaleDraft, readSaleDraft, type DraftLine } from "./sale-builder.ts";
++
++const retail: DraftLine = {
++  productId: "test-drink", priceMode: "retail", confirmedPriceMode: "retail",
++  quantity: { crates: 0, fraction: 0, bottles: 1 }, priceSnapshot: "retail-price", crateSizeSnapshot: 12,
++};
++const wholesale: DraftLine = {
++  productId: "test-drink", priceMode: "wholesale", confirmedPriceMode: "wholesale",
++  quantity: { crates: 1, fraction: 0, bottles: 0 }, priceSnapshot: "wholesale-price", crateSizeSnapshot: 12,
++};
++const draft = (lines: DraftLine[]) => JSON.stringify({ ...emptySaleDraft, step: "drinks", lines });
++
++test("isolated mixed draft reader round-trips both exact lines and their terms, but legacy does not", () => {
++  for (const lines of [[retail, wholesale], [wholesale, retail]]) {
++    const raw = draft(lines);
++    assert.deepEqual(readMixedSaleDraft(raw).lines, lines);
++    assert.equal(readSaleDraft(raw), emptySaleDraft);
++  }
++});
++
++test("legacy and candidate draft readers keep one unconfirmed line pending", () => {
++  const old = { ...retail, priceMode: "retail" as const };
++  delete old.confirmedPriceMode;
++  assert.deepEqual(readSaleDraft(draft([old])).lines, [old]);
++  assert.deepEqual(readMixedSaleDraft(draft([old])).lines, [old]);
++  for (const lines of [[old, wholesale], [wholesale, old], [old, old]])
++    assert.equal(readMixedSaleDraft(draft(lines)), emptySaleDraft);
++});
++
++test("candidate rejects ambiguous and unsellable duplicate lines", () => {
++  assert.equal(readMixedSaleDraft(draft([retail, retail])), emptySaleDraft);
++  const inconsistent = { ...wholesale, priceMode: "retail" as const };
++  assert.equal(readMixedSaleDraft(draft([retail, inconsistent])), emptySaleDraft);
++  const retailCrate = { ...retail, quantity: wholesale.quantity };
++  assert.equal(readMixedSaleDraft(draft([retailCrate, wholesale])), emptySaleDraft);
++});
+diff --git a/src/domain/sale-builder.ts b/src/domain/sale-builder.ts
+index dc69e51..321eb76 100644
+--- a/src/domain/sale-builder.ts
++++ b/src/domain/sale-builder.ts
+@@ -3,7 +3,7 @@ import { normalizePhone } from "./customers.ts";
+ import { formatNaira } from "./products.ts";
+ import { emptyMultiAmounts, paymentMethods, type MultiMethodAmounts } from "./multi-tenders.ts";
+ import type { SaleTenderMethod } from "./sale-tenders.ts";
+-import { acceptedSaleSellingMode, type SaleSellingMode } from "./sale-pricing-choice.ts";
++import { acceptedSaleSellingMode, confirmedSaleLineMode, saleLinePricingIssue, type SaleSellingMode } from "./sale-pricing-choice.ts";
+ export type SaleProduct = {
+   id: string;
+   name: string;
+@@ -442,6 +442,32 @@ export const emptySaleDraft: SaleDraft = {
+   productQuery: "",
+ };
+ export function readSaleDraft(raw: string | null): SaleDraft {
++  return parseSaleDraft(raw, false);
++}
++
++/** Isolated candidate only; never run it against the original draft store. */
++export function readMixedSaleDraft(raw: string | null): SaleDraft {
++  return parseSaleDraft(raw, true);
++}
++
++function hasValidDraftLineKeys(lines: DraftLine[], allowMixedModes: boolean) {
++  if (!allowMixedModes)
++    return new Set(lines.map(line => line.productId)).size === lines.length;
++  const modesByProduct = new Map<string, Set<SaleSellingMode | undefined>>();
++  for (const line of lines) {
++    const mode = confirmedSaleLineMode(line);
++    const modes = modesByProduct.get(line.productId);
++    if (modes && (!mode || modes.has(undefined) || modes.has(mode)))
++      return false;
++    if (mode && saleLinePricingIssue("exact", mode, line.quantity))
++      return false;
++    if (modes) modes.add(mode);
++    else modesByProduct.set(line.productId, new Set([mode]));
++  }
++  return true;
++}
++
++function parseSaleDraft(raw: string | null, allowMixedModes: boolean): SaleDraft {
+   try {
+     const d = JSON.parse(raw ?? "null");
+     if (
+@@ -480,10 +506,7 @@ export function readSaleDraft(raw: string | null): SaleDraft {
+         )
+       )
+         return emptySaleDraft;
+-    if (
+-      new Set(d.lines.map((line: DraftLine) => line.productId)).size !==
+-      d.lines.length
+-    )
++    if (!hasValidDraftLineKeys(d.lines, allowMixedModes))
+       return emptySaleDraft;
+     const returns: SaleDraft["returns"] = {};
+     if (
+diff --git a/src/domain/sale-drafts.ts b/src/domain/sale-drafts.ts
+index 90a90b4..5630331 100644
+--- a/src/domain/sale-drafts.ts
++++ b/src/domain/sale-drafts.ts
+@@ -4,6 +4,7 @@ import type { SaleTenderMethod } from "./sale-tenders.ts";
+ import {
+   emptySaleDraft,
+   readSaleDraft,
++  readMixedSaleDraft,
+   changeSaleCustomer,
+   type SaleDraft,
+ } from "./sale-builder.ts";
+@@ -86,6 +87,15 @@ export function hasSaleWork(draft: SaleDraft) {
+   return Boolean(draft.customerId || draft.lines.length);
+ }
+ export function readSaleDrafts(raw: string | null): SaleDrafts {
++  return parseSaleDrafts(raw, false);
++}
++
++/** Only for separately keyed mixed-sale test drafts. */
++export function parseMixedSaleDraftState(raw: string): SaleDrafts {
++  return parseSaleDrafts(raw, true);
++}
++
++function parseSaleDrafts(raw: string | null, mixed: boolean): SaleDrafts {
+   try {
+     const data = JSON.parse(raw ?? "null");
+     if (data?.version !== 2 || !Array.isArray(data.paused))
+@@ -97,7 +107,9 @@ export function readSaleDrafts(raw: string | null): SaleDrafts {
+       if (
+         typeof entry.id !== "string" ||
+         !entry.id ||
+-        readSaleDraft(JSON.stringify(entry.draft)) === emptySaleDraft
++        (mixed && (!isSaleRequestId(entry.id) ||
++          (entry.saveUncertain !== undefined && typeof entry.saveUncertain !== "boolean"))) ||
++        (mixed ? readMixedSaleDraft : readSaleDraft)(JSON.stringify(entry.draft)) === emptySaleDraft
+       )
+         return emptySaleDrafts;
+       if (
+diff --git a/src/domain/sale-empties.ts b/src/domain/sale-empties.ts
+index b61163f..4c357f0 100644
+--- a/src/domain/sale-empties.ts
++++ b/src/domain/sale-empties.ts
+@@ -403,7 +403,11 @@ export function cratesTakenFor(draft: SaleDraft, line: DraftLine): number {
+ }
+ 
+ export function actualSaleEmpties(draft: SaleDraft, catalog: SaleCatalog) {
+-  const match = matchSaleEmpties(draft, catalog);
++  return actualEmptiesFromMatch(draft, matchSaleEmpties(draft, catalog));
++}
++
++/** Keep actual returned totals tied to the same already-checked line allocation. */
++export function actualEmptiesFromMatch(draft: SaleDraft, match: EmptiesMatchResult) {
+   assertAllReturnedConfirmed(draft, match);
+   const state = draft.emptiesV2 ?? emptyEmptiesV2;
+   const crates = new Map<string, number>();
+@@ -526,14 +530,48 @@ export function crateReturnIssues(
+ export function matchSaleEmpties(
+   draft: SaleDraft,
+   catalog: SaleCatalog,
++): EmptiesMatchResult {
++  return matchDraftEmpties(draft, catalog, false);
++}
++
++/** Isolated mixed-sale contract. The old writer is not opted in. */
++export function matchMixedSaleEmpties(draft: SaleDraft, catalog: SaleCatalog): EmptiesMatchResult {
++  return matchDraftEmpties(draft, catalog, true);
++}
++
++function mixedProducts(draft: SaleDraft) {
++  const modes = new Map<string, Set<string>>();
++  for (const line of draft.lines) {
++    const seen = modes.get(line.productId) ?? new Set<string>();
++    const mode = line.priceMode;
++    if (!mode || !["retail", "wholesale"].includes(mode) || seen.has(mode))
++      throw new Error("Check the pricing on each drink line.");
++    if (mode === "retail" && (line.quantity.crates || line.quantity.fraction || line.quantity.eighths))
++      throw new Error("Use bottles for a retail line.");
++    seen.add(mode);
++    modes.set(line.productId, seen);
++  }
++  return new Set([...modes.entries()].filter(([, seen]) => seen.size > 1).map(([id]) => id));
++}
++
++function matchDraftEmpties(
++  draft: SaleDraft, catalog: SaleCatalog, mixed: boolean,
+ ): EmptiesMatchResult {
+   if (!draft.lines.length)
+     throw new Error("Add drinks before recording empties.");
+ 
+   const state = draft.emptiesV2 ?? emptyEmptiesV2;
++  const mixedIds = mixed ? mixedProducts(draft) : new Set<string>();
++  // Old manual replacement choices identify only the product. Do not
++  // guess which of two distinct lines a held or substituted empty belongs to.
++  if (state.mode === "actual" && (state.decisions ?? []).some(choice => mixedIds.has(choice.productId)))
++    throw new Error("Review replacement empties for the separate drink lines.");
+   const results: EmptiesLineResult[] = draft.lines.map((line) => {
+     const product = productFor(line, catalog);
+-    const cratesOut = cratesTakenFor(draft, line);
++    // The single product-level crate override belongs to its wholesale
++    // line; the retail line has bottles but no physical crate.
++    const cratesOut = mixedIds.has(line.productId) && line.priceMode === "retail"
++      ? 0 : cratesTakenFor(draft, line);
+     const setupIssue = saleProductSetupIssue(product);
+     if (setupIssue) throw new Error(`${product.name}: ${setupIssue}`);
+     const bottlesOut = totalReturnableBottles(line, product);
+diff --git a/src/domain/shared-depot-checkout.test.ts b/src/domain/shared-depot-checkout.test.ts
+index fac7863..745e65b 100644
+--- a/src/domain/shared-depot-checkout.test.ts
++++ b/src/domain/shared-depot-checkout.test.ts
+@@ -155,3 +155,32 @@ test("choosing to owe empties is explicit and doesn't add a deposit payment",()=
+   assert.equal(result.deposit,undefined);
+   assert.equal(result.paid,8000);
+ });
++
++test("mixed checkout sends each exact price mode only with explicit support",()=>{
++  const retail: SaleDraft["lines"][number]={...recipe,priceMode:"retail",confirmedPriceMode:"retail",quantity:{crates:0,fraction:0,bottles:1}};
++  const wholesale={...recipe,priceMode:"wholesale" as const,confirmedPriceMode:"wholesale" as const};
++  const d=draft({lines:[retail,wholesale],paid:"8500"});
++  assert.throws(()=>prepareSharedDepotSale(scope,request,d,{},true),/Review the drinks/);
++  const out=prepareSharedDepotSale(scope,request,d,{},true,false,true);
++  assert.deepEqual(out.lines.map(line=>[line.productId,line.mode,line.quotedTotalKobo]),[[recipe.productId,"retail","850000"],[recipe.productId,"wholesale","850000"]]);
++  assert.throws(()=>prepareSharedDepotSale(scope,request,{...d,paid:"8000"},{},true,false,true),/Pay in full/);
++  assert.throws(()=>prepareSharedDepotSale(scope,request,{...d,paymentMethod:"transfer"},{},true,false,true),/Pay in full/);
++  assert.throws(()=>prepareSharedDepotSale(scope,request,{...d,oldDebtPaid:"100"},{previousBalance:100},true,false,true),/Pay in full/);
++
++  assert.throws(()=>prepareSharedDepotSale(scope,request,d,{exactPriceVersion:"exact-naira10-up-v3"},true,false,true),/Review repeated/);
++  const over: SaleDraft={...d,lines:[{...retail,quantity:{crates:0,fraction:0,bottles:21}},wholesale]};
++  assert.throws(()=>prepareSharedDepotSale(scope,request,over,{},true,false,true),/stock/i);
++  const mismatch={...d,lines:[{...retail,reviewExpected:{...retail.reviewExpected!,stock:41}},wholesale]};
++  assert.throws(()=>prepareSharedDepotSale(scope,request,mismatch,{},true,false,true),/price and stock/);
++});
++
++test("review assigns the correct prices and empties to two lines sharing stock", async ()=>{
++  const {depotReviewLine}=await import("./depot-review-line.ts");
++  const {exactDraftQuote}=await import("./exact-checkout-draft.ts");
++  const first:SaleDraft["lines"][number]={...recipe,priceMode:"retail",confirmedPriceMode:"retail",quantity:{crates:0,fraction:0,bottles:1}};
++  const second:SaleDraft["lines"][number]={...recipe,priceMode:"wholesale",confirmedPriceMode:"wholesale"};
++  const q=exactDraftQuote([first,second],undefined,undefined,true);
++  assert.equal(String(depotReviewLine(first,0,q).priced?.lineKobo),"50000");
++  assert.equal(String(depotReviewLine(second,1,q).priced?.lineKobo),"800000");
++  assert.throws(()=>depotReviewLine(second,0,q),/price and quantity/);
++});
+diff --git a/src/domain/shared-depot-checkout.ts b/src/domain/shared-depot-checkout.ts
+index 3977e21..437492e 100644
+--- a/src/domain/shared-depot-checkout.ts
++++ b/src/domain/shared-depot-checkout.ts
+@@ -2,7 +2,7 @@ import { isUuid } from "./ids.ts";
+ import { allocateMultiTender } from "./multi-tenders.ts";
+ import { allocateSplitTender, MAX_TENDER_NAIRA } from "./sale-tenders.ts";
+ import { WALK_IN, walkInPaymentMessage } from "./walk-in-sale.ts";
+-import { reviewedTotal, type SaleDraft, type SaleQuantity } from "./sale-builder.ts";
++import { reviewedTotal, type DraftLine, type SaleDraft, type SaleQuantity } from "./sale-builder.ts";
+ import { isDrinkMethod, readSplitDrinkPayment, type DrinkMethod, type DrinkTender } from "./tenant-split-payment.ts";
+ import { exactDraftQuote } from "./exact-checkout-draft.ts";
+ import type { ExactCheckoutPriceVersion } from "./exact-checkout-review.ts";
+@@ -42,6 +42,36 @@ export function readDepotSaleQuantity(line: {
+   return { crates, fraction, ...(eighths ? { eighths } : {}), bottles };
+ }
+ 
++/** Keep each reviewed price mode attached to its own line. Do not identify
++ * quote lines by product alone: both modes draw from the same drink stock. */
++export function prepareReviewedDepotSaleLines(
++  draftLines: readonly DraftLine[],
++  exact?: ReturnType<typeof exactDraftQuote>,
++) {
++  if (exact && exact.lines.length !== draftLines.length)
++    throw new Error("Review the sale prices and stock again.");
++  return draftLines.map((line, index) => {
++    const quantity = readDepotSaleQuantity(line.quantity);
++    if (!isUuid(line.productId) || !quantity)
++      throw new Error("Check the drink quantities.");
++    if (!line.reviewExpected)
++      throw new Error("Review current prices and stock before saving.");
++    const { full, half, quarter, bottle, size, crate, returnable, bottleType } = line.reviewExpected;
++    const quoted = exact?.lines[index];
++    if (quoted && (quoted.productId !== line.productId || quoted.mode !== line.priceMode ||
++      quoted.quantity.crates !== quantity.crates || quoted.quantity.fraction !== quantity.fraction ||
++      quoted.quantity.bottles !== quantity.bottles || quoted.quantity.eighths !== (quantity.eighths ?? 0)))
++      throw new Error("Review the sale prices and stock again.");
++    return {
++      productId: line.productId, ...quantity,
++      reviewed: { full, half, quarter, bottle, size, crate, returnable, bottleType },
++      ...(exact && quoted ? {
++        mode: quoted.mode, priceVersion: exact.priceVersion, quotedTotalKobo: exact.totalKobo,
++      } : {}),
++    };
++  });
++}
++
+ /**
+  * Translate the original checkout draft, never re-price it, reclassify
+  * empties, or silently register split money under another method.
+@@ -55,6 +85,7 @@ export function prepareSharedDepotSale(
+   confirmed: ConfirmedDepotPayment,
+   exactPricing=false,
+   allowOneOff=false,
++  allowMixed=false,
+ ) {
+   const {businessId,sessionOwnerId}=scope;
+   const choseOneOff = draft.optionalDepositKey !== undefined;
+@@ -75,22 +106,17 @@ export function prepareSharedDepotSale(
+     throw new Error("Review the sale before recording it.");
+   if (!Array.isArray(draft.lines)||draft.lines.length<1||draft.lines.length>100)
+     throw new Error("Check the drinks in this sale.");
+-  const exact=exactPricing ? exactDraftQuote(draft.lines, undefined, confirmed?.exactPriceVersion) : undefined;
+-  const exactLines=new Map(exact?.lines.map(line=>[line.productId,line.mode]));
+-  const lines=draft.lines.map(line=>{
+-    const quantity = readDepotSaleQuantity(line.quantity);
+-    if (!isUuid(line.productId) || !quantity)
+-      throw new Error("Check the drink quantities.");
+-    if (!line.reviewExpected)
+-      throw new Error("Review current prices and stock before saving.");
+-    const {full,half,quarter,bottle,size,crate,returnable,bottleType}=line.reviewExpected;
+-    return {productId:line.productId,...quantity,reviewed:{full,half,quarter,bottle,size,crate,returnable,bottleType},
+-      ...(exact ? {mode:exactLines.get(line.productId),priceVersion:exact.priceVersion,quotedTotalKobo:exact.totalKobo} : {})};
+-  });
++  const repeated=new Set(draft.lines.map(line=>line.productId)).size!==draft.lines.length;
++  if(repeated && (!allowMixed || !exactPricing)) throw new Error("Review the drinks in this sale.");
++  const exact=exactPricing ? exactDraftQuote(draft.lines, undefined, confirmed?.exactPriceVersion, allowMixed) : undefined;
++  const lines=prepareReviewedDepotSaleLines(draft.lines, exact);
+   const total=exact ? Number(exact.totalKobo)/100 : reviewedTotal(draft.lines);
+   const paid=checkedMoney(draft.paid,"drinks payment");
+   const paidOld=checkedMoney(draft.oldDebtPaid,"previous-balance payment");
+   if (paid>total) throw new Error("Drinks payment exceeds the amount due.");
++  if (repeated && (draft.customerId===WALK_IN || draft.paymentMode!=="single" || draft.paymentMethod!=="cash" ||
++    paid!==total || paidOld!==0 || oweEmpties || oneOff || confirmed?.deposit!==undefined))
++    throw new Error("Pay in full by cash for a named customer to use both prices for the same drink.");
+ 
+   let paymentMethod: DrinkMethod|"mixed" = "cash";
+   let oldMethod: DrinkMethod|undefined;
+diff --git a/src/lib/businesses/sales-availability.ts b/src/lib/businesses/sales-availability.ts
+index 0359572..d0eed24 100644
+--- a/src/lib/businesses/sales-availability.ts
++++ b/src/lib/businesses/sales-availability.ts
+@@ -85,3 +85,18 @@ export async function readEmptiesSettlementAvailability(
+     return false;
+   }
+ }
++
++
++/** The mixed writer is optional. A missing or paused gate, or anything
++ * other than an affirmative signed response, stays off. */
++export async function readDepotMixedCheckoutReady(
++  client: SupabaseClient, businessId: string,
++): Promise<boolean> {
++  if (!isUuid(businessId)) return false;
++  try {
++    const gate=await client.rpc("owner_mixed_sale_checkout_ready",{p_business_id:businessId});
++    return !gate.error && gate.data===true;
++  } catch {
++    return false;
++  }
++}
+diff --git a/src/types/database.ts b/src/types/database.ts
+index 6012cdf..987d447 100644
+--- a/src/types/database.ts
++++ b/src/types/database.ts
+@@ -1347,6 +1347,10 @@ export type Database = {
+           member_kind: "owner"
+         }[]
+       }
++      owner_mixed_sale_checkout_ready: {
++        Args: { p_business_id: string }
++        Returns: boolean
++      }
+       depot_exact_checkout_price_version: {
+         Args: { p_business_id: string }
+         Returns: string | null
+diff --git a/validation/mixed-checkout-release/candidate-bind-mixed-mode.sql b/validation/mixed-checkout-release/candidate-bind-mixed-mode.sql
+new file mode 100644
+index 0000000..d07bba6
+--- /dev/null
++++ b/validation/mixed-checkout-release/candidate-bind-mixed-mode.sql
+@@ -0,0 +1,37 @@
++-- Disposable release-fit validation only. Requires signed capability and stock preflight.
++begin;
++set local statement_timeout='5s';
++set local lock_timeout='1s';
++do $bind$
++declare
++  writer constant regprocedure :=
++    'private.save_business_sale_v2(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb)'::regprocedure;
++  definition text := pg_catalog.pg_get_functiondef(writer);
++  duplicate_guard constant text :=
++    $old$  if v_count<>jsonb_array_length(p_lines) then raise exception using errcode='22023',message='Review duplicate drinks.'; end if;$old$;
++  scoped_guard constant text :=
++    $new$  if v_count<>jsonb_array_length(p_lines) then
++    if not v_exact or v_price_version is distinct from 'exact-naira10-per-line-v4'
++       or p_payment_method is distinct from 'cash'
++       or not private.owner_mixed_sale_release_allowed(p_business_id,true)
++       or exists (
++         select 1 from jsonb_array_elements(p_lines) as lines(line)
++         where coalesce(jsonb_array_length(line->'emptyDecisions'),0) <> 0
++       )
++    then
++      raise exception using errcode='22023',message='Review duplicate drinks.';
++    end if;
++    perform private.check_mixed_mode_sale_stock(p_business_id,p_lines);
++  end if;$new$;
++begin
++  if to_regprocedure('private.check_mixed_mode_sale_stock(uuid,jsonb)') is null
++     or to_regprocedure('private.owner_mixed_sale_release_allowed(uuid,boolean)') is null
++     or (length(definition)-length(replace(definition,duplicate_guard,'')))/length(duplicate_guard)<>1
++     or position('private.exact_checkout_per_line_charge' in definition)=0
++     or position('v_sale.request_payload is distinct from v_payload' in definition)=0
++     or position('insert into public.stock_movements' in definition)=0
++  then raise exception 'Exact checkout writer or depot capability does not match the proposed contract'; end if;
++  execute replace(definition,duplicate_guard,scoped_guard);
++end;
++$bind$;
++rollback;
+diff --git a/validation/mixed-checkout-release/candidate-mixed-mode-stock-preflight.sql b/validation/mixed-checkout-release/candidate-mixed-mode-stock-preflight.sql
+new file mode 100644
+index 0000000..17f2e5a
+--- /dev/null
++++ b/validation/mixed-checkout-release/candidate-mixed-mode-stock-preflight.sql
+@@ -0,0 +1,87 @@
++-- Disposable rehearsal only. Not an automatically applied migration.
++-- Invoke only from an already authorized exact-price sale writer, before
++-- posting a sale, retaining all its price, empties and idempotency checks.
++-- Keep the existing per-line stock updates and stock trigger unchanged.
++create function private.check_mixed_mode_sale_stock(p_depot uuid, p_lines jsonb)
++returns void
++language plpgsql
++security invoker
++set search_path = ''
++as $$
++declare
++  line jsonb;
++  qty jsonb;
++  ids uuid[];
++  demand record;
++begin
++  if p_depot is null or jsonb_typeof(p_lines) is distinct from 'array' then
++    raise exception using errcode='22023', message='Check the drinks in this sale.';
++  end if;
++  if jsonb_array_length(p_lines) not between 1 and 100 then
++    raise exception using errcode='22023', message='Check the drinks in this sale.';
++  end if;
++  for line in select value from jsonb_array_elements(p_lines) loop
++    qty:=line->'quantity';
++    if jsonb_typeof(line) is distinct from 'object'
++       or jsonb_typeof(qty) is distinct from 'object'
++       or coalesce((line->>'productId') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',true)
++       or coalesce((line->>'mode') not in ('retail','wholesale'),true)
++       or coalesce((qty->>'crates') !~ '^[0-9]{1,9}$',true)
++       or coalesce((qty->>'fraction') !~ '^[0-3]$',true)
++       or (qty ? 'eighths' and coalesce((qty->>'eighths') !~ '^[01357]$',true))
++       or coalesce((qty->>'bottles') !~ '^[0-9]{1,9}$',true)
++    then
++      raise exception using errcode='22023', message='Check the sale quantities and prices.';
++    end if;
++    if line->>'mode'='retail' and ((qty->>'crates')::integer<>0
++        or (qty->>'fraction')::integer<>0 or coalesce((qty->>'eighths')::integer,0)<>0)
++    then
++      raise exception using errcode='22023', message='Use bottles for a retail line.';
++    end if;
++  end loop;
++
++  if exists (
++    select 1 from jsonb_array_elements(p_lines) as x(item)
++    group by (item->>'productId')::uuid, item->>'mode' having count(*)>1
++  ) then
++    raise exception using errcode='22023', message='Review repeated drinks with the same price.';
++  end if;
++  select array_agg(distinct (item->>'productId')::uuid) into ids
++  from jsonb_array_elements(p_lines) as x(item);
++
++  -- Match the existing writer's order: product rows, then stock rows.
++  perform 1 from public.products p where p.business_id=p_depot and p.id=any(ids)
++    order by p.id for update;
++  perform 1 from public.stock s where s.business_id=p_depot and s.product_id=any(ids)
++    order by s.product_id for update;
++
++  for demand in
++    with parsed as (
++      select (item->>'productId')::uuid as id, (item#>>'{quantity,crates}')::numeric as crates,
++        (item#>>'{quantity,fraction}')::integer as fraction,
++        coalesce((item#>>'{quantity,eighths}')::integer,0) as eighths,
++        (item#>>'{quantity,bottles}')::numeric as bottles
++      from jsonb_array_elements(p_lines) as x(item)
++    )
++    select x.id, s.total_bottles as available,
++      sum(x.crates*p.bottles_per_crate+x.fraction*p.bottles_per_crate::numeric/4
++        +x.eighths*p.bottles_per_crate::numeric/8+x.bottles) as needed,
++      bool_or(p.id is null or p.bottles_per_crate is null or p.bottles_per_crate<=0
++        or (x.fraction*p.bottles_per_crate::numeric)%4<>0
++        or (x.eighths<>0 and (x.fraction<>0 or p.bottles_per_crate<>24))
++        or (x.crates=0 and x.fraction=0 and x.eighths=0 and x.bottles=0)) as invalid
++    from parsed x
++    left join public.products p on p.id=x.id and p.business_id=p_depot
++    left join public.stock s on s.product_id=x.id and s.business_id=p_depot
++    group by x.id,s.total_bottles order by x.id
++  loop
++    if demand.invalid or demand.needed is null or demand.needed>2147483647 then
++      raise exception using errcode='22023', message='Check the sale quantities.';
++    end if;
++    if demand.available is null or demand.available<demand.needed then
++      raise exception using errcode='22023', message='Not enough stock for both lines. Review the sale.';
++    end if;
++  end loop;
++end
++$$;
++revoke all on function private.check_mixed_mode_sale_stock(uuid,jsonb) from public, anon, authenticated;
+diff --git a/validation/mixed-checkout-release/candidate-owner-mixed-mode-capability.sql b/validation/mixed-checkout-release/candidate-owner-mixed-mode-capability.sql
+new file mode 100644
+index 0000000..f038ebf
+--- /dev/null
++++ b/validation/mixed-checkout-release/candidate-owner-mixed-mode-capability.sql
+@@ -0,0 +1,56 @@
++-- Isolated checkout capability rehearsal only. Never installed automatically.
++-- No enrollment, no writable app RPC, and no edits to the existing writer.
++begin;
++set local statement_timeout='5s';
++set local lock_timeout='1s';
++
++create table private.mixed_sale_checkout_release_gate (
++  business_id uuid primary key references private.businesses(id) on delete restrict,
++  enabled boolean not null default false
++);
++alter table private.mixed_sale_checkout_release_gate enable row level security;
++revoke all on private.mixed_sale_checkout_release_gate from public,anon,authenticated,service_role;
++
++-- Use this from the exact writer after its existing owner and price locks.
++-- Read-only route probes call the same guard without requesting row locks.
++create function private.owner_mixed_sale_release_allowed(p_business_id uuid,p_lock boolean)
++returns boolean language plpgsql volatile security definer set search_path='' as $guard$
++declare actor uuid:=auth.uid();
++begin
++  if actor is null or p_business_id is null or p_lock is null then return false; end if;
++  if p_lock then
++    perform 1 from private.business_memberships m
++      join private.businesses b on b.id=m.business_id
++      where b.id=p_business_id and b.status='active' and b.legacy_singleton is null
++        and m.user_id=actor and m.status='active' and m.member_kind='owner'
++      for share of m,b;
++  else
++    perform 1 from private.business_memberships m
++      join private.businesses b on b.id=m.business_id
++      where b.id=p_business_id and b.status='active' and b.legacy_singleton is null
++        and m.user_id=actor and m.status='active' and m.member_kind='owner';
++  end if;
++  if not found then return false; end if;
++  if private.full_checkout_pilot_allowed(p_business_id) is distinct from true
++     or public.depot_exact_checkout_price_version(p_business_id) is distinct from 'exact-naira10-per-line-v4'
++  then return false; end if;
++  if p_lock then
++    perform 1 from private.mixed_sale_checkout_release_gate
++      where business_id=p_business_id and enabled for share;
++  else
++    perform 1 from private.mixed_sale_checkout_release_gate
++      where business_id=p_business_id and enabled;
++  end if;
++  return found;
++end;
++$guard$;
++revoke all on function private.owner_mixed_sale_release_allowed(uuid,boolean) from public,anon,authenticated,service_role;
++
++create function public.owner_mixed_sale_checkout_ready(p_business_id uuid)
++returns boolean language sql volatile security definer set search_path='' as $read$
++ select private.owner_mixed_sale_release_allowed(p_business_id,false)
++$read$;
++revoke all on function public.owner_mixed_sale_checkout_ready(uuid) from public,anon,authenticated,service_role;
++grant execute on function public.owner_mixed_sale_checkout_ready(uuid) to authenticated;
++
++rollback;
+diff --git a/validation/mixed-checkout-release/rehearse-signed-route.mjs b/validation/mixed-checkout-release/rehearse-signed-route.mjs
+new file mode 100644
+index 0000000..a614e82
+--- /dev/null
++++ b/validation/mixed-checkout-release/rehearse-signed-route.mjs
+@@ -0,0 +1,238 @@
++// Standalone lane after seed-full-checkout-ci.mjs, on a fresh disposable
++// Supabase stack. Do not run beside the general checkout fixture on its DB.
++import assert from "node:assert/strict";
++import { execFileSync, spawn } from "node:child_process";
++import { readFileSync } from "node:fs";
++import { randomUUID } from "node:crypto";
++import { setTimeout as delay } from "node:timers/promises";
++import { createClient } from "@supabase/supabase-js";
++import { chromium } from "playwright";
++
++const env=process.env;
++const db="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
++const api="http://127.0.0.1:54321",app="http://127.0.0.1:3000";
++assert.equal(env.GITHUB_ACTIONS,"true");
++assert.equal(env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,"I_VERIFY_DISPOSABLE_LOOPBACK_ONLY");
++assert.equal(env.DEPOTFLOW_ISSUED_CRATE_E2E_WRITE,undefined);
++assert.equal(env.DEPOTFLOW_MIXED_ROUTE_E2E,"I_VERIFY_DISPOSABLE_MIXED_ROUTE_ONLY");
++assert.equal(env.DB_URL,db);
++assert.equal(env.API_URL,api);
++assert.equal(env.NEXT_PUBLIC_SUPABASE_URL,api);
++assert.equal(env.NEXT_PUBLIC_SITE_URL,app);
++assert.match(env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,/^sb_publishable_/);
++assert.ok(env.SECRET_KEY??env.SERVICE_ROLE_KEY,"Missing disposable Auth admin key");
++const sql=statement=>execFileSync("psql",[db,"-X","-At","-v","ON_ERROR_STOP=1","-c",statement],{encoding:"utf8",timeout:30000}).trim();
++assert.match(sql("show server_version"),/^17\./);
++
++const depot="a7410000-0000-4000-9000-000000000001";
++const customer="a7410000-0000-4000-9000-000000000051";
++const crateA="a7410000-0000-4000-9000-000000000031",crateB="a7410000-0000-4000-9000-000000000032";
++const drinkA="a7410000-0000-4000-9000-000000000041",drinkB="a7410000-0000-4000-9000-000000000042";
++assert.equal(sql(`select count(*) from private.businesses where id='${depot}'`),"0","Use a fresh fixture database");
++const admin=createClient(api,env.SECRET_KEY??env.SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
++const email="mixed-route-"+randomUUID()+"@example.test",password=randomUUID()+"!Ab9";
++const otherEmail="mixed-route-other-"+randomUUID()+"@example.test",otherPassword=randomUUID()+"!Ab9";
++const otherDepot="a7410000-0000-4000-9000-000000000002";
++const signup=sql("select enabled from private.business_auth_signup_gate where singleton");
++assert.match(signup,/^[tf]$/);
++let owner,otherOwner;
++try{
++  sql("update private.business_auth_signup_gate set enabled=true where singleton");
++  const {data,error}=await admin.auth.admin.createUser({email,password,email_confirm:true});
++  assert.ifError(error);
++  owner=data.user.id;
++  assert.match(owner,/^[0-9a-f-]{36}$/);
++  const outsider=await admin.auth.admin.createUser({email:otherEmail,password:otherPassword,email_confirm:true});
++  assert.ifError(outsider.error);
++  otherOwner=outsider.data.user.id;
++  assert.match(otherOwner,/^[0-9a-f-]{36}$/);
++}finally{
++  sql("update private.business_auth_signup_gate set enabled="+(signup==="t"?"true":"false")+" where singleton");
++}
++const paths=[
++ ...["candidate-exact-checkout-kobo-quote","candidate-exact-sale-line-precision","candidate-exact-receipt-rounding","candidate-tenant-exact-sale-writer","candidate-exact-checkout-pilot-capability","candidate-exact-per-line-cutover"]
++   .map(name=>"../../docs/release-evidence/"+name+".sql"),
++ "./candidate-owner-mixed-mode-capability.sql","./candidate-mixed-mode-stock-preflight.sql","./candidate-bind-mixed-mode.sql",
++];
++const scopedPatch=paths.map(path=>{
++ const code=readFileSync(new URL(path,import.meta.url),"utf8");
++ if(path.includes("capability.sql")&&path.startsWith("./")||path.includes("candidate-bind-mixed-mode.sql")){
++   assert.match(code,/^begin;$/m);assert.match(code,/\nrollback;\s*$/);
++ }
++ return code.replace(/^begin;$/m,"").replace(/\n(?:commit|rollback);\s*$/i,"");
++});
++sql(`begin;
++${scopedPatch.join("\n")}
++insert into private.businesses(id,status) values('${depot}','active'),('${otherDepot}','active');
++insert into private.business_memberships(business_id,user_id,status,member_kind) values
++ ('${depot}','${owner}','active','owner'),('${otherDepot}','${otherOwner}','active','owner');
++insert into public.business_profiles(business_id,name,address,phone)
++ values('${depot}','Synthetic mixed checkout','Fixture road','08000000001');
++alter table public.crate_types disable trigger legacy_scope_business_write;
++alter table public.products disable trigger legacy_scope_business_write;
++alter table public.customers disable trigger legacy_scope_business_write;
++alter table public.stock disable trigger legacy_scope_business_write;
++alter table public.empty_crate_stock disable trigger legacy_scope_business_write;
++alter table public.money_owed disable trigger legacy_scope_business_write;
++insert into public.crate_types(id,business_id,name,empty_family,pocket_count) values
++ ('${crateA}','${depot}','Fixture 24-pocket','NBL',24),('${crateB}','${depot}','Fixture 12-pocket','IB',12);
++insert into public.products(id,business_id,name,size,bottles_per_crate,full_crate_price,half_crate_price,quarter_crate_price,
++ bottle_price,bottles_returnable,empty_family,crate_type,bottle_type,crate_type_id,is_active) values
++ ('${drinkA}','${depot}','Fixture Lager A','50cl',24,18000,9000,4500,800,true,'NBL','Fixture 24-pocket','Fixture bottle A','${crateA}',true),
++ ('${drinkB}','${depot}','Fixture Lager B','50cl',12,6000,3000,1500,600,true,'IB','Fixture 12-pocket','Fixture bottle B','${crateB}',true);
++insert into public.customers(id,business_id,name,phone,empties_deposit_required)
++ values('${customer}','${depot}','Fixture buyer','08000000051',false);
++insert into public.stock(product_id,business_id,total_bottles) values('${drinkA}','${depot}',40),('${drinkB}','${depot}',24);
++insert into public.empty_crate_stock(crate_type_id,business_id,quantity) values('${crateB}','${depot}',3);
++insert into public.money_owed(customer_id,business_id,amount) values('${customer}','${depot}',7200);
++alter table public.crate_types enable trigger legacy_scope_business_write;
++alter table public.products enable trigger legacy_scope_business_write;
++alter table public.customers enable trigger legacy_scope_business_write;
++alter table public.stock enable trigger legacy_scope_business_write;
++alter table public.empty_crate_stock enable trigger legacy_scope_business_write;
++alter table public.money_owed enable trigger legacy_scope_business_write;
++update private.business_selection_gate set enabled=true where singleton;
++update private.full_checkout_pilot set business_id='${depot}',enabled=true where singleton;
++update private.business_crate_count_gate set enabled=false where singleton;
++update private.business_receiving_gate set enabled=false where singleton;
++-- Exact v4 only in this verified disposable fixture.
++update private.exact_checkout_gate set enabled=true,business_id='${depot}',
++ price_version='exact-naira10-per-line-v4' where singleton;
++insert into private.mixed_sale_checkout_release_gate(business_id,enabled) values('${depot}',false);
++notify pgrst, 'reload schema';
++commit;`);
++const client=createClient(api,env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
++assert.ifError((await client.auth.signInWithPassword({email,password})).error);
++const membership=await client.rpc("list_my_businesses_for_setup");
++assert.ifError(membership.error);assert.deepEqual(membership.data.map(row=>row.business_id),[depot]);
++const args={p_business_id:depot};
++const gate=async expected=>{
++  const result=await client.rpc("owner_mixed_sale_checkout_ready",args);
++  assert.ifError(result.error); assert.equal(result.data,expected);
++};
++await gate(false);
++const count=()=>sql(`select count(*) from public.sales where business_id='${depot}'`);
++const stock=()=>sql(`select total_bottles from public.stock where business_id='${depot}' and product_id='${drinkB}'`);
++assert.equal(count(),"0");assert.equal(stock(),"24");
++assert.equal(env.SUPABASE_URL===api||!env.SUPABASE_URL,true);
++const child=spawn(process.execPath,["node_modules/next/dist/bin/next","dev","--webpack","--hostname","127.0.0.1","--port","3000"],{
++  env,stdio:"inherit",
++});
++let browser;
++try{
++  let ready=false;
++  for(let i=0;i<90&&child.exitCode===null;i++){
++    try{if((await fetch(app+"/sign-in",{signal:AbortSignal.timeout(2500)})).ok){ready=true;break}}catch{}
++    await delay(1000);
++  }
++  assert.ok(ready,"Disposable app did not start");
++  browser=await chromium.launch();
++  const phone=()=>browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,timezoneId:"Africa/Lagos"});
++  const normal="/businesses/"+depot+"/sales", mixed=normal+"?mixed=1";
++  async function signIn(email,password) {
++    const page=await phone();
++    await page.goto(app+"/sign-in");
++    await page.getByLabel("Email").fill(email);await page.getByLabel("Password").fill(password);
++    await page.getByRole("button",{name:"Sign in",exact:true}).click();
++    await page.waitForURL(url=>url.pathname!=="/sign-in");
++    return page;
++  }
++  const page=await signIn(email,password);
++  await page.goto(app+mixed);
++  await page.getByRole("heading",{name:"Mixed checkout paused"}).waitFor();
++  assert.equal(await page.getByRole("region",{name:"Original depot checkout"}).count(),0);
++  sql(`update private.mixed_sale_checkout_release_gate set enabled=true where business_id='${depot}'`);
++  await gate(true);
++  const outsider=await signIn(otherEmail,otherPassword);
++  assert.equal((await outsider.goto(app+mixed)).status(),404);
++  await outsider.close();
++  const anonymous=await phone();
++  await anonymous.goto(app+mixed);
++  assert.equal(new URL(anonymous.url()).pathname,"/sign-in");
++  await anonymous.close();
++  assert.equal((await page.goto(app+mixed)).status(),200);
++  const screen=page.getByRole("region",{name:"Original depot checkout"});
++  const button=name=>screen.getByRole("button",{name,exact:true});
++  const product=()=>screen.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:"Fixture Lager B"});
++  await screen.locator('[data-sale-draft][aria-busy="false"]').waitFor();
++  await screen.getByRole("button",{name:/Fixture buyer/}).click();
++  await screen.getByRole("button",{name:/^Retail\b/}).click();
++  await product().click();
++  await screen.getByRole("button",{name:"Add one bottle",exact:true}).click();
++  await button("Add to sale").click();
++  await screen.getByRole("button",{name:/^Wholesale\b/}).click();
++  await product().click();
++  await screen.getByRole("group",{name:"Part of a crate"}).getByRole("button",{name:/1\/2 crate, 6 bottles/}).click();
++  await button("Add to sale").click();
++  const cartDetails=screen.locator("details").filter({has:page.getByText("This sale",{exact:true})});
++  await cartDetails.waitFor();
++  if(await cartDetails.getAttribute("open")===null) await cartDetails.locator("summary").click();
++  const cart=cartDetails.getByRole("button",{name:/Change quantity for Fixture Lager B/});
++  await cart.first().waitFor();
++  console.log("PASS: signed cart is visible with both price lines");
++  assert.equal(await cart.count(),2);
++  await cart.filter({hasText:"Retail ·"}).click();
++  await button("Save quantity").waitFor();
++  await button("Back to drinks").click();
++  await button("Next: Empty returns").click();
++  const returns=screen.getByRole("region",{name:"Mixed sale empties"});
++  await returns.getByText("7 Fixture bottle B bottles",{exact:true}).waitFor();
++  assert.equal(await button("Next: Enter payment").isEnabled(),false);
++  await button("All returned").click();
++  await button("Next: Enter payment").click();
++  console.log("PASS: signed mixed empties requires explicit confirmation");
++  const methods=screen.getByRole("group",{name:"How the customer paid"});
++  assert.deepEqual(await methods.getByRole("button").allTextContents(),["Cash"]);
++  await methods.getByRole("button",{name:"Cash",exact:true}).click();
++  await methods.getByRole("button",{name:"Cash",exact:true,pressed:true}).waitFor();
++  await button("Full").click();
++  const paid=screen.getByLabel("Received for today's sale (₦)");
++  await paid.evaluate(node=>new Promise((resolve,reject)=>{
++    const started=Date.now();
++    const check=()=>{
++      if(node.value==="3600") resolve();
++      else if(Date.now()-started>5000) reject(Error("Displayed full payment was "+node.value));
++      else setTimeout(check,50);
++    };
++    check();
++  }));
++  const review=screen.getByRole("button",{name:/^Review(?: · Collect [^\n]+| sale)$/});
++  try { await review.click({timeout:12000}); } catch(error) {
++    const alerts=await screen.getByRole("alert").allTextContents();
++    const choices=await screen.getByRole("button").allTextContents();
++    throw Error(JSON.stringify({phase:"payment before review",alerts,choices}),{cause:error});
++  }
++  await button("Continue to save").click();
++  assert.equal(count(),"0");
++  console.log("PASS: signed review did not create a sale");
++  let dropped=false;
++  const match=url=>url.pathname===normal;
++  const intercept=async exchange=>{
++    if(dropped||exchange.request().method()!=="POST"||!exchange.request().headers()["next-action"])
++      return exchange.continue();
++    const rsp=await exchange.fetch();
++    assert.equal(rsp.status(),200);
++    dropped=true;return exchange.abort("failed");
++  };
++  await page.route(match,intercept);
++  await button("Confirm & save sale").click();
++  await screen.getByRole("button",{name:"Check Sale",exact:true}).waitFor();
++  await page.unroute(match,intercept);
++  assert.equal(dropped,true);assert.equal(count(),"1");assert.equal(stock(),"17");
++  sql(`update private.mixed_sale_checkout_release_gate set enabled=false where business_id='${depot}'`);
++  await gate(false);
++  await page.reload();
++  await page.getByRole("heading",{name:"Mixed checkout paused"}).waitFor();
++  await page.getByRole("button",{name:"Check Sale",exact:true}).click();
++  await page.getByText("Sale already recorded. No second sale was recorded.",{exact:true}).waitFor();
++  await page.getByRole("link",{name:"View original receipt",exact:true}).click();
++  await page.waitForURL(url=>url.pathname.startsWith(normal+"/")&&url.pathname.endsWith("/receipt"));
++  const saved=sql(`select id from public.sales where business_id='${depot}'`);
++  assert.match(saved,/^[0-9a-f-]{36}$/);
++  assert.equal(sql(`select string_agg(total_bottles::text||':'||line_total::numeric(10,2)::text,',' order by total_bottles) from public.sale_items where sale_id='${saved}'`),"1:600.00,6:3000.00");
++  assert.equal(stock(),"17");assert.equal(count(),"1");
++  assert.equal(sql(`select amount from public.money_owed where customer_id='${customer}'`),"7200");
++  console.log("PASS: signed normal mixed route, closed gate, two owners, two prices, stock, lost response, pause, one receipt.");
++}finally{
++  try{await browser?.close()}finally{if(child.exitCode===null) child.kill("SIGTERM")}
++}

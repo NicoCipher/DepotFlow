@@ -3,7 +3,7 @@ import { normalizePhone } from "./customers.ts";
 import { formatNaira } from "./products.ts";
 import { emptyMultiAmounts, paymentMethods, type MultiMethodAmounts } from "./multi-tenders.ts";
 import type { SaleTenderMethod } from "./sale-tenders.ts";
-import { acceptedSaleSellingMode, type SaleSellingMode } from "./sale-pricing-choice.ts";
+import { acceptedSaleSellingMode, confirmedSaleLineMode, saleLinePricingIssue, type SaleSellingMode } from "./sale-pricing-choice.ts";
 export type SaleProduct = {
   id: string;
   name: string;
@@ -442,6 +442,32 @@ export const emptySaleDraft: SaleDraft = {
   productQuery: "",
 };
 export function readSaleDraft(raw: string | null): SaleDraft {
+  return parseSaleDraft(raw, false);
+}
+
+/** Isolated candidate only; never run it against the original draft store. */
+export function readMixedSaleDraft(raw: string | null): SaleDraft {
+  return parseSaleDraft(raw, true);
+}
+
+function hasValidDraftLineKeys(lines: DraftLine[], allowMixedModes: boolean) {
+  if (!allowMixedModes)
+    return new Set(lines.map(line => line.productId)).size === lines.length;
+  const modesByProduct = new Map<string, Set<SaleSellingMode | undefined>>();
+  for (const line of lines) {
+    const mode = confirmedSaleLineMode(line);
+    const modes = modesByProduct.get(line.productId);
+    if (modes && (!mode || modes.has(undefined) || modes.has(mode)))
+      return false;
+    if (mode && saleLinePricingIssue("exact", mode, line.quantity))
+      return false;
+    if (modes) modes.add(mode);
+    else modesByProduct.set(line.productId, new Set([mode]));
+  }
+  return true;
+}
+
+function parseSaleDraft(raw: string | null, allowMixedModes: boolean): SaleDraft {
   try {
     const d = JSON.parse(raw ?? "null");
     if (
@@ -480,10 +506,7 @@ export function readSaleDraft(raw: string | null): SaleDraft {
         )
       )
         return emptySaleDraft;
-    if (
-      new Set(d.lines.map((line: DraftLine) => line.productId)).size !==
-      d.lines.length
-    )
+    if (!hasValidDraftLineKeys(d.lines, allowMixedModes))
       return emptySaleDraft;
     const returns: SaleDraft["returns"] = {};
     if (

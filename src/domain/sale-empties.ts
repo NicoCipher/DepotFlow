@@ -403,7 +403,11 @@ export function cratesTakenFor(draft: SaleDraft, line: DraftLine): number {
 }
 
 export function actualSaleEmpties(draft: SaleDraft, catalog: SaleCatalog) {
-  const match = matchSaleEmpties(draft, catalog);
+  return actualEmptiesFromMatch(draft, matchSaleEmpties(draft, catalog));
+}
+
+/** Keep actual returned totals tied to the same already-checked line allocation. */
+export function actualEmptiesFromMatch(draft: SaleDraft, match: EmptiesMatchResult) {
   assertAllReturnedConfirmed(draft, match);
   const state = draft.emptiesV2 ?? emptyEmptiesV2;
   const crates = new Map<string, number>();
@@ -527,13 +531,47 @@ export function matchSaleEmpties(
   draft: SaleDraft,
   catalog: SaleCatalog,
 ): EmptiesMatchResult {
+  return matchDraftEmpties(draft, catalog, false);
+}
+
+/** Isolated mixed-sale contract. The old writer is not opted in. */
+export function matchMixedSaleEmpties(draft: SaleDraft, catalog: SaleCatalog): EmptiesMatchResult {
+  return matchDraftEmpties(draft, catalog, true);
+}
+
+function mixedProducts(draft: SaleDraft) {
+  const modes = new Map<string, Set<string>>();
+  for (const line of draft.lines) {
+    const seen = modes.get(line.productId) ?? new Set<string>();
+    const mode = line.priceMode;
+    if (!mode || !["retail", "wholesale"].includes(mode) || seen.has(mode))
+      throw new Error("Check the pricing on each drink line.");
+    if (mode === "retail" && (line.quantity.crates || line.quantity.fraction || line.quantity.eighths))
+      throw new Error("Use bottles for a retail line.");
+    seen.add(mode);
+    modes.set(line.productId, seen);
+  }
+  return new Set([...modes.entries()].filter(([, seen]) => seen.size > 1).map(([id]) => id));
+}
+
+function matchDraftEmpties(
+  draft: SaleDraft, catalog: SaleCatalog, mixed: boolean,
+): EmptiesMatchResult {
   if (!draft.lines.length)
     throw new Error("Add drinks before recording empties.");
 
   const state = draft.emptiesV2 ?? emptyEmptiesV2;
+  const mixedIds = mixed ? mixedProducts(draft) : new Set<string>();
+  // Old manual replacement choices identify only the product. Do not
+  // guess which of two distinct lines a held or substituted empty belongs to.
+  if (state.mode === "actual" && (state.decisions ?? []).some(choice => mixedIds.has(choice.productId)))
+    throw new Error("Review replacement empties for the separate drink lines.");
   const results: EmptiesLineResult[] = draft.lines.map((line) => {
     const product = productFor(line, catalog);
-    const cratesOut = cratesTakenFor(draft, line);
+    // The single product-level crate override belongs to its wholesale
+    // line; the retail line has bottles but no physical crate.
+    const cratesOut = mixedIds.has(line.productId) && line.priceMode === "retail"
+      ? 0 : cratesTakenFor(draft, line);
     const setupIssue = saleProductSetupIssue(product);
     if (setupIssue) throw new Error(`${product.name}: ${setupIssue}`);
     const bottlesOut = totalReturnableBottles(line, product);

@@ -4,6 +4,7 @@ import type { SaleTenderMethod } from "./sale-tenders.ts";
 import {
   emptySaleDraft,
   readSaleDraft,
+  readMixedSaleDraft,
   changeSaleCustomer,
   type SaleDraft,
 } from "./sale-builder.ts";
@@ -86,6 +87,15 @@ export function hasSaleWork(draft: SaleDraft) {
   return Boolean(draft.customerId || draft.lines.length);
 }
 export function readSaleDrafts(raw: string | null): SaleDrafts {
+  return parseSaleDrafts(raw, false);
+}
+
+/** Only for separately keyed mixed-sale test drafts. */
+export function parseMixedSaleDraftState(raw: string): SaleDrafts {
+  return parseSaleDrafts(raw, true);
+}
+
+function parseSaleDrafts(raw: string | null, mixed: boolean): SaleDrafts {
   try {
     const data = JSON.parse(raw ?? "null");
     if (data?.version !== 2 || !Array.isArray(data.paused))
@@ -97,7 +107,9 @@ export function readSaleDrafts(raw: string | null): SaleDrafts {
       if (
         typeof entry.id !== "string" ||
         !entry.id ||
-        readSaleDraft(JSON.stringify(entry.draft)) === emptySaleDraft
+        (mixed && (!isSaleRequestId(entry.id) ||
+          (entry.saveUncertain !== undefined && typeof entry.saveUncertain !== "boolean"))) ||
+        (mixed ? readMixedSaleDraft : readSaleDraft)(JSON.stringify(entry.draft)) === emptySaleDraft
       )
         return emptySaleDrafts;
       if (

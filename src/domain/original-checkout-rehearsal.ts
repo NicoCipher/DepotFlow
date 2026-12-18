@@ -14,3 +14,13 @@ export function canWriteOriginalCheckoutRehearsal(disposableFlag:unknown,supabas
     ci==="true" && writeFlag==="I_VERIFY_SYNTHETIC_WRITES_ONLY" &&
     businessId==="a7300000-0000-4000-9000-000000000001";
 }
+
+/** A second opt-in only for the signed mixed-sale fixture. Never enabled by
+ * URL input, normal CI, or any hosted database. */
+export function canWriteMixedOriginalCheckoutRehearsal(
+  selection:unknown, disposableFlag:unknown, supabaseUrl:unknown,
+  ci:unknown, writeFlag:unknown, businessId:unknown,
+) {
+  return selection==="I_VERIFY_MIXED_SYNTHETIC_WRITES_ONLY" &&
+    canWriteOriginalCheckoutRehearsal(disposableFlag,supabaseUrl,ci,writeFlag,businessId);
+}

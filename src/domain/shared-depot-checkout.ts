@@ -2,7 +2,7 @@ import { isUuid } from "./ids.ts";
 import { allocateMultiTender } from "./multi-tenders.ts";
 import { allocateSplitTender, MAX_TENDER_NAIRA } from "./sale-tenders.ts";
 import { WALK_IN, walkInPaymentMessage } from "./walk-in-sale.ts";
-import { reviewedTotal, type SaleDraft, type SaleQuantity } from "./sale-builder.ts";
+import { reviewedTotal, type DraftLine, type SaleDraft, type SaleQuantity } from "./sale-builder.ts";
 import { isDrinkMethod, readSplitDrinkPayment, type DrinkMethod, type DrinkTender } from "./tenant-split-payment.ts";
 import { exactDraftQuote } from "./exact-checkout-draft.ts";
 import type { ExactCheckoutPriceVersion } from "./exact-checkout-review.ts";
@@ -42,6 +42,36 @@ export function readDepotSaleQuantity(line: {
   return { crates, fraction, ...(eighths ? { eighths } : {}), bottles };
 }
 
+/** Keep each reviewed price mode attached to its own line. Do not identify
+ * quote lines by product alone: both modes draw from the same drink stock. */
+export function prepareReviewedDepotSaleLines(
+  draftLines: readonly DraftLine[],
+  exact?: ReturnType<typeof exactDraftQuote>,
+) {
+  if (exact && exact.lines.length !== draftLines.length)
+    throw new Error("Review the sale prices and stock again.");
+  return draftLines.map((line, index) => {
+    const quantity = readDepotSaleQuantity(line.quantity);
+    if (!isUuid(line.productId) || !quantity)
+      throw new Error("Check the drink quantities.");
+    if (!line.reviewExpected)
+      throw new Error("Review current prices and stock before saving.");
+    const { full, half, quarter, bottle, size, crate, returnable, bottleType } = line.reviewExpected;
+    const quoted = exact?.lines[index];
+    if (quoted && (quoted.productId !== line.productId || quoted.mode !== line.priceMode ||
+      quoted.quantity.crates !== quantity.crates || quoted.quantity.fraction !== quantity.fraction ||
+      quoted.quantity.bottles !== quantity.bottles || quoted.quantity.eighths !== (quantity.eighths ?? 0)))
+      throw new Error("Review the sale prices and stock again.");
+    return {
+      productId: line.productId, ...quantity,
+      reviewed: { full, half, quarter, bottle, size, crate, returnable, bottleType },
+      ...(exact && quoted ? {
+        mode: quoted.mode, priceVersion: exact.priceVersion, quotedTotalKobo: exact.totalKobo,
+      } : {}),
+    };
+  });
+}
+
 /**
  * Translate the original checkout draft, never re-price it, reclassify
  * empties, or silently register split money under another method.
@@ -76,17 +106,7 @@ export function prepareSharedDepotSale(
   if (!Array.isArray(draft.lines)||draft.lines.length<1||draft.lines.length>100)
     throw new Error("Check the drinks in this sale.");
   const exact=exactPricing ? exactDraftQuote(draft.lines, undefined, confirmed?.exactPriceVersion) : undefined;
-  const exactLines=new Map(exact?.lines.map(line=>[line.productId,line.mode]));
-  const lines=draft.lines.map(line=>{
-    const quantity = readDepotSaleQuantity(line.quantity);
-    if (!isUuid(line.productId) || !quantity)
-      throw new Error("Check the drink quantities.");
-    if (!line.reviewExpected)
-      throw new Error("Review current prices and stock before saving.");
-    const {full,half,quarter,bottle,size,crate,returnable,bottleType}=line.reviewExpected;
-    return {productId:line.productId,...quantity,reviewed:{full,half,quarter,bottle,size,crate,returnable,bottleType},
-      ...(exact ? {mode:exactLines.get(line.productId),priceVersion:exact.priceVersion,quotedTotalKobo:exact.totalKobo} : {})};
-  });
+  const lines=prepareReviewedDepotSaleLines(draft.lines, exact);
   const total=exact ? Number(exact.totalKobo)/100 : reviewedTotal(draft.lines);
   const paid=checkedMoney(draft.paid,"drinks payment");
   const paidOld=checkedMoney(draft.oldDebtPaid,"previous-balance payment");
