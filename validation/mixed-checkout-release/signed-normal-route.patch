@@ -414,7 +414,7 @@ index 0000000..ceb6600
 +  </section>;
 +}
 diff --git a/src/components/sale-builder.tsx b/src/components/sale-builder.tsx
-index 5930743..76202a0 100644
+index 5930743..5189bfa 100644
 --- a/src/components/sale-builder.tsx
 +++ b/src/components/sale-builder.tsx
 @@ -8,6 +8,8 @@ import { isBlockedRetailDrink } from "@/domain/checkout-retail-reminder";
@@ -640,6 +640,15 @@ index 5930743..76202a0 100644
                    const amount = (roundPerLine ? formatWholeNaira : formatNaira)(selectedPrice.lineTotal);
                    startTransition(async () => {
                      if (await sales.update({
+@@ -2110,7 +2137,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
+                   Back to drinks
+                 </button>
+                 <button type="submit" className="primary !min-h-11 min-w-0 flex-1 !py-2" disabled={!preview}>
+-                  {draft.lines.some((l) => l.productId === product.id)
++                  {(separateModes ? Boolean(savedEditingLine) : draft.lines.some((l) => l.productId === product.id))
+                     ? "Save quantity"
+                     : "Add to sale"}
+                 </button>
 @@ -2129,7 +2156,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
              </button>
            </>
@@ -2009,10 +2018,10 @@ index 0000000..f038ebf
 +rollback;
 diff --git a/validation/mixed-checkout-release/rehearse-signed-route.mjs b/validation/mixed-checkout-release/rehearse-signed-route.mjs
 new file mode 100644
-index 0000000..0347877
+index 0000000..1bad902
 --- /dev/null
 +++ b/validation/mixed-checkout-release/rehearse-signed-route.mjs
-@@ -0,0 +1,210 @@
+@@ -0,0 +1,216 @@
 +// Standalone lane after seed-full-checkout-ci.mjs, on a fresh disposable
 +// Supabase stack. Do not run beside the general checkout fixture on its DB.
 +import assert from "node:assert/strict";
@@ -2179,6 +2188,12 @@ index 0000000..0347877
 +  await product().click();
 +  await screen.getByRole("group",{name:"Part of a crate"}).getByRole("button",{name:/1\/2 crate, 6 bottles/}).click();
 +  await button("Add to sale").click();
++  const cart=screen.getByRole("button",{name:/Change quantity for Fixture Lager B/});
++  await cart.first().waitFor();
++  assert.equal(await cart.count(),2);
++  await cart.filter({hasText:"Retail ·"}).click();
++  await button("Save quantity").waitFor();
++  await button("Back to drinks").click();
 +  await button("Next: Empty returns").click();
 +  const returns=screen.getByRole("region",{name:"Mixed sale empties"});
 +  await returns.getByText("7 Fixture bottle B bottles",{exact:true}).waitFor();
