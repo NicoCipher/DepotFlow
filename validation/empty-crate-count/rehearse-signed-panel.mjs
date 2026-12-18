@@ -30,10 +30,13 @@ try{
   assert.ifError(x.error);assert.match(x.data.user.id,/^[a-f0-9-]{36}$/);owners.push(x.data.user.id);
  }
 }finally{sql("update private.business_auth_signup_gate set enabled="+(signup==="t"?"true":"false")+" where singleton");}
-const candidate=readFileSync(new URL('./candidate-owner-count-receipt.sql',import.meta.url),'utf8');
-assert.match(candidate,/^begin;$/m);assert.match(candidate,/^rollback;\s*$/m);
+const candidates=["candidate-owner-count-receipt.sql","candidate-count-screen-gate.sql"].map(name=>{
+  const s=readFileSync(new URL(name,import.meta.url),"utf8");
+  assert.match(s,/^begin;$/m);assert.match(s,/^rollback;\s*$/m);
+  return s.replace(/^begin;$/m,"").replace(/^rollback;$/m,"");
+});
 sql(`begin;
-${candidate.replace(/^begin;$/m,"").replace(/^rollback;$/m,"")}
+${candidates.join("\n")}
 insert into private.businesses(id,status) values('${depot}','active'),('${other}','active');
 insert into private.business_memberships(business_id,user_id,status,member_kind) values
  ('${depot}','${owners[0]}','active','owner'),('${other}','${owners[1]}','active','owner');
@@ -51,6 +54,16 @@ commit;`);
 const count=()=>sql(`select count(*) from private.business_empty_crate_counts where business_id='${depot}'`);
 const stock=()=>sql(`select quantity from public.empty_crate_stock where business_id='${depot}' and crate_type_id='${crate}'`);
 assert.equal(count(),"0");
+const ownerAPI=createClient(api,env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
+assert.ifError((await ownerAPI.auth.signInWithPassword({email:emails[0],password:passwords[0]})).error);
+const attemptClosed=()=>ownerAPI.rpc("owner_count_empty_crates_from_screen",{
+ p_business_id:depot,p_request_id:randomUUID(),p_crate_type_id:crate,
+ p_quantity:3,p_expected_quantity:0,p_business_date:"2026-12-18",
+});
+assert.equal((await attemptClosed()).error?.code,"42501");
+assert.equal(count(),"0");
+sql(`insert into private.empty_crate_count_screen_gate(business_id,enabled) values('${depot}',true)`);
+
 const child=spawn(process.execPath,["node_modules/next/dist/bin/next","dev","--webpack","--hostname","127.0.0.1","--port","3000"],{stdio:"inherit",env});
 let browser;
 try{
@@ -92,10 +105,12 @@ try{
   assert.ifError((await otherTab.auth.signInWithPassword({email:emails[0],password:passwords[0]})).error);
   const businessDate=sql(`select business_date from private.business_empty_crate_counts where business_id='${depot}'`);
   assert.match(businessDate,/^\d{4}-\d{2}-\d{2}$/);
-  assert.ifError((await otherTab.rpc("count_business_empty_crates",{p_business_id:depot,p_request_id:randomUUID(),
+  assert.ifError((await otherTab.rpc("owner_count_empty_crates_from_screen",{p_business_id:depot,p_request_id:randomUUID(),
     p_crate_type_id:crate,p_quantity:8,p_expected_quantity:3,p_business_date:businessDate})).error);
   assert.equal(count(),"2");assert.equal(stock(),"8");
-  sql("update private.business_crate_count_gate set enabled=false where singleton");
+  sql(`update private.empty_crate_count_screen_gate set enabled=false where business_id='${depot}'`);
+  assert.equal((await attemptClosed()).error?.code,"42501");
+  assert.equal(count(),"2");
   await ctx.clearCookies();
   await page.goto(app+route);assert.equal(new URL(page.url()).pathname,"/sign-in");
   await sign(page,0);assert.equal((await page.goto(app+route)).status(),200);

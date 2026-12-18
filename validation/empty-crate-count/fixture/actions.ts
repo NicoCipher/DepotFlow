@@ -25,11 +25,11 @@ export async function submitFixtureCount(ownerId:string,requestId:string,busines
   const client=await createClient();
   const signed=await client.auth.getUser();
   if(signed.error||signed.data.user?.id!==ownerId) return {status:"sign_in"};
-  const post=client.rpc.bind(client) as unknown as (name:"count_business_empty_crates",args:{
+  const post=client.rpc.bind(client) as unknown as (name:"owner_count_empty_crates_from_screen",args:{
     p_business_id:string;p_request_id:string;p_crate_type_id:string;
     p_quantity:number;p_expected_quantity:number;p_business_date:string;
   })=>Promise<{error:unknown}>;
-  const x=await post("count_business_empty_crates",{
+  const x=await post("owner_count_empty_crates_from_screen",{
     p_business_id:fixtureDepot,p_request_id:requestId,p_crate_type_id:fixtureCrate,
     p_quantity:3,p_expected_quantity:0,p_business_date:businessDate,
   });
