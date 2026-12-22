@@ -147,8 +147,9 @@ export function BusinessCheckout({ businessId, sessionOwnerId, form }: {
         </Link>
         <button type="button" className="secondary min-h-11" onClick={() => void continueCheckout(id)}>Start another sale</button>
       </> : status?.kind === "closed" ? <>
-        <SaleFeedback title="Sale was not saved" tone="status">
-          <p>The original request is closed and cannot save later. If you already took payment, don’t collect it twice.</p>
+        <SaleFeedback title="Original attempt closed" tone="status">
+          <p>Sale was not saved. The original request is closed and cannot save later.</p>
+          <p>If you already took payment, don’t collect it twice.</p>
         </SaleFeedback>
         <button type="button" className="secondary min-h-11" onClick={() => void continueCheckout(id)}>Start another sale</button>
       </> : <>
