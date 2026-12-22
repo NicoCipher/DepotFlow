@@ -39,6 +39,13 @@ function readRecordIndex(value:unknown):IndexedRow[]|null {
 const depotRanges = ["today", "yesterday", "7d", "30d", "all"] as const satisfies readonly (typeof recordRanges[number] | "yesterday")[];
 const ranges = { today: "Today", yesterday: "Yesterday", "7d": "Last 7 days", "30d": "Last 30 days", all: "All time" } as const;
 
+function RecordsUnavailable() {
+  return <SaleFeedback title="Couldn’t load this depot’s records" tone="warning">
+    <p>Your search and filters will stay in place when you try again.</p>
+    <SaleReadRetry label="Retry records"/>
+  </SaleFeedback>;
+}
+
 export default async function DepotRecordsPage({ params, searchParams }: {
   params: Promise<{ businessId: string }>;
   searchParams: Promise<{ kind?: string; range?: string; page?: string; q?: string; from?: string; to?: string }>;
@@ -52,7 +59,11 @@ export default async function DepotRecordsPage({ params, searchParams }: {
   const { data: memberships, error: membershipError } = await readDepotPageMemberships(supabase);
   const depot = memberships?.find(row => row.business_id === businessId &&
     row.member_kind === "owner" && row.business_status === "active");
-  if (membershipError || !depot) notFound();
+  if (membershipError) return <section className="mx-auto max-w-xl space-y-4">
+    <h1>Records</h1>
+    <RecordsUnavailable />
+  </section>;
+  if (!depot) notFound();
 
   const kind = recordFilter(query.kind, kinds, "all");
   const range = recordFilter(query.range, depotRanges, "30d");
@@ -216,10 +227,7 @@ export default async function DepotRecordsPage({ params, searchParams }: {
     {walkInLookupFailed && <p role="status" className="text-sm text-[var(--review-muted)]">Couldn’t check linked customer names. The original receipt names are shown.</p>}
     {allocations?.failed && <p role="status" className="text-sm text-[var(--review-muted)]">Later payments couldn’t load. Sale statuses below reflect checkout only.</p>}
     {linkageUnavailable && <p role="status" className="text-sm text-[var(--review-muted)]">Records are shown separately because checkout payment links couldn’t be checked right now.</p>}
-    {!dates.valid ? <p role="alert" className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-4">{dates.error}</p> : failed ? <SaleFeedback title="Couldn’t load this depot’s records" tone="warning">
-      <p>Your search and filters will stay in place when you try again.</p>
-      <SaleReadRetry label="Retry records"/>
-    </SaleFeedback> :
+    {!dates.valid ? <p role="alert" className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-4">{dates.error}</p> : failed ? <RecordsUnavailable /> :
       !items.length ? <p className="rounded-2xl border border-stone-200 bg-white p-4 text-sm text-stone-700">{search ? "No records match that customer or receipt." : !customDates && page === 1 && (kind==="sale"||kind==="payment") && (range === "today" || range === "yesterday")
         ? `No ${kind === "sale" ? "sales" : "debt payments"} dated ${range}. Try another date range if you’re looking for an older record.`
         : "No records found for this page and date range."}</p> :

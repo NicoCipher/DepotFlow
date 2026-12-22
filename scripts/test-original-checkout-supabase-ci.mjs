@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
@@ -1064,7 +1064,40 @@ try{
  }
  await ownerTotals.getByText("Unpaid on this sale",{exact:true}).locator("xpath=following-sibling::dd[1]").filter({hasText:/^₦0$/}).waitFor();
 
+ // Fail only the membership API in this disposable browser server.
+ // A lookup error must not be mistaken for a missing sale or reveal any data.
+ const unavailableMembership=join(homeTotalsControl,"membership-down");
+ const checkedRecordsUrl=app+recordsPath+"?kind=sale&range=all";
+ const countSalePayments=()=>sql("select count(*) from public.customer_payments where business_id='"+depot+"'");
+ const paymentsBeforeLookup=countSalePayments();
+ try {
+   writeFileSync(unavailableMembership,"fail membership reads here only",{mode:0o600});
+   await p.goto(app+ordinaryReceipt);
+   await p.getByRole("alert").filter({hasText:"Couldn’t load this receipt"}).waitFor();
+   assert.equal(await p.getByRole("table",{name:"Drinks purchased"}).count(),0);
+   assert.equal(readFileSync(join(homeTotalsControl,"membership-failed"),"utf8").trim(),"blocked");
+ } finally { rmSync(unavailableMembership,{force:true}); }
+ await p.getByRole("button",{name:"Try receipt again",exact:true}).click();
+ await p.getByRole("table",{name:"Drinks purchased"}).getByRole("rowheader",{name:expectedDrink,exact:true}).waitFor();
+ assert.equal(new URL(p.url()).pathname,ordinaryReceipt);
+
+ try {
+   writeFileSync(unavailableMembership,"fail membership reads here only",{mode:0o600});
+   await p.goto(checkedRecordsUrl);
+   await p.getByRole("alert").filter({hasText:"Couldn’t load this depot’s records"}).waitFor();
+   assert.equal(await row.count(),0);
+ } finally { rmSync(unavailableMembership,{force:true}); }
+ await p.getByRole("button",{name:"Retry records",exact:true}).click();
+ await p.getByRole("group",{name:"Active record filters",exact:true}).getByText(/Sales/).waitFor();
+ await row.waitFor();
+ assert.equal(await row.getAttribute("href"),ordinaryReceipt);
+ assert.equal(p.url(),checkedRecordsUrl);
+ assert.equal(Number(sql("select count(*) from public.sales where business_id='"+depot+"'")),before+1);
+ assert.equal(countSalePayments(),paymentsBeforeLookup);
+ // A real, successful non-owner lookup must still deny access.
+ assert.equal((await bPage.goto(app+ordinaryReceipt)).status(),404);
  assert.equal((await bPage.goto(app+recordsPath)).status(),404);
+ console.log("PASS: temporary membership lookup failures hide destination data, retry the same receipt and filters, and keep non-owner 404s and write counts intact.");
  const hidden=await clients.get(second).from("sales").select("id").eq("business_id",depot).eq("id",ordinarySale);
  assert.ifError(hidden.error);
  assert.deepEqual(hidden.data,[]);
