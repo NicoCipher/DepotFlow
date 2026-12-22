@@ -670,9 +670,36 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   console.log("PASS: completed counts, including a confirmed zero, remove the count shortcut.");
 
   await page.goto(APP + depot + "/customers");
-  await page.getByLabel("Customer name", { exact: true }).fill("E2E opening customer");
-  await page.locator("#add-customer").getByLabel(/^Phone number(?:\s*\(optional\))?$/).fill("08000000006");
+  const customerForm = page.locator("#add-customer");
+  const contactButton = customerForm.getByRole("button", { name: "Add from contacts", exact: true });
+  assert.equal(await contactButton.count(), 0, "Manual customer entry stays available without a browser picker");
+  await page.addInitScript(() => {
+    let calls = 0;
+    Object.defineProperty(navigator, "contacts", { configurable: true, value: {
+      async select(properties, options) {
+        if (properties.join(",") !== "name,tel" || options.multiple !== false) throw Error("Overbroad contact request");
+        if (!navigator.userActivation.isActive) throw Error("Missing user activation");
+        if (calls++ === 0) return [];
+        return [{ name: ["E2E opening customer"], tel: ["08000000005", "08000000006"] }];
+      },
+    } });
+  });
+  await page.reload();
+  const contactName = customerForm.getByLabel("Customer name", { exact: true });
+  const contactPhone = customerForm.getByLabel(/^Phone number(?:\s*\(optional\))?$/);
+  await contactName.fill("Unsaved manual name");
+  await contactPhone.fill("08000000009");
+  await contactButton.click();
+  assert.equal(await contactName.inputValue(), "Unsaved manual name", "Cancel must leave existing input alone");
+  assert.equal(await contactPhone.inputValue(), "08000000009");
+  await contactButton.click();
+  const numberChoice = customerForm.getByRole("group", { name: "Choose a phone number" });
+  await numberChoice.getByRole("button", { name: "+2348000000006", exact: true }).click();
+  assert.equal(await contactName.inputValue(), "E2E opening customer");
+  assert.equal(await contactPhone.inputValue(), "+2348000000006");
+  assert.equal(sql("select count(*) from public.customers where name='E2E opening customer'"), "0");
   await page.getByRole("button", { name: "Save customer" }).click();
+  console.log("PASS: one contact fills editable customer fields, cancellation leaves input intact, and Save creates the record.");
   await page.getByRole("link", { name: /Record old balances for E2E opening customer/ }).click();
   assert.equal(await page.getByLabel("Customer owes depot").inputValue(), "");
   assert.equal(await page.getByLabel("Refundable deposit held").inputValue(), "");

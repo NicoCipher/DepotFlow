@@ -1,5 +1,7 @@
 "use client";
 
+import { CustomerContactPicker } from "@/components/customer-contact-picker";
+
 import { useActionState, useState } from "react";
 import { linkWalkInCustomer } from "./actions";
 
@@ -36,6 +38,10 @@ export function CustomerLinkForm({ businessId, saleId, requestId, matches }: {
       <form action={action}>
         {scope}
         <fieldset disabled={pending} className="mt-3 space-y-4">
+          <CustomerContactPicker disabled={pending} onContact={details => {
+            setName(details.name);
+            setPhone(details.phone);
+          }}/>
           <label className="block text-sm font-semibold">Name
             <input name="name" value={name} onChange={event => setName(event.target.value)} required maxLength={120} autoComplete="name" className="mt-1 min-h-12 w-full" />
           </label>

@@ -1,5 +1,7 @@
 "use client";
 
+import { CustomerContactPicker } from "@/components/customer-contact-picker";
+
 import { CheckoutCustomerField, quickCustomerInput } from "@/components/checkout-customer-fields";
 import { CustomerIdentityFields } from "@/components/customer-identity-fields";
 import { CustomerMatchPanel } from "@/components/customer-match-panel";
@@ -63,8 +65,8 @@ export function SetupNewCustomerForm({
   const matches = pending ? undefined : (!changedSinceSubmit ? state.possibleMatches : undefined) ?? suggestions;
   const hasExactMatch = matches?.some(customer => !customer.close) ?? false;
   const field = (name: keyof CustomerValues) => ({
-    name, value: values[name], "aria-invalid": !!state.errors?.[name],
-    "aria-describedby": state.errors?.[name] ? `setup-customer-${name}-error` : undefined,
+    name, value: values[name], "aria-invalid": !changedSinceSubmit && !!state.errors?.[name],
+    "aria-describedby": !changedSinceSubmit && state.errors?.[name] ? `setup-customer-${name}-error` : undefined,
     onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       setChangedSinceSubmit(true);
       setDifferentCustomer(false);
@@ -72,7 +74,7 @@ export function SetupNewCustomerForm({
       setValues(previous => ({ ...previous, [name]: value }));
     },
   });
-  const error = (name: keyof CustomerValues) => state.errors?.[name] &&
+  const error = (name: keyof CustomerValues) => !changedSinceSubmit && state.errors?.[name] &&
     <p id={`setup-customer-${name}-error`} className="mt-1 text-sm font-semibold text-red-700">{state.errors[name]}</p>;
   const nameInput = <input id="setup-customer-name" {...field("name")} type="text" required
     maxLength={120} autoComplete="name" disabled={pending} onFocus={()=>setActiveField("name")}
@@ -96,6 +98,11 @@ export function SetupNewCustomerForm({
             onClick={() => void pickCustomer(savedId)}>{selecting ? "Opening sale…" : "Use customer and continue"}</button>
         </>
       ) : <>
+      <CustomerContactPicker disabled={pending || selecting} onContact={details => {
+        setChangedSinceSubmit(true);
+        setDifferentCustomer(false);
+        setValues(previous => ({ ...previous, ...details }));
+      }}/>
       <CustomerIdentityFields active={activeField} inputId={`setup-customer-${activeField}`}
         nameField={quickCheckout
           ? <CheckoutCustomerField id="setup-customer-name" label="Customer name" icon="person" feedback={error("name")}>{nameInput}</CheckoutCustomerField>
