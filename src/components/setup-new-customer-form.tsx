@@ -1,12 +1,13 @@
 "use client";
 
+import { CustomerFieldError, CustomerFormNotice, useCustomerErrorFocus } from "@/components/customer-form-feedback";
 import { CustomerContactPicker } from "@/components/customer-contact-picker";
 
 import { CheckoutCustomerField, quickCustomerInput } from "@/components/checkout-customer-fields";
 import { CustomerIdentityFields } from "@/components/customer-identity-fields";
 import { CustomerMatchPanel } from "@/components/customer-match-panel";
 import { useCustomerMatchSuggestions } from "@/components/use-customer-match-suggestions";
-import { useActionState, useCallback, useEffect, useState, type ChangeEvent } from "react";
+import { useActionState, useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import {
   addBusinessCustomer,
   addCheckoutCustomer,
@@ -32,6 +33,7 @@ export function SetupNewCustomerForm({
   onCheckoutBusyChange?: (busy: boolean) => void;
   knownCustomers?: readonly CustomerMatch[];
 }) {
+  const formRef = useRef<HTMLFormElement>(null);
   const [state, action, pending] = useActionState(onCheckoutPick ? addCheckoutCustomer : addBusinessCustomer, initial);
   const [activeField, setActiveField] = useState<"name" | "phone">("name");
   const [changedSinceSubmit, setChangedSinceSubmit] = useState(false);
@@ -40,6 +42,8 @@ export function SetupNewCustomerForm({
   const [selectionError, setSelectionError] = useState("");
   const savedId = state.saved ? state.customerId : undefined;
   const quickCheckout = !!onCheckoutPick;
+  const visibleErrors = !pending && !changedSinceSubmit ? state.errors : undefined;
+  useCustomerErrorFocus(formRef, visibleErrors, pending);
   useEffect(() => {
     onCheckoutBusyChange?.(pending || selecting);
   }, [onCheckoutBusyChange, pending, selecting]);
@@ -65,8 +69,8 @@ export function SetupNewCustomerForm({
   const matches = pending ? undefined : (!changedSinceSubmit ? state.possibleMatches : undefined) ?? suggestions;
   const hasExactMatch = matches?.some(customer => !customer.close) ?? false;
   const field = (name: keyof CustomerValues) => ({
-    name, value: values[name], "aria-invalid": !changedSinceSubmit && !!state.errors?.[name],
-    "aria-describedby": !changedSinceSubmit && state.errors?.[name] ? `setup-customer-${name}-error` : undefined,
+    name, value: values[name], "aria-invalid": !!visibleErrors?.[name],
+    "aria-describedby": visibleErrors?.[name] ? `setup-customer-${name}-error` : undefined,
     onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       setChangedSinceSubmit(true);
       setDifferentCustomer(false);
@@ -74,8 +78,8 @@ export function SetupNewCustomerForm({
       setValues(previous => ({ ...previous, [name]: value }));
     },
   });
-  const error = (name: keyof CustomerValues) => !changedSinceSubmit && state.errors?.[name] &&
-    <p id={`setup-customer-${name}-error`} className="mt-1 text-sm font-semibold text-red-700">{state.errors[name]}</p>;
+  const error = (name: keyof CustomerValues) =>
+    <CustomerFieldError id={`setup-customer-${name}-error`} message={visibleErrors?.[name]}/>;
   const nameInput = <input id="setup-customer-name" {...field("name")} type="text" required
     maxLength={120} autoComplete="name" disabled={pending} onFocus={()=>setActiveField("name")}
     className={quickCheckout ? quickCustomerInput : undefined} placeholder={quickCheckout ? "Full name" : "Customer's full name"}/>;
@@ -83,7 +87,7 @@ export function SetupNewCustomerForm({
     maxLength={40} autoComplete="tel" disabled={pending} onFocus={()=>setActiveField("phone")}
     className={quickCheckout ? quickCustomerInput : undefined} placeholder="080..."/>;
   return (
-    <form id="add-customer" action={action} onSubmit={() => setChangedSinceSubmit(false)} noValidate className={`mx-auto w-full scroll-mt-5 ${quickCheckout ? "space-y-2.5 pb-3" : "max-w-2xl space-y-3.5 pb-[calc(1rem_+_var(--customer-keyboard-space,0px))]"}`}>
+    <form ref={formRef} id="add-customer" action={action} onSubmit={() => setChangedSinceSubmit(false)} noValidate className={`mx-auto w-full scroll-mt-5 ${quickCheckout ? "space-y-2.5 pb-3" : "max-w-2xl space-y-3.5 pb-[calc(1rem_+_var(--customer-keyboard-space,0px))]"}`}>
       <input type="hidden" name="business_id" value={businessId} />
       <input type="hidden" name="request_id" value={requestId} />
       {!quickCheckout && <div className="flex flex-wrap items-center justify-between gap-x-2">
@@ -139,17 +143,14 @@ export function SetupNewCustomerForm({
           </div>
         </div>
       </details>}
-      {state.message && !matches && !changedSinceSubmit && (
-        <p className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-3 text-sm" role="alert">
-          {state.message}
-        </p>
-      )}
+      {!pending && !changedSinceSubmit && state.message && !Object.values(visibleErrors ?? {}).some(Boolean) &&
+        <CustomerFormNotice title="Couldn’t complete the save" message={state.message}/>}
       <button className={hasExactMatch && !differentCustomer ? "customer-save-waiting w-full" : quickCheckout ? "primary w-full gap-2 !min-h-11 !py-1.5 text-sm" : "primary min-h-12 w-full gap-2"} type="submit"
         disabled={pending || selecting || (!!hasExactMatch && !differentCustomer)}>
         {pending ? "Saving customer…" : hasExactMatch ? "Save as a different customer" : "Save customer"} <CustomerIcon name="arrow" className="size-4"/>
       </button>
       </>}
-      {selectionError && <p role="alert" className="text-sm text-red-700">{selectionError}</p>}
+      {selectionError && <CustomerFormNotice title="Can’t open this customer" message={selectionError}/>}
     </form>
   );
 }

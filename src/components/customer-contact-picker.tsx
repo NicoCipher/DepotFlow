@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { readCustomerContact, type DeviceContact } from "@/domain/customer-contact";
+import { CustomerFormNotice } from "./customer-form-feedback";
 import { CustomerIcon } from "./customer-icon";
 
 type ContactPicker = {
@@ -27,7 +28,7 @@ export function CustomerContactPicker({ disabled, onContact }: {
   const pickingRef = useRef(false);
   const [picking, setPicking] = useState(false);
   const [options, setOptions] = useState<ReturnType<typeof readCustomerContact>>(null);
-  const [feedback, setFeedback] = useState("");
+  const [feedback, setFeedback] = useState<"empty" | "unavailable" | null>(null);
 
   // The mobile picker returns asynchronously and a save may have started in the meantime.
   useEffect(() => { disabledRef.current = disabled; }, [disabled]);
@@ -37,7 +38,7 @@ export function CustomerContactPicker({ disabled, onContact }: {
     if (!picker || pickingRef.current || disabled) return;
     pickingRef.current = true;
     setPicking(true);
-    setFeedback("");
+    setFeedback(null);
     setOptions(null);
     try {
       // Call directly during the tap; contact access requires a fresh user gesture.
@@ -45,7 +46,7 @@ export function CustomerContactPicker({ disabled, onContact }: {
       if (!selected || disabledRef.current) return;
       const fields = readCustomerContact(selected);
       if (!fields) {
-        setFeedback("No name or usable number was shared. Enter the details by hand.");
+        setFeedback("empty");
       } else if (fields.phones.length > 1) {
         setOptions(fields);
       } else {
@@ -53,7 +54,7 @@ export function CustomerContactPicker({ disabled, onContact }: {
       }
     } catch (error) {
       if (!(error instanceof DOMException && error.name === "AbortError")) {
-        setFeedback("Couldn’t open your contacts. You can enter the details by hand.");
+        if (!disabledRef.current) setFeedback("unavailable");
       }
     } finally {
       pickingRef.current = false;
@@ -67,7 +68,9 @@ export function CustomerContactPicker({ disabled, onContact }: {
       disabled={disabled || picking} onClick={() => void pick()}>
       <CustomerIcon name="phone" className="size-4 shrink-0" /> Add from contacts
     </button>
-    {feedback && <p role="status" className="text-sm">{feedback}</p>}
+    {!disabled && feedback && <CustomerFormNotice tone="warning"
+      title={feedback === "empty" ? "No contact details shared" : "Couldn’t open contacts"}
+      message={feedback === "empty" ? "Try another contact or enter the details below." : "Try again or enter the details below."}/>}
     {options && <div role="group" aria-label="Choose a phone number" className="flex flex-wrap items-center gap-2">
       <p className="w-full text-sm font-semibold">Choose a phone number</p>
       {options.phones.map(phone => <button key={phone} type="button" disabled={disabled}
