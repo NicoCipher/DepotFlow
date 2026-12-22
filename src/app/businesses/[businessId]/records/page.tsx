@@ -1,3 +1,5 @@
+import { SaleFeedback } from "@/components/sale-feedback";
+import { SaleReadRetry } from "@/components/sale-read-retry";
 import { PurchaseRecordsLink } from "@/components/purchase-records-page";
 import { readSalePayments } from "@/lib/depot/sale-payments";
 import { salePaymentStatus } from "@/domain/depot-sale-payments";
@@ -214,7 +216,10 @@ export default async function DepotRecordsPage({ params, searchParams }: {
     {walkInLookupFailed && <p role="status" className="text-sm text-[var(--review-muted)]">Couldn’t check linked customer names. The original receipt names are shown.</p>}
     {allocations?.failed && <p role="status" className="text-sm text-[var(--review-muted)]">Later payments couldn’t load. Sale statuses below reflect checkout only.</p>}
     {linkageUnavailable && <p role="status" className="text-sm text-[var(--review-muted)]">Records are shown separately because checkout payment links couldn’t be checked right now.</p>}
-    {!dates.valid ? <p role="alert" className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-4">{dates.error}</p> : failed ? <p role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Couldn’t load this depot’s records. Refresh to try again.</p> :
+    {!dates.valid ? <p role="alert" className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-4">{dates.error}</p> : failed ? <SaleFeedback title="Couldn’t load this depot’s records" tone="warning">
+      <p>Your search and filters will stay in place when you try again.</p>
+      <SaleReadRetry label="Retry records"/>
+    </SaleFeedback> :
       !items.length ? <p className="rounded-2xl border border-stone-200 bg-white p-4 text-sm text-stone-700">{search ? "No records match that customer or receipt." : !customDates && page === 1 && (kind==="sale"||kind==="payment") && (range === "today" || range === "yesterday")
         ? `No ${kind === "sale" ? "sales" : "debt payments"} dated ${range}. Try another date range if you’re looking for an older record.`
         : "No records found for this page and date range."}</p> :

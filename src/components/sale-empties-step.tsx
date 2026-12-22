@@ -1,5 +1,6 @@
 "use client";
 
+import { SaleFeedback } from "./sale-feedback";
 import { useState } from "react";
 import Link from "next/link";
 import { SaleIcon } from "@/components/sale-icon";
@@ -859,17 +860,6 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
 
       {editReturns && depositPanel}
 
-      {hasFieldErrors && (
-        <p role="alert" className="text-red-800">
-          Check the highlighted fields. Everything you entered is still here.
-        </p>
-      )}
-      {error && !hasFieldErrors && (
-        <p role="alert" className="text-red-800">
-          {error}
-        </p>
-      )}
-
       {result && state.mode === "actual" && actualHasException && (crateIssues.length > 0 || result.swaps.length > 0 || hasUnmatchedSaleEmpties(result) || depositBlocked) && (
         <details
           open={depositBlocked}
@@ -1017,7 +1007,11 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
         {businessId && scopedDepositIssue.canOpenPrices && <Link href={`/businesses/${businessId}/deposit-prices`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-white px-3 text-sm font-bold text-[#104e3a] no-underline">Open deposit prices <SaleIcon name="arrow" className="size-4"/></Link>}
         {scopedDepositIssue.canOpenPrices && refreshDepositPrices && <button type="button" onClick={refreshDepositPrices} className="ml-2 inline-flex min-h-11 items-center rounded-lg px-2 text-sm font-bold">Refresh prices</button>}
       </section>}
-      <div className="sale-sticky-actions sticky z-10 -mx-4 flex items-center gap-2 border-t border-stone-200 bg-background px-4 py-2 sm:mx-0 sm:px-0">
+      <div className="sale-sticky-actions sticky z-10 -mx-4 space-y-2 border-t border-stone-200 bg-background px-4 py-2 sm:mx-0 sm:px-0">
+        {(hasFieldErrors || error) && <SaleFeedback id="sale-empty-return-error" title="Check empty returns">
+          <p>{hasFieldErrors ? "Check the highlighted fields. Everything you entered is still here." : error}</p>
+        </SaleFeedback>}
+        <div className="flex items-center gap-2">
         <button
           type="button"
           className="secondary min-h-12 shrink-0 px-4"
@@ -1029,10 +1023,12 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
           type="button"
           className="primary min-w-0 flex-1"
           disabled={!canEnterPayment}
+          aria-describedby={hasFieldErrors || error ? "sale-empty-return-error" : undefined}
           onClick={() => startPayment()}
         >
           {oneOffOffer ? "Continue without deposit" : "Next: Enter payment"}
         </button>}
+        </div>
       </div>
     </>
   );

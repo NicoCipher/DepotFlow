@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { SaleFeedback } from "./sale-feedback";
 import { OPEN_BAY_PATH, OPEN_BAY_SIZE } from "@/domain/depotflow-brand";
 
 type ReceiptShareItem = {
@@ -666,12 +667,13 @@ export function ShareReceipt({
   qrDataUrl: string;
   receipt: ReceiptImageData;
 }) {
-  const [feedback, setFeedback] = useState("");
+  const [feedback, setFeedback] = useState<{ message: string; kind: "info" | "image-error" | "long" } | null>(null);
+  const showInfo = (message: string) => setFeedback({ kind: "info", message });
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (!feedback || feedback === longReceiptMessage) return;
-    const timeout = window.setTimeout(() => setFeedback(""), 5500);
+    if (feedback?.kind !== "info") return;
+    const timeout = window.setTimeout(() => setFeedback(null), 5500);
     return () => window.clearTimeout(timeout);
   }, [feedback]);
 
@@ -682,16 +684,16 @@ export function ShareReceipt({
         title: "Receipt " + number,
         text,
       });
-      setFeedback("Receipt verification details shared.");
+      showInfo("Receipt verification details shared.");
       return;
     }
 
     await navigator.clipboard.writeText(text);
-    setFeedback("Receipt verification details copied.");
+    showInfo("Receipt verification details copied.");
   }
 
   async function share() {
-    setFeedback("");
+    setFeedback(null);
     setBusy(true);
     try {
       const blob = await createReceiptPng(number, qrDataUrl, receipt);
@@ -709,7 +711,7 @@ export function ShareReceipt({
             text: shortReceiptText(receipt.businessName, number, url),
             files: [file],
           });
-          setFeedback("Receipt image shared.");
+          showInfo("Receipt image shared.");
           return;
         } catch (error) {
           if (error instanceof DOMException && error.name === "AbortError")
@@ -722,18 +724,18 @@ export function ShareReceipt({
         await navigator.clipboard.writeText(
           shortReceiptText(receipt.businessName, number, url),
         );
-        setFeedback(
+        showInfo(
           "Your phone could not attach the image automatically. The PNG was saved and the verification link was copied.",
         );
       } catch {
-        setFeedback(
+        showInfo(
           "Your phone could not attach the image automatically. The receipt PNG was saved so you can share it from Photos or Files.",
         );
       }
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
       if (error instanceof ReceiptTooLongError) {
-        setFeedback(longReceiptMessage);
+        setFeedback({ kind: "long", message: longReceiptMessage });
         return;
       }
       try {
@@ -744,9 +746,7 @@ export function ShareReceipt({
           fallbackError.name === "AbortError"
         )
           return;
-        setFeedback(
-          "Could not create the receipt image. Open the verification link and share it instead.",
-        );
+        setFeedback({ kind: "image-error", message: "You can still open the verified receipt and share its link." });
       }
     } finally {
       setBusy(false);
@@ -754,14 +754,16 @@ export function ShareReceipt({
   }
 
   async function savePng() {
-    setFeedback("");
+    setFeedback(null);
     setBusy(true);
     try {
       const blob = await createReceiptPng(number, qrDataUrl, receipt);
       downloadBlob(blob, receiptFilename(number));
-      setFeedback("Receipt PNG saved.");
+      showInfo("Receipt PNG saved.");
     } catch (error) {
-      setFeedback(error instanceof ReceiptTooLongError ? longReceiptMessage : "Could not create the receipt image.");
+      setFeedback(error instanceof ReceiptTooLongError
+        ? { kind: "long", message: longReceiptMessage }
+        : { kind: "image-error", message: "You can still open the verified receipt and share its link." });
     } finally {
       setBusy(false);
     }
@@ -795,11 +797,16 @@ export function ShareReceipt({
           Save PNG
         </button>
       </div>
-      {feedback && (
-        <p role="status" aria-live="polite" className="rounded-lg bg-white/80 px-3 py-2 text-sm leading-5 text-emerald-900">
-          {feedback}{" "}
-          {feedback === longReceiptMessage && <a href={`${url}#all-drinks`} className="mt-1 flex min-h-11 items-center font-bold no-underline">Open full receipt <span aria-hidden="true" className="ml-2">→</span></a>}
-        </p>
+      {feedback?.kind === "info" && (
+        <p role="status" className="rounded-lg bg-white/80 px-3 py-2 text-sm leading-5 text-emerald-900">{feedback.message}</p>
+      )}
+      {feedback && feedback.kind !== "info" && (
+        <SaleFeedback title={feedback.kind === "long" ? "Receipt won’t fit in one image" : "Couldn’t create the receipt image"} tone={feedback.kind === "long" ? "warning" : "error"}>
+          <p>{feedback.message}</p>
+          <a href={feedback.kind === "long" ? `${url}#all-drinks` : url} className="mt-1 flex min-h-11 items-center font-bold underline">
+            {feedback.kind === "long" ? "Open full receipt" : "Open verified receipt"} <span aria-hidden="true" className="ml-2">→</span>
+          </a>
+        </SaleFeedback>
       )}
     </div>
   );

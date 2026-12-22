@@ -1776,7 +1776,17 @@ try{
    await otherType.click();
    assert.equal(await otherTypes.getAttribute("open"),null);
    await returned.getByText("Expected 16",{exact:true}).waitFor();
-   await returned.getByRole("textbox",{name:"Empty bottles · B return bottle",exact:true}).fill("0");
+   const returnBottles=returned.getByRole("textbox",{name:"Empty bottles · B return bottle",exact:true});
+   await returnBottles.fill("1.5");
+   const returnsError=form.locator("#sale-empty-return-error");
+   await returnsError.getByText("Check empty returns",{exact:true}).waitFor();
+   assert.equal(await returnBottles.inputValue(),"1.5");
+   assert.equal(await returnBottles.getAttribute("aria-invalid"),"true");
+   const enterPayment=form.getByRole("button",{name:"Next: Enter payment",exact:true});
+   assert.equal(await enterPayment.isDisabled(),true);
+   assert.equal(await enterPayment.getAttribute("aria-describedby"),"sale-empty-return-error");
+   await returnBottles.fill("0");
+   await returnsError.waitFor({state:"hidden"});
    await returned.getByText("16 fewer than expected",{exact:true}).waitFor();
    await form.getByRole("heading",{name:"Still owed on this sale",exact:true}).waitFor();
    const fewer=returned.getByRole("button",{name:"One fewer B return crate empty crates returned",exact:true});
@@ -1827,6 +1837,22 @@ try{
        return original.call(this,value,...args);
      };
    });
+   await exact.evaluate(() => {
+     window.__depotflowOriginalToBlob = HTMLCanvasElement.prototype.toBlob;
+     HTMLCanvasElement.prototype.toBlob = (callback) => callback(null);
+   });
+   try {
+     await exact.getByRole("button",{name:"Save PNG",exact:true}).click();
+     const imageError=exact.getByRole("alert").filter({hasText:"Couldn’t create the receipt image"});
+     await imageError.waitFor();
+     assert.equal(new URL(await imageError.getByRole("link",{name:"Open verified receipt"}).getAttribute("href"),app).pathname,new URL(publicPage.url()).pathname);
+   } finally {
+     await exact.evaluate(() => {
+       HTMLCanvasElement.prototype.toBlob = window.__depotflowOriginalToBlob;
+       delete window.__depotflowOriginalToBlob;
+     });
+   }
+   console.log("PASS: a failed receipt image offers the same verified receipt link without recording another sale.");
    const download=exact.waitForEvent("download");
    await exact.getByRole("button",{name:/Save PNG|Save image/}).click();
    assert.match((await download).suggestedFilename(),/\.png$/);
