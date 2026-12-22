@@ -1117,7 +1117,22 @@ try{
  }
  await screen.getByRole("checkbox",{name:"Pay previous debt too"}).check();
  await screen.getByLabel("POS for old debt (₦)",{exact:true}).fill("1000");
- await screen.getByRole("button",{name:"Review · Collect ₦14,500",exact:true}).click();
+ const reviewButton=screen.getByRole("button",{name:"Review · Collect ₦14,500",exact:true});
+ const rejectReview=async intercepted=>{
+   const req=intercepted.request();
+   if(req.method()!=="POST"||!req.postDataJSON()?.customerId||req.postDataJSON()?.mode==="balance") return intercepted.fallback();
+   await intercepted.abort();
+ };
+ await p.route(balanceReviewUrl,rejectReview);
+ try {
+   await reviewButton.click();
+   const notice=screen.locator("#payment-review-error");
+   await notice.getByText("Couldn’t continue to review",{exact:true}).waitFor();
+   assert.equal(await notice.getAttribute("role"),"alert");
+   assert.equal(await screen.getByLabel("POS for old debt (₦)",{exact:true}).inputValue(),"1000");
+   assert.equal(Number(sql("select count(*) from public.sales where business_id='"+depot+"'")),before);
+ } finally { await p.unroute(balanceReviewUrl,rejectReview); }
+ await reviewButton.click();
  await screen.getByRole("heading",{name:"Review",exact:true}).waitFor();
  const amounts=screen.getByRole("region",{name:"Collection breakdown"});
  await screen.getByText("Total to collect now",{exact:true})
@@ -1148,6 +1163,9 @@ try{
  const checkSale=interrupted.getByRole("button",{name:"Check Sale",exact:true});
  await checkSale.waitFor();
  await interrupted.getByRole("alert").getByText(/couldn’t confirm if this sale saved/).waitFor();
+ await interrupted.getByRole("alert").getByText("Sale status not confirmed",{exact:true}).waitFor();
+ assert.match(await interrupted.getByRole("alert").innerText(),/collect payment twice/);
+ assert.equal(await screen.getByRole("alert").filter({hasText:/couldn’t confirm (?:if this sale saved|whether this sale was saved)/i}).count(),1);
  assert.equal(await screen.getByRole("button",{name:"Check Sale",exact:true}).count(),1);
  await p.evaluate(()=>window.scrollTo({top:0,behavior:"instant"}));
  await p.waitForFunction(()=>document.documentElement.scrollTop===0);

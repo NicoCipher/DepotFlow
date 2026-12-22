@@ -1,5 +1,6 @@
 "use client";
 
+import { SaleFeedback } from "@/components/sale-feedback";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useState, useSyncExternalStore } from "react";
@@ -129,9 +130,9 @@ export function BusinessCheckout({ businessId, sessionOwnerId, form }: {
   const current = observation?.id === id ? observation : undefined;
   const status = current?.status;
   return <>
-    {id === unavailable && <p role="alert" className="rounded-xl bg-amber-50 p-4">
-      This browser cannot access its checkout reference. Don’t enter the sale again. Use the original browser profile or ask your depot operator to reconcile the sale.
-    </p>}
+    {id === unavailable && <SaleFeedback title="Checkout reference unavailable" tone="warning">
+      <p>This browser cannot access its checkout reference. Don’t enter the sale again. Use the original browser profile or ask your depot operator to reconcile the sale.</p>
+    </SaleFeedback>}
     {id && id !== unavailable && <section aria-label="Last sale status" className="space-y-3 rounded-xl bg-stone-100 p-4">
       {inFlight === id ? <p role="status">Recording sale…</p> : status?.kind === "saved" ? <>
         <p className="font-bold" role="status">Sale recorded</p>
@@ -146,15 +147,17 @@ export function BusinessCheckout({ businessId, sessionOwnerId, form }: {
         </Link>
         <button type="button" className="secondary min-h-11" onClick={() => void continueCheckout(id)}>Start another sale</button>
       </> : status?.kind === "closed" ? <>
-        <p role="status">Sale was not saved. The original request is closed and cannot save later.</p>
+        <SaleFeedback title="Sale was not saved" tone="status">
+          <p>The original request is closed and cannot save later. If you already took payment, don’t collect it twice.</p>
+        </SaleFeedback>
         <button type="button" className="secondary min-h-11" onClick={() => void continueCheckout(id)}>Start another sale</button>
       </> : <>
-        <p className="font-bold">Check the last sale before recording another</p>
-        <p role={current?.note || status?.kind === "unavailable" ? "alert" : "status"}>
-          {current?.note ?? (status?.kind === "unavailable"
+        <SaleFeedback title="Check the last sale before recording another" tone="warning">
+          <p>{current?.note ?? (status?.kind === "unavailable"
             ? "Could not verify this sale. Sign in to the same depot account and check again."
-            : "No receipt confirmed yet. The original request might still save. Do not enter it again.")}
-        </p>
+            : "No receipt confirmed yet. The original request might still save.")}</p>
+          <p>Don’t enter the sale again or collect payment twice.</p>
+        </SaleFeedback>
         <button type="button" className="secondary min-h-11" disabled={checking} onClick={() => void check(id, false)}>Check sale status</button>
         {status?.kind === "unknown" && (confirmClose ? <div className="space-y-2">
           <p>If there’s no saved receipt, this stops the original request from saving later. If it already saved, you’ll get the original receipt.</p>
@@ -162,7 +165,9 @@ export function BusinessCheckout({ businessId, sessionOwnerId, form }: {
           <button type="button" className="quiet-link min-h-11" disabled={checking} onClick={() => setConfirmClose(false)}>Keep checking</button>
         </div> : <button type="button" className="quiet-link min-h-11" disabled={checking} onClick={() => setConfirmClose(true)}>Close if not saved</button>)}
       </>}
-      {storageError && <p role="alert">Could not clear the finished reference. Checkout is still paused in this browser.</p>}
+      {storageError && <SaleFeedback title="Checkout is still paused on this device">
+        <p>Could not clear the finished reference. Use the existing sale status before trying again.</p>
+      </SaleFeedback>}
     </section>}
     {form && <div hidden={id !== null}>
       <BusinessSaleForm key={revision} businessId={businessId} {...form} onSubmit={submit} />

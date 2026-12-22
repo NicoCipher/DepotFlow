@@ -23,6 +23,7 @@ import { CustomerForm } from "./customer-form";
 import { emptyCustomer } from "@/domain/customers";
 import { ProductImage } from "@/components/product-image";
 import { SaleAddCustomerToggle, SaleCustomerSearch, SaleWalkInButton } from "./sale-customer-controls";
+import { SaleFeedback } from "./sale-feedback";
 import { SaleIcon } from "@/components/sale-icon";
 import { SalePriceCheck } from "@/components/sale-price-check";
 import { salePaymentTotals, debtPaymentInputError, paymentReviewIssue, needsClearHiddenOldDebtPayment, splitPaymentFromReceived, oneMethodAmountsFromReceived, returnedCashChange } from "@/domain/sale-payment";
@@ -1106,15 +1107,10 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     return (
       <div className="space-y-5">
         <h1>Record Sale</h1>
-        <div
-          role="alert"
-          className="border-l-4 border-amber-700 pl-3 text-amber-950"
-        >
-          <p className="font-semibold">{saleSessionExpiredMessage}</p>
-          <p className="mt-1 text-sm">
-            Your unfinished sale is saved on this device.
-          </p>
-        </div>
+        <SaleFeedback title="Sign in to continue" tone="warning">
+          <p>{saleSessionExpiredMessage}</p>
+          <p>Your unfinished sale is kept on this device.</p>
+        </SaleFeedback>
         <Link
           href={links.signIn}
           className="primary block w-full text-center"
@@ -1361,17 +1357,16 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
 
   return (
     <>
-      {!ready && !sessionExpired && (
-        <div role={checkError ? "alert" : "status"} className="mb-3 rounded-lg border border-stone-200 bg-stone-50 p-3 text-sm text-stone-700">
-          <p>{checkError || "Checking current prices and stock in the background. You can keep preparing the sale."}</p>
-          {checkError && (
-            <button
-              className="secondary mt-3"
-              onClick={() => setCheckAttempt((n) => n + 1)}
-            >
-              Try again
+      {!ready && !sessionExpired && !saveUncertain && (
+        <div className="mb-3">
+          {checkError ? <SaleFeedback title="Couldn’t check prices and stock" tone="warning">
+            <p>{checkError}</p>
+            <button type="button" className="secondary mt-2 min-h-11 w-full" onClick={() => setCheckAttempt((n) => n + 1)}>
+              Check prices and stock again
             </button>
-          )}
+          </SaleFeedback> : <SaleFeedback title="Checking prices and stock…" tone="status">
+            <p>You can keep preparing the sale.</p>
+          </SaleFeedback>}
         </div>
       )}
       <fieldset
@@ -1465,8 +1460,14 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
           </section>
         )}
         {saveUncertain && saleHasWork && (
-          <section aria-label="Check interrupted sale" className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-950">
-            <p role="alert" className="text-sm">DepotFlow couldn’t confirm if this sale saved. Check this attempt before pausing, cancelling, or recording it again.</p>
+          <section aria-label="Check interrupted sale" className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-950">
+            {pending ? <p role="status" className="text-sm font-semibold">Waiting for sale status…</p> :
+              <div role="alert" className="space-y-1 text-sm">
+                <p className="font-bold">Sale status not confirmed</p>
+                <p>DepotFlow couldn’t confirm if this sale saved. Don’t record it again or collect payment twice.</p>
+                {visibleMessage && visibleMessage !== saleSaveUncertainMessage && <p>{visibleMessage}</p>}
+                {sales.error && sales.error !== visibleMessage && <p>{sales.error}</p>}
+              </div>}
             {step === "review" && <>
               {saveOrCheckControl}
               {closeMissingSaleControl}
@@ -1525,27 +1526,16 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
             </button>
           </div>
         )}
-        {sales.error && (
-          <p role="alert" className="text-red-800">
-            {sales.error}
-          </p>
+        {!saveUncertain && sales.error && sales.error !== visibleMessage && (
+          <SaleFeedback title="Couldn’t update this sale on this device"><p>{sales.error}</p></SaleFeedback>
         )}
-        {draftReview().warnings.length > 0 && (
-          <div role="alert" className="space-y-2 text-amber-900">
-            {draftReview().warnings.map(
-              (warning, index) => (
-                <p key={index}>{warning}</p>
-              ),
-            )}
-          </div>
+        {!saveUncertain && draftReview().warnings.length > 0 && (
+          <SaleFeedback title="Check the items in this sale" tone="warning">
+            {draftReview().warnings.map((warning, index) => <p key={index}>{warning}</p>)}
+          </SaleFeedback>
         )}
-        {visibleMessage && step !== "payment" && !isSaleReviewProgressMessage(visibleMessage) && (
-          <p
-            role="alert"
-            className={saveUncertain ? "text-amber-900" : "text-red-800"}
-          >
-            {visibleMessage}
-          </p>
+        {!saveUncertain && visibleMessage && step !== "payment" && step !== "review" && !isSaleReviewProgressMessage(visibleMessage) && (
+          <SaleFeedback title="Check this step"><p>{visibleMessage}</p></SaleFeedback>
         )}
         {step === "customer" && (
           <section aria-labelledby="sale-customer-heading" className="space-y-3 sm:space-y-4">
@@ -2184,7 +2174,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
         )}
         {step === "quantity" && !product && (
           <>
-            <p>This drink is no longer available.</p>
+            <SaleFeedback title="Drink unavailable"><p>Go back to Drinks and choose another one.</p></SaleFeedback>
             <button
               className="secondary w-full"
               onClick={backToDrinks}
@@ -2562,9 +2552,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
             </fieldset>
             <div className="sale-sticky-actions sticky z-10 -mx-4 space-y-2 border-t border-stone-200 bg-background px-4 py-2 sm:mx-0 sm:px-0">
             {paymentIssue && (
-              <p id="payment-review-help" role="alert" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-950">
-                {paymentIssue.message}
-              </p>
+              <SaleFeedback id="payment-review-help" title="Check payment before continuing" tone="warning"><p>{paymentIssue.message}</p></SaleFeedback>
             )}
             {!paymentIssue && oldDebtAmount === null && (
               <p role="status" className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-sm text-stone-700">
@@ -2577,9 +2565,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                   {paymentDisplayMessage}
                 </p>
               ) : (
-                <p id="payment-review-error" role="alert" className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm font-semibold text-red-900">
-                  {paymentDisplayMessage}
-                </p>
+                <SaleFeedback id="payment-review-error" title="Couldn’t continue to review"><p>{paymentDisplayMessage}</p></SaleFeedback>
               )
             )}
             <div className="flex items-center gap-3">
@@ -2971,6 +2957,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
             )}
             {debtErrorMessage && <p role="alert" className="text-sm text-amber-900">{debtErrorMessage}</p>}
             <div className="sale-sticky-actions sticky z-10 -mx-4 border-t border-stone-200 bg-background/95 px-4 pb-3 pt-3 shadow-[0_-6px_18px_rgba(0,0,0,0.04)] backdrop-blur-sm sm:mx-0 sm:px-0 sm:shadow-none">
+              {!saveUncertain && visibleMessage && !isSaleReviewProgressMessage(visibleMessage) &&
+                <div className="mb-2"><SaleFeedback title="Check before saving"><p>{visibleMessage}</p></SaleFeedback></div>}
               {walkInBlocked && <p role="status" className="text-sm text-amber-900">{walkInPaymentMessage}</p>}
               {!saveUncertain && oneOffPaymentBlocked && (
                 <p role="status" className="mb-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
