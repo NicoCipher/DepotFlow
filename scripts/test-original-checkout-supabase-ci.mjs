@@ -1901,12 +1901,16 @@ try{
      assert.deepEqual(getStock(),beforeStock);
      console.log("PASS: old paused Wholesale defaults cannot pass after browsing Retail; deliberate per-line Retail keeps quantity and updates the unsaved quote only.");
    } finally { await pausedPrice.context().close(); }
-   for (const [mode, quantities, lineCharges, total, fiveNaira] of [
+   for (const [mode, quantities, lineCharges, total, fiveNaira, cutover] of [
      ["Wholesale",[1,1],[110,110],220],
      ["Wholesale",[2],[210],210],
      ["Retail",[1],[150],150],
      ["Mixed",[1,1],[110,150],260],
      ["Wholesale",[1,1],[105,105],210,true],
+     ["Wholesale",[1],[110],110,false,"stale"],
+     ["Wholesale",[1],[110],110,false,"recover"],
+     ["Wholesale",[1],[105],105,true,"rollback"],
+     ["Wholesale",[1],[105],105,true,"split"],
    ]) {
      if(fiveNaira) {
        sql("update private.exact_checkout_gate set price_version='exact-naira5-per-line-v5' where singleton");
@@ -1919,7 +1923,8 @@ try{
        const inventoryBefore=getStock();
        assert.equal((await phone.goto(app+route)).status(),200);
        const checkout=phone.getByRole("region",{name:"Original depot checkout"});
-       await checkout.getByRole("button",{name:/No Opening Balance/}).click();
+       if(cutover==="rollback") await checkout.getByRole("button",{name:/Continue as walk-in/}).click();
+       else await checkout.getByRole("button",{name:/No Opening Balance/}).click();
        const picker=checkout.getByRole("list",{name:"Available drinks to choose"});
        for(const [index,qty] of quantities.entries()) {
          const lineMode=mode==="Mixed" ? (index===0?"Wholesale":"Retail") : mode;
@@ -1952,8 +1957,18 @@ try{
          .getByRole("button",{name:"All returned",exact:true}).click();
        // Confirming returns already opens Payment on a small single-drink sale.
        if(quantities.length>1) await checkout.getByRole("button",{name:"Next: Enter payment"}).click();
-       await checkout.getByRole("group",{name:"How the customer paid"}).getByRole("button",{name:"Transfer",exact:true}).click();
-       await checkout.getByRole("button",{name:"Full",exact:true}).click();
+       if(cutover==="recover"||cutover==="split") {
+         await checkout.getByRole("button",{name:"Multiple methods",exact:true}).click();
+         const options=checkout.getByRole("group",{name:"Select methods received"});
+         for(const [method,value] of [["Cash","50"],["Transfer",cutover==="split"?"55":"60"]]) {
+           const button=options.getByRole("button",{name:method,exact:true});
+           if(await button.getAttribute("aria-pressed")!=="true") await button.click();
+           await checkout.getByLabel(method+" received (₦)",{exact:true}).fill(value);
+         }
+       } else {
+         await checkout.getByRole("group",{name:"How the customer paid"}).getByRole("button",{name:"Transfer",exact:true}).click();
+         await checkout.getByRole("button",{name:"Full",exact:true}).click();
+       }
        await checkout.getByRole("button",{name:"Review · Collect ₦"+total,exact:true}).click();
        await checkout.getByRole("region",{name:"Sale overview"}).getByText("₦"+total,{exact:true}).waitFor();
        const reviewLines=checkout.getByRole("region",{name:"Drinks · "+quantities.length}).getByRole("listitem");
@@ -1963,9 +1978,71 @@ try{
        }
        assert.deepEqual(getStock(),inventoryBefore,"Review must not change stock");
        await checkout.getByRole("button",{name:"Continue to save",exact:true}).click();
-       await checkout.getByRole("button",{name:"Confirm & save sale",exact:true}).click();
-       await phone.getByRole("heading",{name:"Sale recorded",exact:true}).waitFor();
-       await phone.getByRole("link",{name:"View receipt",exact:true}).click();
+       const cutoverState=()=>[counters(),tenderCount(),getStock(),Number(sql(`select count(*) from public.sales where business_id='${depot}'`))];
+       const preCutover=cutoverState();
+       const setFive=async()=>{
+         sql("update private.exact_checkout_gate set price_version='exact-naira5-per-line-v5' where singleton");
+         await getVersion(own,"exact-naira5-per-line-v5");
+         await getVersion(foreign,null);
+       };
+       if(cutover==="stale") {
+         const read=()=>phone.evaluate(key=>JSON.parse(localStorage.getItem(key)||"null")?.active,draftKey);
+         const old=await read();
+         assert.ok(old?.id);
+         await setFive();
+         await checkout.getByRole("button",{name:"Confirm & save sale",exact:true}).click();
+         await checkout.getByText("Checkout pricing changed. Refresh and review the sale again.",{exact:true}).waitFor();
+         const repaired=await read();
+         assert.ok(repaired?.id && repaired.id!==old.id && !repaired.saveUncertain);
+         assert.equal(repaired.draft.customerId,old.draft.customerId);
+         assert.deepEqual(repaired.draft.lines,old.draft.lines);
+         const closed=await own.rpc("check_business_sale_request",{p_business_id:depot,p_request_id:old.id,p_close:false});
+         assert.ifError(closed.error);
+         assert.equal(closed.data?.status,"closed");
+         assert.deepEqual(cutoverState(),preCutover);
+         // Refresh the old basket before payment is deliberately reviewed again.
+         await phone.reload();
+         await checkout.getByRole("button",{name:"Full",exact:true}).click();
+         await checkout.getByRole("button",{name:"Review · Collect ₦105",exact:true}).waitFor();
+         await checkout.getByRole("button",{name:"Review · Collect ₦105",exact:true}).click();
+         await checkout.getByRole("region",{name:"Sale overview"}).getByText("₦105",{exact:true}).waitFor();
+         assert.deepEqual(cutoverState(),preCutover);
+         console.log("PASS: stale v4 review is fenced and refreshed basket requires the new v5 Review.");
+         continue;
+       }
+       if(cutover==="recover") {
+         const sameRoute=url=>url.pathname===route;
+         const isWriter=req=>req.method()==="POST"&&Boolean(req.headers()["next-action"]);
+         let dropped=false;
+         const dropCommit=async intercepted=>{
+           if(dropped||!isWriter(intercepted.request())) return intercepted.continue();
+           dropped=true;
+           const committed=await intercepted.fetch();
+           assert.equal(committed.status(),200);
+           await intercepted.abort();
+         };
+         await phone.route(sameRoute,dropCommit);
+         const lost=phone.waitForEvent("requestfailed",{predicate:req=>sameRoute(new URL(req.url()))&&isWriter(req)});
+         await checkout.getByRole("button",{name:"Confirm & save sale",exact:true}).click();
+         await lost;
+         await phone.unroute(sameRoute,dropCommit);
+         assert.equal(dropped,true);
+         const check=checkout.getByRole("region",{name:"Check interrupted sale",exact:true}).getByRole("button",{name:"Check Sale",exact:true});
+         await check.waitFor();
+         const committedState=cutoverState();
+         assert.equal(committedState[3],preCutover[3]+1);
+         assert.equal(Number(committedState[1]),Number(preCutover[1])+2);
+         assert.deepEqual(committedState[2],inventoryBefore.map((qty,index)=>qty-(quantities[index]??0)));
+         await setFive();
+         await check.click();
+         await phone.getByRole("heading",{name:"Sale already recorded",exact:true}).waitFor();
+         await phone.getByRole("link",{name:"View original receipt",exact:true}).click();
+         assert.deepEqual(cutoverState(),committedState);
+       } else {
+         await checkout.getByRole("button",{name:"Confirm & save sale",exact:true}).click();
+         await phone.getByRole("heading",{name:"Sale recorded",exact:true}).waitFor();
+         await phone.getByRole("link",{name:"View receipt",exact:true}).click();
+       }
        await phone.getByRole("heading",{name:"Sale receipt",exact:true}).waitFor();
        const saleId=new URL(phone.url()).pathname.match(/\/sales\/([0-9a-f-]{36})\/receipt$/)?.[1];
        assert.ok(saleId);
@@ -1973,12 +2050,27 @@ try{
          from public.sales where id='${saleId}' and business_id='${depot}'`));
        assert.deepEqual(stored.slice(0,2),[total,total]);
        if(fiveNaira) assert.equal(sql(`select price_version from private.exact_receipt_rounding where sale_id='${saleId}'`),"exact-naira5-per-line-v5");
+       if(cutover==="recover") {
+         assert.equal(sql(`select price_version from private.exact_receipt_rounding where sale_id='${saleId}'`),"exact-naira10-per-line-v4");
+         await assertVerifiedTenderRows(phone,"Verified payment methods",[["Cash",50],["Bank transfer",60]]);
+       }
+       if(cutover==="split") await assertVerifiedTenderRows(phone,"Verified payment methods",[["Cash",50],["Bank transfer",55]]);
+       if(cutover==="rollback") {
+         const originalState=cutoverState();
+         sql("update private.exact_checkout_gate set price_version='exact-naira10-per-line-v4' where singleton");
+         await getVersion(own,"exact-naira10-per-line-v4");
+         await phone.reload();
+         assert.deepEqual(cutoverState(),originalState);
+       }
        assert.deepEqual(JSON.parse(sql(`select json_agg(json_build_array(product_id,line_total) order by product_id)
          from public.sale_items where sale_id='${saleId}'`)),
          lineCharges.map((charge,index)=>[fixtureDrinks[index].id,charge]).sort(([a],[b])=>a.localeCompare(b)));
        assert.deepEqual(getStock(),inventoryBefore.map((qty,index)=>qty-(quantities[index]??0)));
        const sharedPage=await receiptContext.newPage();
        assert.equal((await sharedPage.goto(app+"/verify/"+stored[2])).status(),200);
+       if(cutover==="recover") await assertVerifiedTenderRows(sharedPage,"Split payment for drinks",[["Cash",50],["Bank transfer",60]]);
+       if(cutover==="split") await assertVerifiedTenderRows(sharedPage,"Split payment for drinks",[["Cash",50],["Bank transfer",55]]);
+       if(cutover==="rollback") await phone.getByText("Walk-in customer",{exact:true}).waitFor();
        for(const page of [phone,sharedPage]) {
          const table=page.getByRole("table",{name:"Drinks purchased"});
          for(const [index,charge] of lineCharges.entries()) {
@@ -2005,7 +2097,7 @@ try{
        }
        console.log(`PASS: selected ${mode} ${quantities.join("+")} bottle quantities collect ₦${total}, agreeing across Review, storage, both receipts and the PNG.`);
      } finally {
-       if(fiveNaira) sql("update private.exact_checkout_gate set price_version='exact-naira10-per-line-v4' where singleton");
+       if(fiveNaira||cutover) sql("update private.exact_checkout_gate set price_version='exact-naira10-per-line-v4' where singleton");
        await receiptContext.close();
        await phone.context().close();
      }
