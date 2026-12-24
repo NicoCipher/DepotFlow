@@ -1,4 +1,4 @@
-import { customerMoneyPosition } from "@/domain/customer-money-position";
+import { customerMoneyOverview } from "@/domain/customer-money-position";
 import { readCustomerMoneySnapshot } from "@/domain/customer-money-read";
 import { ChangeStatusForm } from "./change-status-form";
 import { CustomerAccountPage } from "@/components/customer-account-page";
@@ -160,7 +160,7 @@ export default async function BusinessCustomerPaymentPage({
   // Older schemas continue showing the existing debt, rather than inventing zero change.
   const changeFeature = Boolean(changeRead && changeRead.error?.code !== "PGRST202" && changeRead.error?.code !== "42883");
   const change = changeRead && !changeRead.error ? readCustomerMoneySnapshot(changeRead.data) : null;
-  const position = changeFeature ? customerMoneyPosition(change?.customerOwes ?? null,change?.depotOwes ?? null) : undefined;
+  const position = changeFeature ? customerMoneyOverview(change,owed) : undefined;
   const customerArchived = Boolean(customerResult.data.archived_at);
   const balanceDetail = changeFeature ? <>
     {change && <>
