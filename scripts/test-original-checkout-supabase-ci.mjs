@@ -1567,6 +1567,9 @@ try{
      execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","docs/release-evidence/candidate-"+name+".sql"],{stdio:"inherit"});
    const sample = JSON.parse(sql("select private.exact_checkout_per_line_charge('[[10100,1],[10100,1],[11000,1],[30001,3]]'::jsonb)"));
    assert.deepEqual(sample, {totalKobo:44000,subtotalKobo:44000,roundingKobo:0,lineKobo:[11000,11000,11000,11000]});
+   execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","docs/release-evidence/candidate-exact-five-naira-cutover.sql"],{stdio:"inherit"});
+   const five=JSON.parse(sql("select private.exact_checkout_five_naira_charge('[[10100,1],[10500,1],[10501,1],[30001,3]]'::jsonb)"));
+   assert.deepEqual(five,{totalKobo:42500,subtotalKobo:42500,roundingKobo:0,lineKobo:[10500,10500,11000,10500]});
    assert.equal(sql("select price_version from private.exact_checkout_gate where singleton"),"exact-naira10-up-v3");
    const product="a7300000-0000-4000-9000-000000000042";
    const client="a7300000-0000-4000-9000-000000000051";
@@ -1898,12 +1901,18 @@ try{
      assert.deepEqual(getStock(),beforeStock);
      console.log("PASS: old paused Wholesale defaults cannot pass after browsing Retail; deliberate per-line Retail keeps quantity and updates the unsaved quote only.");
    } finally { await pausedPrice.context().close(); }
-   for (const [mode, quantities, lineCharges, total] of [
+   for (const [mode, quantities, lineCharges, total, fiveNaira] of [
      ["Wholesale",[1,1],[110,110],220],
      ["Wholesale",[2],[210],210],
      ["Retail",[1],[150],150],
      ["Mixed",[1,1],[110,150],260],
+     ["Wholesale",[1,1],[105,105],210,true],
    ]) {
+     if(fiveNaira) {
+       sql("update private.exact_checkout_gate set price_version='exact-naira5-per-line-v5' where singleton");
+       await getVersion(own,"exact-naira5-per-line-v5");
+       await getVersion(foreign,null);
+     }
      const phone=await signIn("rehearsal-owner-a@example.test");
      const receiptContext=await b.newContext({viewport:{width:393,height:852},isMobile:true,hasTouch:true});
      try {
@@ -1963,6 +1972,7 @@ try{
        const stored=JSON.parse(sql(`select json_build_array(total_amount,paid_amount,verification_token)
          from public.sales where id='${saleId}' and business_id='${depot}'`));
        assert.deepEqual(stored.slice(0,2),[total,total]);
+       if(fiveNaira) assert.equal(sql(`select price_version from private.exact_receipt_rounding where sale_id='${saleId}'`),"exact-naira5-per-line-v5");
        assert.deepEqual(JSON.parse(sql(`select json_agg(json_build_array(product_id,line_total) order by product_id)
          from public.sale_items where sale_id='${saleId}'`)),
          lineCharges.map((charge,index)=>[fixtureDrinks[index].id,charge]).sort(([a],[b])=>a.localeCompare(b)));
@@ -1995,6 +2005,7 @@ try{
        }
        console.log(`PASS: selected ${mode} ${quantities.join("+")} bottle quantities collect ₦${total}, agreeing across Review, storage, both receipts and the PNG.`);
      } finally {
+       if(fiveNaira) sql("update private.exact_checkout_gate set price_version='exact-naira10-per-line-v4' where singleton");
        await receiptContext.close();
        await phone.context().close();
      }

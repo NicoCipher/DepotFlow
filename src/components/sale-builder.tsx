@@ -10,7 +10,7 @@ import { isBlockedRetailDrink } from "@/domain/checkout-retail-reminder";
 import { useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { previewCheckoutChangeOwed } from "@/domain/checkout-change-owed";
 import { originalCheckout, type CheckoutRuntime, type RecoveredCheckoutSale } from "./checkout-runtime";
-import { EXACT_CHECKOUT_PRICE_VERSION, LEGACY_BASKET_PRICE_VERSION } from "@/domain/exact-checkout-review";
+import { LEGACY_BASKET_PRICE_VERSION } from "@/domain/exact-checkout-review";
 import { exactDraftQuote, exactQuantityPreview } from "@/domain/exact-checkout-draft";
 import { WholesaleBottleCounter } from "@/components/wholesale-bottle-counter";
 import { acceptedSaleSellingMode, checkoutPricingIssue, confirmedSaleLineMode, chooseSalePricingMessage, legacyWholesaleLooseMessage, saleLinePricingIssue } from "@/domain/sale-pricing-choice";
@@ -144,7 +144,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const priceContract = exactPricing ? "exact" : "legacy";
   const pricingIssue = checkoutPricingIssue(draft, priceContract);
   const exactPriceVersion = runtime.exactPriceVersion ?? LEGACY_BASKET_PRICE_VERSION;
-  const roundPerLine = exactPricing && exactPriceVersion === EXACT_CHECKOUT_PRICE_VERSION;
+  const roundPerLine = exactPricing && exactPriceVersion !== LEGACY_BASKET_PRICE_VERSION;
   const walkIn = scope.kind === "depot" && draft.customerId === WALK_IN;
   const splitEnabled = runtime.splitEnabled && !walkIn;
   const multiEnabled = runtime.multiEnabled && !walkIn;
