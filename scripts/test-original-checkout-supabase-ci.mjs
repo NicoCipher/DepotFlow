@@ -1567,7 +1567,28 @@ try{
      execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","docs/release-evidence/candidate-"+name+".sql"],{stdio:"inherit"});
    const sample = JSON.parse(sql("select private.exact_checkout_per_line_charge('[[10100,1],[10100,1],[11000,1],[30001,3]]'::jsonb)"));
    assert.deepEqual(sample, {totalKobo:44000,subtotalKobo:44000,roundingKobo:0,lineKobo:[11000,11000,11000,11000]});
+   // Reproduce hosted walk-in order repair in this synthetic
+   // writer; its production hash belongs to the separately reviewed hosted
+   // definition, not the independently materialized disposable migrations.
+   // Retain the exact existing single-anchor guard, and prove the order.
+   const walkInOrder=readFileSync(new URL("../docs/release-evidence/candidate-walk-in-exact-price-order.sql",import.meta.url),"utf8");
+   const hostedHashGuard="md5(definition) <> '7eeb668215654efe39ce1d8e012c49a6' or";
+   assert.equal(walkInOrder.split(hostedHashGuard).length,2);
+   assert.match(walkInOrder,/\(length\(definition\)-length\(replace\(definition,prior,''\)\)\)\/length\(prior\) <> 1/);
+   const exactWalkInOrder=()=>JSON.parse(sql(`select json_build_array(
+     strpos(definition, 'v_total := trim_scale((v_exact_charge->>''totalKobo'')::numeric / 100);'),
+     strpos(definition, 'if p_customer_id is null and (not private.matches_walk_in_sale'),
+     strpos(definition, 'p_paid<>v_total or v_total<=0 or v_has_shortage or v_deposit.transaction_id is not null'))
+     from (select pg_get_functiondef('private.save_business_sale_v2(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb)'::regprocedure) definition) x`));
+   const oldWalkIn=exactWalkInOrder();
+   assert.ok(oldWalkIn[0]>oldWalkIn[1]&&oldWalkIn[1]>0&&oldWalkIn[2]>oldWalkIn[1]);
+   sql(walkInOrder.replace(hostedHashGuard,""));
+   const repairedWalkIn=exactWalkInOrder();
+   assert.ok(repairedWalkIn[0]>0&&repairedWalkIn[1]>repairedWalkIn[0]&&repairedWalkIn[2]>repairedWalkIn[1]);
    execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","docs/release-evidence/candidate-exact-five-naira-cutover.sql"],{stdio:"inherit"});
+   const v5WalkIn=exactWalkInOrder();
+   assert.ok(v5WalkIn[0]>0&&v5WalkIn[1]>v5WalkIn[0]&&v5WalkIn[2]>v5WalkIn[1]);
+   console.log("PASS: disposable walk-in guard matches corrected hosted order through v5 staging.");
    const five=JSON.parse(sql("select private.exact_checkout_five_naira_charge('[[10100,1],[10500,1],[10501,1],[30001,3]]'::jsonb)"));
    assert.deepEqual(five,{totalKobo:42500,subtotalKobo:42500,roundingKobo:0,lineKobo:[10500,10500,11000,10500]});
    assert.equal(sql("select price_version from private.exact_checkout_gate where singleton"),"exact-naira10-up-v3");
