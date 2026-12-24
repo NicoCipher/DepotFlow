@@ -2068,8 +2068,8 @@ try{
        assert.deepEqual(getStock(),inventoryBefore.map((qty,index)=>qty-(quantities[index]??0)));
        const sharedPage=await receiptContext.newPage();
        assert.equal((await sharedPage.goto(app+"/verify/"+stored[2])).status(),200);
-       if(cutover==="recover") await assertVerifiedTenderRows(sharedPage,"Split payment for drinks",[["Cash",50],["Bank transfer",60]]);
-       if(cutover==="split") await assertVerifiedTenderRows(sharedPage,"Split payment for drinks",[["Cash",50],["Bank transfer",55]]);
+       if(cutover==="recover") await assertVerifiedTenderRows(sharedPage,"Verified payment methods",[["Cash",50],["Bank transfer",60]]);
+       if(cutover==="split") await assertVerifiedTenderRows(sharedPage,"Verified payment methods",[["Cash",50],["Bank transfer",55]]);
        if(cutover==="rollback") await phone.getByText("Walk-in customer",{exact:true}).waitFor();
        for(const page of [phone,sharedPage]) {
          const table=page.getByRole("table",{name:"Drinks purchased"});
@@ -2165,10 +2165,19 @@ try{
      alter table public.stock enable trigger legacy_scope_business_write;
      commit;`);
    assert.equal(savedState()[1],item.units*2,"Fixture needs two crates for the two signed sales");
+   // Retain the old owe case; exercise the optional-deposit choice via v5.
+   const v5Optional=process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true";
+
    sql(`insert into private.empties_settlement_checkout_pilot (business_id,enabled)
      values ('${depot}',true) on conflict (business_id) do update set enabled=excluded.enabled`);
    try {
      for(const choice of ["owe","deposit"]){
+       if(v5Optional&&choice==="deposit") {
+         sql("update private.exact_checkout_gate set price_version='exact-naira5-per-line-v5' where singleton");
+         const gate=await clients.get(depot).rpc("depot_exact_checkout_price_version",{p_business_id:depot});
+         assert.ifError(gate.error);
+         assert.equal(gate.data,"exact-naira5-per-line-v5");
+       }
        const baseline=savedState();
        const phone=await signIn("rehearsal-owner-a@example.test");
        try {
@@ -2244,6 +2253,10 @@ try{
          const saleId=receiptPath.at(-2);
          assert.match(saleId,/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
          receipts.set(choice,saleId);
+         if(v5Optional&&takeDeposit) {
+           assert.equal(sql(`select price_version from private.exact_receipt_rounding where sale_id='${saleId}'`),"exact-naira5-per-line-v5");
+           console.log("PASS: optional deposit remains separate on v5.");
+         }
          const amounts=JSON.parse(sql(`select json_build_array(total_amount,paid_amount,customer_id)
            from public.sales where id='${saleId}' and business_id='${depot}'`));
          assert.deepEqual(amounts,[price,price,mixedCustomer],"Refundable deposit must not add to drink totals");
@@ -2257,7 +2270,10 @@ try{
          await receipt.waitFor();
          assert.deepEqual(savedState(),after,"Opening the saved receipt must not post twice");
          console.log("PASS: signed per-sale empties choice saved once and recovered: "+choice);
-       } finally { await phone.context().close(); }
+       } finally {
+         if(v5Optional&&choice==="deposit") sql("update private.exact_checkout_gate set price_version='exact-naira10-per-line-v4' where singleton");
+         await phone.context().close();
+       }
      }
      // The mixed-return proof reuses the actual two sales just saved through
      // the phone. These scripts are staged only inside the isolated runner.
@@ -2511,7 +2527,25 @@ try{
        assert.equal(sql(`select total_bottles from public.stock where business_id='${second}' and product_id='${drink}'`),"0");
        assert.equal(Number(sql(`select count(*) from public.sales where business_id='${depot}'`)),before);
        console.log("PASS: signed split checkout preserved both tenders, posted current-sale empties once, and recovered one receipt after losing the response.");
-       await checkMultiBareCratePhone({env:process.env,sql,app,second,secondOwner,foreignOwner,phone,form,drink,customer,pickPrice});
+       // Enroll second synthetic checkout in the exact v5 gate solely for
+       // the existing four-crate signed recovery case.
+       const v5Bare=process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true";
+       if(v5Bare) {
+         sql(`update private.exact_checkout_gate set business_id='${second}',price_version='exact-naira5-per-line-v5' where singleton`);
+         const gate=await secondOwner.rpc("depot_exact_checkout_price_version",{p_business_id:second});
+         assert.ifError(gate.error);
+         assert.equal(gate.data,"exact-naira5-per-line-v5");
+       }
+       try {
+         await checkMultiBareCratePhone({env:process.env,sql,app,second,secondOwner,foreignOwner,phone,form,drink,customer,pickPrice});
+         if(v5Bare) {
+           assert.equal(sql(`select r.price_version from private.exact_receipt_rounding r
+             join private.checkout_bare_crate_receipts c on c.sale_id=r.sale_id where c.business_id='${second}'`),"exact-naira5-per-line-v5");
+           console.log("PASS: exact v5 four-crate sale recovered through signed UI.");
+         }
+       } finally {
+         if(v5Bare) sql(`update private.exact_checkout_gate set business_id='${depot}',price_version='exact-naira10-per-line-v4' where singleton`);
+       }
        await checkSignedPosPairs({env:process.env,sql,app,second,phone,form,drink,customer,pickPrice});
 
      } finally {await phone.context().close();}
