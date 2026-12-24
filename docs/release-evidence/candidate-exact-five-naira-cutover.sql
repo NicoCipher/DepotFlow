@@ -42,7 +42,7 @@ declare
   source text:=pg_get_functiondef(writer);
   issued_source text;
   versions constant text:=$a$('exact-naira10-up-v3','exact-naira10-per-line-v4')$a$;
-  both constant text:=$a$('exact-naira10-up-v3','exact-naira10-per-line-v4','exact-naira5-per-line-v5')$a$;
+  version_choices constant text:=$a$('exact-naira10-up-v3','exact-naira10-per-line-v4','exact-naira5-per-line-v5')$a$;
   charge constant text:=$a$case when v_price_version='exact-naira10-per-line-v4'
       then private.exact_checkout_per_line_charge(v_exact_ratios)
       else private.exact_checkout_charge(v_exact_ratios) end$a$;
@@ -84,13 +84,13 @@ begin
     check(mod(subtotal_kobo+rounding_kobo,case when price_version='exact-naira5-per-line-v5' then 500 else 1000 end)=0);
 
   -- Preserve existing request replay, capture, lock order and stock/tender checks.
-  execute replace(replace(source,versions,both),charge,next_charge);
+  execute replace(replace(source,versions,version_choices),charge,next_charge);
   if issued is not null then
     issued_source:=pg_get_functiondef(issued);
     if (length(issued_source)-length(replace(issued_source,versions,'')))/length(versions)<>1 then
       raise exception 'Issued-crate pricing differs from reviewed baseline; no rounding change applied.';
     end if;
-    execute replace(issued_source,versions,both);
+    execute replace(issued_source,versions,version_choices);
   end if;
 end $stage$;
 commit;
