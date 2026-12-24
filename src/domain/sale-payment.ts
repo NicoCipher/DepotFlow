@@ -26,6 +26,14 @@ export function returnedCashChange(input: {
   return { cashReceived, salePaid: saleTotal, change: cashReceived - saleTotal };
 }
 
+/** This display is bound to the reviewed sale and its allocation, never the
+ * amount tendered in total, older debt, deposit, or physical change. */
+export function reviewedSaleRemaining(reviewedTotal: number | undefined, salePaid: string): number | null {
+  if (reviewedTotal === undefined || reviewedTotal <= 0 || !/^\d+$/.test(salePaid)) return null;
+  try { return salePaymentTotals(reviewedTotal, Number(salePaid), 0, 0).saleRemaining; }
+  catch { return null; }
+}
+
 /** Today's sale and an older customer debt stay separate in the ledger. */
 export function salePaymentTotals(
   saleTotal: number,
