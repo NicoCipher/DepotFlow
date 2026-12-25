@@ -15,7 +15,8 @@
       "fix/checkout-bare-crate-picker": false,
       "test/signed-pos-receipt-pairs": false,
       "feat/five-naira-checkout-rounding": false,
-      "fix/customer-known-gross-debt": false
+      "fix/customer-known-gross-debt": false,
+      "cipher/depotflow-sentry-server-dec25": false
     }
   }
 }
