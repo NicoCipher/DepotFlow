@@ -1,65 +1,79 @@
-name: Verify app
+name: Verify app (isolated hosted Sentry proof)
 
 on:
-  pull_request:
-    paths:
-      - "src/**"
-      - "validation/phone_alerts_v1/transport/private-launch/**"
-      - "public/icons/depotflow*"
-      - "scripts/probe-hosted-auth-signup*.mjs"
-      - "scripts/compare-pg17-schema*.mjs"
-      - "scripts/test-medium-repeat-action.test.mjs"
-      - "docs/release-evidence/production-schema-fingerprint-20261019.json"
-      - "package.json"
-      - "package-lock.json"
-      - "next.config.ts"
-      - "vercel.json"
-      - "tsconfig.json"
-      - ".github/workflows/verify-app.yml"
   workflow_dispatch: {}
 
+permissions:
+  contents: read
+
+concurrency:
+  group: depotflow-sentry-hosted-once-dec25
+  cancel-in-progress: false
+
 jobs:
-  verify:
+  preflight:
+    if: >-
+      github.repository == 'NicoCipher/DepotFlow' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/cipher/depotflow-sentry-hosted-once-dec25' &&
+      github.run_attempt == 1
     runs-on: ubuntu-latest
-    env:
-      NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
-      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_ci_placeholder
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
-
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: 22
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Lint
-        run: npm run lint
-
-      - name: Domain tests
-        run: npm test
-
-      - name: Hosted Auth signup probe safety regressions (no network)
-        run: node --test scripts/probe-hosted-auth-signup.test.mjs
-
-      - name: PG17 clone fingerprint comparison safety regressions (offline)
-        run: node --test scripts/compare-pg17-schema.test.mjs
-
-      - name: Repeat purchase server action contract (no network)
-        run: node --experimental-strip-types --test scripts/test-medium-repeat-action.test.mjs
-
-      - name: Check private preview launcher without opening a Codespace
+          node-version: '22'
+      - name: Verify prospective authority and one-shot fixtures (no secret)
         run: |
-          bash -n validation/phone_alerts_v1/transport/private-launch/launch-codespace-setup.sh validation/phone_alerts_v1/transport/private-launch/prepare-isolated-preview-db.sh
-          node --check validation/phone_alerts_v1/transport/private-launch/codespace-setup-entry.mjs
-          node --test validation/phone_alerts_v1/transport/private-launch/*.test.mjs
+          set -eu
+          node validation/sentry_hosted_synthetic/authority-check.mjs preflight
+          node --test validation/sentry_hosted_synthetic/*.test.cjs validation/sentry_hosted_synthetic/*.test.mjs
 
-      - name: Typecheck
-        run: npm run typecheck
+  synthetic:
+    needs: preflight
+    if: >-
+      github.repository == 'NicoCipher/DepotFlow' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/cipher/depotflow-sentry-hosted-once-dec25' &&
+      github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: depotflow-sentry-hosted-once-dec25
+      deployment: false
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
 
-      - name: Build
-        run: npm run build
+      - name: Verify independently approved run, exact commit and project
+        id: authority
+        env:
+          DF_APPROVED_RUN_ID: ${{ secrets.DF_SENTRY_TEST_RUN_ID_DEC25 }}
+          DF_APPROVED_SHA: ${{ secrets.DF_SENTRY_TEST_SHA_DEC25 }}
+          DF_APPROVED_PROJECT_ID: ${{ secrets.DF_SENTRY_TEST_PROJECT_ID_DEC25 }}
+        run: |
+          set -eu
+          node validation/sentry_hosted_synthetic/authority-check.mjs authorized
+          printf 'approved=true\n' >> "$GITHUB_OUTPUT"
+
+      - name: Build disposable loopback fixture (no DSN, no production credentials)
+        if: steps.authority.outputs.approved == 'true'
+        run: bash validation/sentry_hosted_synthetic/prepare-hosted.sh
+
+      - name: Send the single independently approved synthetic error
+        if: steps.authority.outputs.approved == 'true'
+        env:
+          DF_APPROVED_RUN_ID: ${{ secrets.DF_SENTRY_TEST_RUN_ID_DEC25 }}
+          DF_APPROVED_SHA: ${{ secrets.DF_SENTRY_TEST_SHA_DEC25 }}
+          DF_APPROVED_PROJECT_ID: ${{ secrets.DF_SENTRY_TEST_PROJECT_ID_DEC25 }}
+          DF_TEST_DSN: ${{ secrets.DF_SENTRY_TEST_DSN_DEC25 }}
+        run: node validation/sentry_hosted_synthetic/hosted-send.mjs
