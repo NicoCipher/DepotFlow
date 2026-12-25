@@ -148,13 +148,13 @@ test("server reporter handles synthetic production failure once and leaves off/e
   const sink: unknown[] = [];
   let builds = 0;
   const env: NodeJS.ProcessEnv = { NODE_ENV: "test", NEXT_RUNTIME: "nodejs" };
-  const reporter = makeServerErrorReporter(dsn => {
+  const reporter = makeServerErrorReporter((dsn, transport) => {
     builds += 1;
-    return createErrorClient(dsn, () => ({
-      send: async value => { sink.push(value); return { statusCode: 200 }; },
-      flush: async () => true,
-    }));
-  }, () => env);
+    return createErrorClient(dsn, transport);
+  }, () => env, () => ({
+    send: async value => { sink.push(value); return { statusCode: 200 }; },
+    flush: async () => true,
+  }));
   await reporter(new Error(secret), "route");
   assert.equal(builds, 0);
   Object.assign(env, { NODE_ENV: "production", DEPOTFLOW_SENTRY_DSN: "https://0123456789abcdef0123456789abcdef@o0.ingest.sentry.io/1" });
@@ -171,4 +171,272 @@ test("server reporter handles synthetic production failure once and leaves off/e
   assert.equal(sink.length, 1);
   assert.ok(!JSON.stringify(sink).includes(secret));
   assert.ok(JSON.stringify(sink).includes("DF_SERVER_ROUTE_ERROR"));
+});
+
+const approvedDsn = "https://0123456789abcdef0123456789abcdef@o0.ingest.sentry.io/1";
+const productionEnv = (): NodeJS.ProcessEnv => ({
+  NODE_ENV: "production", NEXT_RUNTIME: "nodejs", DEPOTFLOW_SENTRY_DSN: approvedDsn,
+});
+
+test("actual SDK transport retains Retry-After and category limits across ephemeral clients", async t => {
+  const { createTransport } = await import("@sentry/node");
+  const { createErrorClient, makeServerErrorReporter } = await import("../lib/monitoring/server.ts");
+  let clock = Date.now();
+  t.mock.method(Date, "now", () => clock);
+  let calls = 0;
+  let transports = 0;
+  const env = productionEnv();
+  const reporter = makeServerErrorReporter(createErrorClient, () => env, options => {
+    transports++;
+    return createTransport(options, async request => {
+      assert.ok(!new TextDecoder().decode(typeof request.body === "string" ? new TextEncoder().encode(request.body) : request.body).includes(secret));
+      calls++;
+      if (calls === 1) return { statusCode: 429, headers: { "retry-after": "120", "x-sentry-rate-limits": null } };
+      if (calls === 2) return { statusCode: 200, headers: { "retry-after": null, "x-sentry-rate-limits": "60:error:project" } };
+      return { statusCode: 200 };
+    });
+  });
+  const report = () => reporter(new Error(secret), "route");
+  await report();
+  env.DEPOTFLOW_SENTRY_DSN = approvedDsn.replace(/\/1$/, "/2");
+  await report();
+  env.DEPOTFLOW_SENTRY_DSN = approvedDsn;
+  await report();
+  assert.equal(calls, 1);
+  clock += 120_000;
+  await report();
+  assert.equal(calls, 2);
+  clock += 59_999;
+  await report();
+  assert.equal(calls, 2);
+  clock += 1;
+  await report();
+  assert.equal(calls, 3);
+  assert.equal(transports, 1);
+});
+
+test("one actual stalled send remains reserved after close timeout, no queue or DSN crossover", async () => {
+  const { createTransport } = await import("@sentry/node");
+  const { createErrorClient, makeServerErrorReporter } = await import("../lib/monitoring/server.ts");
+  const env = productionEnv();
+  let builds = 0, calls = 0;
+  const urls: string[] = [];
+  let release: (() => void) | undefined;
+  const reporter = makeServerErrorReporter((dsn, transport) => {
+    builds++;
+    return createErrorClient(dsn, transport);
+  }, () => env, options => {
+    urls.push(options.url);
+    return createTransport(options, () => {
+      calls++;
+      if (calls > 1) return Promise.resolve({ statusCode: 200 });
+      return new Promise(resolve => { release = () => resolve({ statusCode: 200 }); });
+    });
+  });
+  // The SDK's timeout is unref'ed; a live server naturally keeps the loop alive.
+  const timer = setInterval(() => {}, 50);
+  try {
+    await Promise.all(Array.from({ length: 12 }, () => reporter(new Error(secret), "route")));
+    assert.equal(builds, 1);
+    assert.equal(calls, 1);
+    env.DEPOTFLOW_SENTRY_DSN = approvedDsn.replace(/\/1$/, "/2");
+    await reporter(new Error(secret), "route");
+    assert.equal(builds, 1);
+    assert.equal(calls, 1);
+    assert.ok(release);
+    release();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    env.DEPOTFLOW_SENTRY_DSN = "https://0123456789abcdef0123456789abcdef@foreign.invalid/2";
+    await reporter(new Error(secret), "route");
+    delete env.DEPOTFLOW_SENTRY_DSN;
+    await reporter(new Error(secret), "route");
+    assert.equal(builds, 1);
+    env.DEPOTFLOW_SENTRY_DSN = approvedDsn.replace(/\/1$/, "/2");
+    await reporter(new Error(secret), "route");
+    assert.equal(builds, 1);
+    env.DEPOTFLOW_SENTRY_DSN = approvedDsn;
+    await reporter(new Error(secret), "route");
+    assert.equal(builds, 2);
+    assert.equal(calls, 2);
+    assert.equal(urls.length, 1);
+    assert.ok(urls[0].includes("/api/1/envelope/"));
+  } finally { release?.(); clearInterval(timer); }
+});
+
+test("throwing or rejecting transport never breaks reporter and releases the occupied slot", async () => {
+  const { createErrorClient, makeServerErrorReporter } = await import("../lib/monitoring/server.ts");
+  let calls = 0;
+  const reporter = makeServerErrorReporter(createErrorClient, productionEnv, () => ({
+    send: () => {
+      calls++;
+      if (calls === 1) throw new Error(secret);
+      if (calls === 2) return Promise.reject(new Error(secret));
+      return Promise.resolve({ statusCode: 200 });
+    },
+    flush: async () => true,
+  }));
+  for (let i = 0; i < 3; i++) await assert.doesNotReject(reporter(new Error(secret), "route"));
+  assert.equal(calls, 3);
+});
+
+test("closed reporter transport cannot send again or bypass the current slot", async () => {
+  const { createErrorClient, makeServerErrorReporter } = await import("../lib/monitoring/server.ts");
+  let client: ReturnType<typeof createErrorClient> | undefined;
+  let sends = 0;
+  const reporter = makeServerErrorReporter((dsn, transport) => {
+    client = createErrorClient(dsn, transport);
+    return client;
+  }, productionEnv, () => ({
+    send: async () => { sends++; return { statusCode: 200 }; },
+    flush: async () => true,
+  }));
+  await reporter(new Error(secret), "route");
+  assert.equal(sends, 1);
+  const old = client?.getTransport();
+  assert.ok(old);
+  const headers = { event_id: "a".repeat(32), sent_at: new Date().toISOString() };
+  await old.send([headers, [[{ type: "event" }, {} as never]]]);
+  assert.equal(sends, 1);
+  await reporter(new Error(secret), "route");
+  await old.send([headers, [[{ type: "event" }, {} as never]]]);
+  assert.equal(sends, 2);
+});
+
+test("actual SDK old executor retries reused socket and uses ambient proxy; direct executor does neither", async () => {
+  const { PassThrough } = await import("node:stream");
+  const { makeNodeTransport } = await import("@sentry/node");
+  const { createDirectErrorTransport } = await import("../lib/monitoring/direct-transport.ts");
+  const { Agent } = await import("node:https");
+  const url = "https://o0.ingest.sentry.io/api/1/envelope/?sentry_version=7&sentry_key=0123456789abcdef0123456789abcdef";
+  const options = { url, recordDroppedEvent: () => {} };
+  const envelope = [{ event_id:"a".repeat(32), sent_at: new Date().toISOString() }, [[{ type: "event" }, {} as never]]] as Parameters<ReturnType<typeof makeNodeTransport>["send"]>[0];
+  let attempts = 0;
+  let oldAgent: unknown;
+  const fakeRequest = (opts: { agent: unknown }) => {
+    attempts++;
+    oldAgent = opts.agent;
+    const stream = new PassThrough();
+    Object.assign(stream, { reusedSocket: true });
+    stream.once("finish", () => {
+      stream.emit("error", Object.assign(new Error(secret), { code: "ECONNRESET" }));
+      stream.destroy();
+    });
+    return stream;
+  };
+  const prior = process.env.https_proxy;
+  const noProxy = process.env.no_proxy;
+  try {
+    process.env.https_proxy = "http://proxy.invalid:3128";
+    delete process.env.no_proxy;
+    const old = makeNodeTransport({ ...options, httpModule: { request: fakeRequest } as never });
+    await assert.rejects(Promise.resolve(old.send(envelope)));
+    assert.equal(attempts, 2);
+    assert.equal((oldAgent as object).constructor.name, "HttpsProxyAgent");
+    attempts = 0;
+    const direct = createDirectErrorTransport(approvedDsn, options, fakeRequest as never);
+    await assert.rejects(Promise.resolve(direct.send(envelope)), { message: "Monitoring send unconfirmed" });
+    assert.equal(attempts, 1);
+    assert.ok(oldAgent instanceof Agent);
+  } finally {
+    if (prior === undefined) delete process.env.https_proxy; else process.env.https_proxy = prior;
+    if (noProxy === undefined) delete process.env.no_proxy; else process.env.no_proxy = noProxy;
+  }
+});
+
+test("direct transport validates exact destination, preserves rate headers, never follows redirect", async () => {
+  const { PassThrough } = await import("node:stream");
+  const { createDirectErrorTransport } = await import("../lib/monitoring/direct-transport.ts");
+  const { Agent } = await import("node:https");
+  const url = "https://o0.ingest.sentry.io/api/1/envelope/?sentry_version=7&sentry_key=0123456789abcdef0123456789abcdef";
+  const options = { url, recordDroppedEvent: () => {} };
+  let attempts = 0;
+  const responseHeaders = { location: "https://foreign.invalid/" + secret, "retry-after": "120" };
+  const fakeRequest = (opts: { agent: unknown; hostname: string; rejectUnauthorized: boolean; path: string; method: string }, cb: (response: object) => void) => {
+    attempts++;
+    assert.ok(opts.agent instanceof Agent);
+    assert.equal(opts.hostname, "o0.ingest.sentry.io");
+    assert.equal(opts.rejectUnauthorized, true);
+    assert.equal(opts.path, new URL(url).pathname + new URL(url).search);
+    assert.equal(opts.method, "POST");
+    const request = new PassThrough();
+    request.once("finish", () => {
+      const response = new PassThrough();
+      Object.assign(response, { statusCode: 302, headers: responseHeaders });
+      cb(response);
+      response.once("end", () => request.destroy());
+      response.end(secret);
+    });
+    return request;
+  };
+  for (const wrong of [url.replace("api/1", "api/2"), url.replace("o0.", "o1."), url + "&extra=private", url.replace("https:", "http:")]) {
+    assert.throws(() => createDirectErrorTransport(approvedDsn, { ...options, url: wrong }, fakeRequest as never));
+  }
+  const direct = createDirectErrorTransport(approvedDsn, options, fakeRequest as never);
+  const envelope = [{ event_id:"a".repeat(32), sent_at: new Date().toISOString() }, [[{ type: "event" }, {} as never]]] as Parameters<typeof direct.send>[0];
+  const first = await direct.send(envelope);
+  assert.deepEqual(first, { statusCode: 302, headers: { "retry-after": "120", "x-sentry-rate-limits": null } });
+  assert.ok(!JSON.stringify(first).includes(secret));
+  await direct.send(envelope);
+  assert.equal(attempts, 1);
+  const oversized = createDirectErrorTransport(approvedDsn, options, ((_opts: unknown, cb: (response: object) => void) => {
+    const request = new PassThrough({autoDestroy:false});
+    request.once("finish", () => {
+      const response = new PassThrough();
+      Object.assign(response, { statusCode: 200, headers: {} });
+      cb(response);
+      response.end(Buffer.alloc(65_537));
+    });
+    return request;
+  }) as never);
+  await assert.rejects(Promise.resolve(oversized.send(envelope)), {message:"Monitoring send unconfirmed"});
+});
+
+test("actual client direct executor drains bounded responses, times out and never retries", async () => {
+  const { PassThrough } = await import("node:stream");
+  const { createErrorClient, makeServerErrorReporter } = await import("../lib/monitoring/server.ts");
+  const { createDirectErrorTransport } = await import("../lib/monitoring/direct-transport.ts");
+  let attempts = 0;
+  let outstanding: InstanceType<typeof PassThrough> | undefined;
+  let connected: (() => void) | undefined;
+  const started = new Promise<void>(resolve => { connected = resolve; });
+  const fakeRequest = (_opts: unknown, cb: (response: object) => void) => {
+    attempts++;
+    const request = new PassThrough({autoDestroy:false});
+    request.resume();
+    request.once("finish", () => {
+      if (attempts === 1) {
+        // No response: don't settle before the actual request closes.
+        outstanding = request;
+        connected?.();
+        return;
+      }
+      const res = new PassThrough();
+      Object.assign(res, { statusCode: 200, headers: {} });
+      cb(res);
+      if (attempts === 2) res.end(Buffer.alloc(65_537));
+      else {
+        res.once("end", () => request.destroy());
+        res.end("ok");
+      }
+    });
+    return request;
+  };
+  const reporter = makeServerErrorReporter(createErrorClient, productionEnv,
+    options => createDirectErrorTransport(approvedDsn, options, fakeRequest as never));
+  const timer = setInterval(() => {}, 50);
+  try {
+    const first = reporter(new Error(secret), "route");
+    await started;
+    await first; // caller's shorter close deadline
+    assert.equal(outstanding?.destroyed, false);
+    await reporter(new Error(secret), "route");
+    assert.equal(attempts, 1);
+    await new Promise<void>(resolve => outstanding?.once("close", resolve));
+    await new Promise<void>(resolve => setImmediate(resolve));
+    // Actual deadline destroys the request and releases the slot.
+    assert.equal(outstanding?.destroyed, true);
+    await reporter(new Error(secret), "route"); // bounded oversized body rejected
+    await reporter(new Error(secret), "route"); // normal response still works
+    assert.equal(attempts, 3);
+  } finally { outstanding?.destroy(); clearInterval(timer); }
 });
