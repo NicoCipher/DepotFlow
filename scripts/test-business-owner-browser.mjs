@@ -679,7 +679,10 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
       async select(properties, options) {
         if (properties.join(",") !== "name,tel" || options.multiple !== false) throw Error("Overbroad contact request");
         if (!navigator.userActivation.isActive) throw Error("Missing user activation");
-        if (calls++ === 0) return [];
+        if (calls === 0) { calls++; return []; }
+        if (calls === 1) { calls++; return [{ name: [], tel: [] }]; }
+        if (calls === 2) { calls++; throw new DOMException("Blocked", "NotAllowedError"); }
+        calls++;
         return [{ name: ["E2E opening customer"], tel: ["08000000005", "08000000006"] }];
       },
     } });
@@ -687,10 +690,21 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await page.reload();
   const contactName = customerForm.getByLabel("Customer name", { exact: true });
   const contactPhone = customerForm.getByLabel(/^Phone number(?:\s*\(optional\))?$/);
+  await customerForm.getByRole("button", { name: "Save customer", exact: true }).click();
+  const nameError = customerForm.locator("#setup-customer-name-error");
+  await nameError.waitFor({ state: "visible" });
+  await page.waitForFunction(() => document.activeElement?.id === "setup-customer-name");
+  assert.equal(await contactName.getAttribute("aria-describedby"), "setup-customer-name-error");
   await contactName.fill("Unsaved manual name");
   await contactPhone.fill("08000000009");
   await contactButton.click();
   assert.equal(await contactName.inputValue(), "Unsaved manual name", "Cancel must leave existing input alone");
+  assert.equal(await contactPhone.inputValue(), "08000000009");
+  await contactButton.click();
+  await customerForm.getByRole("status").filter({ hasText: "No contact details shared" }).waitFor();
+  assert.equal(await contactName.inputValue(), "Unsaved manual name");
+  await contactButton.click();
+  await customerForm.getByRole("status").filter({ hasText: "Couldn’t open contacts" }).waitFor();
   assert.equal(await contactPhone.inputValue(), "08000000009");
   await contactButton.click();
   const numberChoice = customerForm.getByRole("group", { name: "Choose a phone number" });
@@ -700,7 +714,27 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   assert.equal(sql("select count(*) from public.customers where name='E2E opening customer'"), "0");
   await page.getByRole("button", { name: "Save customer" }).click();
   console.log("PASS: one contact fills editable customer fields, cancellation leaves input intact, and Save creates the record.");
-  await page.getByRole("link", { name: /Record old balances for E2E opening customer/ }).click();
+  const openingLink = page.getByRole("link", { name: /Record old balances for E2E opening customer/ });
+  await openingLink.waitFor();
+  const duplicatePage = await page.context().newPage();
+  try {
+    await duplicatePage.addInitScript(() => Object.defineProperty(navigator, "contacts", { configurable: true, value: {
+      async select() { return [{ name: ["Same phone, different contact name"], tel: ["08000000006"] }]; },
+    } }));
+    await duplicatePage.goto(APP + depot + "/customers");
+    const duplicateForm = duplicatePage.locator("#add-customer");
+    await duplicateForm.getByRole("button", { name: "Add from contacts" }).click();
+    const matches = duplicateForm.getByRole("region", { name: "Possible matches" });
+    await matches.getByText("Use the existing account if this is the same customer.").waitFor();
+    await matches.getByRole("link", { name: /E2E opening customer/ }).waitFor();
+    assert.equal(await duplicateForm.getByRole("button", { name: "Save as a different customer" }).isDisabled(), true);
+    assert.equal(sql("select count(*) from public.customers where phone='+2348000000006'"), "1");
+    assert.equal(sql("select count(*) from public.customers where name='Same phone, different contact name'"), "0");
+  } finally {
+    await duplicatePage.close();
+  }
+  console.log("PASS: contact picker errors leave inputs editable; a repeat contact offers the existing customer.");
+  await openingLink.click();
   assert.equal(await page.getByLabel("Customer owes depot").inputValue(), "");
   assert.equal(await page.getByLabel("Refundable deposit held").inputValue(), "");
   assert.equal(await page.getByRole("button", { name: "Confirm opening balances" }).isDisabled(), true);
