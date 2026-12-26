@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
@@ -1064,7 +1064,40 @@ try{
  }
  await ownerTotals.getByText("Unpaid on this sale",{exact:true}).locator("xpath=following-sibling::dd[1]").filter({hasText:/^₦0$/}).waitFor();
 
+ // Fail only the membership API in this disposable browser server.
+ // A lookup error must not be mistaken for a missing sale or reveal any data.
+ const unavailableMembership=join(homeTotalsControl,"membership-down");
+ const checkedRecordsUrl=app+recordsPath+"?kind=sale&range=all";
+ const countSalePayments=()=>sql("select count(*) from public.customer_payments where business_id='"+depot+"'");
+ const paymentsBeforeLookup=countSalePayments();
+ try {
+   writeFileSync(unavailableMembership,"fail membership reads here only",{mode:0o600});
+   await p.goto(app+ordinaryReceipt);
+   await p.getByRole("alert").filter({hasText:"Couldn’t load this receipt"}).waitFor();
+   assert.equal(await p.getByRole("table",{name:"Drinks purchased"}).count(),0);
+   assert.equal(readFileSync(join(homeTotalsControl,"membership-failed"),"utf8").trim(),"blocked");
+ } finally { rmSync(unavailableMembership,{force:true}); }
+ await p.getByRole("button",{name:"Try receipt again",exact:true}).click();
+ await p.getByRole("table",{name:"Drinks purchased"}).getByRole("rowheader",{name:expectedDrink,exact:true}).waitFor();
+ assert.equal(new URL(p.url()).pathname,ordinaryReceipt);
+
+ try {
+   writeFileSync(unavailableMembership,"fail membership reads here only",{mode:0o600});
+   await p.goto(checkedRecordsUrl);
+   await p.getByRole("alert").filter({hasText:"Couldn’t load this depot’s records"}).waitFor();
+   assert.equal(await row.count(),0);
+ } finally { rmSync(unavailableMembership,{force:true}); }
+ await p.getByRole("button",{name:"Retry records",exact:true}).click();
+ await p.getByRole("group",{name:"Active record filters",exact:true}).getByText(/Sales/).waitFor();
+ await row.waitFor();
+ assert.equal(await row.getAttribute("href"),ordinaryReceipt);
+ assert.equal(p.url(),checkedRecordsUrl);
+ assert.equal(Number(sql("select count(*) from public.sales where business_id='"+depot+"'")),before+1);
+ assert.equal(countSalePayments(),paymentsBeforeLookup);
+ // A real, successful non-owner lookup must still deny access.
+ assert.equal((await bPage.goto(app+ordinaryReceipt)).status(),404);
  assert.equal((await bPage.goto(app+recordsPath)).status(),404);
+ console.log("PASS: temporary membership lookup failures hide destination data, retry the same receipt and filters, and keep non-owner 404s and write counts intact.");
  const hidden=await clients.get(second).from("sales").select("id").eq("business_id",depot).eq("id",ordinarySale);
  assert.ifError(hidden.error);
  assert.deepEqual(hidden.data,[]);
@@ -1117,7 +1150,22 @@ try{
  }
  await screen.getByRole("checkbox",{name:"Pay previous debt too"}).check();
  await screen.getByLabel("POS for old debt (₦)",{exact:true}).fill("1000");
- await screen.getByRole("button",{name:"Review · Collect ₦14,500",exact:true}).click();
+ const reviewButton=screen.getByRole("button",{name:"Review · Collect ₦14,500",exact:true});
+ const rejectReview=async intercepted=>{
+   const req=intercepted.request();
+   if(req.method()!=="POST"||!req.postDataJSON()?.customerId||req.postDataJSON()?.mode==="balance") return intercepted.fallback();
+   await intercepted.abort();
+ };
+ await p.route(balanceReviewUrl,rejectReview);
+ try {
+   await reviewButton.click();
+   const notice=screen.locator("#payment-review-error");
+   await notice.getByText("Couldn’t continue to review",{exact:true}).waitFor();
+   assert.equal(await notice.getAttribute("role"),"alert");
+   assert.equal(await screen.getByLabel("POS for old debt (₦)",{exact:true}).inputValue(),"1000");
+   assert.equal(Number(sql("select count(*) from public.sales where business_id='"+depot+"'")),before);
+ } finally { await p.unroute(balanceReviewUrl,rejectReview); }
+ await reviewButton.click();
  await screen.getByRole("heading",{name:"Review",exact:true}).waitFor();
  const amounts=screen.getByRole("region",{name:"Collection breakdown"});
  await screen.getByText("Total to collect now",{exact:true})
@@ -1148,6 +1196,9 @@ try{
  const checkSale=interrupted.getByRole("button",{name:"Check Sale",exact:true});
  await checkSale.waitFor();
  await interrupted.getByRole("alert").getByText(/couldn’t confirm if this sale saved/).waitFor();
+ await interrupted.getByRole("alert").getByText("Sale status not confirmed",{exact:true}).waitFor();
+ assert.match(await interrupted.getByRole("alert").innerText(),/collect payment twice/);
+ assert.equal(await screen.getByRole("alert").filter({hasText:/couldn’t confirm (?:if this sale saved|whether this sale was saved)/i}).count(),1);
  assert.equal(await screen.getByRole("button",{name:"Check Sale",exact:true}).count(),1);
  await p.evaluate(()=>window.scrollTo({top:0,behavior:"instant"}));
  await p.waitForFunction(()=>document.documentElement.scrollTop===0);
@@ -1761,7 +1812,17 @@ try{
    await otherType.click();
    assert.equal(await otherTypes.getAttribute("open"),null);
    await returned.getByText("Expected 16",{exact:true}).waitFor();
-   await returned.getByRole("textbox",{name:"Empty bottles · B return bottle",exact:true}).fill("0");
+   const returnBottles=returned.getByRole("textbox",{name:"Empty bottles · B return bottle",exact:true});
+   await returnBottles.fill("1.5");
+   const returnsError=form.locator("#sale-empty-return-error");
+   await returnsError.getByText("Check empty returns",{exact:true}).waitFor();
+   assert.equal(await returnBottles.inputValue(),"1.5");
+   assert.equal(await returnBottles.getAttribute("aria-invalid"),"true");
+   const enterPayment=form.getByRole("button",{name:"Next: Enter payment",exact:true});
+   assert.equal(await enterPayment.isDisabled(),true);
+   assert.equal(await enterPayment.getAttribute("aria-describedby"),"sale-empty-return-error");
+   await returnBottles.fill("0");
+   await returnsError.waitFor({state:"hidden"});
    await returned.getByText("16 fewer than expected",{exact:true}).waitFor();
    await form.getByRole("heading",{name:"Still owed on this sale",exact:true}).waitFor();
    const fewer=returned.getByRole("button",{name:"One fewer B return crate empty crates returned",exact:true});
@@ -1812,6 +1873,22 @@ try{
        return original.call(this,value,...args);
      };
    });
+   await exact.evaluate(() => {
+     window.__depotflowOriginalToBlob = HTMLCanvasElement.prototype.toBlob;
+     HTMLCanvasElement.prototype.toBlob = (callback) => callback(null);
+   });
+   try {
+     await exact.getByRole("button",{name:"Save PNG",exact:true}).click();
+     const imageError=exact.getByRole("alert").filter({hasText:"Couldn’t create the receipt image"});
+     await imageError.waitFor();
+     assert.equal(new URL(await imageError.getByRole("link",{name:"Open verified receipt"}).getAttribute("href"),app).pathname,new URL(publicPage.url()).pathname);
+   } finally {
+     await exact.evaluate(() => {
+       HTMLCanvasElement.prototype.toBlob = window.__depotflowOriginalToBlob;
+       delete window.__depotflowOriginalToBlob;
+     });
+   }
+   console.log("PASS: a failed receipt image offers the same verified receipt link without recording another sale.");
    const download=exact.waitForEvent("download");
    await exact.getByRole("button",{name:/Save PNG|Save image/}).click();
    assert.match((await download).suggestedFilename(),/\.png$/);

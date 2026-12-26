@@ -1,3 +1,4 @@
+import { ReceiptUnavailable } from "./receipt-unavailable";
 import { readDepotIssuedCrateCapability } from "@/lib/businesses/sales-availability";
 import { readIssuedCrateOwnerReceipt } from "@/domain/depot-issued-crate-recovery";
 import { readBareCrateOwnerReceipt } from "@/domain/depot-bare-crate-recovery";
@@ -41,7 +42,8 @@ export default async function BusinessSaleReceiptPage({
   }
 
   const { data: businesses, error: listError } = await supabase.rpc("list_my_businesses_for_setup");
-  if (listError || !businesses?.some((b) =>
+  if (listError) return <ReceiptUnavailable />;
+  if (!businesses?.some((b) =>
     b.business_id === businessId && b.business_status === "active" && b.member_kind === "owner")) {
     notFound();
   }
