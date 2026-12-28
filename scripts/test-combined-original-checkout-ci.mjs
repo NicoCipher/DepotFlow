@@ -131,9 +131,28 @@ try{
  await screen.getByRole("button",{name:"Edit other returns",exact:true}).click();
  await ordinaryReturns.waitFor();
  assert.equal(await nextPayment.isEnabled(),false,"editing invalidates the previous confirmation");
+ // Draft writes run under an asynchronous browser lock. Observe the
+ // entered count before clearing it, and verify the same swap survives.
+ const swapDraftKey="depotflow:depot-sale-drafts:v1:"+sql("select user_id from private.business_memberships where business_id='"+depot+"' and status='active' and member_kind='owner'")+":"+depot;
+ const readSwapDraft=()=>p.evaluate(key=>JSON.parse(localStorage.getItem(key)||"null")?.active,swapDraftKey);
  await ordinaryReturns.getByRole("textbox",{name:"A return crate empty crates"}).fill("1");
+ await p.waitForFunction(key=>{
+   const returns=JSON.parse(localStorage.getItem(key)||"null")?.active?.draft?.emptiesV2;
+   return returns?.completeReturnSet && Object.values(returns.returnedCrates).includes("1");
+ },swapDraftKey);
+ const countedSwap=await readSwapDraft();
+ assert.ok(countedSwap.id);
  await none.click();
+ await screen.getByText("No other empties recorded.",{exact:true}).waitFor();
+ await ordinaryReturns.waitFor({state:"detached"});
+ const clearedSwap=await readSwapDraft();
+ assert.equal(clearedSwap.id,countedSwap.id);
+ assert.deepEqual(clearedSwap.draft.emptiesV2.completeReturnSet,countedSwap.draft.emptiesV2.completeReturnSet);
+ assert.deepEqual(clearedSwap.draft.emptiesV2.returnedCrates,{});
+ assert.deepEqual(clearedSwap.draft.emptiesV2.returnedBottles,{});
+ assert.deepEqual(clearedSwap.draft.emptiesV2.decisions,[]);
  assert.equal(await ordinaryReturns.count(),0,"explicitly no other returns collapses and clears the optional rows");
+ assert.equal(await nextPayment.isEnabled(),true);
  await nextPayment.click();
  await screen.getByRole("button",{name:"Multiple methods",exact:true}).click();
  const methods=screen.getByRole("group",{name:"Select methods received"});
