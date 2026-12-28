@@ -2,7 +2,7 @@ import { isUuid } from "./ids.ts";
 import { previewCheckoutChangeOwed } from "./checkout-change-owed.ts";
 import { previewCheckoutOutgoingCrate } from "./checkout-outgoing-empty-crate.ts";
 import { parseTenderNaira } from "./sale-tenders.ts";
-import { EXACT_CHECKOUT_PRICE_VERSION, LEGACY_BASKET_PRICE_VERSION, type ExactCheckoutPriceVersion } from "./exact-checkout-review.ts";
+import { isExactCheckoutPriceVersion, type ExactCheckoutPriceVersion } from "./exact-checkout-review.ts";
 
 type Payment = Parameters<typeof previewCheckoutChangeOwed>[0];
 type CrateReview = Parameters<typeof previewCheckoutOutgoingCrate>[0];
@@ -82,8 +82,7 @@ export function readConfirmedIssuedCrate(value: unknown): ConfirmedIssuedCrate |
       typeof v.transferReceived !== "string" || !/^\d{1,10}$/.test(v.transferReceived) ||
       typeof v.emptiesKey !== "string" || !v.emptiesKey.startsWith('["owe-empties-this-sale-v1",') ||
       v.emptiesKey.length > 20000 || v.changeStillOwed !== true ||
-      (v.exactPriceVersion!==undefined && v.exactPriceVersion!==EXACT_CHECKOUT_PRICE_VERSION &&
-        v.exactPriceVersion!==LEGACY_BASKET_PRICE_VERSION)) return null;
+      (v.exactPriceVersion!==undefined && !isExactCheckoutPriceVersion(v.exactPriceVersion))) return null;
   return { crateTypeId:v.crateTypeId,pocketCount:v.pocketCount,family:v.family,observedStock:v.observedStock,
     cashReceived:v.cashReceived,transferReceived:v.transferReceived,emptiesKey:v.emptiesKey,changeStillOwed:true,
     ...(v.exactPriceVersion!==undefined ? {exactPriceVersion:v.exactPriceVersion} : {}) };

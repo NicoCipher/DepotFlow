@@ -10,7 +10,7 @@ import { isBlockedRetailDrink } from "@/domain/checkout-retail-reminder";
 import { useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { previewCheckoutChangeOwed } from "@/domain/checkout-change-owed";
 import { originalCheckout, type CheckoutRuntime, type RecoveredCheckoutSale } from "./checkout-runtime";
-import { EXACT_CHECKOUT_PRICE_VERSION, LEGACY_BASKET_PRICE_VERSION } from "@/domain/exact-checkout-review";
+import { LEGACY_BASKET_PRICE_VERSION } from "@/domain/exact-checkout-review";
 import { exactDraftQuote, exactQuantityPreview } from "@/domain/exact-checkout-draft";
 import { WholesaleBottleCounter } from "@/components/wholesale-bottle-counter";
 import { acceptedSaleSellingMode, checkoutPricingIssue, confirmedSaleLineMode, chooseSalePricingMessage, legacyWholesaleLooseMessage, saleLinePricingIssue } from "@/domain/sale-pricing-choice";
@@ -25,7 +25,7 @@ import { ProductImage } from "@/components/product-image";
 import { SaleAddCustomerToggle, SaleCustomerSearch, SaleWalkInButton } from "./sale-customer-controls";
 import { SaleIcon } from "@/components/sale-icon";
 import { SalePriceCheck } from "@/components/sale-price-check";
-import { salePaymentTotals, debtPaymentInputError, paymentReviewIssue, needsClearHiddenOldDebtPayment, splitPaymentFromReceived, oneMethodAmountsFromReceived, returnedCashChange } from "@/domain/sale-payment";
+import { salePaymentTotals, debtPaymentInputError, paymentReviewIssue, needsClearHiddenOldDebtPayment, splitPaymentFromReceived, oneMethodAmountsFromReceived, returnedCashChange, reviewedSaleRemaining } from "@/domain/sale-payment";
 import { allocateSplitTender } from "@/domain/sale-tenders";
 import { allocateMultiTender, emptyMultiAmounts, multiPaymentFromReceived } from "@/domain/multi-tenders";
 import { MultiPaymentPanel } from "./multi-payment-panel";
@@ -144,7 +144,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const priceContract = exactPricing ? "exact" : "legacy";
   const pricingIssue = checkoutPricingIssue(draft, priceContract);
   const exactPriceVersion = runtime.exactPriceVersion ?? LEGACY_BASKET_PRICE_VERSION;
-  const roundPerLine = exactPricing && exactPriceVersion === EXACT_CHECKOUT_PRICE_VERSION;
+  const roundPerLine = exactPricing && exactPriceVersion !== LEGACY_BASKET_PRICE_VERSION;
   const walkIn = scope.kind === "depot" && draft.customerId === WALK_IN;
   const splitEnabled = runtime.splitEnabled && !walkIn;
   const multiEnabled = runtime.multiEnabled && !walkIn;
@@ -819,6 +819,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     try { return salePaymentTotals(total, Number(reviewSalePaid), oldDebtAmount ?? 0, Number(draft.oldDebtPaid)); }
     catch { return null; }
   })();
+  const reviewRemaining = paymentBreakdown && !saveUncertain ? reviewedSaleRemaining(reviewTotal, draft.paid) : null;
   const collectTotal=paymentBreakdown&&depotDeposit.state!=="blocked"
     ? scope.kind==="shop" ? paymentBreakdown.collectNow
       : sharedCheckoutCollectTotal(Number(reviewSalePaid),Number(draft.oldDebtPaid),depotDeposit.state==="ready"?depotDeposit.amount:0)
@@ -2906,6 +2907,15 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 <dt>Paid toward today&apos;s sale</dt>
                 <dd className="font-semibold">{formatNaira(Number(draft.paid))}</dd>
               </div>
+              {reviewRemaining !== null && (!walkIn || reviewRemaining === 0) && (
+                <div className={`flex justify-between gap-3 border-b border-stone-200 py-3 ${reviewRemaining > 0 ? "text-amber-950" : ""}`}>
+                  <dt className="font-semibold">Still owed on this sale</dt>
+                  <dd className="text-right">
+                    <span className="block font-bold tabular-nums">{formatNaira(reviewRemaining)}</span>
+                    {reviewRemaining > 0 && !runtime.readOnly && <button type="button" className="quiet-link mt-1 min-h-11" onClick={() => update({ step: "payment" })}>Edit amount received</button>}
+                  </dd>
+                </div>
+              )}
               {Number(draft.oldDebtPaid) > 0 && (
                 <div className="flex justify-between gap-3 border-b border-stone-200 py-3">
                   <dt>Paid toward previous debt</dt>
