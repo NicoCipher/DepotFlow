@@ -1,6 +1,6 @@
 import type { DraftLine, SaleProduct, SaleQuantity } from "./sale-builder.ts";
-import { reviewExactCheckout, EXACT_CHECKOUT_PRICE_VERSION, LEGACY_BASKET_PRICE_VERSION, type ExactCheckoutPriceVersion } from "./exact-checkout-review.ts";
-import { quoteExactCheckoutLine, settleExactCheckoutQuote, settlePerLineCheckoutQuote } from "./exact-checkout-price.ts";
+import { reviewExactCheckout, EXACT_CHECKOUT_PRICE_VERSION, settleCheckoutQuoteForVersion, type ExactCheckoutPriceVersion } from "./exact-checkout-review.ts";
+import { quoteExactCheckoutLine } from "./exact-checkout-price.ts";
 import { toBottles, validateStock } from "./quantity.ts";
 
 export type CheckoutPriceMode = "wholesale" | "retail";
@@ -24,8 +24,7 @@ export function exactDraftQuote(lines: readonly DraftLine[], catalogue?: readonl
 }
 
 export function exactQuantityPreview(product: SaleProduct, quantity: SaleQuantity, mode: CheckoutPriceMode, version: ExactCheckoutPriceVersion = EXACT_CHECKOUT_PRICE_VERSION) {
-  const settle = version === LEGACY_BASKET_PRICE_VERSION ? settleExactCheckoutQuote : settlePerLineCheckoutQuote;
-  const quote=settle([quoteExactCheckoutLine(product,quantity,mode)]);
+  const quote=settleCheckoutQuoteForVersion([quoteExactCheckoutLine(product,quantity,mode)],version);
   const size=product.bottles_per_crate;
   const totalBottles=toBottles(quantity.crates+(quantity.eighths?quantity.eighths/8:quantity.fraction/4),size,quantity.bottles);
   if(product.available===null) throw new Error("Stock has not been counted for this drink yet.");

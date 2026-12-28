@@ -4,7 +4,7 @@ import { useState } from "react";
 import { SaleIcon } from "./sale-icon";
 import { formatNaira } from "@/domain/products";
 import {
-  emptyMultiAmounts, multiPaymentFromReceived, paymentMethods,
+  emptyMultiAmounts, multiPaymentFromReceived, multiSaleUnpaid, paymentMethods,
   type MultiMethodAmounts,
 } from "@/domain/multi-tenders";
 import type { SaleTenderMethod } from "@/domain/sale-tenders";
@@ -15,9 +15,10 @@ const labels: Record<SaleTenderMethod, string> = {
 };
 
 export function MultiPaymentPanel({
-  draft, saleTotal, oldDebt, oldDebtError, onRetryDebt, update, onUseSingle,
+  draft, saleTotal, oldDebt, oldDebtError, onRetryDebt, update, onUseSingle, confirmedChangeOwed,
 }: {
   draft: SaleDraft;
+  confirmedChangeOwed?: number;
   saleTotal: number | undefined;
   oldDebt: number | null;
   oldDebtError: string;
@@ -34,6 +35,7 @@ export function MultiPaymentPanel({
     methods, received: draft.multiReceived, towardOldDebt: draft.multiOldDebt,
     saleTotal, verifiedOldDebt: oldDebt,
   });
+  const saleUnpaid = confirmedChangeOwed ? 0 : multiSaleUnpaid(saleTotal, preview);
   const received = methods.reduce((sum, m) => sum + (Number(draft.multiReceived[m]) || 0), 0);
   const payingOld = methods.reduce((sum, m) => sum + (Number(draft.multiOldDebt[m]) || 0), 0);
   const hasOldDebtAllocation = draft.oldDebtPaid !== "0" ||
@@ -46,6 +48,7 @@ export function MultiPaymentPanel({
     });
     update({
       multiMethods: methodsNext, multiReceived: amounts, multiOldDebt: debt,
+      ...(draft.issuedCrate!==undefined?{issuedCrate:undefined}:{}),
       // Invalid inputs stay editable, but cannot produce a new financial
       // allocation or advance to Review.
       ...(entry.salePaid !== null && entry.oldDebtPaid !== null
@@ -88,6 +91,7 @@ export function MultiPaymentPanel({
     // even if the remaining received money temporarily exceeds this sale.
     // The invalid excess still blocks Review until the cashier corrects it.
     update({ multiOldDebt: nextOld, oldDebtPaid: "0",
+      ...(draft.issuedCrate!==undefined?{issuedCrate:undefined}:{}),
       paid: entry.salePaid !== null ? String(entry.salePaid) : "0" });
     setPayPrevious(false);
     setConfirmStopDebt(false);
@@ -143,7 +147,11 @@ export function MultiPaymentPanel({
         <span className="text-sm text-stone-600">Total received</span>
         <strong className="text-lg font-bold tabular-nums">{Number.isSafeInteger(received) && received >= 0 ? formatNaira(received) : "Check amounts"}</strong>
       </div>
-      {preview.issue && <p role="alert" className="mt-2 rounded-lg bg-amber-50 p-2 text-sm text-amber-950">{preview.issue}</p>}
+      <div className="mt-2 flex min-h-11 items-center justify-between gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-950" role="status">
+        <span className="font-semibold">Left to pay for today’s drinks</span>
+        <strong className="text-right tabular-nums">{saleUnpaid === null ? "Check allocation" : formatNaira(saleUnpaid)}</strong>
+      </div>
+      {!confirmedChangeOwed && preview.issue && <p role="alert" className="mt-2 rounded-lg bg-amber-50 p-2 text-sm text-amber-950">{preview.issue}</p>}
       {singleMethod.length === 1 && methods.filter(m => Number(draft.multiReceived[m]) > 0).length === 1 && (
         <button type="button" className="mt-2 min-h-11 text-sm font-semibold text-emerald-900 underline underline-offset-2"
           onClick={() => onUseSingle(singleMethod[0])}>Only {labels[singleMethod[0]]} received? Use one method</button>

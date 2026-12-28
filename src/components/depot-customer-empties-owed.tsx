@@ -1,6 +1,8 @@
+import type { CustomerMoneyPosition } from "@/domain/customer-money-position";
 import { createClient } from "@/lib/supabase/server";
 import Link from "next/link";
-import { CustomerBalanceDetail } from "@/components/customer-account-ui";
+import { type ReactNode } from "react";
+import { CustomerAccountBalances, CustomerBalanceDetail } from "@/components/customer-account-ui";
 import { CustomerPickupSettlement } from "@/components/customer-pickup-settlement";
 import { readCustomerPickupHistory } from "@/domain/customer-return-history";
 import { formatBusinessDate } from "@/domain/sales";
@@ -9,12 +11,13 @@ import { customerEmptiesRpc } from "@/lib/depot/customer-empties-access";
 const maxRows = 200;
 const number = new Intl.NumberFormat("en-NG");
 
-export async function DepotCustomerEmptiesOwed({ businessId, customerId, initiallyOpen = false, account = false, includeHistory = false }: {
+export async function DepotCustomerEmptiesOwed({ businessId, customerId, initiallyOpen = false, account = false, includeHistory = false, overview }: {
   businessId: string;
   customerId: string;
   initiallyOpen?: boolean;
   account?: boolean;
   includeHistory?: boolean;
+  overview?: { money: number | null; moneyUnavailable?: boolean; moneyPosition?: CustomerMoneyPosition; moneyDetails?: ReactNode };
 }) {
   const supabase = await createClient();
   const [bottles, crates, intakeHistory] = await Promise.all([
@@ -32,6 +35,11 @@ export async function DepotCustomerEmptiesOwed({ businessId, customerId, initial
 
   if (bottles.error || crates.error || !bottles.data || !crates.data ||
       bottles.data.length > maxRows || crates.data.length > maxRows) {
+    if (overview) return <div className="space-y-2">
+      <CustomerAccountBalances money={overview.money} moneyUnavailable={overview.moneyUnavailable} moneyPosition={overview.moneyPosition} crates={null} bottles={null}
+        breakdown={{money: overview.moneyDetails}}/>
+      <p role="status" className="text-sm text-[var(--review-muted)]">The full empties balance couldn’t load. Don’t treat it as zero.</p>
+    </div>;
     if (account) return <CustomerBalanceDetail icon="crate" label="Empties owed" value="Unavailable">
       The full empties balance couldn’t load. Don’t treat it as zero.
     </CustomerBalanceDetail>;
@@ -53,18 +61,15 @@ export async function DepotCustomerEmptiesOwed({ businessId, customerId, initial
     totalCrates && `${number.format(totalCrates)} ${totalCrates === 1 ? "crate" : "crates"}`,
   ].filter(Boolean).join(" · ");
 
-  return <CustomerBalanceDetail icon="crate" label="Empties owed" initiallyOpen={initiallyOpen}
-    value={hasDebt ? summary : "No empties owed"}>
-    {hasBreakdown && <>
-      {bottles.data.length > 0 && <section aria-label="Bottles owed">
+  const bottlesDetails = bottles.data.length > 0 && <section aria-label="Bottles owed">
         <h3 className="text-xs font-semibold text-[var(--review-muted)]">Bottles owed</h3>
         <ul className="divide-y divide-[var(--rule)]">
           {bottles.data.map(row => <li key={row.bottle_type} className="flex items-center justify-between gap-3 py-2 text-sm">
             <span className="break-words">{row.bottle_type}</span><strong className="tabular-nums">{number.format(row.quantity)}</strong>
           </li>)}
         </ul>
-      </section>}
-      {crates.data.length > 0 && <section aria-label="Crates owed">
+      </section>;
+  const cratesDetails = crates.data.length > 0 && <section aria-label="Crates owed">
         <h3 className="text-xs font-semibold text-[var(--review-muted)]">Crates owed</h3>
         <ul className="divide-y divide-[var(--rule)]">
           {crates.data.map(row => <li key={row.crate_type_id} className="flex items-center justify-between gap-3 py-2 text-sm">
@@ -72,7 +77,8 @@ export async function DepotCustomerEmptiesOwed({ businessId, customerId, initial
             <strong className="tabular-nums">{number.format(row.quantity)}</strong>
           </li>)}
         </ul>
-      </section>}
+      </section>;
+  const returnHistory = <>
       {lastLinked?.linkedSettlement && <section aria-label="Settled with an earlier pickup" className="space-y-1">
         <h3 className="text-xs font-semibold text-[var(--review-muted)]">
           Saved pickup · {formatBusinessDate(lastLinked.businessDate)}
@@ -82,6 +88,16 @@ export async function DepotCustomerEmptiesOwed({ businessId, customerId, initial
       {historyUnavailable && <p role="status">Pickup history couldn’t load.</p>}
       {Boolean(history?.length) && <Link className="depot-flow-control min-h-11 text-sm underline underline-offset-2"
         href={`/businesses/${businessId}/customers/${customerId}/returns/receive?view=history#previous-returns`}>Previous returns</Link>}
-    </>}
+  </>;
+  if (overview) return <div className="space-y-2">
+    <CustomerAccountBalances money={overview.money} moneyUnavailable={overview.moneyUnavailable} moneyPosition={overview.moneyPosition}
+      crates={totalCrates} bottles={totalBottles}
+      breakdown={{money: overview.moneyDetails, crate: cratesDetails, bottle: bottlesDetails}}/>
+    {(lastLinked || historyUnavailable || Boolean(history?.length)) && returnHistory}
+  </div>;
+
+  return <CustomerBalanceDetail icon="crate" label="Empties owed" initiallyOpen={initiallyOpen}
+    value={hasDebt ? summary : "No empties owed"}>
+    {hasBreakdown && <>{bottlesDetails}{cratesDetails}{returnHistory}</>}
   </CustomerBalanceDetail>;
 }

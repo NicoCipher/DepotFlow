@@ -6,6 +6,7 @@ export type DepotCrateSellingPrice = {
   size: string | null;
   price: number | null;
   revision: string | null;
+  needsFirstPrice?: boolean;
 };
 
 function savedPrice(value: unknown): value is number {
@@ -19,14 +20,15 @@ export function readDepotCrateSellingPrices(json: unknown): DepotCrateSellingPri
   const ids = new Set<string>();
   for (const value of json) {
     if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-    const { id, name, size, price, revision } = value as Record<string, unknown>;
+    const { id, name, size, price, revision, needsFirstPrice } = value as Record<string, unknown>;
     if (typeof id !== "string" || !isUuid(id) || ids.has(id) ||
       typeof name !== "string" || !name.trim() ||
       (size !== null && typeof size !== "string") ||
       (price !== null && !savedPrice(price)) ||
+      (needsFirstPrice !== undefined && typeof needsFirstPrice !== "boolean") ||
       (revision !== null && (typeof revision !== "string" || !isUuid(revision)))) return null;
     ids.add(id);
-    records.push({ id, name, size, price, revision });
+    records.push({ id, name, size, price, revision, ...(needsFirstPrice === undefined ? {} : { needsFirstPrice }) });
   }
   return records;
 }

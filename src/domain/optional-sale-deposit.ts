@@ -1,0 +1,57 @@
+import { checkoutDeposit, type CheckoutDepositRates } from "./checkout-deposit.ts";
+import { isUuid } from "./ids.ts";
+import { hasUnmatchedSaleEmpties, type EmptiesMatchResult } from "./sale-empties.ts";
+
+type ChoiceInput = {
+  enabled: boolean;
+  businessId: string;
+  draftId: string;
+  customerId: string;
+  businessDate: string;
+  depositRequired: boolean;
+  empties: EmptiesMatchResult;
+  rates: CheckoutDepositRates | null;
+};
+
+type Choice = { selectionKey: string; amount: number; revision: number };
+
+// A one-off choice follows this exact sale and shortfall, not a customer's
+// future purchases. The server must still quote against current depot rates.
+export function optionalSaleDepositOffer(input: ChoiceInput): Choice | null {
+  const { enabled, businessId, draftId, customerId, businessDate, depositRequired, empties, rates } = input;
+  if (!enabled || depositRequired ||
+      ![businessId, draftId, customerId].every(isUuid) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(businessDate) ||
+      !empties.hasShortage || hasUnmatchedSaleEmpties(empties) ||
+      empties.lines.length > 100) return null;
+  const quote = checkoutDeposit(true, empties, rates);
+  if (quote.state !== "ready") return null;
+  const shortfall = empties.lines.filter(line=>line.cratesOwed || line.bottlesOwed)
+    .map(line=>[line.productId,line.crateTypeId,line.bottleType,line.cratesOwed,line.bottlesOwed]);
+  const selectionKey = JSON.stringify([
+    "optional-sale-deposit-v1", businessId, draftId, customerId, businessDate,
+    quote.revision, quote.amount, shortfall,
+  ]);
+  return {selectionKey, amount:quote.amount, revision:quote.revision};
+}
+
+export function confirmOptionalSaleDeposit(current: Choice | null, selectionKey: string | null | undefined) {
+  if (selectionKey === undefined) return {status:"not-chosen"} as const;
+  if (!current || !selectionKey || current.selectionKey !== selectionKey) return {status:"recheck"} as const;
+  return {status:"optional", amount:current.amount, revision:current.revision} as const;
+}
+
+export function optionalDepositPilotEnabled(businessId: unknown, configuredDepot: unknown): boolean {
+  return typeof businessId === "string" && typeof configuredDepot === "string" &&
+    isUuid(businessId) && isUuid(configuredDepot) && businessId === configuredDepot;
+}
+
+export function oweEmptiesForSaleOffer(input: Omit<ChoiceInput,"rates"|"depositRequired">) {
+  const {enabled,businessId,draftId,customerId,businessDate,empties}=input;
+  if (!enabled || ![businessId,draftId,customerId].every(isUuid) ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(businessDate) ||
+    !empties.hasShortage || empties.lines.length>100 || hasUnmatchedSaleEmpties(empties)) return null;
+  const shortfall=empties.lines.filter(line=>line.cratesOwed||line.bottlesOwed)
+    .map(line=>[line.productId,line.crateTypeId,line.bottleType,line.cratesOwed,line.bottlesOwed]);
+  return JSON.stringify(["owe-empties-this-sale-v1",businessId,draftId,customerId,businessDate,shortfall]);
+}

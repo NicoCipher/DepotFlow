@@ -3,7 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { depotSalesReadiness } from "@/lib/businesses/sales-availability";
 import { loadDepotCheckoutCatalogue } from "@/lib/businesses/checkout-catalogue";
 import { parseLimitedJson,RequestBodyTooLarge } from "@/domain/limited-json";
-import { reviewSharedDepotCheckout } from "@/domain/shared-depot-review";
+import { previewSharedDepotBalance,reviewSharedDepotCheckout } from "@/domain/shared-depot-review";
 import { saleReviewMissingUserResponse } from "@/domain/sale-errors";
 import { isUuid } from "@/domain/ids";
 
@@ -32,23 +32,30 @@ export async function POST(req:NextRequest,{params}:{params:Promise<{businessId:
       !("sessionOwnerId" in body)||typeof body.sessionOwnerId!=="string"||!isUuid(body.sessionOwnerId)||
       !("customerId" in body)||(body.customerId!==null&&(typeof body.customerId!=="string"||!isUuid(body.customerId))))
       return respond({error:"Check the selected account and customer.",code:"customer_invalid"},400);
-    const result=await reviewSharedDepotCheckout(user.id,{businessId,sessionOwnerId:body.sessionOwnerId},body.customerId,{
+    const mode="mode" in body?body.mode:"review";
+    if(mode!=="review"&&(mode!=="balance"||body.customerId===null))
+      return respond({error:"Choose a current customer.",code:"customer_invalid"},400);
+    const scope={businessId,sessionOwnerId:body.sessionOwnerId};
+    const deps={
       memberships:async()=>{
         const {data,error}=await supabase.rpc("list_my_businesses_for_setup");
         return error?null:data;
       },
-      readiness:async depot=>await depotSalesReadiness(supabase,depot)==="ready",
-      catalogue:async depot=>{
+      readiness:async (depot:string)=>await depotSalesReadiness(supabase,depot)==="ready",
+      catalogue:async (depot:string)=>{
         const latest=await loadDepotCheckoutCatalogue(supabase,depot);
         return latest.kind==="ready"?{catalog:latest.catalog,depositRates:latest.depositRates}:null;
       },
-      balance:async(depot,customer)=>{
+      balance:async(depot:string,customer:string)=>{
         const {data,error}=await supabase.rpc("owner_checkout_previous_balance",{
           p_business_id:depot,p_customer_id:customer,
         });
         return error?null:data;
       },
-    });
+    };
+    const result=mode==="balance"&&body.customerId!==null
+      ? await previewSharedDepotBalance(user.id,scope,body.customerId,deps)
+      : await reviewSharedDepotCheckout(user.id,scope,body.customerId,deps);
     return respond(result.data,result.status);
   } catch {
     return respond({error:"Could not check this depot’s checkout. Try again.",code:"network_error"},503);

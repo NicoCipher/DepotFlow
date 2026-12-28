@@ -1,0 +1,144 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+
+export async function checkMultiBareCratePhone({
+  env,sql,app,second,secondOwner,foreignOwner,phone,form,drink,customer,pickPrice,
+}) {
+  if (env.GITHUB_ACTIONS!=="true" || env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY!=="I_VERIFY_DISPOSABLE_LOOPBACK_ONLY"
+    || env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE!=="I_VERIFY_SYNTHETIC_WRITES_ONLY"
+    || env.DB_URL!=="postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+    || app!=="http://127.0.0.1:3000" || second!=="a7300000-0000-4000-9000-000000000002"
+    || drink!=="a7300000-0000-4000-9000-00000000d912" || customer!=="a7300000-0000-4000-9000-00000000d913")
+    throw new Error("Four-crate phone proof requires exact disposable fixtures.");
+  const parts=["atomic-candidate.sql","signed-guard-fixture.sql","owner-entry.sql"].map(file=>{
+    const raw=readFileSync(new URL(file,import.meta.url),"utf8");
+    return raw.replace(/^begin;$/m,"").replace(/^commit;\s*$/m,"");
+  });
+  sql("begin;\n"+parts.join("\n")+"\nnotify pgrst, 'reload schema';\ncommit;");
+  let ready;
+  for(let trial=0;trial<12;trial++){
+    ready=await secondOwner.rpc("owner_bare_crate_checkout_available",{p_business_id:second});
+    if(!ready.error&&ready.data===true) break;
+    await delay(250);
+  }
+  assert.ifError(ready?.error);
+  assert.equal(ready?.data,true);
+  const outside=await foreignOwner.rpc("owner_bare_crate_checkout_available",{p_business_id:second});
+  assert.ifError(outside.error);
+  assert.equal(outside.data,false);
+  const foreignRequest="a7300000-0000-4000-9000-00000000d929";
+  const denied=await foreignOwner.rpc("owner_save_checkout_split_with_bare_crates",{
+    p_business_id:second,p_request_id:foreignRequest,p_customer_id:customer,
+    p_business_date:"2026-01-01",p_paid:0,p_lines:[],p_returned_crates:[],
+    p_returned_bottles:[],p_tenders:[],p_selection:[],p_owes_empties:false,
+  });
+  assert.equal(denied.error?.code,"42501");
+  const hidden=await foreignOwner.rpc("owner_check_checkout_split_with_bare_crates",{
+    p_business_id:second,p_request_id:foreignRequest,
+  });
+  assert.ifError(hidden.error);
+  assert.deepEqual(hidden.data,{status:"unknown"});
+
+  const packedType="a7300000-0000-4000-9000-00000000d911";
+  const types=[
+    [packedType,"Second Test Crate","NBL",12],
+    ["a7300000-0000-4000-9000-00000000d921","Fixture IB 20","IB",20],
+    ["a7300000-0000-4000-9000-00000000d923","Fixture Guinness 12","Guinness",12],
+    ["a7300000-0000-4000-9000-00000000d924","Fixture Guinness 24","Guinness",24],
+  ];
+  sql(`begin;
+    alter table public.crate_types disable trigger legacy_scope_business_write;
+    alter table public.empty_crate_stock disable trigger legacy_scope_business_write;
+    alter table public.stock disable trigger legacy_scope_business_write;
+    insert into public.crate_types (id,business_id,name,empty_family,pocket_count) values
+      ${types.slice(1).map(([id,name,family,pockets])=>"('"+id+"','"+second+"','"+name+"','"+family+"',"+pockets+")").join(",")};
+    insert into public.empty_crate_stock (business_id,crate_type_id,crate_type,quantity) values
+      ${types.map(([id,name])=>"('"+second+"','"+id+"','"+name+"',5)").join(",")}
+      on conflict (crate_type_id) do update set quantity=excluded.quantity;
+    update public.stock set total_bottles=12 where business_id='${second}' and product_id='${drink}' and total_bottles=0;
+    alter table public.crate_types enable trigger legacy_scope_business_write;
+    alter table public.empty_crate_stock enable trigger legacy_scope_business_write;
+    alter table public.stock enable trigger legacy_scope_business_write;
+    commit;`);
+  const before=Number(sql(`select count(*) from public.sales where business_id='${second}'`));
+  const deposits=Number(sql(`select count(*) from private.sale_deposit_liabilities where business_id='${second}'`));
+  const priorOwed=new Map(JSON.parse(sql(`select coalesce(json_agg(json_build_array(crate_type_id,quantity)),'[]'::json)
+    from public.crate_obligations where business_id='${second}' and customer_id='${customer}'`)));
+  assert.equal(priorOwed.get(packedType),2,"the two preceding signed cases left two crates owed");
+  const route="/businesses/"+second+"/sales";
+  await phone.goto(app+route);
+  await form.getByRole("button",{name:/^Second Empties Customer\b/}).click();
+  await pickPrice(form,"Wholesale");
+  await form.getByRole("list",{name:"Available drinks to choose"})
+    .getByRole("button",{name:/^Second Depot Test Drink 60 cl\b/}).click();
+  await form.getByLabel(/Whole crates/).fill("1");
+  await form.getByRole("button",{name:"Add to sale",exact:true}).click();
+  await form.getByRole("button",{name:"Next: Empty returns",exact:true}).click();
+  await form.getByRole("button",{name:"All returned",exact:true}).click();
+  await form.getByRole("button",{name:"Next: Enter payment",exact:true}).click();
+  await form.getByRole("button",{name:"Multiple methods",exact:true}).click();
+  const methods=form.getByRole("group",{name:"Select methods received"});
+  for(const [method,amount] of [["Cash",2500],["Transfer",3500]]){
+    const option=methods.getByRole("button",{name:method,exact:true});
+    if(await option.getAttribute("aria-pressed")!=="true") await option.click();
+    await form.getByLabel(method+" received (₦)",{exact:true}).fill(String(amount));
+  }
+  const picker=form.getByRole("region",{name:"Extra empty crates going out",exact:true});
+  for(const [id,name] of types){
+    await picker.getByLabel("Add a crate type",{exact:true}).selectOption(id);
+    assert.equal(await picker.getByRole("spinbutton",{name:"Quantity · "+name,exact:true}).inputValue(),"1");
+  }
+  assert.equal(await picker.getByRole("spinbutton").count(),4);
+  await form.getByRole("button",{name:/^Review · Collect /}).click();
+  const review=form.getByRole("region",{name:"Extra empty crates owed",exact:true});
+  for(const [,name] of types) await review.getByText(new RegExp(name)).waitFor();
+  assert.equal(await review.getByRole("listitem").count(),4);
+  await form.getByRole("button",{name:"Continue to save",exact:true}).click();
+
+  let dropped=false;
+  const atSale=url=>url.pathname===route;
+  await phone.route(atSale,async intercepted=>{
+    const req=intercepted.request();
+    if(dropped||req.method()!=="POST"||!req.headers()["next-action"]) return intercepted.continue();
+    dropped=true;
+    assert.equal((await intercepted.fetch()).status(),200);
+    await intercepted.abort();
+  });
+  const failed=phone.waitForEvent("requestfailed",{predicate:req=>
+    new URL(req.url()).pathname===route&&req.method()==="POST"&&Boolean(req.headers()["next-action"])});
+  await form.getByRole("button",{name:"Confirm & save sale",exact:true}).click();
+  await failed;
+  await phone.unroute(atSale);
+  await form.getByRole("region",{name:"Check interrupted sale",exact:true})
+    .getByRole("button",{name:"Check Sale",exact:true}).click();
+  await form.getByRole("heading",{name:"Sale already recorded",exact:true}).waitFor();
+  await form.getByRole("link",{name:"View original receipt",exact:true}).click();
+  const saved=phone.getByRole("region",{name:"Saved extra empty crates",exact:true});
+  await saved.waitFor();
+  assert.equal(await saved.getByRole("listitem").count(),4);
+  const recorded=JSON.parse(sql(`select json_build_object(
+    'count',(select count(*) from public.sales where business_id='${second}'),
+    'depositCount',(select count(*) from private.sale_deposit_liabilities where business_id='${second}'),
+    'salePaid',(select s.paid_amount from public.sales s join private.checkout_bare_crate_receipts r on r.sale_id=s.id where r.business_id='${second}'),
+    'payment',(select tenders from private.checkout_bare_crate_receipts where business_id='${second}'),
+    'crates',(select json_agg(json_build_array(l.crate_type_id,e.quantity,o.quantity,l.returned_same_type) order by l.crate_type_id)
+      from private.checkout_bare_crate_lines l join private.checkout_bare_crate_receipts r on r.sale_id=l.sale_id
+      join public.empty_crate_stock e on e.business_id=r.business_id and e.crate_type_id=l.crate_type_id
+      join public.crate_obligations o on o.business_id=r.business_id and o.customer_id=r.customer_id and o.crate_type_id=l.crate_type_id
+      where r.business_id='${second}')
+  )`));
+  assert.deepEqual(recorded,{
+    count:before+1,depositCount:deposits,salePaid:6000,
+    payment:[{method:"cash",amount:2500},{method:"transfer",amount:3500}],
+    crates:types.map(([id])=>[id,id===packedType?5:4,(priorOwed.get(id)??0)+1,id===packedType?1:0]),
+  });
+  const recordedRequest=sql(`select request_id from private.checkout_bare_crate_receipts where business_id='${second}'`);
+  assert.match(recordedRequest,/^[0-9a-f-]{36}$/);
+  const foreignReceipt=await foreignOwner.rpc("owner_check_checkout_split_with_bare_crates",{
+    p_business_id:second,p_request_id:recordedRequest,
+  });
+  assert.ifError(foreignReceipt.error);
+  assert.deepEqual(foreignReceipt.data,{status:"unknown"});
+  console.log("PASS: signed phone selected four separate empty crate types, posted distinct return and issue movements once, preserved both tenders, and recovered the complete receipt.");
+}
