@@ -64,7 +64,7 @@ assert.equal((await attemptClosed()).error?.code,"42501");
 assert.equal(count(),"0");
 sql(`insert into private.empty_crate_count_screen_gate(business_id,enabled) values('${depot}',true)`);
 
-const child=spawn(process.execPath,["node_modules/next/dist/bin/next","dev","--webpack","--hostname","127.0.0.1","--port","3000"],{stdio:"inherit",env});
+const child=spawn(process.execPath,["node_modules/next/dist/bin/next","dev","--hostname","127.0.0.1","--port","3000"],{stdio:"inherit",env});
 let browser;
 try{
   let ready=false;
