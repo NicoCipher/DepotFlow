@@ -842,6 +842,8 @@ try{
  }
  const ordinaryTotal="₦"+ordinaryPrice.toLocaleString("en-NG");
  await screen.getByRole("button",{name:"Review · Collect "+ordinaryTotal,exact:true}).click();
+ await screen.getByText("Still owed on this sale",{exact:true}).locator("xpath=following-sibling::dd[1]").getByText("₦0",{exact:true}).waitFor();
+ assert.equal(await screen.getByRole("button",{name:"Edit amount received",exact:true}).count(),0);
  const normalBreakdown=screen.getByRole("region",{name:"Collection breakdown"});
  assert.equal(await normalBreakdown.getByLabel("How was the deposit paid?").count(),0);
  await assertActionInView(screen.getByRole("button",{name:"Continue to save",exact:true}));
@@ -1119,6 +1121,23 @@ try{
  await screen.getByLabel("POS for old debt (₦)",{exact:true}).fill("1000");
  await screen.getByRole("button",{name:"Review · Collect ₦14,500",exact:true}).click();
  await screen.getByRole("heading",{name:"Review",exact:true}).waitFor();
+ const remainingToday=screen.getByText("Still owed on this sale",{exact:true}).locator("xpath=following-sibling::dd[1]");
+ await remainingToday.getByText("₦500",{exact:true}).waitFor();
+ await screen.getByText("Paid toward previous debt",{exact:true}).locator("xpath=following-sibling::dd[1]").getByText("₦1,000",{exact:true}).waitFor();
+ const editState=()=>sql(`select json_build_array(
+   (select count(*) from public.sales where business_id='${depot}'),
+   (select count(*) from public.customer_payments where business_id='${depot}'),
+   (select count(*) from public.stock_movements where business_id='${depot}'),
+   (select count(*) from public.sale_tender_legs l join public.sales s on s.id=l.sale_id where s.business_id='${depot}'))`);
+ const beforeEdit=editState();
+ await remainingToday.getByRole("button",{name:"Edit amount received",exact:true}).click();
+ for(const [method,value] of [["Cash","3500"],["POS","2500"],["Transfer","2500"]])
+   assert.equal(await screen.getByLabel(method+" received (₦)",{exact:true}).inputValue(),value);
+ assert.equal(await screen.getByLabel("POS for old debt (₦)",{exact:true}).inputValue(),"1000");
+ await screen.getByRole("button",{name:"Review · Collect ₦14,500",exact:true}).click();
+ await remainingToday.getByText("₦500",{exact:true}).waitFor();
+ assert.equal(editState(),beforeEdit,"Editing reviewed money must not write a sale, tender or stock movement");
+ console.log("PASS: partial Review shows today's ₦500 unpaid separately, edits preserve all tenders and explicit older debt, and no save has occurred.");
  const amounts=screen.getByRole("region",{name:"Collection breakdown"});
  await screen.getByText("Total to collect now",{exact:true})
    .locator("xpath=following-sibling::dd[1]").filter({hasText:/^₦14,500$/}).waitFor();
@@ -2106,6 +2125,8 @@ try{
            assert.deepEqual(savedState(),baseline,"Reading change must not create a sale or movement");
          }
          await form.getByRole("button",{name:takeDeposit?/^Review · Collect /:"Review · Collect "+format(price),exact:!takeDeposit}).click();
+         await form.getByText("Still owed on this sale",{exact:true}).locator("xpath=following-sibling::dd[1]").getByText("₦0",{exact:true}).waitFor();
+         assert.equal(await form.getByRole("button",{name:"Edit amount received",exact:true}).count(),0);
          const proceed=form.getByRole("button",{name:"Continue to save",exact:true});
          const method=form.getByLabel("How was the deposit paid?");
          if(takeDeposit){
