@@ -1,3 +1,4 @@
+import { CustomerEmptiesTerms, ManageCustomerPage } from "@/components/customer-account-page";
 import Link from "next/link";
 import { SuccessToast } from "@/components/success-toast";
 import { getCustomer } from "@/lib/customers/data";
@@ -19,11 +20,7 @@ export default async function EditCustomerPage({
   const { customer } = await getCustomer(id);
   const { saved } = await searchParams;
   return (
-    <>
-      <Link className="quiet-link mb-3 self-start" href={`/customers/${id}`}>
-        ← Customer account
-      </Link>
-      <h1>Manage Customer</h1>
+    <ManageCustomerPage accountHref={`/customers/${id}`}>
       <p className="mt-2 break-words text-xl font-semibold text-stone-700">
         {customer.name}
       </p>
@@ -65,40 +62,13 @@ export default async function EditCustomerPage({
           address: customer.address ?? "",
         }}
       />
-      <section className="mt-10 border-t border-stone-300 pt-6">
-        <h2 className="text-xl font-semibold">If empties are missing</h2>
-        <p className="mt-2 text-stone-600">
-          DepotFlow will use this automatically during a sale.
-        </p>
-        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <form action={allowCustomerToOweEmpties.bind(null, id)}>
-            <button
-              className={
-                customer.empties_deposit_required
-                  ? "secondary w-full"
-                  : "primary w-full"
-              }
-            >
-              Can owe empties
-            </button>
-          </form>
-          <form action={requireCustomerEmptiesDeposit.bind(null, id)}>
-            <button
-              className={
-                customer.empties_deposit_required
-                  ? "primary w-full"
-                  : "secondary w-full"
-              }
-            >
-              Deposit required
-            </button>
-          </form>
-        </div>
-      </section>
+      <CustomerEmptiesTerms depositRequired={customer.empties_deposit_required}
+        canOwe={allowCustomerToOweEmpties.bind(null, id)}
+        requireDeposit={requireCustomerEmptiesDeposit.bind(null, id)}/>
       <ArchiveCustomerControl
         id={id}
         archived={Boolean(customer.archived_at)}
       />
-    </>
+    </ManageCustomerPage>
   );
 }

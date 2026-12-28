@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect } from "react";
 import { usePathname } from "next/navigation";
 import { signOut } from "@/app/sign-in/actions";
 import { ThemeSelect } from "@/components/theme-select";
@@ -103,11 +104,43 @@ function NavigationIcon({
   );
 }
 
+let warmingSalesCode: Promise<unknown> | undefined;
+
+function importSalesCode() {
+  if (!warmingSalesCode) {
+    warmingSalesCode = import("@/components/sale-builder").catch(() => {
+      warmingSalesCode = undefined;
+    });
+  }
+}
+
+function useSalesCodeOnActivation(salesPath?: string) {
+  useEffect(() => {
+    if (!salesPath) return;
+    const onClick = (event: MouseEvent) => {
+      if (!event.isTrusted || event.defaultPrevented || event.button !== 0 ||
+        event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
+        !window.matchMedia("(max-width: 639px)").matches) return;
+      const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
+      if (!(anchor instanceof HTMLAnchorElement) || anchor.hasAttribute("download") ||
+        (anchor.target && anchor.target !== "_self") || anchor.origin !== location.origin ||
+        anchor.pathname !== salesPath || anchor.search || anchor.hash) return;
+
+      // Start only when the user actually opens Sales. Never read private data
+      // or interfere with navigation; run the page request and asset fetch together.
+      importSalesCode();
+    };
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
+  }, [salesPath]);
+}
+
 export function ShopNavigation({ depot }: {
   depot?: { base: string; canSell: boolean; canViewReturns: boolean };
 } = {}) {
   const pathname = usePathname();
   const root = depot?.base ?? "/";
+  useSalesCodeOnActivation(depot?.canSell && pathname === depot.base ? depot.base + "/sales" : undefined);
   const primary = sections.map(item => ({ ...item, href: depot ? ({
     Home: depot.base, "Record Sale": depot.canSell ? depot.base + "/sales" : null,
     Records: depot.base + "/records", Customers: depot.base + "/customers", Stock: depot.base + "/stock",
