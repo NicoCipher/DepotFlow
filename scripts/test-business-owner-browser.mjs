@@ -2578,6 +2578,48 @@ try {
   sql(`insert into private.unpaid_sale_change_receipts values
     ('${newChangeSale}','${businessA}','${historyBuyer}','${randomUUID()}',1300,0,300);
     notify pgrst,'reload schema';`);
+  // A real verified debt can remain collectible while historical change is
+  // unresolved. Seed only this disposable ledger and keep the payment cap.
+  sql(`begin;
+    alter table public.money_owed disable trigger legacy_scope_business_write;
+    insert into public.money_owed(customer_id,business_id,amount) values('${historyBuyer}','${businessA}',825);
+    alter table public.money_owed enable trigger legacy_scope_business_write;
+    commit;`);
+  const changeEventsBefore=sql(`select count(*) from private.customer_change_events where customer_id='${historyBuyer}'`);
+  const gross=page.getByRole("button",{name:/^They owe us/});
+  for (let attempt=0;attempt<8;attempt++) {
+    await page.goto(historyPath+"?open=payment");
+    if (await gross.getByText("Outstanding debt only. Net balance unavailable until change is reviewed",{exact:true}).isVisible()) break;
+    await delay(300);
+  }
+  await gross.getByText("₦825",{exact:true}).waitFor();
+  await gross.getByText("Outstanding debt only. Net balance unavailable until change is reviewed",{exact:true}).waitFor();
+  assert.equal(await page.getByLabel("Amount received (₦)",{exact:true}).getAttribute("max"),"825");
+  await gross.click();
+  await page.getByText("Confirm earlier change before this account can show a net balance.").waitFor();
+
+  // Simulate an RPC failure without changing either ledger or the separate
+  // authenticated debt read. Restore the exact function immediately.
+  const positionDefinition=sql("select pg_get_functiondef('public.read_business_customer_money_position(uuid,uuid)'::regprocedure)");
+  try {
+    sql(`create or replace function public.read_business_customer_money_position(p_business_id uuid,p_customer_id uuid)
+      returns jsonb language plpgsql security definer set search_path='' as $fixture$
+      begin raise exception 'Synthetic position read failure' using errcode='22023'; end $fixture$;`);
+    await page.goto(historyPath+"?open=payment");
+    await gross.getByText("₦825",{exact:true}).waitFor();
+    await gross.getByText("Outstanding debt only. Net balance unavailable",{exact:true}).waitFor();
+    assert.equal(await page.getByLabel("Amount received (₦)",{exact:true}).getAttribute("max"),"825");
+    await gross.click();
+    await page.getByText("The two-way balance couldn’t load. Refresh to try again.").waitFor();
+  } finally { sql(positionDefinition); }
+  assert.equal(sql(`select amount from public.money_owed where business_id='${businessA}' and customer_id='${historyBuyer}'`),"825");
+  assert.equal(sql(`select count(*) from private.customer_change_events where customer_id='${historyBuyer}'`),changeEventsBefore);
+  sql(`begin;
+    alter table public.money_owed disable trigger legacy_scope_business_write;
+    delete from public.money_owed where business_id='${businessA}' and customer_id='${historyBuyer}';
+    alter table public.money_owed enable trigger legacy_scope_business_write;
+    commit;`);
+  console.log("PASS: signed account shows verified gross debt and unchanged payment limit with unresolved change or failed net RPC.");
   const needsReview = page.getByRole("button",{name:/^Money balance unavailable/});
   for (let attempt=0;attempt<8;attempt++) {
     await page.goto(historyPath);

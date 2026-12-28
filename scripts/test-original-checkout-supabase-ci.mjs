@@ -1585,6 +1585,7 @@ try{
    sql(walkInOrder.replace(hostedHashGuard,""));
    const repairedWalkIn=exactWalkInOrder();
    assert.ok(repairedWalkIn[0]>0&&repairedWalkIn[1]>repairedWalkIn[0]&&repairedWalkIn[2]>repairedWalkIn[1]);
+   execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","supabase/tests/business-browser/verify_walk_in_exact_price_order.sql"],{stdio:"inherit"});
    execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","docs/release-evidence/candidate-exact-five-naira-cutover.sql"],{stdio:"inherit"});
    const v5WalkIn=exactWalkInOrder();
    assert.ok(v5WalkIn[0]>0&&v5WalkIn[1]>v5WalkIn[0]&&v5WalkIn[2]>v5WalkIn[1]);
@@ -1928,6 +1929,7 @@ try{
      ["Retail",[1],[150],150],
      ["Mixed",[1,1],[110,150],260],
      ["Wholesale",[1,1],[105,105],210,true],
+     ["Wholesale",[1],[110],110,false,"walk-in"],
      ["Wholesale",[1],[110],110,false,"stale"],
      ["Wholesale",[1],[110],110,false,"recover"],
      ["Wholesale",[1],[105],105,true,"rollback"],
@@ -1944,7 +1946,8 @@ try{
        const inventoryBefore=getStock();
        assert.equal((await phone.goto(app+route)).status(),200);
        const checkout=phone.getByRole("region",{name:"Original depot checkout"});
-       if(cutover==="rollback") await checkout.getByRole("button",{name:/Continue as walk-in/}).click();
+       const paidWalkIn=cutover==="walk-in"||cutover==="rollback";
+       if(paidWalkIn) await checkout.getByRole("button",{name:/Continue as walk-in/}).click();
        else await checkout.getByRole("button",{name:/No Opening Balance/}).click();
        const picker=checkout.getByRole("list",{name:"Available drinks to choose"});
        for(const [index,qty] of quantities.entries()) {
@@ -2091,7 +2094,10 @@ try{
        assert.equal((await sharedPage.goto(app+"/verify/"+stored[2])).status(),200);
        if(cutover==="recover") await assertVerifiedTenderRows(sharedPage,"Verified payment methods",[["Cash",50],["Bank transfer",60]]);
        if(cutover==="split") await assertVerifiedTenderRows(sharedPage,"Verified payment methods",[["Cash",50],["Bank transfer",55]]);
-       if(cutover==="rollback") await phone.getByText("Walk-in customer",{exact:true}).waitFor();
+       if(paidWalkIn) {
+         assert.equal(sql(`select customer_id is null from public.sales where id='${saleId}' and business_id='${depot}'`),"t");
+         await phone.getByText("Walk-in customer",{exact:true}).waitFor();
+       }
        for(const page of [phone,sharedPage]) {
          const table=page.getByRole("table",{name:"Drinks purchased"});
          for(const [index,charge] of lineCharges.entries()) {
