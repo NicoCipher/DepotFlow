@@ -1,3 +1,11 @@
+import { depotStockLinks } from "@/domain/depot-stock-links";
+import { getDepotPageSession, readDepotPageMemberships, depotPageSalesAvailable } from "@/lib/businesses/depot-page-session";
+import { readPurchaseVisibleStock } from "@/domain/purchase-stock-rollout";
+import { StockOverview } from "@/components/stock-overview";
+import { currentProductImage } from "@/domain/product-images";
+import { readOnHandEmpties } from "@/lib/depot/on-hand-empties";
+import { parseBrewerySurplusRead } from "@/domain/brewery-surplus-empty-stock";
+import { brewerySurplusRpc } from "@/lib/depot/brewery-surplus-empty-stock";
 import { DepotLaunchMeter } from "@/components/depot-launch-progress";
 import { depotLaunchProgress } from "@/domain/depot-launch-progress";
 import { OwnerEmptyReturnCard } from "@/components/owner-empty-return-card";
@@ -15,24 +23,23 @@ import { parseSharedDrinkSelection } from "@/domain/depot-drink-draft";
 import { isUuid } from "@/domain/ids";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import { loadOwnerAssortment } from "@/lib/businesses/setup";
-import { depotSalesAvailable } from "@/lib/businesses/sales-availability";
-import { createClient } from "@/lib/supabase/server";
 
 type Line = { kind: "drink" | "crate" | "bottle"; resource: string };
 
 export default async function NewDepotStockPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ businessId: string }>;
+  searchParams: Promise<{ filter?: string | string[] }>;
 }) {
   const { businessId } = await params;
   if (!isUuid(businessId)) notFound();
 
-  const supabase = await createClient();
-  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  const { supabase, user, authError } = await getDepotPageSession();
   if (authError || !user) notFound();
   const { data: businesses, error: listError } =
-    await supabase.rpc("list_my_businesses_for_setup");
+    await readDepotPageMemberships(supabase);
   const business = businesses?.find((item) =>
     item.business_id === businessId &&
     item.member_kind === "owner" &&
@@ -41,123 +48,37 @@ export default async function NewDepotStockPage({
   if (listError || !business) notFound();
 
   if (business.business_status === "active") {
-    const [{ data: canReceive, error: receiveGateError }, productsResult, emptiesResult, bottleStock, crateTypes, canSell] =
-      await Promise.all([
-        supabase.rpc("can_receive_business_stock", { p_business_id: businessId }),
-        supabase.from("products")
-          .select("id,business_id,name,size,bottles_per_crate,crate_type_id,stock!stock_product_id_fkey(total_bottles)")
-          .eq("business_id", businessId).eq("is_active", true)
-          .order("name").order("id"),
-        supabase.from("empty_crate_stock")
-          .select("business_id,crate_type_id,crate_type,quantity").order("crate_type")
-          .eq("business_id", businessId),
-        supabase.from("empty_bottle_stock").select("business_id,bottle_type,quantity").eq("business_id",businessId).order("bottle_type"),
-        supabase.from("crate_types").select("id,business_id,pocket_count").eq("business_id",businessId),
-        depotSalesAvailable(supabase, businessId),
-      ]);
-    if (receiveGateError || productsResult.error || emptiesResult.error || bottleStock.error || crateTypes.error ||
-        productsResult.data?.some((p) => p.business_id !== businessId) ||
-        emptiesResult.data?.some((e) => e.business_id !== businessId) ||
-        bottleStock.data?.some((e) => e.business_id !== businessId) ||
-        crateTypes.data?.some((e) => e.business_id !== businessId)) {
-      throw new Error("Could not verify this depot's current stock.");
+    const [{ data: canReceive }, products, empties, canSell, familyResult] = await Promise.all([
+      supabase.rpc("can_receive_business_stock", { p_business_id: businessId }),
+      readPurchaseVisibleStock(include => supabase.from("products")
+        .select("id,business_id,name,size,image_url,is_active,bottles_returnable,bottles_per_crate,stock!stock_product_id_fkey(total_bottles),product_catalogue(image_path)")
+        .eq("business_id", businessId).or(include ? "is_active.eq.true,purchase_only.eq.true" : "is_active.eq.true")
+        .order("name").order("id"), true),
+      readOnHandEmpties(supabase, businessId),
+      depotPageSalesAvailable(supabase, businessId),
+      brewerySurplusRpc(supabase)("owner_brewery_surplus_empty_stock", { p_business_id: businessId, p_include_returns: false }),
+    ]);
+    if (products.error || products.data?.some(p => p.business_id !== businessId)) {
+      throw new Error("Could not verify this depot's current drinks.");
     }
-    const cratePockets=new Map((crateTypes.data??[]).map(row=>[row.id,row.pocket_count]));
-    const emptyCrates=(emptiesResult.data??[]).filter(row=>row.quantity>0);
-    const bottleRows=(bottleStock.data??[]).filter(row=>row.quantity>0);
-    const cataloguePrefix="catalogue-bottle:";
-    const catalogueIds=Array.from(new Set(bottleRows
-      .filter(row=>row.bottle_type.startsWith(cataloguePrefix))
-      .map(row=>row.bottle_type.slice(cataloguePrefix.length)).filter(isUuid)));
-    const names=new Map<string,string>();
-    for(let i=0;i<catalogueIds.length;i+=100) {
-      const {data,error}=await supabase.from("product_catalogue").select("id,name").in("id",catalogueIds.slice(i,i+100));
-      if(error) throw new Error("Could not verify the names of returned bottles.");
-      for(const item of data??[]) names.set(item.id,item.name);
-    }
-    const visibleBottleName=(key:string)=>key.startsWith(cataloguePrefix)
-      ? names.get(key.slice(cataloguePrefix.length))??"Unverified bottle type"
-      : isUuid(key)?"Unverified bottle type":key;
-    const visibleCrateName=(name:string|null)=>!name||isUuid(name)?"Unverified crate type":name;
-    return (
-      <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
-        <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
-        <header className="space-y-2">
-          <p className="text-xs font-bold uppercase tracking-widest text-emerald-800">
-            {business.business_name} · Inventory
-          </p>
-          <h1 className="text-2xl font-extrabold text-stone-950">Current stock</h1>
-          <p className="text-sm leading-6 text-stone-600">
-            Drinks, empty crates and empty bottles recorded for this depot.
-          </p>
-        </header>
-        <div className="flex flex-wrap gap-2">
-          {canSell && (
-            <Link href={`/businesses/${businessId}/sales`} className="primary min-h-11 inline-flex items-center px-4">
-              Record a sale
-            </Link>
-          )}
-          <Link href={`/businesses/${businessId}/customers`} className="secondary min-h-11 inline-flex items-center px-4">
-            Customers
-          </Link>
-        </div>
-        {!canReceive && (
-          <p className="rounded-xl border border-stone-200 bg-stone-50 p-3 text-sm text-stone-700">
-            Stock receiving is not enabled yet. Current stock is viewable, but no receiving transaction can be saved.
-          </p>
-        )}
-        {productsResult.data?.length ? (
-          <ul className="divide-y divide-stone-200 rounded-2xl border border-stone-200 bg-white">
-            {productsResult.data.map((product) => {
-              const stock = product.stock?.total_bottles ?? 0;
-              return (
-                <li key={product.id} className="flex items-center justify-between gap-3 p-4">
-                  <div className="min-w-0">
-                    <strong className="block break-words">{product.name} {product.size}</strong>
-                    <p className="mt-1 text-sm text-stone-600">
-                      {stock.toLocaleString("en-NG")} bottles · {product.bottles_per_crate} per crate
-                    </p>
-                  </div>
-                  {canReceive ? (
-                    <Link href={`/businesses/${businessId}/stock/receive/${product.id}`}
-                      className="secondary min-h-11 shrink-0 text-xs">Receive</Link>
-                  ) : (
-                    <span className="text-xs text-stone-500">Locked</span>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <p className="rounded-xl border border-stone-200 p-4 text-sm text-stone-600">
-            No active drinks are configured for this depot.
-          </p>
-        )}
-        <section aria-labelledby="return-stock" className="space-y-3">
-          <h2 id="return-stock" className="text-lg font-bold text-stone-950">Empty stock</h2>
-          {emptyCrates.length>0 || bottleRows.length>0 ? <div className="grid gap-3 sm:grid-cols-2">
-            {emptyCrates.length>0 && <section className="rounded-2xl border border-stone-200 p-4">
-              <h3 className="pb-2 font-semibold">Empty crates</h3>
-              <ul className="divide-y divide-stone-100">
-                {emptyCrates.map(row=><li key={row.crate_type_id} className="flex justify-between gap-3 py-2 text-sm">
-                  <span>{visibleCrateName(row.crate_type)}{cratePockets.get(row.crate_type_id) ? ` · ${cratePockets.get(row.crate_type_id)} pockets` : ""}</span>
-                  <span className="shrink-0 tabular-nums">{row.quantity.toLocaleString("en-NG")}</span>
-                </li>)}
-              </ul>
-            </section>}
-            {bottleRows.length>0 && <section className="rounded-2xl border border-stone-200 p-4">
-              <h3 className="pb-2 font-semibold">Empty bottles</h3>
-              <ul className="divide-y divide-stone-100">
-                {bottleRows.map(row=><li key={row.bottle_type} className="flex justify-between gap-3 py-2 text-sm">
-                  <span>{visibleBottleName(row.bottle_type)}</span>
-                  <span className="shrink-0 tabular-nums">{row.quantity.toLocaleString("en-NG")}</span>
-                </li>)}
-              </ul>
-            </section>}
-          </div> : <p className="text-sm text-stone-600">No empty stock recorded.</p>}
-        </section>
-      </section>
-    );
+    const prefix = `/businesses/${businessId}`;
+    const family = familyResult.error ? null : parseBrewerySurplusRead(familyResult.data);
+    const drinks = (products.data ?? []).map(p => ({ id: p.id, name: p.name, size: p.size, image: currentProductImage(p),
+      stock: p.stock?.total_bottles ?? null, purchaseOnly: p.is_active === false, units: p.bottles_per_crate, returnable: p.bottles_returnable }));
+    const lowStockOnly = (await searchParams).filter === "low";
+    return <StockOverview key={lowStockOnly ? "low" : "all"} depotLowStock={lowStockOnly ? "low" : "all"} name={business.business_name} drinks={drinks} drinkCount={drinks.length}
+      complete={family?.totals ?? null} crates={empties.crates} bottles={empties.bottles}
+      purchasesEnabled={canReceive === true} emptiesLink={`${prefix}/stock/empties`} actions={<>
+        {canReceive && <Link href={depotStockLinks(prefix).purchase} className="primary min-h-11 inline-flex items-center gap-2 px-4">
+          <CustomerIcon name="crate" className="size-4" /> Record purchase
+        </Link>}
+        {canSell && <Link href={`${prefix}/sales`} className="secondary min-h-11 inline-flex items-center px-4">Record a sale</Link>}
+      </>}>
+      <nav aria-label="More stock options" className="flex flex-wrap gap-4 border-t border-[var(--rule)] px-3 py-3 text-sm font-semibold">
+        <Link href={`${prefix}/prices/manage`}>Edit selling prices</Link>
+        <Link href={`${prefix}/records`}>Records</Link>
+      </nav>
+    </StockOverview>;
   }
 
   const launchResult = await supabase.rpc("owner_starting_stock", { p_business_id: businessId });
@@ -340,3 +261,4 @@ export default async function NewDepotStockPage({
     </section>
   );
 }
+

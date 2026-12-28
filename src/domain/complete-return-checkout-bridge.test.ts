@@ -5,7 +5,8 @@ import {emptySaleDraft,type SaleCatalog,type SaleProduct} from "./sale-builder.t
 const [sold,incoming,crate,another]=[1,2,3,4].map(n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0"));
 const base={productId:sold,quantity:{crates:1,fraction:0 as const,bottles:0},cratesTaken:1,returnedCrates:0,returnedBottles:0};
 const other={...base,productId:another};
-const option={version:1,owedProductId:sold,offeredCatalogueId:incoming,crateTypeId:crate,incomingPockets:20,outgoingPockets:12,
+const businessId="00000000-0000-4000-8000-000000000012";
+const option={businessId,version:1,owedProductId:sold,offeredCatalogueId:incoming,crateTypeId:crate,incomingPockets:20,outgoingPockets:12,
  compatibleBottleIds:[incoming],incomingStockKeys:["Radler", "catalogue-bottle:"+incoming]};
 const observed={version:1,owedProductId:sold,offeredCatalogueId:incoming,crateTypeId:crate,bottles:Array<string>(20).fill(incoming)};
 const separate={crates:[],bottles:[]};
@@ -48,7 +49,7 @@ const actualDraft={...emptySaleDraft,lines:[base,other],emptiesV2:{
  ...emptySaleDraft.emptiesV2,mode:"actual" as const,
 }};
 test("keeps shortages on other drinks and never adds the incoming bottles to ordinary stock",()=>{
- const result=matchCheckoutReturns(actualDraft,catalog,{option,observed});
+ const result=matchCheckoutReturns(actualDraft,catalog,{businessId,option,observed});
  assert.deepEqual(result.actual,separate);
  assert.equal(result.match.hasShortage,true);
  assert.deepEqual(result.match.lines.map(x=>[x.productId,x.cratesOwed,x.bottlesOwed]),[[sold,0,0],[another,1,12]]);
@@ -57,13 +58,41 @@ test("keeps shortages on other drinks and never adds the incoming bottles to ord
 test("ordinary returns still settle a second line, including when it shares the same owed crate",()=>{
  const shared={...catalog,products:[catalog.products[0],product(another,sold,"Owed")]};
  const d={...actualDraft,emptiesV2:{...actualDraft.emptiesV2,returnedCrates:{[sold]:"1"},returnedBottles:{Owed:"12"}}};
- const result=matchCheckoutReturns(d,shared,{option,observed});
+ const result=matchCheckoutReturns(d,shared,{businessId,option,observed});
  assert.equal(result.match.hasShortage,false);
  assert.deepEqual(result.actual,{crates:[{crateTypeId:sold,quantity:1}],bottles:[{bottleType:"Owed",quantity:12}]});
 });
 test("swap-only sale still works and refuses excess physical returns",()=>{
  const d={...actualDraft,lines:[base]};
- const result=matchCheckoutReturns(d,catalog,{option,observed});
+ const result=matchCheckoutReturns(d,catalog,{businessId,option,observed});
  assert.equal(result.match.hasShortage,false);
- assert.throws(()=>matchCheckoutReturns({...d,emptiesV2:{...d.emptiesV2,returnedCrates:{[crate]:"1"}}},catalog,{option,observed}),/only once/);
+ assert.throws(()=>matchCheckoutReturns({...d,emptiesV2:{...d.emptiesV2,returnedCrates:{[crate]:"1"}}},catalog,{businessId,option,observed}),/only once/);
+});
+
+test("a swap must use the current depot and an unambiguous, active incoming crate",()=>{
+ const checked={businessId,option,observed};
+ assert.throws(()=>matchCheckoutReturns(actualDraft,catalog,{...checked,businessId:another}),/selected depot/);
+ const incomingType=catalog.crateTypes[2];
+ for(const crateTypes of [
+   catalog.crateTypes.slice(0,2),
+   [...catalog.crateTypes,incomingType],
+   [...catalog.crateTypes.slice(0,2),{...incomingType,is_legacy:true}],
+   [...catalog.crateTypes.slice(0,2),{...incomingType,pocket_count:24}],
+ ]) assert.throws(()=>matchCheckoutReturns(actualDraft,{...catalog,crateTypes},checked),/returned crate has changed/);
+ assert.throws(()=>matchCheckoutReturns({...actualDraft,lines:[base,other,other]},catalog,checked),/single return allocation/);
+});
+
+test("a swap never overwrites current checkout choices or the paused draft",()=>{
+ const held=structuredClone(actualDraft);
+ for(const change of [
+   {emptiesV2:{...actualDraft.emptiesV2,nothingReturned:true as const}},
+   {emptiesV2:{...actualDraft.emptiesV2,confirmedAllReturned:"prior"}},
+   {issuedCrate:null},{bareCrates:null},{optionalDepositKey:"prior"},{oweEmptiesKey:"prior"},
+ ]){
+   const draft={...actualDraft,...change};
+   const before=structuredClone(draft);
+   assert.throws(()=>matchCheckoutReturns(draft,catalog,{businessId,option,observed}),/existing crate and deposit choices/);
+   assert.deepEqual(draft,before);
+ }
+ assert.deepEqual(actualDraft,held);
 });

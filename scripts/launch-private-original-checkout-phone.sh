@@ -10,7 +10,7 @@ case "$(git remote get-url origin)" in
   https://github.com/NicoCipher/DepotFlow|https://github.com/NicoCipher/DepotFlow.git|git@github.com:NicoCipher/DepotFlow.git) ;;
   *) echo 'Use the verified DepotFlow Codespace repository.' >&2; exit 1;;
 esac
-git cat-file -e 'bc80ddb31a0eea593915caae412699645538c9d0^{commit}'
+git cat-file -e '5ede603ecaf96224b9f0e5715dd70ea67d3ba1a9^{commit}'
 docker info >/dev/null
 if ss -ltnH | awk '{print $4}' | grep -Eq ':(54320|54321|54322|54323|54324|54325|54326|54327|54328|54329)$'; then
   echo 'A local database stack already owns the test ports. Stop before installing anything.' >&2
@@ -56,7 +56,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-git archive 'bc80ddb31a0eea593915caae412699645538c9d0' | tar -x -C "$app"
+git archive '5ede603ecaf96224b9f0e5715dd70ea67d3ba1a9' | tar -x -C "$app"
 cd "$app"
 export NEXT_TELEMETRY_DISABLED=1
 npm ci --no-audit --no-fund
@@ -127,7 +127,6 @@ for service in db kong; do
 done
 export DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY=I_VERIFY_DISPOSABLE_LOOPBACK_ONLY
 export DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE=I_VERIFY_SYNTHETIC_WRITES_ONLY
-export DEPOTFLOW_COMPLETE_RETURN_E2E=I_VERIFY_SYNTHETIC_COMBINED_ONLY
 export DEPOTFLOW_PRIVATE_PHONE_REHEARSAL=I_VERIFY_PRIVATE_SYNTHETIC_PHONE_ONLY
 export ONLY_SYNTHETIC_DEPOT_ID=a7300000-0000-4000-9000-000000000001
 export NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321
@@ -144,7 +143,7 @@ unset status
 node --input-type=module <<'JS'
 import assert from "node:assert/strict";
 import fs from "node:fs";
-for (const file of ["seed-full-checkout-ci","rehearse-combined-return-checkout"]) {
+for (const file of ["seed-full-checkout-ci"]) {
   const source=fs.readFileSync("scripts/"+file+".mjs","utf8");
   const marker='process.env.GITHUB_ACTIONS!=="true" || ';
   assert.equal(source.split(marker).length,2);
@@ -158,7 +157,6 @@ const origins=JSON.stringify(["localhost:3167", "127.0.0.1:3167",new URL(process
 fs.writeFileSync(f,source.replace(marker,marker+", allowedOrigins: "+origins));
 JS
 node scripts/seed-full-checkout-ci-phone.local.mjs
-node scripts/rehearse-combined-return-checkout-phone.local.mjs --prepare-browser
 require_unforwarded_db_ports 'after preparing synthetic fixtures'
 require_private_app
 db -c "notify pgrst, 'reload schema'"
@@ -177,6 +175,7 @@ require_unforwarded_db_ports 'before enabling the synthetic depot'
 require_private_app
 test "$(db -Atc "with p as (update private.full_checkout_pilot set enabled=true where singleton and not enabled and business_id='$ONLY_SYNTHETIC_DEPOT_ID' returning 1) select count(*) from p")" = 1
 echo "PHONE_PREVIEW_READY $NEXT_PUBLIC_SITE_URL"
+echo "Canonical path: /businesses/$ONLY_SYNTHETIC_DEPOT_ID"
 echo "Private test folder: $root"
 # Keep monitoring while the timed test is available; EXIT tears it down.
 while (( $(date +%s)*1000 < DEPOTFLOW_PRIVATE_PHONE_DEADLINE_MS )); do

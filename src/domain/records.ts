@@ -20,6 +20,7 @@ export type CustomerRecord = {
   received: number;
   old_debt_paid: number;
   checkout_received: number;
+  sale_paid_later?: number;
   checkout_balance: number | null;
   linked_sale_id: string | null;
   linked_payment_voided: boolean;

@@ -66,6 +66,7 @@ REHEARSAL_ONLY_BULK_OPENING = (
     "20261205195500_add_amstel_opening_return_crate.sql",
     "20261205201500_depot_opening_price_drafts.sql",
 )
+REHEARSAL_ONLY_PURCHASE = "20261210133000_stock_deliveries_with_cost.sql"
 STAMP = re.compile(r"^(\d{14})_[a-z][a-z0-9_]*\.sql$")
 
 
@@ -76,7 +77,7 @@ def git_blob_sha1(path: Path) -> str:
     ).hexdigest()
 
 
-def validate(*, rehearse_checkout: bool = False, rehearse_exact_loose_opening: bool = False, rehearse_count_before_price: bool = False, rehearse_bulk_opening: bool = False) -> dict:
+def validate(*, rehearse_checkout: bool = False, rehearse_exact_loose_opening: bool = False, rehearse_count_before_price: bool = False, rehearse_bulk_opening: bool = False, acknowledge_isolated_purchase: bool = False) -> dict:
     snapshot = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
     lock = json.loads(SOURCE_LOCK.read_text(encoding="utf-8"))
 
@@ -124,7 +125,10 @@ def validate(*, rehearse_checkout: bool = False, rehearse_exact_loose_opening: b
     count_candidates = [REHEARSAL_ONLY_EXACT_LOOSE_OPENING] if rehearse_exact_loose_opening else []
     guided_opening = list(REHEARSAL_ONLY_COUNT_BEFORE_PRICE) if rehearse_count_before_price else []
     bulk_opening = list(REHEARSAL_ONLY_BULK_OPENING) if rehearse_bulk_opening else []
-    rehearsal_only = checkout_candidates + count_candidates + guided_opening + bulk_opening
+    # This candidate is verified by the full disposable SQL suite, not by the
+    # frozen historical replay. Default validation must still reject it.
+    isolated_purchase = [REHEARSAL_ONLY_PURCHASE] if acknowledge_isolated_purchase else []
+    rehearsal_only = checkout_candidates + count_candidates + guided_opening + bulk_opening + isolated_purchase
     for candidate in rehearsal_only:
         if (not STAMP.fullmatch(candidate) or candidate[:14] <= LIVE_TIP
                 or candidate in STAGED_OPERATIONS):
@@ -173,6 +177,7 @@ def validate(*, rehearse_checkout: bool = False, rehearse_exact_loose_opening: b
         "exact_loose_opening_for_disposable_rehearsal_only": count_candidates,
         "count_before_price_disposable_only": guided_opening,
         "bulk_opening_disposable_only": bulk_opening,
+        "isolated_purchase_disposable_only": isolated_purchase,
         "release_authorized": False,
     }
 
@@ -187,12 +192,15 @@ def main() -> int:
                         help="Verify the pinned shared catalogue and guided opening on disposable CI")
     parser.add_argument("--rehearse-unapplied-bulk-opening", action="store_true",
                         help="Verify the pinned bulk drink counts on disposable CI")
+    parser.add_argument("--acknowledge-isolated-purchase", action="store_true",
+                        help="Verify the hash of the purchase candidate tested separately on disposable PG17")
     args = parser.parse_args()
     try:
         result = validate(rehearse_checkout=args.rehearse_unapplied_checkout,
                           rehearse_exact_loose_opening=args.rehearse_unapplied_exact_loose_opening,
                           rehearse_count_before_price=args.rehearse_unapplied_count_before_price,
-                          rehearse_bulk_opening=args.rehearse_unapplied_bulk_opening)
+                          rehearse_bulk_opening=args.rehearse_unapplied_bulk_opening,
+                          acknowledge_isolated_purchase=args.acknowledge_isolated_purchase)
     except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
         print("CURRENT OPERATIONS RELEASE BLOCKED: " + str(exc), file=sys.stderr)
         return 2

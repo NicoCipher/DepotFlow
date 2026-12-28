@@ -4,8 +4,8 @@ import { SignInForm } from "@/components/sign-in-form";
 import { signOut } from "@/app/sign-in/actions";
 import Link from "next/link";
 import { publicSignupConfig } from "@/domain/public-signup";
-import { safeSignInReturnPath } from "@/domain/auth-navigation";
-import { resolveSignInDestination } from "@/lib/auth/sign-in-destination";
+import { receiptReturnDepotId, safeSignInReturnPath } from "@/domain/auth-navigation";
+import { ownsActiveReceiptDepot, resolveSignInDestination } from "@/lib/auth/sign-in-destination";
 
 export default async function SignInPage({
   searchParams,
@@ -20,7 +20,10 @@ export default async function SignInPage({
   // A returning tenant owner may already have a valid session. Resolve the
   // default entry the same way as a fresh sign-in instead of showing a form
   // or sending them through the legacy owner check.
-  if (session.user && (returnTo === "/" || returnTo === "/businesses")) {
+  const receiptDepotId = receiptReturnDepotId(returnTo);
+  if (session.user && receiptDepotId) {
+    if (await ownsActiveReceiptDepot(session.supabase, receiptDepotId)) redirect(returnTo);
+  } else if (session.user && (returnTo === "/" || returnTo === "/businesses")) {
     const destination = await resolveSignInDestination(
       session.supabase,
       session.user.id,

@@ -135,7 +135,7 @@ export function GuidedDepositReturn({ rows, moreReceipts, recording, refundsAvai
 
   if (!rows.some(x => x.cratesStillOwed > 0 || x.bottlesStillOwed > 0))
     return <p className="rounded-2xl border border-[var(--rule)] p-5 text-sm">
-      {moreReceipts ? "No empties to match on this page." : "This customer has no empties left to return."}
+      {moreReceipts ? "No empties to match on this page." : "No open returns from deposit sales."}
     </p>;
 
   return (

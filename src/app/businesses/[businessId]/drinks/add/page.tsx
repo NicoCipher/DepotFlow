@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { CustomerIcon } from "@/components/customer-icon";
 import { SetupDrinkForm } from "@/components/setup-drink-form";
 import { loadOwnerAssortment } from "@/lib/businesses/setup";
+import { parseBulkDrinkCounts } from "@/domain/depot-bulk-counts";
+import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/domain/ids";
 
 export default async function AddDepotDrinkPage({
@@ -31,6 +33,10 @@ export default async function AddDepotDrinkPage({
   const { snapshot } = result;
   const drink = snapshot.catalogue.find((x) => x.id === catalogue);
   if (!drink) notFound();
+  const supabase = await createClient();
+  const counts = await supabase.rpc("read_depot_bulk_drink_counts", { p_business_id: businessId });
+  if (counts.error) redirect(`/businesses/${businessId}/drinks`);
+  if (parseBulkDrinkCounts(counts.data)) redirect(`/businesses/${businessId}/drinks/catalogue?review=1`);
   const already = snapshot.configuredDrinks.some((x) => x.catalogueId === catalogue);
   const hasCrates = snapshot.crateTypes.length > 0;
   return (

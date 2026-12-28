@@ -108,5 +108,49 @@ begin
 end $after_pause$;`);
 console.log("PASS: default-OFF scoped checkout, single depot only, global-switch safety, exact paid receipt recovery after pause");
 await go("docs/release-evidence/candidate-owner-pilot-handoff.sql");
+await go("docs/release-evidence/candidate-original-checkout-access.sql");
+await db.exec(`begin;
+do $access_test$
+declare
+  target constant uuid:='a7300000-0000-4000-9000-000000000001';
+  unrelated constant uuid:='a7300000-0000-4000-9000-000000000002';
+  owner_id constant uuid:='a7300000-0000-4000-8000-000000000002';
+  outsider_id constant uuid:='a7300000-0000-4000-8000-000000000003';
+begin
+  if has_function_privilege('anon','public.depot_original_checkout_access(uuid)','execute')
+     or not has_function_privilege('authenticated','public.depot_original_checkout_access(uuid)','execute')
+  then raise exception 'Original checkout access function has unexpected privileges'; end if;
+  perform set_config('request.jwt.claim.sub',owner_id::text,true);
+  update private.full_checkout_pilot set business_id=null,enabled=false where singleton;
+  if public.depot_original_checkout_access(target) is distinct from 'not_selected'
+  then raise exception 'An unselected depot exposed original checkout'; end if;
+  update private.full_checkout_pilot set business_id=target where singleton;
+  if public.depot_original_checkout_access(target) is distinct from 'paused'
+  then raise exception 'Selected stopped depot did not preserve recovery'; end if;
+  update private.full_checkout_pilot set enabled=true where singleton;
+  if public.depot_original_checkout_access(target) is distinct from 'ready'
+  then raise exception 'Scoped owner could not open original checkout'; end if;
+  perform set_config('request.jwt.claim.sub',outsider_id::text,true);
+  if public.depot_original_checkout_access(target) is distinct from 'not_selected'
+     or public.depot_original_checkout_access(unrelated) is distinct from 'not_selected'
+  then raise exception 'Unrelated depot or owner saw original checkout'; end if;
+  perform set_config('request.jwt.claim.sub',owner_id::text,true);
+  update private.business_sales_gate set enabled=true where singleton;
+  if public.depot_original_checkout_access(target) is distinct from 'paused'
+  then raise exception 'Turning on a broad gate did not stop scoped checkout'; end if;
+end
+$access_test$;
+rollback;`);
+console.log("PASS: original route default off, selected active owner only, paused recovery, wrong owner denied, broad gate fails closed.");
+
+await go("docs/release-evidence/candidate-walk-in-sale.sql");
+await go("docs/release-evidence/candidate-additional-depot-checkout.sql");
+await go("supabase/tests/business-browser/verify_additional_depot_walk_in.sql");
+await go("docs/release-evidence/candidate-walk-in-customer-link.sql");
+await go("docs/release-evidence/candidate-pilot-money-brought-forward.sql");
+await go("docs/release-evidence/candidate-scoped-pilot-stock-receiving.sql");
+await go("supabase/migrations/20261210133000_stock_deliveries_with_cost.sql");
+await db.query("update private.business_customer_opening_gate set enabled=true where singleton");
+await db.query("update private.business_customer_registration_gate set enabled=true where singleton");
 console.log("Checkout candidates installed; pilot remains paused until the browser rehearsal explicitly enables the synthetic depot.");
 } finally {await db.close();}
