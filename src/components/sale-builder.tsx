@@ -248,7 +248,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const customer = catalog.customers.find((c) => c.id === draft.customerId);
   const visibleMessage = currentSaleFeedback(message, customer?.id ?? null);
   const product = catalog.products.find((p) => p.id === draft.editingId);
-  function update(patch: Partial<SaleDraft>) {
+  function update(patch: Parameters<typeof sales.update>[0]) {
     if (sessionExpired) {
       setMessage(saleSessionExpiredMessage);
       return;

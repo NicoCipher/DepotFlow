@@ -1,10 +1,11 @@
 import { isUuid } from "./ids.ts";
-import { paymentMethods, type MultiMethodAmounts } from "./multi-tenders.ts";
+import { multiPaymentFromReceived, paymentMethods, type MultiMethodAmounts } from "./multi-tenders.ts";
 import type { SaleTenderMethod } from "./sale-tenders.ts";
 import {
   emptySaleDraft,
   readSaleDraft,
   readDraftBareCrates,
+  saleSaveConfirmationKey,
   changeSaleCustomer,
   type SaleDraft,
 } from "./sale-builder.ts";
@@ -149,14 +150,52 @@ function cleanDraft(draft: SaleDraft): SaleDraft {
     customerQuery: "",
   };
 }
+export type MultiPaymentEdit = {
+  paymentField: "multiReceived" | "multiOldDebt";
+  method: SaleTenderMethod;
+  value: string;
+  expected: SaleDraft;
+  saleTotal: number | undefined;
+  verifiedOldDebt: number | null;
+};
+export type SaleDraftPatch = Partial<SaleDraft> | MultiPaymentEdit;
+
+// Two edits may be queued before the browser grants the draft lock.
+// Apply only the edited field to the latest allocation for this same sale.
+function editPayment(active: StoredSaleDraft | null, edit: MultiPaymentEdit): Partial<SaleDraft> {
+  const current = active?.draft;
+  const { expected, paymentField, method, value, saleTotal, verifiedOldDebt } = edit;
+  if (!current || active?.saveUncertain || current.step !== "payment" || expected.step !== "payment" ||
+      current.paymentMode !== "multi" || !current.multiMethods.includes(method) ||
+      saleSaveConfirmationKey(current, verifiedOldDebt, saleTotal) !== saleSaveConfirmationKey({
+        ...expected, multiReceived: current.multiReceived, multiOldDebt: current.multiOldDebt,
+        paid: current.paid, oldDebtPaid: current.oldDebtPaid,
+      }, verifiedOldDebt, saleTotal))
+    throw new Error("The active sale changed. Check the payment before editing it.");
+  const amounts = { ...current[paymentField], [method]: value };
+  const entry = multiPaymentFromReceived({
+    methods: current.multiMethods,
+    received: paymentField === "multiReceived" ? amounts : current.multiReceived,
+    towardOldDebt: paymentField === "multiOldDebt" ? amounts : current.multiOldDebt,
+    saleTotal, verifiedOldDebt,
+  });
+  return {
+    [paymentField]: amounts,
+    ...(current.issuedCrate !== undefined ? { issuedCrate: undefined } : {}),
+    ...(entry.salePaid !== null && entry.oldDebtPaid !== null
+      ? { paid: String(entry.salePaid), oldDebtPaid: String(entry.oldDebtPaid) } : {}),
+  };
+}
+
 export function updateActiveSale(
   state: SaleDrafts,
   expectedId: string | null,
-  patch: Partial<SaleDraft>,
+  change: SaleDraftPatch,
   newId: string,
 ): SaleDrafts {
   if ((state.active?.id ?? null) !== expectedId)
     throw new Error("The active sale changed. Open it again before editing.");
+  const patch = "paymentField" in change ? editPayment(state.active, change) : change;
   if (state.active?.draft.bareCrates!==undefined &&
       (state.active.saveUncertain || (patch.customerId!==undefined && patch.customerId!==state.active.draft.customerId)))
     throw new Error("The active sale has extra empty crates. Review those crates before changing the customer or sale.");
