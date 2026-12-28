@@ -6,10 +6,11 @@
  * explicit businessId filter is a second line of defence against accidentally
  * mixing rows returned by a broader query.
  *
- * Collections are sale payments plus standalone customer repayments. Tender
- * legs are deliberately not an input: they describe allocations of money
- * already represented by sales.paidAmount and customer payment rows.
+ * Use the original sale paid amount and each customer payment once, including
+ * repayments recorded at checkout. Never add tender legs or paid-later links
+ * to those amounts. They allocate money already represented by these rows.
  */
+import { isUuid } from "./ids.ts";
 
 export type AnalyticsReceiptStatus = "valid" | "voided";
 
@@ -44,9 +45,9 @@ export type CoreFinancialMetrics = {
   averageSale: number;
   /** Sale portion paid during the selected range; excludes debt repayments. */
   salePaymentsReceived: number;
-  /** Valid standalone customer repayments during the selected range. */
+  /** Valid customer repayments during the selected range. */
   debtRepayments: number;
-  /** Sale payments plus standalone repayments, counted exactly once. */
+  /** Sale payments plus repayments, counted exactly once across all methods. */
   cashCollected: number;
   /** Credit newly issued by valid sales in the selected range. */
   creditIssued: number;
@@ -92,6 +93,17 @@ function safeAdd(current: number, amount: number, label: string): number {
   return result;
 }
 
+// Duplicate joins or overlapping pages make the report ambiguous. Do not
+// choose a row arbitrarily, even when the two amounts happen to agree.
+function claimId(seen: Set<string>, id: string, label: string): void {
+  if (typeof id !== "string" || !id || id.trim() !== id) {
+    throw new Error(`Invalid ${label} identifier in report data.`);
+  }
+  const key = isUuid(id) ? id.toLowerCase() : id;
+  if (seen.has(key)) throw new Error(`Duplicate ${label} identifier in report data.`);
+  seen.add(key);
+}
+
 export function calculateCoreFinancialMetrics(input: {
   businessId: string;
   startDate: string;
@@ -112,11 +124,13 @@ export function calculateCoreFinancialMetrics(input: {
   let salesCount = 0;
   let salePaymentsReceived = 0;
   let creditIssued = 0;
+  const saleIds = new Set<string>();
 
   for (const sale of input.sales) {
     if (sale.businessId !== businessId || sale.receiptStatus !== "valid") continue;
     assertIsoDate(sale.businessDate, "business");
     if (!inDateRange(sale.businessDate, startDate, endDate)) continue;
+    claimId(saleIds, sale.id, "sale");
 
     assertAmount(sale.totalAmount, "sale total", false);
     assertAmount(sale.paidAmount, "sale payment");
@@ -131,25 +145,26 @@ export function calculateCoreFinancialMetrics(input: {
   }
 
   let debtRepayments = 0;
+  const paymentIds = new Set<string>();
   for (const payment of input.customerPayments) {
     if (payment.businessId !== businessId || payment.receiptStatus !== "valid") continue;
     assertIsoDate(payment.businessDate, "business");
     if (!inDateRange(payment.businessDate, startDate, endDate)) continue;
+    claimId(paymentIds, payment.id, "customer payment");
     assertAmount(payment.amount, "customer payment", false);
     debtRepayments = safeAdd(debtRepayments, payment.amount, "Debt repayments");
   }
 
   let outstandingDebt = 0;
-  const customersOwingIds = new Set<string>();
+  let customersOwing = 0;
+  const customerIds = new Set<string>();
   for (const balance of input.currentBalances) {
     if (balance.businessId !== businessId) continue;
+    claimId(customerIds, balance.customerId, "customer balance");
     assertAmount(balance.amount, "customer balance");
     if (balance.amount === 0) continue;
-    if (!balance.customerId) {
-      throw new Error("Invalid customer balance: missing customer identifier.");
-    }
     outstandingDebt = safeAdd(outstandingDebt, balance.amount, "Outstanding debt");
-    customersOwingIds.add(balance.customerId);
+    customersOwing += 1;
   }
 
   return {
@@ -161,6 +176,6 @@ export function calculateCoreFinancialMetrics(input: {
     cashCollected: safeAdd(salePaymentsReceived, debtRepayments, "Cash collected"),
     creditIssued,
     outstandingDebt,
-    customersOwing: customersOwingIds.size,
+    customersOwing,
   };
 }

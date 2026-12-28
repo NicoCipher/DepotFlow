@@ -6,7 +6,7 @@
  *
  * A normal financial Save still needs every required input to be valid.
  */
-export function blockSaleSaveAction(input: {
+type SaleSaveReadiness = {
   pending: boolean;
   saveUncertain: boolean;
   ready: boolean;
@@ -15,12 +15,22 @@ export function blockSaleSaveAction(input: {
   emptiesValid: boolean;
   paidWithinTotal: boolean;
   paymentValid: boolean;
-}): boolean {
-  if (input.pending) return true;
-  if (input.saveUncertain) return false;
-  return !input.ready || !input.hasBusinessDate ||
-    !input.reviewedTotalAvailable || !input.emptiesValid ||
-    !input.paidWithinTotal || !input.paymentValid;
+};
+
+export function saleSaveBlocker(input: SaleSaveReadiness) {
+  if (input.pending) return "pending" as const;
+  if (input.saveUncertain) return null;
+  if (!input.ready) return "catalogue" as const;
+  if (!input.hasBusinessDate) return "date" as const;
+  if (!input.reviewedTotalAvailable) return "drinks" as const;
+  if (!input.emptiesValid) return "empties" as const;
+  if (!input.paidWithinTotal) return "paid_total" as const;
+  if (!input.paymentValid) return "payment" as const;
+  return null;
+}
+
+export function blockSaleSaveAction(input: SaleSaveReadiness): boolean {
+  return saleSaveBlocker(input) !== null;
 }
 
 /** Keep the Check Sale recovery screen accessible if the customer disappeared

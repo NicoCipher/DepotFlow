@@ -3,6 +3,8 @@ import test from "node:test";
 import {
   canPresentOwnerSignoff,
   openingChecklist,
+  setupNeedsPhysicalCount,
+  setupOpeningSnapshot,
   type OpeningReadinessSnapshot,
 } from "./opening-readiness.ts";
 
@@ -78,4 +80,38 @@ test("customer debts and refundable deposits are separate", () => {
   assert.equal(ready.customerOpening.historicalDebtNaira, 45000);
   assert.equal(ready.customerOpening.refundableDepositsHeldNaira, 10000);
   assert.equal(ready.customerOpening.customersWithoutOpening, 3);
+});
+
+test("setup count guidance uses the selected depot's verified progress", () => {
+  const pendingStock = {
+    ...ready,
+    technicalChecklistComplete: false,
+    physicalOpening: { ...ready.physicalOpening, missingDrinks: 1 },
+  };
+  assert.equal(setupNeedsPhysicalCount(setupOpeningSnapshot(pendingStock, ready.businessId)), true);
+  assert.equal(setupNeedsPhysicalCount(setupOpeningSnapshot(pendingStock, "another-depot")), false);
+  assert.equal(setupNeedsPhysicalCount(setupOpeningSnapshot({ ...pendingStock, businessStatus: "active" }, ready.businessId)), false);
+  assert.equal(setupNeedsPhysicalCount(setupOpeningSnapshot({ ...pendingStock, canActivate: true }, ready.businessId)), false);
+  assert.equal(setupNeedsPhysicalCount(ready), false);
+});
+
+test("setup count guidance does not skip missing drinks, packaging or unknown progress", () => {
+  assert.equal(setupNeedsPhysicalCount({
+    ...ready,
+    configured: { ...ready.configured, activeDrinks: 0 },
+    physicalOpening: { ...ready.physicalOpening, missingCrates: 1 },
+  }), false);
+  assert.equal(setupNeedsPhysicalCount({
+    ...ready,
+    physicalOpening: { ...ready.physicalOpening, missingDrinks: 1, unconfiguredReturnables: 1 },
+  }), false);
+  assert.equal(setupNeedsPhysicalCount({
+    ...ready,
+    physicalOpening: { ...ready.physicalOpening, missingCrates: 1, missingDrinks: Number.NaN },
+  }), false);
+  assert.equal(setupNeedsPhysicalCount({
+    ...ready,
+    physicalOpening: { ...ready.physicalOpening, missingCrates: 1 },
+  }), true);
+  assert.equal(setupNeedsPhysicalCount(null), false);
 });

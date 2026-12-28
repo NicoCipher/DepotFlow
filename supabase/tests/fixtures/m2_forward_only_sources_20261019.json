@@ -484,5 +484,147 @@
       "localCandidate": "20261017132742_activate_multi_tender_owner_only_20261017.sql"
     }
   ],
-  "applied_sql_provenance_policy": "Exact 55 historical applied SQL records, in actual live ledger order. Including (version,name,status,localCandidate,md5/archive) under the same reviewed source lock prevents reassociation of historical migration candidates into M2 exclusions."
+  "applied_sql_provenance_policy": "Exact 55 historical applied SQL records, in actual live ledger order. Including (version,name,status,localCandidate,md5/archive) under the same reviewed source lock prevents reassociation of historical migration candidates into M2 exclusions.",
+  "reviewed_excluded_sources": [
+    {
+      "filename": "20261029170523_restore_authenticated_onboarding_rpc_grants_keep_gates_closed.sql",
+      "git_blob_sha1": "6f78f1b4a26fe6b576f3830bc8b8ac2162ebe406",
+      "reason": "Separate hosted-production onboarding RPC grant repair; already applied to production and intentionally not part of the 2026-10-19 historical M2 rehearsal bundle. Rollout gates remain closed."
+    },
+    {
+      "filename": "20261029180000_scope_product_writes_to_business_owner.sql",
+      "git_blob_sha1": "4cee7e29730b6064f933b5f0803fed1eadede5ee",
+      "reason": "Separate tenant product-write RLS repair and gated guided-assortment RPC grants; applied to production as hosted version 20261104172806 and excluded from the 2026-10-19 historical M2 rehearsal bundle."
+    },
+    {
+      "filename": "20261030100000_revoke_client_maintenance_privileges.sql",
+      "git_blob_sha1": "a5fe79b831da084d2d3099fbb68402906766e13a",
+      "reason": "Separate forward-only client ACL hardening for sale_empty_decisions and shop_profile; not part of the 2026-10-19 historical M2 rehearsal bundle."
+    },
+    {
+      "filename": "20261104172806_mcp_product_scope_ledger_marker.sql",
+      "git_blob_sha1": "d72adf30e1b6252600ce358d1afb009e97e36b09",
+      "reason": "Comment-only ledger reconciliation marker for the MCP-applied product-scope migration recorded in production as version 20261104172806; excluded from the historical 2026-10-19 M2 rehearsal bundle."
+    },
+    {
+      "filename": "20261104172847_mcp_client_acl_ledger_marker.sql",
+      "git_blob_sha1": "774c26f30de306f0e4e80a4211ad02dfead7e44c",
+      "reason": "Comment-only ledger reconciliation marker for the MCP-applied client ACL migration recorded in production as version 20261104172847; excluded from the historical 2026-10-19 M2 rehearsal bundle."
+    },
+    {
+      "filename": "20261115200016_stage_tenant_customer_payments.sql",
+      "git_blob_sha1": "35e601f92f37659a32ff3609e7de9c6a802e6d5f",
+      "reason": "Tenant-scoped customer payment writer staged behind a default-OFF database gate and already recorded in the hosted ledger as version 20261115200016. Excluded from the frozen 2026-10-19 historical M2 rehearsal; not yet production-approved for live customer payment use."
+    },
+    {
+      "filename": "20261115200023_stage_operator_business_invitations.sql",
+      "git_blob_sha1": "e628e754ee66c1c3d355a1b26b44eb40a8002e42",
+      "reason": "Operator-controlled invitation/provisioning migration recorded in the hosted ledger as version 20261115200023. Excluded from the frozen 2026-10-19 historical M2 rehearsal; public signup remains OFF."
+    },
+    {
+      "filename": "20261115200028_stage_tenant_business_sales.sql",
+      "git_blob_sha1": "4c04a8e128fde582de221f8f1e5ed2a063d1db5d",
+      "reason": "Tenant-scoped business sales writer staged behind default-OFF database gates and recorded in the hosted ledger as version 20261115200028. Excluded from the frozen 2026-10-19 historical M2 rehearsal; not production-approved for live sales."
+    },
+    {
+      "filename": "20261115200035_validate_tenant_foreign_keys.sql",
+      "git_blob_sha1": "1660ccf47006bf381d8140496bfb2c47e68f0cfe",
+      "reason": "Forward-only validation of the 31 existing composite tenant foreign keys, recorded in the hosted ledger as version 20261115200035. Excluded from the frozen 2026-10-19 historical M2 rehearsal; this validation is not a production release authorization."
+    },
+    {
+      "filename": "20261117010000_allow_active_tenant_customer_registration.sql",
+      "git_blob_sha1": "3277c4b94176549598386648759a5899f999e6a1",
+      "reason": "Applied to production as migration 20261117095142 after review; source retained and hash-pinned for provenance."
+    },
+    {
+      "filename": "20261117020000_stage_business_opening_activation.sql",
+      "git_blob_sha1": "fb325fcd295b06fb326e5c858d0c2d561083b7bb",
+      "reason": "Applied to production as migration 20261117095147 after review; activation gate created disabled and source retained for provenance."
+    },
+    {
+      "filename": "20261117030000_stage_tenant_stock_receiving_ui.sql",
+      "git_blob_sha1": "69e2b2da7ad360dd6c9199cf2832f03dc2a0f2b6",
+      "reason": "Applied to production as migration 20261117095149 after review; receiving gate remains disabled and source retained for provenance."
+    },
+    {
+      "filename": "20261117040000_grant_authenticated_tenant_owner_rpcs.sql",
+      "git_blob_sha1": "f12becc9db6ca341a4e4687e8a13db36a4be424b",
+      "reason": "Applied to production as migration 20261117095151 after review; grants authenticated-only execution while all operational gates remain disabled."
+    },
+    {
+      "filename": "20261203012324_tenant_sale_uncertain_recovery.sql",
+      "git_blob_sha1": "b913bc563d5fa44bf9b8edcd9ce7cd4beb298c7b",
+      "reason": "Unapplied forward-only tenant sale recovery migration. Excluded from the frozen 2026-10-19 historical rehearsal; not part of the hosted ledger, does not enable sales, and requires separate review and approval before any production application."
+    },
+    {
+      "filename": "20261205092000_exact_loose_opening_counts.sql",
+      "git_blob_sha1": "f5023e5c06e8ca9c29b346e2d23330c1cc404b5f",
+      "reason": "Unapplied exact loose bottle openings; hash-pinned for disposable rehearsal only. Excluded from frozen production history and release bundles. Separate approval required for hosted application."
+    },
+    {
+      "filename": "20261205085000_shared_crate_catalogue.sql",
+      "git_blob_sha1": "f6ed5ec37de33a1667f893b647a0711a7a3844ef",
+      "reason": "Unapplied shared catalogue or guided count. Pinned for disposable rehearsal only; excluded from production release bundles. Hosted release requires independent approval."
+    },
+    {
+      "filename": "20261205142500_count_before_price.sql",
+      "git_blob_sha1": "c8b61628aca60698a9bcf67a1e8d148bf45cb037",
+      "reason": "Unapplied shared catalogue or guided count. Pinned for disposable rehearsal only; excluded from production release bundles. Hosted release requires independent approval."
+    },
+    {
+      "filename": "20261205144500_bulk_opening_drink_counts.sql",
+      "git_blob_sha1": "444343f021cca2812b9f2319e0ca6168892bb21a",
+      "reason": "Unapplied bulk opening drink-count pilot; pinned for disposable rehearsals only. Does not enable a pilot or migrate production."
+    },
+    {
+      "filename": "20261205153000_opening_count_pack_sizes.sql",
+      "git_blob_sha1": "c84b09666faed968ddc614018db2501b1f73d573",
+      "reason": "Unapplied count-only pack sizes; pinned for disposable rehearsals, excluded from production release planning."
+    },
+    {
+      "filename": "20261205154000_edit_opening_drink_counts.sql",
+      "git_blob_sha1": "cc0de3b0ef28d09736824f496d7b5677ea7614ef",
+      "reason": "Unapplied opening corrections; disposable rehearsal only and excluded from production rollout."
+    },
+    {
+      "filename": "20261205162000_opening_brewery_empty_crates.sql",
+      "git_blob_sha1": "ff6af4d5686f720338b0233412cdfb5bbb8a0c5f",
+      "reason": "Unapplied grouped opening empty-crate counts; disposable rehearsal only."
+    },
+    {
+      "filename": "20261205173500_detailed_opening_returns.sql",
+      "git_blob_sha1": "91446ec14418bc27ca9706152af95cd72a78eeb5",
+      "reason": "Unapplied detailed opening return observations; disposable rehearsal only."
+    },
+    {
+      "filename": "20261205175500_shared_opening_drink_selection.sql",
+      "git_blob_sha1": "be3df953dd13cc680ae8ef620a26dba34673e644",
+      "reason": "Shared opening choices; unapplied and disposable rehearsal only."
+    },
+    {
+      "filename": "20261205194500_add_nb_opening_return_crates.sql",
+      "git_blob_sha1": "76ce1151551c100f4562e0fa3dd050094403cd72",
+      "reason": "Unapplied physical NB crate return options; disposable rehearsal only."
+    },
+    {
+      "filename": "20261205195500_add_amstel_opening_return_crate.sql",
+      "git_blob_sha1": "64c2bc3c21f47a2225a9c64dd4a7f496eb6ab553",
+      "reason": "Unapplied Amstel 24-pocket returns option; disposable rehearsal only."
+    },
+    {
+      "filename": "20261205201500_depot_opening_price_drafts.sql",
+      "git_blob_sha1": "d74af40e561953417ffb41a3e4c1247703a675e6",
+      "reason": "Unapplied provisional opening prices; disposable rehearsal only."
+    },
+    {
+      "filename": "20261210133000_stock_deliveries_with_cost.sql",
+      "git_blob_sha1": "4f88ffddf92620aa7d1449b785f838ac7922b26a",
+      "reason": "Later depot-scoped purchase recording migration. Excluded from the historical Phase A package; requires its own deployment review and approval."
+    },
+    {
+      "filename": "docs/release-evidence/walnik-onboarding-gate-release-20261117.sql",
+      "git_blob_sha1": "37daca9ee8fb35fc7f64c45fe31376d893460003",
+      "reason": "Applied to production as migration 20261117100429; opens only owner-verified Walnik onboarding gates and leaves sales, customer payments, receiving, signup, business registration and cost-history gates OFF."
+    }
+  ]
 }

@@ -1,0 +1,39 @@
+// Test-only preload for the disposable signed checkout. The real PostgREST
+// response is delayed, never fabricated, and only for the Home totals read.
+import assert from "node:assert/strict";
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+
+const api="http://127.0.0.1:54321";
+const depot="a7300000-0000-4000-9000-000000000001";
+const control=process.env.DEPOTFLOW_HOME_TOTALS_BROWSER_CONTROL;
+assert.equal(process.env.GITHUB_ACTIONS,"true");
+assert.equal(process.env.RUNNER_ENVIRONMENT,"github-hosted");
+assert.equal(process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,"I_VERIFY_SYNTHETIC_WRITES_ONLY");
+assert.equal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,"I_VERIFY_DISPOSABLE_LOOPBACK_ONLY");
+assert.equal(process.env.API_URL,api);
+assert.equal(process.env.NEXT_PUBLIC_SUPABASE_URL,api);
+assert.equal(process.env.DB_URL,"postgresql://postgres:postgres@127.0.0.1:54322/postgres");
+assert.match(process.env.RUNNER_TEMP,/^\/home\/runner\/.+/);
+assert.equal(control?.replace(/depotflow-home-[A-Za-z0-9]{6}$/,""),process.env.RUNNER_TEMP+"/");
+const armed=join(control,"hold"), observed=join(control,"observed");
+const fetchActual=globalThis.fetch.bind(globalThis);
+globalThis.fetch=async (input,init)=>{
+  const response=await fetchActual(input,init);
+  if(!existsSync(armed))return response;
+  const url=new URL(input instanceof Request?input.url:input);
+  const method=init?.method??(input instanceof Request?input.method:"GET");
+  if(method==="GET" && url.origin===api && url.pathname==="/rest/v1/sales" &&
+    url.searchParams.get("select")==="business_id,total_amount,paid_amount" &&
+    url.searchParams.get("business_id")==="eq."+depot &&
+    url.searchParams.get("receipt_status")==="eq.valid" &&
+    /^eq[.]\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get("business_date")??"") &&
+    url.searchParams.get("limit")==="1000"){
+    assert.ok(response.ok,"The real synthetic signed totals response must be successful");
+    writeFileSync(observed,"held\n",{mode:0o600});
+    const until=Date.now()+20_000;
+    while(existsSync(armed) && Date.now()<until)await delay(25);
+  }
+  return response;
+};

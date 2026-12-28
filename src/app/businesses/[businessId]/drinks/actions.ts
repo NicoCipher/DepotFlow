@@ -1,5 +1,6 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { parseBusinessAssortment, validateDrinkSetup } from "@/domain/business-assortment";
 import { isUuid } from "@/domain/ids";
@@ -54,7 +55,7 @@ export async function addSetupCrate(
   if (error) return {
     message: "Could not save this crate. Check your business and crate details before retrying.",
   };
-  redirect(`/businesses/${businessId}/drinks`);
+  redirect(`/businesses/${businessId}/drinks/catalogue`);
 }
 
 function optionalPrice(value: FormDataEntryValue | null) {
@@ -104,5 +105,6 @@ export async function addSetupDrink(
   if (error) return {
     message: "Could not save this drink. Check the crate pockets, returnable bottle and ₦50 pricing. It may already be configured.",
   };
-  redirect(`/businesses/${businessId}/drinks`);
+  revalidatePath(`/businesses/${businessId}`);
+  redirect(`/businesses/${businessId}/drinks?priced=${catalogueId}`);
 }

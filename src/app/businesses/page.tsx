@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { CustomerIcon } from "@/components/customer-icon";
 import { createClient } from "@/lib/supabase/server";
 
 /** Independent multi-business entry, deliberately outside the legacy shop
@@ -34,74 +35,69 @@ export default async function ChooseBusinessPage() {
     );
   }
 
-  return (
-    <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
-      <header className="space-y-2">
-        <p className="text-xs font-bold uppercase tracking-widest text-emerald-800">
-          DepotFlow · Business accounts
-        </p>
-        <h1 className="text-2xl font-extrabold">Choose your depot</h1>
-        <p className="text-sm leading-6 text-stone-600">
-          Each depot has its own products, stock, customers, debts and records.
-          Select the business you own before reviewing its opening balances.
-        </p>
-      </header>
+  const depots = data ?? [];
+  const hasMultipleDepots = depots.length > 1;
 
+  return (
+    <section className={`depot-picker mx-auto w-full space-y-4 pb-8 pt-6 sm:pt-12 ${hasMultipleDepots ? "max-w-5xl" : "max-w-3xl"}`}>
+      <h1 className="depot-picker-heading flex items-center gap-2 px-1 text-xs font-bold uppercase tracking-widest">
+        Choose your depot
+      </h1>
+
+      {!depots.length ? (
+        <div className="rounded-2xl border border-dashed border-stone-300 p-5">
+          <h2 className="font-bold">No depots linked yet</h2>
+          <p className="mt-2 text-sm text-stone-600">
+            {canCreate
+              ? "Register your first depot to get started."
+              : "Check that you signed in with the email on your depot invitation."}
+          </p>
+        </div>
+      ) : (
+        <ul
+          className={`grid gap-3 ${hasMultipleDepots ? "md:grid-cols-2 md:gap-4" : ""}`}
+          aria-label="Your verified business accounts"
+        >
+          {depots.map((business) => {
+            const settingUp = business.business_status === "setup";
+            return (
+              <li className="min-w-0" key={business.business_id}>
+                <Link
+                  href={`/businesses/${business.business_id}`}
+                  className={`depot-focus-card grid h-full min-w-0 gap-5 rounded-3xl border p-5 sm:p-7 ${hasMultipleDepots ? "grid-rows-[1fr_auto]" : "sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end"}`}
+                >
+                  <div className="min-w-0 space-y-3.5">
+                    <span className="depot-focus-icon grid size-13 place-items-center rounded-2xl">
+                      <CustomerIcon name="depot" className="size-6" />
+                    </span>
+                    <h2 className={`[overflow-wrap:anywhere] font-extrabold leading-[1.06] tracking-tight ${hasMultipleDepots ? "text-2xl" : "text-[clamp(2rem,6vw,3.25rem)]"}`}>
+                      {business.business_name}
+                    </h2>
+                    <span className="block text-xs leading-6 text-stone-600">
+                      <span className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-0.5 font-semibold ${settingUp ? "bg-amber-50 text-amber-900" : "bg-emerald-50 text-emerald-800"}`}>
+                        <span aria-hidden="true" className="size-1.5 rounded-full border border-current" />
+                        {settingUp ? "Setup in progress" : "Active depot"}
+                      </span>{" · Owner"}
+                    </span>
+                  </div>
+                  <span className={`depot-focus-action flex min-h-12 items-center justify-between gap-4 rounded-xl px-4 text-sm font-bold ${hasMultipleDepots ? "" : "sm:w-48"}`}>
+                    Open depot
+                    <CustomerIcon name="arrow" className="size-4 shrink-0" />
+                  </span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      )}
       {canCreate && (
         <Link
           href="/businesses/new"
-          className="primary inline-flex min-h-12 w-full items-center justify-center sm:w-auto"
+          className={`${depots.length ? "secondary" : "primary"} inline-flex min-h-12 w-full items-center justify-center sm:w-auto`}
         >
           Register a new depot
         </Link>
       )}
-      {!data?.length ? (
-        <div className="rounded-2xl border border-dashed border-stone-300 p-5">
-          <h2 className="font-bold">No businesses linked yet</h2>
-          <p className="mt-2 text-sm text-stone-600">
-            {canCreate
-              ? "Create your first depot to begin a separate setup."
-              : "No depot is linked to this account yet. Registration may be disabled or your email may need verification."}
-            Your existing shop has not been converted or copied.
-          </p>
-        </div>
-      ) : (
-        <ul className="space-y-3" aria-label="Your verified business accounts">
-          {data.map((business) => (
-            <li key={business.business_id}>
-              {business.business_status === "setup" ? (
-                <Link
-                  href={`/businesses/${business.business_id}/drinks`}
-                  className="flex min-h-20 items-center justify-between gap-4 rounded-2xl border border-stone-200 bg-white p-4 transition hover:border-emerald-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-800"
-                >
-                  <span className="min-w-0">
-                    <strong className="block break-words text-base text-stone-950">
-                      {business.business_name}
-                    </strong>
-                    <span className="mt-1 block text-xs text-stone-600">
-                      Setup in progress · Owner
-                    </span>
-                  </span>
-                  <span aria-hidden="true" className="shrink-0 text-emerald-900">→</span>
-                </Link>
-              ) : (
-                <div className="rounded-2xl border border-stone-200 bg-stone-100 p-4">
-                  <strong className="block break-words text-base text-stone-950">
-                    {business.business_name}
-                  </strong>
-                  <p className="mt-1 text-xs text-stone-600">
-                    Existing business · Operations access requires the later tenant checkout release
-                  </p>
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      <p className="text-xs leading-5 text-stone-600">
-        Selecting a depot does not switch the legacy shop or authorize sales.
-        New-business operation and staff access remain disabled.
-      </p>
     </section>
   );
 }

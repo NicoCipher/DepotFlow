@@ -172,3 +172,81 @@ test("requires an explicit business scope and valid calendar dates", () => {
     ...base, startDate: "2026-02-30", sales: [], customerPayments: [], currentBalances: [],
   }), /valid start date/i);
 });
+
+const sale = {
+  businessId: base.businessId, businessDate: base.startDate, id: "shared",
+  totalAmount: 1000, paidAmount: 700, receiptStatus: "valid" as const,
+};
+const payment = {
+  businessId: base.businessId, businessDate: base.endDate, id: "shared",
+  amount: 200, receiptStatus: "valid" as const,
+};
+const balance = { businessId: base.businessId, customerId: "shared", amount: 300 };
+const scopedInput = { ...base, sales: [sale], customerPayments: [payment], currentBalances: [balance] };
+
+test("rejects duplicate sale or repayment IDs even when joined rows disagree", () => {
+  assert.throws(() => calculateCoreFinancialMetrics({
+    ...scopedInput, sales: [sale, { ...sale }],
+  }), /duplicate sale identifier/i);
+  assert.throws(() => calculateCoreFinancialMetrics({
+    ...scopedInput, customerPayments: [payment, { ...payment, amount: 400 }],
+  }), /duplicate customer payment identifier/i);
+});
+
+test("requires one current balance per customer, including zero balances", () => {
+  for (const amount of [0, 300, 500]) {
+    assert.throws(() => calculateCoreFinancialMetrics({
+      ...scopedInput, currentBalances: [{ ...balance, amount }, balance],
+    }), /duplicate customer balance identifier/i);
+  }
+});
+
+test("checks uniqueness only within each included record type and business", () => {
+  const metrics = calculateCoreFinancialMetrics({
+    ...base,
+    sales: [
+      { ...sale, businessId: "another" }, { ...sale, receiptStatus: "voided" },
+      { ...sale, businessDate: "2026-09-30" }, sale,
+    ],
+    customerPayments: [
+      { ...payment, businessId: "another" }, { ...payment, receiptStatus: "voided" },
+      { ...payment, businessDate: "2026-11-01" }, payment,
+    ],
+    currentBalances: [{ ...balance, businessId: "another" }, balance],
+  });
+  assert.deepEqual(metrics, {
+    salesValue: 1000, salesCount: 1, averageSale: 1000, salePaymentsReceived: 700,
+    debtRepayments: 200, cashCollected: 900, creditIssued: 300,
+    outstandingDebt: 300, customersOwing: 1,
+  });
+});
+
+test("refuses missing or padded identifiers and repeated UUIDs with different case", () => {
+  for (const id of ["", "  ", " shared"]) {
+    assert.throws(() => calculateCoreFinancialMetrics({
+      ...scopedInput, sales: [{ ...sale, id }],
+    }), /invalid sale identifier/i);
+    assert.throws(() => calculateCoreFinancialMetrics({
+      ...scopedInput, customerPayments: [{ ...payment, id }],
+    }), /invalid customer payment identifier/i);
+    assert.throws(() => calculateCoreFinancialMetrics({
+      ...scopedInput, currentBalances: [{ ...balance, customerId: id, amount: 0 }],
+    }), /invalid customer balance identifier/i);
+  }
+  const id = "a0000000-0000-4000-8000-000000000001";
+  assert.throws(() => calculateCoreFinancialMetrics({
+    ...scopedInput, sales: [{ ...sale, id }, { ...sale, id: id.toUpperCase() }],
+  }), /duplicate sale identifier/i);
+});
+
+test("keeps equal-value transactions distinct and rejects combined collection overflow", () => {
+  const metrics = calculateCoreFinancialMetrics({
+    ...scopedInput, sales: [sale, { ...sale, id: "other" }],
+    customerPayments: [payment, { ...payment, id: "other" }],
+  });
+  assert.equal(metrics.salesCount, 2);
+  assert.equal(metrics.cashCollected, 1800);
+  assert.throws(() => calculateCoreFinancialMetrics({
+    ...scopedInput, customerPayments: [{ ...payment, amount: Number.MAX_SAFE_INTEGER }],
+  }), /cash collected exceeds/i);
+});

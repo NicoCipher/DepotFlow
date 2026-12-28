@@ -10,6 +10,7 @@ export type AccountReceipt = {
   collected: number;
   cd: number;
   debtPaymentReference: string | null;
+  oldDebtMethod?: "cash" | "transfer" | "pos";
 };
 
 export function readAccountReceipt(value: unknown): AccountReceipt | null {
@@ -24,8 +25,16 @@ export function readAccountReceipt(value: unknown): AccountReceipt | null {
   if (data.debtPaymentReference != null &&
     (typeof data.debtPaymentReference !== "string" || data.debtPaymentReference.length > 40))
     return null;
+  if (data.oldDebtMethod !== undefined && (paidOld <= 0 || !data.debtPaymentReference ||
+    !["cash","transfer","pos"].includes(data.oldDebtMethod))) return null;
   return {
     bd, saleTotal, paidSale, paidOld, collected, cd,
+    ...(data.oldDebtMethod ? {oldDebtMethod:data.oldDebtMethod} : {}),
     debtPaymentReference: data.debtPaymentReference ?? null,
   };
+}
+
+export function readCheckoutAccountReceipt(value: unknown, total: unknown, paid: unknown): AccountReceipt | null {
+  const account=readAccountReceipt(value);
+  return account?.oldDebtMethod && account.saleTotal===total && account.paidSale===paid ? account:null;
 }

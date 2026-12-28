@@ -1,0 +1,25 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": [
+    "dub1"
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "feat/business-analytics-financial-metrics": false,
+      "fix/checkout-crate-change": false,
+      "fix/checkout-existing-crate-balance": false,
+      "chore/remove-unused-list-components": false,
+      "chore/remove-unused-empties-code": false,
+      "chore/remove-unused-starter-icons": false,
+      "fix/customer-money-position": false,
+      "fix/checkout-multiple-outgoing-crates": false,
+      "fix/checkout-bare-crate-picker": false,
+      "test/signed-pos-receipt-pairs": false,
+      "feat/five-naira-checkout-rounding": false,
+      "fix/customer-known-gross-debt": false,
+      "cipher/depotflow-sentry-server-dec25": false,
+      "cipher/depotflow-sentry-backpressure-dec25": false,
+      "fix/sale-review-outstanding-today": false
+    }
+  }
+}

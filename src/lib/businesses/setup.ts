@@ -7,7 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 type BusinessSetupLoad =
   | { state: "disabled" }
   | { state: "incomplete" }
-  | { state: "ready"; snapshot: AssortmentSetup; name: string };
+  | { state: "ready"; snapshot: AssortmentSetup; name: string; ownerId: string };
 
 /** Never trust a route's business UUID. The owner MUST be on the
  * authenticated gated picker and the assortment preview independently
@@ -41,5 +41,5 @@ export async function loadOwnerAssortment(businessId: string): Promise<BusinessS
     }
     throw new Error("Could not verify the selected depot's guided setup.");
   }
-  return { state: "ready", snapshot, name: business.business_name };
+  return { state: "ready", snapshot, name: business.business_name, ownerId: user.id };
 }
