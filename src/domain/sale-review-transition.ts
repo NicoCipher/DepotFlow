@@ -36,6 +36,7 @@ export function transitionSaleToReview(
       JSON.stringify(stored.multiOldDebt) !== JSON.stringify(original.multiOldDebt) ||
       stored.optionalDepositKey !== original.optionalDepositKey ||
       stored.oweEmptiesKey !== original.oweEmptiesKey ||
+      JSON.stringify(stored.bareCrates) !== JSON.stringify(original.bareCrates) ||
       stored.businessDate !== original.businessDate ||
       JSON.stringify(stored.lines) !== JSON.stringify(original.lines) ||
       JSON.stringify(stored.emptiesV2) !== JSON.stringify(original.emptiesV2)) {
@@ -43,6 +44,8 @@ export function transitionSaleToReview(
       "This sale changed while Review was checking. Your unfinished sale is safe. Check the payment and tap Review again.",
     );
   }
+  if (stored.bareCrates===null || (stored.bareCrates!==undefined && reviewed.returnedCashSaleTotal!==undefined))
+    throw new Error("Check the extra empty crates before reviewing the payment.");
   const cashChange = reviewed.returnedCashSaleTotal === undefined ? null : returnedCashChange({
     method: stored.paymentMethod, mode: stored.paymentMode, amount: stored.paid,
     saleTotal: reviewed.returnedCashSaleTotal, oldDebtPaid: stored.oldDebtPaid,

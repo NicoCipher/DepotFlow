@@ -1,3 +1,4 @@
+import type { CustomerMoneyPosition } from "@/domain/customer-money-position";
 import { createClient } from "@/lib/supabase/server";
 import Link from "next/link";
 import { type ReactNode } from "react";
@@ -16,7 +17,7 @@ export async function DepotCustomerEmptiesOwed({ businessId, customerId, initial
   initiallyOpen?: boolean;
   account?: boolean;
   includeHistory?: boolean;
-  overview?: { money: number | null; moneyUnavailable?: boolean; moneyDetails?: ReactNode };
+  overview?: { money: number | null; moneyUnavailable?: boolean; moneyPosition?: CustomerMoneyPosition; moneyDetails?: ReactNode };
 }) {
   const supabase = await createClient();
   const [bottles, crates, intakeHistory] = await Promise.all([
@@ -35,7 +36,7 @@ export async function DepotCustomerEmptiesOwed({ businessId, customerId, initial
   if (bottles.error || crates.error || !bottles.data || !crates.data ||
       bottles.data.length > maxRows || crates.data.length > maxRows) {
     if (overview) return <div className="space-y-2">
-      <CustomerAccountBalances money={overview.money} moneyUnavailable={overview.moneyUnavailable} crates={null} bottles={null}
+      <CustomerAccountBalances money={overview.money} moneyUnavailable={overview.moneyUnavailable} moneyPosition={overview.moneyPosition} crates={null} bottles={null}
         breakdown={{money: overview.moneyDetails}}/>
       <p role="status" className="text-sm text-[var(--review-muted)]">The full empties balance couldn’t load. Don’t treat it as zero.</p>
     </div>;
@@ -89,7 +90,7 @@ export async function DepotCustomerEmptiesOwed({ businessId, customerId, initial
         href={`/businesses/${businessId}/customers/${customerId}/returns/receive?view=history#previous-returns`}>Previous returns</Link>}
   </>;
   if (overview) return <div className="space-y-2">
-    <CustomerAccountBalances money={overview.money} moneyUnavailable={overview.moneyUnavailable}
+    <CustomerAccountBalances money={overview.money} moneyUnavailable={overview.moneyUnavailable} moneyPosition={overview.moneyPosition}
       crates={totalCrates} bottles={totalBottles}
       breakdown={{money: overview.moneyDetails, crate: cratesDetails, bottle: bottlesDetails}}/>
     {(lastLinked || historyUnavailable || Boolean(history?.length)) && returnHistory}

@@ -4,7 +4,8 @@ import { useId, useState, type ReactNode } from "react";
 import { CustomerIcon } from "@/components/customer-icon";
 
 type BalanceKind = "money" | "crate" | "bottle";
-type BalanceTile = { label: string; icon: BalanceKind; value: string | number; highlight?: boolean };
+type DirectionTone = "receivable" | "payable" | "neutral";
+type BalanceTile = { label: string; icon: BalanceKind; value: string | number; highlight?: boolean; tone?: DirectionTone; note?: string };
 
 export function CustomerBalanceGrid({ tiles, breakdown, oneLine }: {
   tiles: BalanceTile[];
@@ -21,7 +22,7 @@ export function CustomerBalanceGrid({ tiles, breakdown, oneLine }: {
       {tiles.map((tile, i) => {
         const detail = breakdown?.[tile.icon];
         const isOpen = active === tile.icon && Boolean(detail);
-        const tone = tile.highlight ? "due" : "neutral";
+        const tone = tile.tone ?? (tile.highlight ? "due" : "neutral");
         const shell = `customer-account-balance min-w-0 rounded-xl border px-3 py-2.5 ${i === 0 && tiles.length > 1 ? "col-span-2 sm:col-span-1" : ""} ${oneLine ? "flex flex-wrap items-center justify-between gap-x-3 gap-y-1" : "flex flex-col items-start"}`;
         const body = <>
           <span data-balance-label className={`flex min-w-0 items-start gap-1.5 text-left text-sm font-semibold ${oneLine ? "flex-1" : "w-full"}`}>
@@ -30,6 +31,7 @@ export function CustomerBalanceGrid({ tiles, breakdown, oneLine }: {
             {detail && <CustomerIcon name="chevron" className={`mt-0.5 size-3.5 shrink-0 ${isOpen ? "rotate-90" : ""}`}/>}
           </span>
           <span className={`max-w-full wrap-break-word font-bold tracking-tight tabular-nums ${oneLine ? "text-xl" : "mt-1 text-2xl sm:text-3xl"}`}>{tile.value}</span>
+          {tile.note && <span className="mt-1 text-xs font-medium text-[var(--review-muted)]">{tile.note}</span>}
         </>;
         return detail ? <button key={tile.icon} type="button" className={`${shell} cursor-pointer text-left`}
           data-balance-tone={tone} aria-expanded={isOpen} aria-controls={id} id={id+"-"+tile.icon}

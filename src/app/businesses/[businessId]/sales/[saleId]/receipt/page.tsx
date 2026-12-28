@@ -1,3 +1,6 @@
+import { readDepotIssuedCrateCapability } from "@/lib/businesses/sales-availability";
+import { readIssuedCrateOwnerReceipt } from "@/domain/depot-issued-crate-recovery";
+import { readBareCrateOwnerReceipt } from "@/domain/depot-bare-crate-recovery";
 import { randomUUID } from "node:crypto";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import { readSalePayments } from "@/lib/depot/sale-payments";
@@ -71,6 +74,28 @@ export default async function BusinessSaleReceiptPage({
   const accountValue=hasSnapshot && detail && typeof detail==="object" && !Array.isArray(detail) ? detail.account : null;
   const account=readCheckoutAccountReceipt(accountValue,sale.total_amount,sale.paid_amount);
   if (accountValue!=null&&!account) throw new Error("Could not verify the saved previous balance.");
+  const receiptRequestId = sale.receipt_status === "valid" ? sale.request_id : null;
+  const readIssuedFacts = async (requestId: string) => {
+    if (!(await readDepotIssuedCrateCapability(supabase,businessId)).canReadReceipt) return null;
+    const args={p_business_id:businessId,p_request_id:requestId};
+    try {
+      const {data,error}=await supabase.rpc("owner_read_issued_crate_checkout_receipt",args);
+      return readIssuedCrateOwnerReceipt(error ? null : data,sale.id,sale.paid_amount);
+    } catch {
+      return null;
+    }
+  };
+  const [issuedFacts,bareFacts] = receiptRequestId ? await Promise.all([
+    readIssuedFacts(receiptRequestId),
+    sale.payment_method==="mixed" ? (async()=>{
+      try {
+        const {data,error}=await supabase.rpc("owner_check_checkout_split_with_bare_crates",{
+          p_business_id:businessId,p_request_id:receiptRequestId,
+        });
+        return readBareCrateOwnerReceipt(error?null:data,sale.id,sale.paid_amount);
+      } catch { return null; }
+    })() : null,
+  ]) : [null,null];
   const deposit=readDepositReceiptPayment({
     total:sale.total_amount,paid:sale.paid_amount,balance:sale.total_amount-sale.paid_amount,deposit:savedDeposit,priorBalancePaid:account?.paidOld,
   });
@@ -190,6 +215,20 @@ export default async function BusinessSaleReceiptPage({
         </dl>
       </section>}
       {deposit && <DepositReceiptSummary formatAmount={formatSaleTicketNaira} payment={deposit} voided={sale.receipt_status==="voided"} empties={empties} />}
+      {bareFacts && <section aria-label="Saved extra empty crates" className="rounded-2xl border border-[var(--rule)] p-4 text-sm">
+        <h2 className="font-bold">Extra empty crates taken</h2>
+        <ul className="mt-2 space-y-1">
+          {bareFacts.map(row=><li key={row.crateTypeId}>{row.quantity} × {row.family} · {row.pocketCount} pockets</li>)}
+        </ul>
+      </section>}
+      {issuedFacts?.kind === "verified" && <section aria-label="Crate and change at checkout" className="rounded-2xl border border-[var(--rule)] p-4 text-sm">
+        <h2 className="font-extrabold">Crate and change at checkout</h2>
+        <dl className="mt-2 space-y-2">
+          <div className="flex justify-between gap-3"><dt>Change still owed at checkout</dt><dd className="font-bold">{formatSaleTicketNaira(issuedFacts.changeOwed)}</dd></div>
+          <div className="flex justify-between gap-3"><dt>Empty crate taken</dt><dd className="font-bold">1 × {issuedFacts.pocketCount}-pocket</dd></div>
+        </dl>
+      </section>}
+      {issuedFacts?.kind === "unavailable" && <p role="status" className="text-sm">Could not verify the crate and change details.</p>}
       {account&&<AccountReceiptSummary formatAmount={formatSaleTicketNaira} account={account} voided={sale.receipt_status==="voided"} />}
       {allocations?.failed && <p role="status" className="text-sm">Later payments couldn’t load. The original checkout is shown.</p>}
       {later > 0 && <section aria-label="Payment after checkout" className="rounded-2xl border border-[var(--rule)] px-4 py-3 text-sm">

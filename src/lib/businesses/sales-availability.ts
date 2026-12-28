@@ -1,7 +1,8 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import { EXACT_CHECKOUT_PRICE_VERSION, LEGACY_BASKET_PRICE_VERSION, type ExactCheckoutPriceVersion } from "@/domain/exact-checkout-review";
+import { isExactCheckoutPriceVersion, LEGACY_BASKET_PRICE_VERSION, type ExactCheckoutPriceVersion } from "@/domain/exact-checkout-review";
+import { readIssuedCrateCapability } from "@/domain/issued-crate-release-capability";
 import { isUuid } from "@/domain/ids";
 import type { createClient } from "@/lib/supabase/server";
 
@@ -66,7 +67,7 @@ export async function readExactDepotCheckout(client:SupabaseClient,businessId:st
  * closed rather than guessing which charge an operator has reviewed. */
 export async function readDepotCheckoutPriceVersion(client:SupabaseClient,businessId:string):Promise<ExactCheckoutPriceVersion|null> {
   const {data,error}=await client.rpc("depot_exact_checkout_price_version",{p_business_id:businessId});
-  if(!error) return data===EXACT_CHECKOUT_PRICE_VERSION || data===LEGACY_BASKET_PRICE_VERSION ? data : null;
+  if(!error) return isExactCheckoutPriceVersion(data) ? data : null;
   if(error.code==="PGRST202" || error.code==="42883")
     return await readExactDepotCheckout(client,businessId) ? LEGACY_BASKET_PRICE_VERSION : null;
   return null;
@@ -84,4 +85,49 @@ export async function readEmptiesSettlementAvailability(
     // Ordinary checkout remains available if the add-on gate is absent.
     return false;
   }
+}
+
+
+/** Use the signed owner client; an absent migration must not break older depots. */
+export async function readDepotIssuedCrateCapability(client:SupabaseClient,businessId:string) {
+  try {
+    if (isUuid(businessId)) {
+      return readIssuedCrateCapability(await client.rpc("owner_issued_crate_checkout_capability", {p_business_id:businessId}));
+    }
+  } catch {
+    // This is an optional capability, not the ordinary checkout gate.
+  }
+  return {canRecord:false,canReadReceipt:false};
+}
+
+
+export async function readDepotIssuedCrateExactAvailability(
+  client:SupabaseClient,businessId:string,version:ExactCheckoutPriceVersion,
+):Promise<boolean> {
+  if(!isUuid(businessId) || !isExactCheckoutPriceVersion(version)) return false;
+  try {
+    const {data,error}=await client.rpc("owner_issued_crate_exact_capability",{
+      p_business_id:businessId,p_price_version:version,
+    });
+    return !error&&data===true;
+  } catch { return false; }
+}
+
+/** Only advertise a combinations writer that the signed database can use.
+ * Old schemas and access failures keep the existing checkout restriction. */
+export async function readSplitOwedEmptiesAvailability(client:SupabaseClient,businessId:string) {
+  if (!isUuid(businessId)) return false;
+  try {
+    const { data, error }=await client.rpc("owner_split_owed_empties_available",{p_business_id:businessId});
+    return !error && data===true;
+  } catch { return false; }
+}
+
+/** Hidden when the full list writer is not installed. */
+export async function readBareCrateCheckoutAvailability(client:SupabaseClient,businessId:string) {
+  if(!isUuid(businessId)) return false;
+  try {
+    const {data,error}=await client.rpc("owner_bare_crate_checkout_available",{p_business_id:businessId});
+    return !error&&data===true;
+  } catch { return false; }
 }

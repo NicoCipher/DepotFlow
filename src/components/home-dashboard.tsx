@@ -251,7 +251,7 @@ export function DepotDashboard({ businessId, businessName, ownerId, canResume, d
 }
 
 export function HomeDashboard({
-  ownerId, dayLabel, snapshot, emptiesCustomers, heldCrates, heldBottles, drinksNeedingSetup,
+  ownerId, dayLabel, snapshot, emptiesCustomers, heldCrates, heldBottles, activeDrinkCount, drinksNeedingSetup,
 }: {
   ownerId: string;
   dayLabel: string;
@@ -259,6 +259,7 @@ export function HomeDashboard({
   emptiesCustomers: number;
   heldCrates: number;
   heldBottles: number;
+  activeDrinkCount: number;
   drinksNeedingSetup: number;
 }) {
   const hasHeldEmpties = heldCrates > 0 || heldBottles > 0;
@@ -278,7 +279,13 @@ export function HomeDashboard({
     title:"Drinks need setup", action:"Open drinks", note:`${drinksNeedingSetup} ${drinksNeedingSetup===1?"drink":"drinks"} to set up`});
 
   return <ShopHomeLayout dayLabel={dayLabel}
-    sale={<><SaleHero href="/record-sale"/><HomeAttention ownerId={ownerId} canResume tasks={tasks}/></>}
+    sale={<>{activeDrinkCount === 0 ? (
+      <section aria-label="Start setup" className="space-y-3 rounded-2xl bg-white p-5">
+        <h2 className="text-lg font-bold">No active drinks to monitor</h2>
+        <Link className="primary flex min-h-12 w-full" href="/products/catalogue">Choose a drink</Link>
+        <Link className="secondary flex min-h-12 w-full" href="/products?show=removed">View removed drinks</Link>
+      </section>
+    ) : <SaleHero href="/record-sale"/>}<HomeAttention ownerId={ownerId} canResume tasks={tasks}/></>}
     money={<MoneyHighlights recordsHref="/sales" snapshot={{ paid: snapshot.received, value: snapshot.sales_value, count: snapshot.sales_count }}/>}
     targets={originalTargets} navigation={{ Customers: "/customers", Stock: "/stock", Records: "/sales", "Deposit prices": "/empties-rules" }}
     footer={
