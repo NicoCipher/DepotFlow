@@ -1153,8 +1153,18 @@ try{
  await screen.getByRole("checkbox",{name:"Pay previous debt too"}).check();
  const cashDebt=screen.getByLabel("Cash for old debt (₦)",{exact:true});
  const posDebt=screen.getByLabel("POS for old debt (₦)",{exact:true});
- await cashDebt.fill("500");
- await posDebt.fill("500");
+ // Each change persists the complete allocation under a browser lock.
+ // Wait for the previous edit to commit before entering the next one.
+ const updateDebt=async(field,method,value)=>{
+   await field.fill(value);
+   await p.waitForFunction(({key,method,value})=>{
+     const entry=JSON.parse(localStorage.getItem(key)||"null")?.active;
+     return entry?.draft?.multiOldDebt?.[method]===value &&
+       document.getElementById("sale-multi-debt-"+method)?.value===value;
+   },{key:"depotflow:depot-sale-drafts:v1:"+previewOwnerId+":"+depot,method,value});
+ };
+ await updateDebt(cashDebt,"cash","500");
+ await updateDebt(posDebt,"pos","500");
  await screen.locator("#payment-review-help").getByText(/only record one payment method for previous debt/).waitFor();
  await screen.getByRole("button",{name:"Fix payment details to continue",exact:true}).click();
  assert.equal(await screen.getByRole("button",{name:"Continue to save",exact:true}).count(),0);
@@ -1162,8 +1172,8 @@ try{
  assert.equal(await posDebt.inputValue(),"500");
  assert.equal(Number(sql("select count(*) from public.sales where business_id='"+depot+"'")),before);
  assert.equal(sql("select amount from public.money_owed where business_id='"+depot+"' and customer_id='"+customer+"'"),String(storedOpening));
- await cashDebt.fill("0");
- await screen.getByLabel("POS for old debt (₦)",{exact:true}).fill("1000");
+ await updateDebt(cashDebt,"cash","0");
+ await updateDebt(posDebt,"pos","1000");
  const reviewButton=screen.getByRole("button",{name:"Review · Collect ₦14,500",exact:true});
  const rejectReview=async intercepted=>{
    const req=intercepted.request();
