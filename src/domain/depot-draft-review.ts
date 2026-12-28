@@ -1,6 +1,6 @@
 import type { BulkDrinkCount } from "./depot-bulk-counts.ts";
 import type { SharedDrinkSelection } from "./depot-drink-draft.ts";
-import type { OpeningPriceDrafts } from "./depot-opening-prices.ts";
+import { openingPricePackLabel, type OpeningPriceDrafts } from "./depot-opening-prices.ts";
 import { openingBreweryCodes } from "./opening-brewery-empties.ts";
 import type { OpeningReturns } from "./opening-returns.ts";
 
@@ -54,4 +54,19 @@ export function depotDraftProgress(selection: SharedDrinkSelection | null, count
     priced === null ? "verify" :
     priced !== selected.length ? "prices" : "verify";
   return { selected:selected.length, counted, checked, priced, next };
+}
+
+/** Explain the current crate-only handoff from already verified saved rows.
+ * This is display only: the posting RPC still decides whether posting is allowed.
+ */
+export function savedNonCrateStock(draft: ReturnType<typeof depotDraftReview>) {
+  return (draft?.rows ?? []).flatMap(row => {
+    if (row.kind === "crate" || (row.full === 0 && row.looseCount === 0)) return [];
+    const { pack, unit } = openingPricePackLabel(row.kind);
+    const quantity = [
+      row.full ? `${row.full} ${pack}${row.full === 1 ? "" : "s"}` : "",
+      row.looseCount ? `${row.looseCount} loose ${unit}${row.looseCount === 1 ? "" : "s"}` : "",
+    ].filter(Boolean).join(" + ");
+    return [{ id: row.id, name: row.name, quantity }];
+  });
 }

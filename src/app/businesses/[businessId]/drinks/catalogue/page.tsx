@@ -47,12 +47,14 @@ export default async function DepotDrinkCataloguePage({
     `/businesses/${businessId}`,
   );
   const { snapshot } = data;
+  const bulkCounts = counts.error ? null : parseBulkDrinkCounts(counts.data);
   return (
     <DepotDrinkSelection
       key={`${data.ownerId}:${businessId}:${search.review === "1" ? "review" : "edit"}`}
       businessId={businessId}
       shared={shared.error ? null : parseSharedDrinkSelection(shared.data)}
-      countedIds={(counts.error ? [] : parseBulkDrinkCounts(counts.data) ?? []).filter(row => row.looseBottles !== null).map(row => row.catalogueId)}
+      countFirst={bulkCounts !== null}
+      countedIds={(bulkCounts ?? []).filter(row => row.looseBottles !== null).map(row => row.catalogueId)}
       draftKey={depotDrinkDraftKey(data.ownerId, businessId)}
       initialReview={search.review === "1"}
       base={`/businesses/${businessId}`}
@@ -64,7 +66,7 @@ export default async function DepotDrinkCataloguePage({
       configuredIds={snapshot.configuredDrinks.map((item) => item.catalogueId)}
       nextCount={nextCount}
       preprice={preprice.error ? null : parsePrepriceOpening(preprice.data)}
-      hasCrates={snapshot.crateTypes.length > 0}
+      hasCrates={!counts.error && snapshot.crateTypes.length > 0}
       initialQuery={typeof search.q === "string" ? search.q.trim().slice(0, 100) : ""}
     />
   );

@@ -8,6 +8,24 @@ export type SalePaymentTotals = {
   totalOwedAfter: number;
 };
 
+/** The excess is physical cash to give back, not a sale payment or debt credit. */
+export function returnedCashChange(input: {
+  method: string;
+  mode: string;
+  amount: string;
+  saleTotal: number | undefined;
+  oldDebtPaid: string;
+  depositState: string;
+}) {
+  const { method, mode, amount, saleTotal, oldDebtPaid, depositState } = input;
+  if (method !== "cash" || mode !== "single" || depositState !== "none"
+      || !/^0+$/.test(oldDebtPaid) || !/^\d{1,12}$/.test(amount)
+      || typeof saleTotal !== "number" || !Number.isSafeInteger(saleTotal) || saleTotal <= 0) return null;
+  const cashReceived = Number(amount);
+  if (cashReceived > 2147483647 || cashReceived <= saleTotal) return null;
+  return { cashReceived, salePaid: saleTotal, change: cashReceived - saleTotal };
+}
+
 /** Today's sale and an older customer debt stay separate in the ledger. */
 export function salePaymentTotals(
   saleTotal: number,

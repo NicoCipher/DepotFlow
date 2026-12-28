@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ConfirmOpeningCrates, type CrateReviewRow } from "@/components/confirm-opening-crates";
+import { readCatalogueCrateLabels } from "@/domain/depot-catalogue-crate";
 import { isUuid } from "@/domain/ids";
 import type { Json } from "@/types/database";
 import { notFound } from "next/navigation";
@@ -35,13 +36,21 @@ export default async function CountDrinksList({ params, searchParams }: {
   const setup = await loadOwnerAssortment(businessId);
   if (setup.state !== "ready") notFound();
   const supabase = await createClient();
-  const [read, search, shared, crateMatches] = await Promise.all([supabase.rpc("read_depot_bulk_drink_counts", {
+  const [read, search, shared, crateMatches, reference] = await Promise.all([supabase.rpc("read_depot_bulk_drink_counts", {
     p_business_id: businessId,
   }), searchParams,supabase.rpc("read_depot_opening_drink_selection", {p_business_id:businessId}),
-    supabase.rpc("confirm_saved_opening_crates", {p_business_id:businessId})]);
+    supabase.rpc("confirm_saved_opening_crates", {p_business_id:businessId}),
+    supabase.rpc("read_depot_crate_reference", {p_business_id:businessId})]);
   const rows = read.error ? null : parseBulkDrinkCounts(read.data);
   if (!rows) notFound();
   const review = crateMatches.error ? null : crateReview(crateMatches.data);
+  const labels = readCatalogueCrateLabels(reference.error ? null : reference.data);
+  const catalogue = setup.snapshot.catalogue.map(({ id, name }) => {
+    const row = rows.find(row => row.catalogueId === id);
+    const crate = labels.get(id);
+    return { id, name, crateLabel: row?.ready && !row.countPackKind && !row.needsMappingReview &&
+      crate?.pockets === row.pockets ? crate.label : undefined };
+  });
   return (
     <section className="mx-auto w-full max-w-xl space-y-4 pb-8">
       {search.crates === "confirmed" && <SuccessToast message="Crate matches saved. Counts unchanged." />}
@@ -56,7 +65,7 @@ export default async function CountDrinksList({ params, searchParams }: {
         <p className="mt-2 text-sm">Count what’s on hand for several drinks at once. Leave empties and prices for later.</p>
       </header>
       {review && <ConfirmOpeningCrates key={review.token} businessId={businessId} {...review} />}
-      <DepotBulkCountList crateReviewPending={!!review} businessId={businessId} results={rows} catalogue={setup.snapshot.catalogue}
+      <DepotBulkCountList crateReviewPending={!!review} businessId={businessId} results={rows} catalogue={catalogue}
         sharedIds={shared.error ? undefined : (s => s?.revision ? s.ids : undefined)(parseSharedDrinkSelection(shared.data))}
         storageKey={depotDrinkDraftKey(setup.ownerId,businessId)} />
     </section>

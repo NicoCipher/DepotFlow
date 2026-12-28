@@ -7,6 +7,7 @@ type SaleIconName =
   | "arrow"
   | "user"
   | "plus"
+  | "minus"
   | "bag"
   | "receipt"
   | "edit"
@@ -14,7 +15,9 @@ type SaleIconName =
   | "cash"
   | "transfer"
   | "pos"
-  | "split";
+  | "split"
+  | "search"
+  | "close";
 
 export function SaleIcon({
   name,
@@ -44,6 +47,7 @@ export function SaleIcon({
       </>
     ),
     plus: <path d="M12 5v14M5 12h14" />,
+    minus: <path d="M5 12h14" />,
     bag: (
       <>
         <path d="M4 8h16l-1 13H5L4 8Z" />
@@ -85,6 +89,13 @@ export function SaleIcon({
         <path d="M4 5h8a4 4 0 0 1 4 4v10M16 19l-3-3m3 3 3-3M4 19h4a4 4 0 0 0 4-4v-4M12 11l-3 3m3-3 3 3" />
       </>
     ),
+    search: (
+      <>
+        <circle cx="10.8" cy="10.8" r="6.3" />
+        <path d="m15.25 15.25 4 4" />
+      </>
+    ),
+    close: <path d="m6 6 12 12M18 6 6 18" />,
     shield: (
       <>
         <path d="m12 2 8 4v6c0 5-3 8-8 10-5-2-8-5-8-10V6l8-4Z" />

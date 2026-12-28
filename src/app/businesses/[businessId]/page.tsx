@@ -1,13 +1,17 @@
+import { customerEmptiesRpc } from "@/lib/depot/customer-empties-access";
+import { readSalePayments } from "@/lib/depot/sale-payments";
+import { getDepotPageSession, readDepotPageMemberships, depotPageSalesAvailable, readPageOriginalPilotAccess } from "@/lib/businesses/depot-page-session";
+import { DEPOT_HOME_STOCK_LIMIT, depotLowStockCount } from "@/domain/depot-low-stock-attention";
+import { readDepotMissingRetailPrices } from "@/lib/businesses/depot-missing-retail-prices";
 import { parseOwnerStartingStock } from "@/domain/owner-starting-stock";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { CustomerIcon } from "@/components/customer-icon";
 import { DepotDashboard } from "@/components/home-dashboard";
 import { businessDateInLagos } from "@/domain/opening-business-date";
+import { summarizeDepotSalesDay } from "@/domain/depot-sales-day";
 import { isUuid } from "@/domain/ids";
 import { setupNeedsPhysicalCount, setupOpeningSnapshot } from "@/domain/opening-readiness";
-import { depotSalesAvailable } from "@/lib/businesses/sales-availability";
-import { createClient } from "@/lib/supabase/server";
 
 export default async function DepotHome({ params }: {
   params: Promise<{ businessId: string }>;
@@ -15,12 +19,11 @@ export default async function DepotHome({ params }: {
   const { businessId } = await params;
   if (!isUuid(businessId)) notFound();
 
-  const supabase = await createClient();
-  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  const { supabase, user, authError } = await getDepotPageSession();
   if (authError || !user) redirect("/sign-in?next=%2Fbusinesses");
 
   const { data: memberships, error: membershipError } =
-    await supabase.rpc("list_my_businesses_for_setup");
+    await readDepotPageMemberships(supabase);
   const owned = (memberships ?? []).filter((item) => item.member_kind === "owner" &&
     (item.business_status === "setup" || item.business_status === "active"));
   const depot = owned.find((item) => item.business_id === businessId);
@@ -29,26 +32,47 @@ export default async function DepotHome({ params }: {
   const base = `/businesses/${businessId}`;
   const settingUp = depot.business_status === "setup";
   if (!settingUp) {
-    const [canSell, result] = await Promise.all([
-      depotSalesAvailable(supabase, businessId),
+    const now = new Date();
+    const day = businessDateInLagos(now);
+    const readPriceAttention = supabase.rpc.bind(supabase) as unknown as (
+      name: "owner_depot_first_crate_price_count", args: { p_business_id: string }
+    ) => PromiseLike<{ data: unknown; error: unknown }>;
+    // Only after owner/depot authorization. Start totals in parallel, but
+    // do not block operational shortcuts on these separate financial reads.
+    const today = Promise.all([
       supabase.from("sales").select("business_id,total_amount,paid_amount", { count: "exact" })
-        .eq("business_id", businessId).eq("business_date", businessDateInLagos())
+        .eq("business_id", businessId).eq("business_date", day)
         .eq("receipt_status", "valid").limit(1000),
+      readSalePayments(supabase, businessId, [], day),
+    ]).then(([result, allocations]) => {
+      // Never pass off a capped, partial or unverified result as a daily total.
+      const checkout = result.error || allocations.failed ? null : summarizeDepotSalesDay(businessId, result.data, result.count);
+      return checkout ? { ...checkout, paid: (Math.round(checkout.paid * 100) + (allocations.data?.dayAmount ?? 0) * 100) / 100 } : null;
+    }).catch(() => null);
+    const [canSell, receiving, payment, intake, originalAccess, firstPrices, retailPrices, lowStock] = await Promise.all([
+      depotPageSalesAvailable(supabase, businessId),
+      supabase.rpc("can_receive_business_stock", { p_business_id: businessId }),
+      supabase.rpc("can_record_business_customer_payment", { p_business_id: businessId }),
+      customerEmptiesRpc(supabase)("can_record_customer_empty_intake", { p_business_id: businessId }),
+      readPageOriginalPilotAccess(supabase, businessId),
+      readPriceAttention("owner_depot_first_crate_price_count", { p_business_id: businessId }),
+      readDepotMissingRetailPrices(supabase, businessId),
+      supabase.from("products")
+        .select("id,business_id,is_active,bottles_returnable,bottles_per_crate,stock!stock_product_id_fkey(product_id,total_bottles)", { count: "exact" })
+        .eq("business_id", businessId).eq("is_active", true).eq("bottles_returnable", true)
+        .order("id").limit(DEPOT_HOME_STOCK_LIMIT),
     ]);
-    const rows = result.data;
-    // Never pass off a capped, partial or unverified result as a daily total.
-    const today = !result.error && rows && result.count === rows.length &&
-      rows.every(row => row.business_id === businessId &&
-        Number.isSafeInteger(row.total_amount) && row.total_amount >= 0 &&
-        Number.isSafeInteger(row.paid_amount) && row.paid_amount >= 0 && row.paid_amount <= row.total_amount)
-      ? rows.reduce((total, row) => ({
-          count: total.count + 1, value: total.value + row.total_amount, paid: total.paid + row.paid_amount,
-        }), { count: 0, value: 0, paid: 0 }) : null;
     const dayLabel = new Intl.DateTimeFormat("en-NG", {
       timeZone: "Africa/Lagos", weekday: "long", day: "numeric", month: "long",
-    }).format(new Date());
-    return <DepotDashboard businessId={businessId} businessName={depot.business_name} canSell={canSell}
-      canSwitch={owned.length > 1} dayLabel={dayLabel} today={today} />;
+    }).format(now);
+    return <DepotDashboard businessId={businessId} businessName={depot.business_name} canSell={canSell} ownerId={user.id} canResume={originalAccess === "ready"}
+      canSwitch={owned.length > 1} dayLabel={dayLabel} today={today}
+      firstPriceCount={!firstPrices.error && typeof firstPrices.data === "number" && Number.isSafeInteger(firstPrices.data) && firstPrices.data > 0 ? firstPrices.data : 0}
+      retailPriceCount={retailPrices?.length ?? 0}
+      lowStockCount={lowStock.error ? null : depotLowStockCount(businessId, lowStock.data, lowStock.count)}
+      canReceive={!receiving.error && receiving.data === true}
+      canPay={!payment.error && payment.data === true}
+      canIntake={!intake.error && intake.data === true} />;
   }
   // Keep Home's shortcut read-only. Stock independently checks setup and count permissions.
   const [preview, stockHandoff] = await Promise.all([supabase.rpc("preview_business_opening_readiness", { p_business_id: businessId }),

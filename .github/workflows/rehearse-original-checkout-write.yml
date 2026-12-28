@@ -3,8 +3,34 @@ on:
   pull_request:
     paths:
       - ".github/workflows/rehearse-original-checkout-write.yml"
+      - "scripts/install-ci-chromium.sh"
       - "scripts/test-original-checkout-supabase-ci.mjs"
+      - "validation/empties-settlement/**"
+      - "scripts/test-saved-purchase-receipt-browser.mjs"
+      - "src/components/purchase-records-page.tsx"
+      - "src/app/**/records/purchases/**"
+      - "docs/release-evidence/candidate-owner-purchase-receipt.sql"
+      - "supabase/tests/business-browser/verify-owner-purchase-receipt.sql"
       - "scripts/seed-full-checkout-ci.mjs"
+      - "scripts/test-repeat-medium-purchase-browser.mjs"
+      - "supabase/tests/business-browser/seed_repeat_medium_purchase_browser.sql"
+      - "docs/release-evidence/candidate-repeat-medium-nb-purchases.sql"
+      - "docs/release-evidence/candidate-depotflow-sealed-pack-purchases.sql"
+      - "docs/release-evidence/candidate-owner-first-crate-price.sql"
+      - "docs/release-evidence/candidate-depotflow-first-purchase-shared-crate.sql"
+      - "docs/release-evidence/candidate-depotflow-mixed-stock-purchase.sql"
+      - "supabase/tests/business-browser/verify_depotflow_mixed_stock_purchase.sql"
+      - "docs/release-evidence/candidate-owner-purchase-records.sql"
+      - "supabase/tests/business-browser/verify_owner_purchase_records.sql"
+      - "docs/release-evidence/candidate-first-big-ice-returned-sets.sql"
+      - "supabase/tests/business-browser/verify_first_big_ice_returned_sets.sql"
+      - "supabase/tests/business-browser/verify_new_depot_first_purchase_shared_crate.sql"
+      - "supabase/tests/business-browser/verify_owner_first_crate_price.sql"
+      - "supabase/tests/business-browser/verify_depotflow_sealed_pack_purchases.sql"
+      - "src/domain/exact-checkout-*.ts"
+      - "src/components/sale-builder.tsx"
+      - "docs/release-evidence/candidate-exact-*.sql"
+      - "docs/release-evidence/candidate-tenant-exact-sale-writer.sql"
 permissions:
   contents: read
 
@@ -14,7 +40,11 @@ jobs:
     timeout-minutes: 40
     env:
       DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY: I_VERIFY_DISPOSABLE_LOOPBACK_ONLY
+      DEPOTFLOW_EXACT_CHECKOUT_E2E: "true"
       DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE: I_VERIFY_SYNTHETIC_WRITES_ONLY
+      DEPOTFLOW_TEST_EMPTIES_CHOICES: synthetic-only
+      DEPOTFLOW_OPTIONAL_DEPOSIT_PILOT_DEPOT: a7300000-0000-4000-9000-000000000001
+      DEPOTFLOW_PURCHASE_RECEIPT_LINKS: "1"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,6 +62,13 @@ jobs:
           cp supabase/tests/business-browser/config.toml "$RUNNER_TEMP/depotflow-business-e2e/supabase/config.toml"
           cp -R supabase/migrations "$RUNNER_TEMP/depotflow-business-e2e/supabase/migrations"
           test "$(find "$RUNNER_TEMP/depotflow-business-e2e/supabase/migrations" -name '*.sql' | wc -l)" -gt 100
+          # The canonical catalogue ID is assigned explicitly in hosted data.
+          # Pin the ID before any FK exists, in the disposable copy only.
+          test "${GITHUB_ACTIONS}" = "true"
+          catalogue="$RUNNER_TEMP/depotflow-business-e2e/supabase/migrations/20260929110631_business_product_cost_catalogue.sql"
+          anchor='-- Deliberately leave Desperado'
+          test "$(grep -Fc -- "$anchor" "$catalogue")" = 1
+          sed -i "/^$anchor/i update public.product_catalogue set id='8c0fed6f-0241-4f32-b8fa-a35b16da2e69' where name='Medium Heineken';" "$catalogue"
           # Production Supabase projects have this platform-owned event-trigger
           # function before project migrations run. This test-only stub exists
           # solely in the disposable project copy.
@@ -73,6 +110,8 @@ jobs:
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -c "select current_setting('server_version_num')::int / 10000" | grep -q 17
           migration_dir="$RUNNER_TEMP/depotflow-business-e2e/supabase/migrations"
           for f in "$migration_dir"/*.sql; do
+            # Seed installs the newer purchase migration after the frozen checkout candidates.
+            if [[ "$f" == *20261210133000_stock_deliveries_with_cost.sql ]]; then continue; fi
             echo "Applying $f"
             if [[ "$f" == *20261018124000_finalize_legacy_creation_api_cutover.sql ]]; then
               # This one-way legacy API cutover is exercised only in this
@@ -88,9 +127,7 @@ jobs:
             fi
           done
       - name: Install browser runner
-        run: |
-          npm install --no-save --package-lock=false playwright@1.58.2
-          npx playwright install --with-deps chromium
+        run: bash scripts/install-ci-chromium.sh
       - name: Load checkout candidates and run app-to-Supabase check
         run: |
           set -euo pipefail
@@ -102,6 +139,12 @@ jobs:
           export NEXT_PUBLIC_SITE_URL=http://127.0.0.1:3000
           npm install --no-save --package-lock=false pg@8.16.3 playwright@1.58.2
           node scripts/seed-full-checkout-ci.mjs
+          # This test database is disposable loopback only; no production install.
+          test "${DB_URL}" = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+          sed '$s/^rollback;$/commit;/' docs/release-evidence/candidate-owner-depot-bottle-selling-prices.sql \
+            | psql "$DB_URL" -X -v ON_ERROR_STOP=1
+          sed '$s/^rollback;$/commit;/' docs/release-evidence/candidate-owner-retail-price-reminders.sql \
+            | psql "$DB_URL" -X -v ON_ERROR_STOP=1
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -c "notify pgrst, 'reload schema'"
           node scripts/test-original-checkout-supabase-ci.mjs
       - name: Stop and delete disposable Supabase services

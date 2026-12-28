@@ -6,6 +6,8 @@ on:
       - 'scripts/check-paused-package.mjs'
       - 'docs/release-evidence/paused-full-checkout-release.sql'
       - 'docs/release-evidence/candidate-original-checkout-access.sql'
+      - 'docs/release-evidence/candidate-owner-depot-crate-selling-prices.sql'
+      - 'supabase/tests/business-browser/verify_owner_crate_selling_prices.sql'
       - 'supabase/migrations/**'
 permissions:
   contents: read

@@ -3,6 +3,13 @@
 import { revalidatePath } from "next/cache";
 import { isUuid } from "@/domain/ids";
 import { validateBusinessDate } from "@/domain/stock-count";
+import { businessDateInLagos } from "@/domain/opening-business-date";
+
+function receivingDate(value: string): string {
+  const date=validateBusinessDate(value);
+  if(date>businessDateInLagos()) throw new Error("Choose today or an earlier business date.");
+  return date;
+}
 import {
   businessReceivingSaveError, receivingPreview, unconfirmedBusinessReceiving,
   type BusinessReceivingSaveState, type ReceivingState,
@@ -47,7 +54,7 @@ export async function reviewBusinessReceiving(
     return { crates, businessDate: rawDate, message: "Stock receiving is not available to this depot owner yet." };
   }
   let businessDate: string;
-  try { businessDate = validateBusinessDate(rawDate); }
+  try { businessDate = receivingDate(rawDate); }
   catch { return { crates, businessDate: rawDate, message: "Choose a valid business date.", field: "businessDate" }; }
 
   const product = await supabase.from("products")
@@ -109,7 +116,7 @@ export async function confirmBusinessReceiving(
   }
   let businessDate: string;
   try {
-    businessDate = validateBusinessDate(review.businessDate);
+    businessDate = receivingDate(review.businessDate);
     receivingPreview(String(review.crates), review);
   } catch {
     return { message: "The review is no longer valid. Go back and review the quantity again.", outcome: "rejected" };

@@ -13,7 +13,7 @@ import {
 } from "./sale-drafts.ts";
 // Exercise the existing server actions with Auth/Data API and navigation mocked;
 // no customer fixtures or business writes are sent to Supabase by these tests.
-function actions(fail = false, deny = false, malformed?: "request" | "customer") {
+function actions(fail = false, deny = false, malformed?: "request" | "customer", matches: customers.CustomerMatch[] | null = []) {
   const creates: Record<string, unknown>[] = [];
   const edits: Array<{ id: string; values: Record<string, unknown> }> = [];
   const redirects: string[] = [];
@@ -49,6 +49,13 @@ function actions(fail = false, deny = false, malformed?: "request" | "customer")
   }).outputText;
   const require = (name: string) => {
     if (name === "@/domain/customers") return customers;
+    if (name === "@/lib/customer-matches") return {
+      readCustomerMatches: async (_client: unknown, scope: { kind: string }) => {
+        assert.ok(authorized > 0, "matching must happen after owner authorization");
+        assert.equal(scope.kind, "original");
+        return matches;
+      },
+    };
     if (name === "next/cache") return { revalidatePath: () => {} };
     if (name === "next/navigation")
       return {
@@ -269,4 +276,25 @@ test("owner guard still runs before a customer write and a changed active draft 
   );
   assert.equal(selected.active?.id, "new-draft");
   assert.equal(selected.active?.draft.step, "drinks");
+});
+
+test("the original shop warns before writing and also offers a read-only match check", async () => {
+  const match = { id: customerId, name: "Existing customer", phone: "+2348012345678" };
+  const { api, creates } = actions(false, false, undefined, [match]);
+  const check = form("", "08012345678");
+  check.set("customer_intent", "check");
+  assert.deepEqual((await api.addCustomerForSale(customerId, previous, check)).possibleMatches, [match]);
+  assert.deepEqual((await api.addCustomerForSale(customerId, previous, form())).possibleMatches, [match]);
+  assert.equal(creates.length, 0);
+  const confirmed = form();
+  confirmed.set("confirm_possible_duplicate", "yes");
+  assert.equal((await api.addCustomerForSale(customerId, previous, confirmed)).createdId, issuedCustomerId);
+  assert.equal(creates.length, 1);
+});
+
+test("failed duplicate lookup does not create a customer", async () => {
+  const { api, creates } = actions(false, false, undefined, null);
+  const state = await api.addCustomerForSale(customerId, previous, form());
+  assert.match(state.message ?? "", /check existing customers/i);
+  assert.equal(creates.length, 0);
 });

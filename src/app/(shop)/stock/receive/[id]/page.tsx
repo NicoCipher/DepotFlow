@@ -1,8 +1,11 @@
+import { notFound } from "next/navigation";
+import { isUuid } from "@/domain/ids";
+import { StockPurchasePage } from "@/components/stock-purchase-page";
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { getProduct } from "@/lib/products/data";
 import { ReceiveStockForm } from "@/components/receive-stock-form";
-export default async function ReceivePage({
+async function ExistingReceiveForm({
   params,
 }: {
   params: Promise<{ id: string }>;
@@ -24,4 +27,10 @@ export default async function ReceivePage({
       </Link>
     </>
   );
+}
+
+export default async function ReceiveDrinkPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  if (!isUuid(id)) notFound();
+  return <StockPurchasePage businessId={null} drink={id} legacy={() => ExistingReceiveForm({ params })} />;
 }
