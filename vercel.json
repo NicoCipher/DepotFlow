@@ -7,6 +7,7 @@
     "deploymentEnabled": {
       "fix/checkout-crate-change": false,
       "fix/checkout-existing-crate-balance": false,
+      "sage/depot-sale-customer-account-link": false,
       "chore/remove-unused-list-components": false,
       "chore/remove-unused-empties-code": false,
       "chore/remove-unused-starter-icons": false,

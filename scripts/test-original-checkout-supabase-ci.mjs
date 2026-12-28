@@ -867,6 +867,16 @@ try{
  assert.equal(openingRows(),"0","taking full payment must not invent a customer opening balance");
  const ordinaryReceipt=route+"/"+ordinarySale+"/receipt";
  assert.equal(await p.getByRole("link",{name:"View receipt",exact:true}).getAttribute("href"),ordinaryReceipt);
+ const accountPath=customerListPath+"/"+noOpeningCustomer+"/pay";
+ const viewCustomer=p.getByRole("link",{name:"View customer",exact:true});
+ assert.equal(await viewCustomer.getAttribute("href"),accountPath);
+ assert.equal(sql("select customer_id from public.sales where id='"+ordinarySale+"' and business_id='"+depot+"'"),noOpeningCustomer);
+ await viewCustomer.click();
+ await p.waitForURL(app+accountPath);
+ await p.getByRole("heading",{name:"No Opening Balance",exact:true}).waitFor();
+ assert.equal((await bPage.goto(app+accountPath)).status(),404);
+ assert.equal(Number(sql("select count(*) from public.sales where business_id='"+depot+"'")),before+1);
+ console.log("PASS: View customer goes to the saved account in this depot without another sale. Another owner is denied.");
  assert.deepEqual(sql("select total_amount::text||'|'||paid_amount::text from public.sales where id='"+ordinarySale+"' and business_id='"+depot+"'").split("|").map(Number),[ordinaryPrice,ordinaryPrice]);
  assert.equal((await p.goto(app+ordinaryReceipt)).status(),200);
  await p.getByRole("heading",{name:"Sale receipt",exact:true}).waitFor();
@@ -1200,6 +1210,7 @@ try{
  await paused.getByRole("heading",{name:"Original checkout paused",exact:true}).waitFor();
  await paused.getByRole("button",{name:"Check Sale",exact:true}).click();
  await paused.getByText(/Sale already recorded/).waitFor();
+ assert.equal(await paused.getByRole("link",{name:"View customer",exact:true}).count(),0);
  const originalReceipt=await paused.getByRole("link",{name:"View original receipt",exact:true}).getAttribute("href");
  assert.equal(await p.getByRole("button",{name:/Record sale|Confirm & save sale|Continue to save/}).count(),0);
  assert.equal(Number(sql("select count(*) from public.sales where business_id='"+depot+"'")),before+1);
@@ -1420,6 +1431,7 @@ try{
  await guest.getByRole("button",{name:"Continue to save",exact:true}).click();
  await guest.getByRole("button",{name:"Confirm & save sale",exact:true}).click();
  await walkin.getByRole("heading",{name:"Sale recorded",exact:true}).waitFor();
+ assert.equal(await walkin.getByRole("link",{name:"View customer",exact:true}).count(),0);
  await walkin.getByRole("link",{name:"View receipt",exact:true}).click();
  await walkin.getByText("Walk-in customer",{exact:true}).waitFor();
  const walkReceipt=new URL(walkin.url()).pathname;
