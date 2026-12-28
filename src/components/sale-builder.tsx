@@ -10,7 +10,7 @@ import { isBlockedRetailDrink } from "@/domain/checkout-retail-reminder";
 import { useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { previewCheckoutChangeOwed } from "@/domain/checkout-change-owed";
 import { originalCheckout, type CheckoutRuntime, type RecoveredCheckoutSale } from "./checkout-runtime";
-import { EXACT_CHECKOUT_PRICE_VERSION, LEGACY_BASKET_PRICE_VERSION } from "@/domain/exact-checkout-review";
+import { LEGACY_BASKET_PRICE_VERSION } from "@/domain/exact-checkout-review";
 import { exactDraftQuote, exactQuantityPreview } from "@/domain/exact-checkout-draft";
 import { WholesaleBottleCounter } from "@/components/wholesale-bottle-counter";
 import { acceptedSaleSellingMode, checkoutPricingIssue, confirmedSaleLineMode, chooseSalePricingMessage, legacyWholesaleLooseMessage, saleLinePricingIssue } from "@/domain/sale-pricing-choice";
@@ -26,13 +26,13 @@ import { SaleAddCustomerToggle, SaleCustomerSearch, SaleWalkInButton } from "./s
 import { SaleFeedback } from "./sale-feedback";
 import { SaleIcon } from "@/components/sale-icon";
 import { SalePriceCheck } from "@/components/sale-price-check";
-import { salePaymentTotals, debtPaymentInputError, paymentReviewIssue, needsClearHiddenOldDebtPayment, splitPaymentFromReceived, oneMethodAmountsFromReceived, returnedCashChange } from "@/domain/sale-payment";
+import { salePaymentTotals, debtPaymentInputError, paymentReviewIssue, needsClearHiddenOldDebtPayment, splitPaymentFromReceived, oneMethodAmountsFromReceived, returnedCashChange, reviewedSaleRemaining } from "@/domain/sale-payment";
 import { allocateSplitTender } from "@/domain/sale-tenders";
 import { allocateMultiTender, emptyMultiAmounts, multiPaymentFromReceived } from "@/domain/multi-tenders";
 import { MultiPaymentPanel } from "./multi-payment-panel";
 import { isSaleReviewProgressMessage, saleReviewCheckingMessage, saleReviewOpeningMessage, contextualSaleReviewMessage, clearOwnSaleReviewProgress, canApplySaleBalancePreview, shouldDisableSaleDraftControls } from "@/domain/sale-review-feedback";
 import { shouldFocusSaleStep } from "@/domain/sale-step-focus";
-import { saleSaveBlocker, visibleSaleStep } from "@/domain/sale-save-action";
+import { previousDebtAllocationIssue, saleSaveBlocker, visibleSaleStep } from "@/domain/sale-save-action";
 import { useSaleDrafts } from "./sale-draft-session";
 import { hasSaleWork } from "@/domain/sale-drafts";
 import { PausedSales } from "./paused-sales";
@@ -145,7 +145,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const priceContract = exactPricing ? "exact" : "legacy";
   const pricingIssue = checkoutPricingIssue(draft, priceContract);
   const exactPriceVersion = runtime.exactPriceVersion ?? LEGACY_BASKET_PRICE_VERSION;
-  const roundPerLine = exactPricing && exactPriceVersion === EXACT_CHECKOUT_PRICE_VERSION;
+  const roundPerLine = exactPricing && exactPriceVersion !== LEGACY_BASKET_PRICE_VERSION;
   const walkIn = scope.kind === "depot" && draft.customerId === WALK_IN;
   const splitEnabled = runtime.splitEnabled && !walkIn;
   const multiEnabled = runtime.multiEnabled && !walkIn;
@@ -820,6 +820,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     try { return salePaymentTotals(total, Number(reviewSalePaid), oldDebtAmount ?? 0, Number(draft.oldDebtPaid)); }
     catch { return null; }
   })();
+  const reviewRemaining = paymentBreakdown && !saveUncertain ? reviewedSaleRemaining(reviewTotal, draft.paid) : null;
   const collectTotal=paymentBreakdown&&depotDeposit.state!=="blocked"
     ? scope.kind==="shop" ? paymentBreakdown.collectNow
       : sharedCheckoutCollectTotal(Number(reviewSalePaid),Number(draft.oldDebtPaid),depotDeposit.state==="ready"?depotDeposit.amount:0)
@@ -855,7 +856,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const checkedBareCrateStock=selectedBareCrates?.every(row=>bareCrateStock?.some(crate=>
     crate.crateTypeId===row.crateTypeId && crate.pocketCount===row.pocketCount &&
     crate.family===row.family && crate.observedStock===row.observedAvailable));
-  const bareTenderPreview = draft.paymentMode==="split" ? splitLegsPreview : draft.paymentMode==="multi" ? multiLegsPreview : null;
+  const tenderPreview = draft.paymentMode==="split" ? splitLegsPreview : draft.paymentMode==="multi" ? multiLegsPreview : null;
+  const debtAllocationIssue = previousDebtAllocationIssue(scope.kind, tenderPreview);
   const bareCrateIssue = !hasBareCrateIntent ? null
     : !bareCrateStock || scope.kind!=="depot" || runtime.readOnly
       ? "Extra crate checkout is unavailable. Pause this sale to keep the crate list."
@@ -865,8 +867,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     : !checkedBareCrateStock ? "Extra crate stock or type has changed. Review the crate list again."
     : depotDeposit.state!=="none" || Number(draft.oldDebtPaid)!==0
       ? "Extra empty crates need a sale with no deposit or previous-debt payment."
-    : !bareTenderPreview || bareTenderPreview.length<2 ||
-        bareTenderPreview.some(leg=>leg.saleAmount<=0 || leg.oldDebtAmount!==0) || !total || Number(draft.paid)!==total
+    : !tenderPreview || tenderPreview.length<2 ||
+        tenderPreview.some(leg=>leg.saleAmount<=0 || leg.oldDebtAmount!==0) || !total || Number(draft.paid)!==total
       ? "Use split payment with two or more positive payments that exactly cover these drinks. No change is recorded."
     : null;
   const basePaymentIssue = paymentReviewIssue({
@@ -894,7 +896,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     selected:(showLegacyIssuedCrate && Boolean(selectedExtraCrate)) || draft.issuedCrate!==undefined,
     complete:Boolean(owesThisSale&&issuedChange),
   });
-  const paymentIssue = (bareCrateIssue ? { message:bareCrateIssue, target:"sale-bare-crates" as const } : null) ?? cratePaymentIssue ?? (draft.paymentMode === "multi"
+  const paymentIssue = (bareCrateIssue ? { message:bareCrateIssue, target:"sale-bare-crates" as const } : null) ?? cratePaymentIssue ?? debtAllocationIssue ?? (draft.paymentMode === "multi"
     ? !multiEnabled
       ? { message: "Multiple payment methods are temporarily unavailable. Pause this sale until they return.", target: "sale-method" as const }
       : multiEntry?.issue
@@ -931,7 +933,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     emptiesValid: Boolean(emptiesReview && !emptiesNeedConfirmation &&
       !hasUnmatchedSaleEmpties(emptiesReview)),
     paidWithinTotal: reviewTotal !== undefined && Number(draft.paid) <= reviewTotal,
-    paymentValid: Boolean(paymentBreakdown && !debtChecking && !oldDebtInputError &&
+    paymentValid: Boolean(paymentBreakdown && !debtAllocationIssue && !debtChecking && !oldDebtInputError &&
       (draft.paymentMode !== "split" || (splitEnabled && splitLegsPreview)) &&
       (draft.paymentMode !== "multi" || (multiEnabled && multiLegsPreview)) &&
       (paymentBreakdown.collectNow === 0 || draft.paymentMode !== "single" ||
@@ -2892,6 +2894,15 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 <dt>Paid toward today&apos;s sale</dt>
                 <dd className="font-semibold">{formatNaira(Number(draft.paid))}</dd>
               </div>
+              {reviewRemaining !== null && (!walkIn || reviewRemaining === 0) && (
+                <div className={`flex justify-between gap-3 border-b border-stone-200 py-3 ${reviewRemaining > 0 ? "text-amber-950" : ""}`}>
+                  <dt className="font-semibold">Still owed on this sale</dt>
+                  <dd className="text-right">
+                    <span className="block font-bold tabular-nums">{formatNaira(reviewRemaining)}</span>
+                    {reviewRemaining > 0 && !runtime.readOnly && <button type="button" className="quiet-link mt-1 min-h-11" onClick={() => update({ step: "payment" })}>Edit amount received</button>}
+                  </dd>
+                </div>
+              )}
               {Number(draft.oldDebtPaid) > 0 && (
                 <div className="flex justify-between gap-3 border-b border-stone-200 py-3">
                   <dt>Paid toward previous debt</dt>

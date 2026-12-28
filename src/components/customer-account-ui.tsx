@@ -120,6 +120,7 @@ export function CustomerAccountBalances({ money, crates, bottles, attention, dep
       label: moneyPosition.label, icon: "money" as const,
       value: moneyPosition.amount === null ? "Unavailable" : formatNaira(moneyPosition.amount),
       tone: moneyPosition.tone,
+      note: moneyPosition.state === "gross-only" ? moneyPosition.note : undefined,
     } : { label: "Money owed", icon: "money" as const, value: moneyUnavailable ? "Unavailable" : money === null ? "Not recorded" : formatNaira(money), highlight: (money ?? 0) > 0 },
     ...(crates === undefined ? [] : [{ label: "Empty crates owed", icon: "crate" as const, value: crates ?? "Unavailable" }]),
     ...(bottles === undefined ? [] : [{ label: "Empty bottles owed", icon: "bottle" as const, value: bottles ?? "Unavailable" }]),

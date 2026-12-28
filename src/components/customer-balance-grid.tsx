@@ -5,7 +5,7 @@ import { CustomerIcon } from "@/components/customer-icon";
 
 type BalanceKind = "money" | "crate" | "bottle";
 type DirectionTone = "receivable" | "payable" | "neutral";
-type BalanceTile = { label: string; icon: BalanceKind; value: string | number; highlight?: boolean; tone?: DirectionTone };
+type BalanceTile = { label: string; icon: BalanceKind; value: string | number; highlight?: boolean; tone?: DirectionTone; note?: string };
 
 export function CustomerBalanceGrid({ tiles, breakdown, oneLine }: {
   tiles: BalanceTile[];
@@ -31,6 +31,7 @@ export function CustomerBalanceGrid({ tiles, breakdown, oneLine }: {
             {detail && <CustomerIcon name="chevron" className={`mt-0.5 size-3.5 shrink-0 ${isOpen ? "rotate-90" : ""}`}/>}
           </span>
           <span className={`max-w-full wrap-break-word font-bold tracking-tight tabular-nums ${oneLine ? "text-xl" : "mt-1 text-2xl sm:text-3xl"}`}>{tile.value}</span>
+          {tile.note && <span className="mt-1 text-xs font-medium text-[var(--review-muted)]">{tile.note}</span>}
         </>;
         return detail ? <button key={tile.icon} type="button" className={`${shell} cursor-pointer text-left`}
           data-balance-tone={tone} aria-expanded={isOpen} aria-controls={id} id={id+"-"+tile.icon}
