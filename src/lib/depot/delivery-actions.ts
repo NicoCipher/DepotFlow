@@ -3,10 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { isUuid } from "@/domain/ids";
 import { businessDateInLagos } from "@/domain/opening-business-date";
-import { readDeliveryAttempt, readDeliveryReceipt, reviewDelivery, type DeliveryEntry, type DeliveryLine, type DeliveryReceipt } from "@/domain/stock-deliveries";
+import { readDeliveryAttempt, readDeliveryReceipt, plannedPurchaseProducts, reviewDelivery, type DeliveryEntry, type DeliveryLine, type DeliveryReceipt } from "@/domain/stock-deliveries";
 import { validateBusinessDate } from "@/domain/stock-count";
 import { createClient } from "@/lib/supabase/server";
-import { purchaseProducts } from "@/lib/depot/stock-purchase-data";
+import { purchaseCatalogueChoices, purchaseOptionsLoader, purchaseProducts } from "@/lib/depot/stock-purchase-data";
 
 export type DeliverySave =
   | { state: "saved"; receipt: DeliveryReceipt }
@@ -63,6 +63,7 @@ export async function saveStockDelivery(
           (item.breweryReturnsOut ?? 0) === (line.brewery_returns_out ?? 0) &&
           (item.alternateCratesOut ?? 0) === (line.alternate_crates_out ?? 0) &&
           item.alternateCrateTypeId === line.alternate_crate_id &&
+          (line.full_crates_out === undefined || item.fullCratesOut === line.full_crates_out) &&
           item.costPerCrate === line.cost_per_crate && item.returnable === line.expects_empties))) return uncertain;
     const prefix = businessId ? `/businesses/${businessId}` : "";
     revalidatePath(`${prefix}/stock`);
@@ -127,8 +128,14 @@ export async function reviewStockPurchase(
     if (overview.error || typeof scope !== "string" || (businessId && scope !== businessId)) {
       return { message: "Receiving isn’t available for this depot right now." };
     }
-    const products = await purchaseProducts(db, scope, payload && typeof payload === "object" && !Array.isArray(payload) ? payload.returnedCrateStock : undefined, businessId !== null);
-    return { draft: reviewDelivery(entries, products, draftEmpties) };
+    const purchaseOptions = purchaseOptionsLoader(db, businessId);
+    const products = await purchaseProducts(db, scope, payload && typeof payload === "object" && !Array.isArray(payload) ? payload.returnedCrateStock : undefined, businessId !== null, purchaseOptions);
+    // The planned product ID is resolved server-side from published metadata.
+    // Ordinary stocked carts don't pay for another catalogue request.
+    const known = new Set(products.map(p => p.id));
+    const planned = businessId && entries.some(entry => !known.has(entry.productId))
+      ? plannedPurchaseProducts(await purchaseCatalogueChoices(db, businessId, purchaseOptions)) : [];
+    return { draft: reviewDelivery(entries, [...products, ...planned], draftEmpties) };
   } catch (error) {
     return { message: error instanceof Error ? error.message : "Couldn’t check the purchase. Try again." };
   }

@@ -9,7 +9,7 @@ export function purchasePackageLabel(kind: SealedPurchaseKind | undefined) {
 }
 
 /** Purchase discovery and stock are separate: catalogue IDs never act as product IDs. */
-export type CataloguePurchaseChoice = { id: string; name: string; image: string | null; firstPurchase?: { units: number; ready: boolean; alreadySetUp: boolean; packKind?: SealedPurchaseKind } };
+export type CataloguePurchaseChoice = { id: string; name: string; image: string | null; firstPurchase?: { units: number; ready: boolean; alreadySetUp: boolean; packKind?: SealedPurchaseKind; planned?: {id: string; crateId: string | null; crateName: string; empties: number; guinnessSets?: number; tigerNb?: {catalogueId:string; crateId:string; sets:number}} } };
 
 export function purchaseCatalogueMatches(name: string, query: string): boolean {
   const terms = query.normalize("NFKC").trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -35,6 +35,12 @@ export function classifyCataloguePurchaseChoices(
   const first: CataloguePurchaseChoice[] = [];
   const unavailable: CataloguePurchaseChoice[] = [];
   for (const product of unavailablePurchaseChoices(catalogue, listed, query)) {
+    // A verified Tiger already appears in the shared planned cart. Missing
+    // or inconsistent bindings may never fall back to the older pack form.
+    if (product.name === "Tiger" || product.firstPurchase?.planned?.tigerNb !== undefined) {
+      unavailable.push(product);
+      continue;
+    }
     if (firstPurchaseAvailable && product.firstPurchase?.ready && !product.firstPurchase.alreadySetUp) {
       first.push(product);
     } else {
@@ -46,15 +52,4 @@ export function classifyCataloguePurchaseChoices(
 
 export function firstCataloguePurchaseKey(ownerId: string, depotId: string, catalogueId: string) {
   return `depotflow:catalogue-purchase:v1:${ownerId}:${depotId}:${catalogueId}`;
-}
-
-// App-side mirror of the receiving contracts, not a source of inventory
-// authority. Unpublished drinks still need a ready server purchase option.
-export function purchaseOnlyNbPoolIdentity(catalogueId: string | null, units: number) {
-  if (units !== 20) return null;
-  switch (catalogueId) {
-    case "8c0fed6f-0241-4f32-b8fa-a35b16da2e69": return "medium-heineken20";
-    case "2293e9e3-f9a3-4216-940d-07a644710868": return "nb-radler20";
-    default: return null;
-  }
 }
