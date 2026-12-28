@@ -41,6 +41,7 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient, foreig
     "supabase/tests/business-browser/verify_owner_purchase_records.sql",
     "docs/release-evidence/candidate-first-big-ice-returned-sets.sql",
     "supabase/tests/business-browser/verify_first_big_ice_returned_sets.sql",
+    "supabase/tests/business-browser/verify_tiger_family_purchases.sql",
   ];
   async function probeFirstPurchaseOptions() {
     const names="private.first_catalogue_purchase_options(uuid),public.first_catalogue_purchase_options(uuid)";

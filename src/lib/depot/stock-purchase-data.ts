@@ -25,12 +25,14 @@ export async function purchaseProducts(db: Db, scope: string, returnedStock?: un
     db.from("empty_bottle_stock").select("bottle_type,quantity").eq("business_id", scope),
   ]);
   if (inventory.error || !inventory.data || empties.error || bottles.error) throw new Error("Couldn’t load the drinks and empty crates for this depot.");
-  // Only ask the authoritative catalogue policy about stocked-only Guinness
-  // items when there are complete Guinness returns that could be selected.
+  // Reuse the same request-local policy for eligible pooled purchases.
   const hasGuinnessCandidates = includePurchaseOnly && (returned?.GN ?? 0)>0
     && inventory.data.some(p => !p.is_active && p.bottles_returnable && p.catalogue_product_id
        && p.crate_types?.empty_family==="Guinness");
-  const first = hasGuinnessCandidates ? await purchaseOptions() : undefined;
+  const hasTigerCandidates = includePurchaseOnly && (returned?.NB ?? 0)>0
+    && inventory.data.some(p => !p.is_active && p.bottles_returnable && p.catalogue_product_id
+       && p.bottle_type==="Tiger" && p.crate_types?.variant==="nb-radler20");
+  const first = hasGuinnessCandidates || hasTigerCandidates ? await purchaseOptions() : undefined;
   const counts = new Map(empties.data.map(row => [row.crate_type_id, row.quantity]));
   const looseCounts = new Map(bottles.data.map(row => [row.bottle_type, row.quantity]));
   return inventory.data
@@ -46,6 +48,7 @@ export async function purchaseProducts(db: Db, scope: string, returnedStock?: un
         policy.planned.guinnessSets!==undefined;
       const canUsePool = p.is_active || canUseVerifiedGuinness || Boolean(crate && canUsePurchaseOnlyNbPool({
         catalogueId:p.catalogue_product_id,purchaseOnly:p.is_active===false,units:p.bottles_per_crate,returnable:p.bottles_returnable,
+        crateId:crateTypeId,bottleType:p.bottle_type,option:policy,
         family:crate.empty_family,pockets:crate.pocket_count,variant:crate.variant,legacy:crate.is_legacy,
       }));
       const matches = returned && crate && p.bottles_returnable ? empties.data.filter(row => {
@@ -91,6 +94,10 @@ async function readPurchaseOptions(db: Db, scope: string | null) {
           ? { planned: {id:row.plannedProductId,crateId:row.plannedCrateId,
               crateName:typeof row.plannedCrateName === "string" ? row.plannedCrateName : "Matching empties",
               empties:row.plannedEmptyCount,
+              ...(row.plannedTigerNb != null ? {tigerNb:{
+                catalogueId:row.plannedTigerNb.catalogueId, crateId:row.plannedTigerNb.crateId,
+                sets:row.plannedTigerNb.sets,
+              }} : {}),
               ...(Number.isSafeInteger(row.plannedGuinnessSets) && row.plannedGuinnessSets>=0
                 ? {guinnessSets:row.plannedGuinnessSets} : {})} } : {})});
     }

@@ -2,14 +2,29 @@ import { isSealedPurchaseKind, purchasePackageLabel, type SealedPurchaseKind, ty
 import { breweryLabels, type Brewery } from "./brewery-surplus-empty-stock.ts";
 
 export type CompatibleEmpty = { id: string; name: string; before: number };
+// The depot's published option must bind the exact Tiger SKU to its existing
+// Radler crate. Size and family alone never establish that relationship.
+function tigerSets(id: string | null, option?: CataloguePurchaseChoice["firstPurchase"]) {
+  const binding = option?.planned?.tigerNb;
+  if (!binding || !id || !option?.ready || option.packKind !== undefined || option.units !== 20 ||
+      binding.catalogueId !== id || !binding.crateId || binding.crateId !== option.planned?.crateId ||
+      !Number.isSafeInteger(binding.sets) || binding.sets < 0) return undefined;
+  return binding.sets;
+}
+
 export function canUsePurchaseOnlyNbPool(product: {
   catalogueId: string | null; purchaseOnly: boolean; units: number; returnable: boolean;
   family: string | null; pockets: number | null; variant: string | null; legacy: boolean;
+  crateId?: string | null; bottleType?: string | null; option?: CataloguePurchaseChoice["firstPurchase"];
 }): boolean {
-  return product.catalogueId === "8c0fed6f-0241-4f32-b8fa-a35b16da2e69" &&
+  const tiger = product.variant === "nb-radler20" && product.bottleType === "Tiger" &&
+    product.option?.alreadySetUp === true && product.option.planned?.crateId === product.crateId &&
+    tigerSets(product.catalogueId, product.option) !== undefined;
+  const medium = product.catalogueId === "8c0fed6f-0241-4f32-b8fa-a35b16da2e69" && product.variant === "medium-heineken20";
+  return (medium || tiger) &&
     product.purchaseOnly && product.returnable && product.units === 20 &&
     product.family === "NB" && product.pockets === 20 &&
-    product.variant === "medium-heineken20" && !product.legacy;
+    !product.legacy;
 }
 /** Offer an explicit shortcut only for the released purchase-only Medium NB rule. */
 export function mediumNbQuickSelection(
@@ -341,9 +356,12 @@ export function plannedPurchaseProducts(catalogue: CataloguePurchaseChoice[] | n
   return (catalogue ?? []).flatMap(row => {
     const pack = row.firstPurchase, planned = pack?.planned;
     if (!pack?.ready || pack.alreadySetUp || !planned) return [];
+    const nb = tigerSets(row.id, pack);
+    if ((row.name === "Tiger" || planned.tigerNb !== undefined) && (nb === undefined || row.name !== "Tiger" || planned.guinnessSets !== undefined)) return [];
     return [{id:planned.id, catalogueId:row.id, firstCatalogueId:row.id, packKind:pack.packKind, purchaseOnly:true,
       name:row.name, image:row.image, crateTypeId:planned.crateId, crateName:planned.crateName,
       bottlesPerCrate:pack.units, stock:0, empties:planned.empties, returnable:!pack.packKind,
+      ...(nb!==undefined ? { brewery:"NB" as const,returnedSets:nb,bottleType:"Tiger" } : {}),
       ...(planned.guinnessSets!==undefined ? { brewery:"GN" as const,returnedSets:planned.guinnessSets } : {})}];
   });
 }

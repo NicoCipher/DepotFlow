@@ -9,7 +9,7 @@ export function purchasePackageLabel(kind: SealedPurchaseKind | undefined) {
 }
 
 /** Purchase discovery and stock are separate: catalogue IDs never act as product IDs. */
-export type CataloguePurchaseChoice = { id: string; name: string; image: string | null; firstPurchase?: { units: number; ready: boolean; alreadySetUp: boolean; packKind?: SealedPurchaseKind; planned?: {id: string; crateId: string | null; crateName: string; empties: number; guinnessSets?: number} } };
+export type CataloguePurchaseChoice = { id: string; name: string; image: string | null; firstPurchase?: { units: number; ready: boolean; alreadySetUp: boolean; packKind?: SealedPurchaseKind; planned?: {id: string; crateId: string | null; crateName: string; empties: number; guinnessSets?: number; tigerNb?: {catalogueId:string; crateId:string; sets:number}} } };
 
 export function purchaseCatalogueMatches(name: string, query: string): boolean {
   const terms = query.normalize("NFKC").trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -35,6 +35,12 @@ export function classifyCataloguePurchaseChoices(
   const first: CataloguePurchaseChoice[] = [];
   const unavailable: CataloguePurchaseChoice[] = [];
   for (const product of unavailablePurchaseChoices(catalogue, listed, query)) {
+    // A verified Tiger already appears in the shared planned cart. Missing
+    // or inconsistent bindings may never fall back to the older pack form.
+    if (product.name === "Tiger" || product.firstPurchase?.planned?.tigerNb !== undefined) {
+      unavailable.push(product);
+      continue;
+    }
     if (firstPurchaseAvailable && product.firstPurchase?.ready && !product.firstPurchase.alreadySetUp) {
       first.push(product);
     } else {
