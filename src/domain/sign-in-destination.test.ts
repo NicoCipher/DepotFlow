@@ -54,7 +54,7 @@ function client(
 
 const resolver = loadResolver().resolveSignInDestination;
 
-test("one setup depot opens directly into its setup flow", async () => {
+test("one setup depot opens directly into its depot Home", async () => {
   const supabase = client({
     list_my_businesses_for_setup: {
       data: [{ business_id: "setup-id", business_status: "setup" }],
@@ -63,12 +63,12 @@ test("one setup depot opens directly into its setup flow", async () => {
   });
   assert.equal(
     await resolver(supabase, "owner-a"),
-    "/businesses/setup-id/drinks",
+    "/businesses/setup-id",
   );
   assert.deepEqual(supabase.calls, ["list_my_businesses_for_setup"]);
 });
 
-test("one active depot opens directly into its sales route", async () => {
+test("one active depot opens directly into its depot Home, not checkout", async () => {
   const supabase = client({
     list_my_businesses_for_setup: {
       data: [{ business_id: "active-id", business_status: "active" }],
@@ -77,7 +77,7 @@ test("one active depot opens directly into its sales route", async () => {
   });
   assert.equal(
     await resolver(supabase, "owner-a"),
-    "/businesses/active-id/sales",
+    "/businesses/active-id",
   );
 });
 

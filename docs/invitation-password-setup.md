@@ -12,11 +12,11 @@ The callback also accepts a PKCE `code` for projects configured to use PKCE conf
 
 ## Supabase Auth email templates
 
-Email templates and delivery are separate settings. For operator invitations, use the invite token-hash template below unless another hosted invitation entry point has been explicitly verified. Supabase's admin `inviteUserByEmail` does not support PKCE. DepotFlow's server callback can read `token_hash` or a PKCE `code`, not an implicit session carried only in a URL fragment. Do not assume the default invite link works with this callback. See the [Supabase invitation API](https://github.com/supabase/supabase-js/blob/master/packages/core/auth-js/src/GoTrueAdminApi.ts) and [email template guidance](https://supabase.com/docs/guides/auth/auth-email-templates).
+Check delivery and templates separately. Use the token-hash template below for operator invitations. The callback accepts a token hash or PKCE code in the query. URL fragments never reach the server route.
 
 For password recovery, the default `{{ .ConfirmationURL }}` template can work with the same-browser PKCE flow requested by DepotFlow; the disposable test exercises that path. Use the token-hash recovery template below if deliberately configuring server-side recovery by that route.
 
-Supabase's built-in sender is for testing with organization team addresses; it is not the delivery path to rely on for independent depot owners. It currently allows two emails per project per hour. Before inviting a new independent owner, verify the hosted project has working custom SMTP or an approved Send Email Auth Hook. See [Supabase's email delivery guidance](https://supabase.com/docs/guides/auth/auth-smtp). A successful local Mailpit run verifies the app flow, not hosted delivery.
+Verify the existing sender can deliver to the intended owner. A local mail test only proves the application flow. Keep provider settings unchanged during verification.
 
 Token-hash links for the existing server callback:
 
@@ -58,8 +58,8 @@ Do not delete/reinvite the user. Open `/forgot-password`, request a recovery ema
 
 - Confirm the configured Invite template reaches the server callback with the invite token hash, and verify the configured recovery template separately. Before broadening access, test the actual delivered hosted invitation from a different browser with a pre-authorized recipient, and verify their first password and clean sign-in. Never send an unapproved test invite.
 - Confirm production Site URL and allowed callback URL.
-- Run the local disposable GoTrue invitation and recovery browser tests, including submitting the public recovery form and reading the resulting message from local Inbucket.
+- Run the local disposable GoTrue invitation and recovery browser tests, including submitting the public recovery form and reading the resulting message from the disposable mail service.
 - Verify an invalid/expired token cannot open the password form with a session.
 - Verify a password update requires a valid authenticated session.
 - Review CI and deploy only after all checks pass.
-- Keep public signup and daily operations off until separately authorized. Existing owner-only Setup gates can be on. Before authorizing sales, receiving, or customer debt payments, list the eligible active nonlegacy depots: each operations switch is global for the depots that pass its owner and status checks.
+- Keep existing permissions, signup settings and operational switches unchanged. Check owner membership and depot status separately from explicit checkout enrollment. A password reset does not authorize activation or a test sale.

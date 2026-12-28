@@ -61,13 +61,13 @@ export function formatStoredQuantity(item: {
   total_bottles: number;
   bottles_per_crate: number;
   whole_crates: number;
-}): string {
+}, { compact = false }: { compact?: boolean } = {}): string {
   const remainder =
     item.total_bottles - item.whole_crates * item.bottles_per_crate;
   const parts: string[] = [];
   if (item.whole_crates > 0) {
     parts.push(
-      `${item.whole_crates} whole ${item.whole_crates === 1 ? "crate" : "crates"}`,
+      `${item.whole_crates}${compact ? "" : " whole"} ${item.whole_crates === 1 ? "crate" : "crates"}`,
     );
   }
   if (remainder > 0 || item.whole_crates === 0) {

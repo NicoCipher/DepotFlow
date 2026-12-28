@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
+import { receiptReturnDepotId, safeSignInReturnPath } from "./auth-navigation.ts";
 
 function compile(relative: string, mocks: Record<string, unknown>) {
   const source = readFileSync(new URL(relative, import.meta.url), "utf8");
@@ -94,10 +95,12 @@ function loginScenario(mode: "error" | "throw" | "ok", cleanup: boolean) {
     "@/lib/supabase/server": { createClient: async () => mock },
     "@/domain/authorization": { ownerAuthorized: () => false },
     "@/domain/auth-navigation": {
-      safeSignInReturnPath: (x: unknown) => x === "/businesses" ? "/businesses" : "/",
+      receiptReturnDepotId,
+      safeSignInReturnPath,
     },
     "@/lib/auth/sign-in-destination": {
       resolveSignInDestination: async () => null,
+      ownsActiveReceiptDepot: async () => false,
     },
     "@/lib/auth/rejected-signin-cleanup": {
       clearRejectedSignInCookies: async () => {
@@ -134,4 +137,16 @@ test("successful Auth signOut does not call fallback cookie deletion", async () 
   const r = await x.api.signIn({ email: "", message: "" }, form("/businesses"));
   assert.match(r.message, /not available/);
   assert.deepEqual(x.calls(), { signOutCalls: 1, cleanupCalls: 0 });
+});
+
+test("a denied receipt sign-in clears the session instead of redirecting", async () => {
+  const depot = "a7300000-0000-4000-9000-000000000001";
+  const sale = "a7300000-0000-4000-9000-000000000042";
+  const x = loginScenario("error", true);
+  const state = await x.api.signIn(
+    { email: "", message: "" }, form(`/businesses/${depot}/sales/${sale}/receipt`),
+  );
+  assert.match(state.message, /receipt access is not available/i);
+  assert.deepEqual(x.calls(), { signOutCalls: 1, cleanupCalls: 1 });
+  assert.deepEqual(x.redirects, []);
 });

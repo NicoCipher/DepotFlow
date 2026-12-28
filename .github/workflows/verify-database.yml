@@ -365,6 +365,10 @@ jobs:
           grant execute on function public.create_crate_type(uuid,text,text,numeric,text) to authenticated;
           grant execute on function private.create_crate_type(uuid,text,text,numeric,text) to authenticated;
           SQL
+          # Later-payment feature is released as a separate, opt-in SQL candidate.
+          # Apply it only to this disposable test database, not the pinned historical replays.
+          psql -h /tmp -p 55439 -d postgres -X -v ON_ERROR_STOP=1 \
+            -f docs/release-evidence/candidate-depot-sale-payment-allocations.sql
           for f in supabase/tests/*.sql; do
             case "$f" in
               */customer_archiving.sql|*/customer_payments.sql|*/empties_rules.sql|*/sale_partial_pricing.sql|*/record_sale_v2_empties.sql|*/legacy_creation_pre_cutover_compat.sql|*/tenant_product_write_policy_scope.sql) continue ;;
@@ -776,7 +780,15 @@ jobs:
           # production sources. Compare against a fresh read-only 128-entry
           # live schema/ACL/function fingerprint, then rehearse only the three
           # new Walnik workflow migrations. This is NOT production approval.
-          python3 scripts/validate-m2-current-operations-release.py
+          # The normal release guard must still reject the unapplied candidate.
+          # Verify that exact failure before using the hash-pinned rehearsal mode.
+          if python3 scripts/validate-m2-current-operations-release.py > "$work/release-guard.log" 2>&1; then
+            echo "::error::Release guard unexpectedly accepted unapplied migrations"
+            exit 1
+          fi
+          grep -Fq "Unreviewed migrations newer than the live production tip: ['20261203012324_tenant_sale_uncertain_recovery.sql', '20261205085000_shared_crate_catalogue.sql', '20261205092000_exact_loose_opening_counts.sql', '20261205142500_count_before_price.sql', '20261205144500_bulk_opening_drink_counts.sql', '20261205153000_opening_count_pack_sizes.sql', '20261205154000_edit_opening_drink_counts.sql', '20261205162000_opening_brewery_empty_crates.sql', '20261205173500_detailed_opening_returns.sql', '20261205175500_shared_opening_drink_selection.sql', '20261205194500_add_nb_opening_return_crates.sql', '20261205195500_add_amstel_opening_return_crate.sql', '20261205201500_depot_opening_price_drafts.sql', '20261210133000_stock_deliveries_with_cost.sql']" "$work/release-guard.log"
+          python3 scripts/validate-m2-current-operations-release.py \
+            --rehearse-unapplied-checkout --rehearse-unapplied-exact-loose-opening --rehearse-unapplied-count-before-price --rehearse-unapplied-bulk-opening --acknowledge-isolated-purchase
           createdb -h /tmp -p 55439 -T "$db" depotflow_current_132_replay
           current_phase_a_passed=0
           for current_sql in "${staged[@]}"; do
@@ -856,7 +868,84 @@ jobs:
               -X -v ON_ERROR_STOP=1 -f "$test_sql"
           done
           echo "### Current 132-entry production-history reconstruction + 4 Walnik workflow migrations: PASS" >> "$GITHUB_STEP_SUMMARY"
+          # Rehearse exact loose openings independently against that reconstructed baseline:
+          # do not apply the held checkout or cutover candidate in this lane.
+          createdb -h /tmp -p 55439 -T depotflow_current_132_replay depotflow_exact_loose_opening_replay
+          psql -h /tmp -p 55439 -d depotflow_exact_loose_opening_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/20261205092000_exact_loose_opening_counts.sql
+          psql -h /tmp -p 55439 -d depotflow_exact_loose_opening_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/tests/tenant_business_physical_opening.sql
+          echo "PASS: exact loose bottle opening rehearsed independently without checkout recovery"
+          # In this separate clone the exact-loose migration is installed.
+          # Rehearse the shared reference and count path without either held
+          # checkout recovery or legacy permission cutover.
+          psql -h /tmp -p 55439 -d depotflow_exact_loose_opening_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/20261205085000_shared_crate_catalogue.sql
+          psql -h /tmp -p 55439 -d depotflow_exact_loose_opening_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/20261205142500_count_before_price.sql
+          psql -h /tmp -p 55439 -d depotflow_exact_loose_opening_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/tests/depot_preprice_opening.sql
+          echo "PASS: count before price rehearsed without checkout recovery"
+          psql -h /tmp -p 55439 -d depotflow_exact_loose_opening_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/20261205144500_bulk_opening_drink_counts.sql
+          psql -h /tmp -p 55439 -d depotflow_exact_loose_opening_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/tests/depot_bulk_drink_counts.sql
+          echo "PASS: bulk drink counts rehearsed without checkout recovery"
+          psql -h /tmp -p 55439 -d depotflow_exact_loose_opening_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/20261205153000_opening_count_pack_sizes.sql
+          psql -h /tmp -p 55439 -d depotflow_exact_loose_opening_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/tests/depot_opening_count_packs.sql
+          echo "PASS: count-only crate/carton packs rehearsed without checkout recovery"
+          psql -h /tmp -p 55439 -d depotflow_exact_loose_opening_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/20261205154000_edit_opening_drink_counts.sql
+          psql -h /tmp -p 55439 -d depotflow_exact_loose_opening_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/tests/depot_opening_count_corrections.sql
+          echo "PASS: opening drink corrections rehearsed without checkout recovery"
+          psql -h /tmp -p 55439 -d depotflow_exact_loose_opening_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/20261205162000_opening_brewery_empty_crates.sql
+          psql -h /tmp -p 55439 -d depotflow_exact_loose_opening_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/tests/depot_opening_brewery_empties.sql
+          echo "PASS: brewery opening crate counts rehearsed without checkout recovery"
+          psql -h /tmp -p 55439 -d depotflow_exact_loose_opening_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/20261205173500_detailed_opening_returns.sql
+          psql -h /tmp -p 55439 -d depotflow_exact_loose_opening_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/tests/depot_opening_returns.sql
+          psql -h /tmp -p 55439 -d depotflow_exact_loose_opening_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/20261205175500_shared_opening_drink_selection.sql
+          psql -h /tmp -p 55439 -d depotflow_exact_loose_opening_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/tests/depot_opening_drink_selection.sql
+          psql -h /tmp -p 55439 -d depotflow_exact_loose_opening_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/20261205194500_add_nb_opening_return_crates.sql
+          psql -h /tmp -p 55439 -d depotflow_exact_loose_opening_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/20261205195500_add_amstel_opening_return_crate.sql
+          psql -h /tmp -p 55439 -d depotflow_exact_loose_opening_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/tests/depot_opening_nb_return_crates.sql
+          psql -h /tmp -p 55439 -d depotflow_exact_loose_opening_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/20261205201500_depot_opening_price_drafts.sql
+          psql -h /tmp -p 55439 -d depotflow_exact_loose_opening_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/tests/depot_opening_price_drafts.sql
+
+
+
           echo "Replayed the seven later production-applied SQL sources, then the three new Walnik workflow migrations. All 31 tenant FKs validated; all business feature gates remained OFF. Rollback-only tenant tests passed. Production release remains unauthorized." >> "$GITHUB_STEP_SUMMARY"
+          # Apply the candidate only after matching the actual hosted baseline.
+          # This is the disposable DB, not the production migration ledger.
+          psql -h /tmp -p 55439 -d depotflow_current_132_replay -X -v ON_ERROR_STOP=1 \
+            -f docs/release-evidence/walnik-onboarding-gate-release-20261117.sql
+          psql -h /tmp -p 55439 -d depotflow_current_132_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/20261203012324_tenant_sale_uncertain_recovery.sql
+          candidate_state="$(psql -h /tmp -p 55439 -d depotflow_current_132_replay -X -At -v ON_ERROR_STOP=1 -c \
+            "select (not (select enabled from private.business_sales_gate where singleton))
+                      and has_function_privilege('authenticated','public.check_business_sale_request(uuid,uuid,boolean)','EXECUTE')
+                      and not has_function_privilege('anon','public.check_business_sale_request(uuid,uuid,boolean)','EXECUTE')
+                      and not has_table_privilege('authenticated','private.business_sale_request_fences','INSERT')
+                      and exists (select from pg_trigger where tgrelid='public.sales'::regclass and tgname='reject_closed_business_sale_request' and tgenabled='O');")"
+          test "$candidate_state" = "t"
+          echo "PASS: checkout applied on the reconstructed hosted baseline; sales stayed OFF, recovery grants and fence verified."
+          psql -h /tmp -p 55439 -d depotflow_current_132_replay -X -v ON_ERROR_STOP=1 \
+            -f supabase/tests/business-browser/verify_checkout_recovery_release.sql
+          echo "PASS: rollback-only checkout replay verified owner isolation, one sale on retry, returned empties and no outstanding debt."
+
           dropdb -h /tmp -p 55439 depotflow_current_132_replay
 
           # The historical replay already seeds the singleton original owner.

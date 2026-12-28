@@ -1,3 +1,14 @@
+import { PilotOpeningReview } from "./pilot-opening-review";
+import { DepotLaunchMeter } from "@/components/depot-launch-progress";
+import { depotLaunchProgress } from "@/domain/depot-launch-progress";
+import { OwnerStartingStockCard } from "@/components/owner-starting-stock-card";
+import { parseOwnerStartingStock } from "@/domain/owner-starting-stock";
+import { DepotDraftReview } from "@/components/depot-draft-review";
+import { depotDraftProgress, depotDraftReview, savedNonCrateStock } from "@/domain/depot-draft-review";
+import { parseBulkDrinkCounts } from "@/domain/depot-bulk-counts";
+import { parseSharedDrinkSelection } from "@/domain/depot-drink-draft";
+import { parseOpeningPriceDrafts } from "@/domain/depot-opening-prices";
+import { parseOpeningReturns } from "@/domain/opening-returns";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { OnboardingOpeningReview } from "@/components/onboarding-opening-review";
@@ -12,11 +23,13 @@ import { createClient } from "@/lib/supabase/server";
  * owner's gated list on EVERY request, never via a cookie/localStorage role.
  */
 export default async function BusinessOpeningReviewPage({
-  params,
+  params, searchParams,
 }: {
   params: Promise<{ businessId: string }>;
+  searchParams: Promise<{ view?: string; review?: string }>;
 }) {
   const { businessId } = await params;
+  const { view, review } = await searchParams;
   if (!isUuid(businessId)) notFound();
 
   const supabase = await createClient();
@@ -41,9 +54,49 @@ export default async function BusinessOpeningReviewPage({
   const matched = businesses?.find(
     (business) =>
       business.business_id.toLowerCase() === businessId.toLowerCase() &&
-      business.business_status === "setup",
+      business.business_status === "setup" && business.member_kind === "owner",
   );
   if (!matched) notFound();
+
+  // Viewing drafts is deliberately separate from preparing or signing off a
+  // live opening. These existing readers enforce the depot's owner scope.
+  if (view === "drafts") {
+    const args = { p_business_id: matched.business_id };
+    const [selection, counts, prices, returns, startingStock] = await Promise.all([
+      supabase.rpc("read_depot_opening_drink_selection", args),
+      supabase.rpc("read_depot_bulk_drink_counts", args),
+      supabase.rpc("read_depot_opening_price_drafts", args),
+      supabase.rpc("read_depot_opening_returns", args),
+      supabase.rpc("owner_starting_stock", args),
+    ]);
+    const savedSelection = selection.error ? null : parseSharedDrinkSelection(selection.data);
+    const savedCounts = counts.error ? null : parseBulkDrinkCounts(counts.data);
+    const savedPrices = prices.error ? null : parseOpeningPriceDrafts(prices.data);
+    const savedReturns = returns.error ? null : parseOpeningReturns(returns.data);
+    const draft = depotDraftReview(savedSelection,savedCounts,savedPrices,savedReturns);
+    const progress = draft ? null : depotDraftProgress(savedSelection,savedCounts,savedPrices,savedReturns);
+    const launch = startingStock.error ? null : parseOwnerStartingStock(startingStock.data, businessId);
+    if (launch?.state === "posted" || (launch?.state === "ready" && launch.items)) {
+      const pilot = launch.state === "posted" ? await supabase.rpc("review_depot_pilot_opening", { p_depot: matched.business_id }) : null;
+      return <div className="mx-auto w-full max-w-2xl space-y-4">
+        <Link href={`/businesses/${businessId}/drinks`} className="depot-flow-control">← Back to setup</Link>
+        <header>
+          <p className="text-xs font-bold uppercase tracking-wide text-[var(--review-muted)]">{matched.business_name}</p>
+          <h1 className="mt-1 text-2xl font-extrabold">Review starting stock</h1>
+        </header>
+        {launch.state === "ready" && <div className="depot-identity-card rounded-2xl border p-4">
+          <DepotLaunchMeter progress={depotLaunchProgress([true, true, true, true], false, false)} />
+        </div>}
+        <OwnerStartingStockCard launch={launch} businessId={businessId} />
+        {pilot && !pilot.error && <PilotOpeningReview businessId={matched.business_id} data={pilot.data} error={review === "retry"} />}
+      </div>;
+    }
+    return <DepotDraftReview base={`/businesses/${matched.business_id}`} name={matched.business_name}
+      draft={draft} progress={progress}
+      startingStock={launch && draft ? <OwnerStartingStockCard businessId={businessId} launch={launch}
+        savedPacks={launch.state === "blocked" ? savedNonCrateStock(draft) : undefined} /> : null}
+      replacingStockLink={launch?.state === "ready"} />;
+  }
 
   const { data: rawSnapshot, error: previewError } = await supabase.rpc(
     "preview_business_opening_readiness",

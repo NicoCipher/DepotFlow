@@ -4,9 +4,11 @@ import { revalidatePath } from "next/cache";
 import { ownerSession } from "@/lib/auth/owner";
 import { isProductId } from "@/domain/products";
 import {
+  emptyCrateAccessIssue,
   emptyCrateCountPreview,
   emptyCrateSaveError,
   type EmptyCrateCountState,
+  type EmptyCrateSaveState,
 } from "@/domain/empty-crates";
 
 export async function reviewEmptyCrateCount(
@@ -21,7 +23,15 @@ export async function reviewEmptyCrateCount(
   if (!isProductId(crateTypeId)) return { ...values, message: "Choose an existing crate type." };
   let session: Awaited<ReturnType<typeof ownerSession>>;
   try { session = await ownerSession(); } catch { return { ...values, message: "Could not load empty crates. Try again." }; }
-  if (!session.allowed || !session.user) return { ...values, message: "Your session has expired. Sign in again to review empty crates." };
+  const accessIssue = emptyCrateAccessIssue(session);
+  if (accessIssue) {
+    const message = accessIssue === "session"
+      ? "Your session has expired. Sign in again to review empty crates."
+      : accessIssue === "denied"
+        ? "This account does not have permission to review empty crate counts."
+        : "Could not check your access to empty crates. Try again.";
+    return { ...values, message };
+  }
   let data: { crate_type_id: string | null; quantity: number | null } | null;
   try {
   const result = await session.supabase
@@ -56,7 +66,7 @@ export async function confirmEmptyCrateCount(
   crateTypeId: string,
   requestId: string,
   review: NonNullable<EmptyCrateCountState["review"]>,
-): Promise<{ message: string; retryable?: boolean }> {
+): Promise<EmptyCrateSaveState> {
   if (!isProductId(crateTypeId) || !isProductId(requestId))
     return { message: "Please reopen Set Current Count." };
   let checked: ReturnType<typeof emptyCrateCountPreview>;
@@ -69,7 +79,10 @@ export async function confirmEmptyCrateCount(
   } catch { return { message: "Check the count and business date, then review again." }; }
   let session: Awaited<ReturnType<typeof ownerSession>>;
   try { session = await ownerSession(); } catch { return emptyCrateSaveError(); }
-  if (!session.allowed || !session.user) return emptyCrateSaveError("42501");
+  const accessIssue = emptyCrateAccessIssue(session);
+  if (accessIssue) return emptyCrateSaveError(
+    accessIssue === "session" ? "401" : accessIssue === "denied" ? "42501" : undefined,
+  );
   try {
     const { error } = await session.supabase.rpc("set_empty_crate_count", {
       p_request_id: requestId,
@@ -88,5 +101,6 @@ export async function confirmEmptyCrateCount(
   }
   revalidatePath("/empty-crates");
   revalidatePath("/stock");
+  revalidatePath("/activity");
   redirect("/empty-crates?saved=1");
 }

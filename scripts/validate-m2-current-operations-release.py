@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Validate the current 132-entry production ledger and applied Walnik sources.
+"""Validate the current 133-entry production ledger and applied Walnik sources.
 
 This is an offline provenance check only. It does not connect to production,
 apply migrations, repair history, enable gates, or authorize a release.
 """
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 from pathlib import Path
@@ -46,6 +47,26 @@ APPLIED_AFTER_PHASE_A = [
      "docs/release-evidence/walnik-onboarding-gate-release-20261117.sql"),
 ]
 STAGED_OPERATIONS: list[str] = []
+# Explicitly named and hash-pinned. Only disposable CI can opt to rehearse
+# this candidate. The default validator still blocks production planning.
+REHEARSAL_ONLY_CHECKOUT = "20261203012324_tenant_sale_uncertain_recovery.sql"
+REHEARSAL_ONLY_EXACT_LOOSE_OPENING = "20261205092000_exact_loose_opening_counts.sql"
+REHEARSAL_ONLY_COUNT_BEFORE_PRICE = (
+    "20261205085000_shared_crate_catalogue.sql",
+    "20261205142500_count_before_price.sql",
+)
+REHEARSAL_ONLY_BULK_OPENING = (
+    "20261205144500_bulk_opening_drink_counts.sql",
+    "20261205153000_opening_count_pack_sizes.sql",
+    "20261205154000_edit_opening_drink_counts.sql",
+    "20261205162000_opening_brewery_empty_crates.sql",
+    "20261205173500_detailed_opening_returns.sql",
+    "20261205175500_shared_opening_drink_selection.sql",
+    "20261205194500_add_nb_opening_return_crates.sql",
+    "20261205195500_add_amstel_opening_return_crate.sql",
+    "20261205201500_depot_opening_price_drafts.sql",
+)
+REHEARSAL_ONLY_PURCHASE = "20261210133000_stock_deliveries_with_cost.sql"
 STAMP = re.compile(r"^(\d{14})_[a-z][a-z0-9_]*\.sql$")
 
 
@@ -56,7 +77,7 @@ def git_blob_sha1(path: Path) -> str:
     ).hexdigest()
 
 
-def validate() -> dict:
+def validate(*, rehearse_checkout: bool = False, rehearse_exact_loose_opening: bool = False, rehearse_count_before_price: bool = False, rehearse_bulk_opening: bool = False, acknowledge_isolated_purchase: bool = False) -> dict:
     snapshot = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
     lock = json.loads(SOURCE_LOCK.read_text(encoding="utf-8"))
 
@@ -100,7 +121,19 @@ def validate() -> dict:
         pinned[filename] = (blob, reason)
 
     replay_sources = [source for _version, _name, source in APPLIED_AFTER_PHASE_A]
-    expected_files = replay_sources + STAGED_OPERATIONS
+    checkout_candidates = [REHEARSAL_ONLY_CHECKOUT] if rehearse_checkout else []
+    count_candidates = [REHEARSAL_ONLY_EXACT_LOOSE_OPENING] if rehearse_exact_loose_opening else []
+    guided_opening = list(REHEARSAL_ONLY_COUNT_BEFORE_PRICE) if rehearse_count_before_price else []
+    bulk_opening = list(REHEARSAL_ONLY_BULK_OPENING) if rehearse_bulk_opening else []
+    # This candidate is verified by the full disposable SQL suite, not by the
+    # frozen historical replay. Default validation must still reject it.
+    isolated_purchase = [REHEARSAL_ONLY_PURCHASE] if acknowledge_isolated_purchase else []
+    rehearsal_only = checkout_candidates + count_candidates + guided_opening + bulk_opening + isolated_purchase
+    for candidate in rehearsal_only:
+        if (not STAMP.fullmatch(candidate) or candidate[:14] <= LIVE_TIP
+                or candidate in STAGED_OPERATIONS):
+            raise ValueError("Candidate must be new and rehearsal-only: " + candidate)
+    expected_files = replay_sources + STAGED_OPERATIONS + rehearsal_only
     for filename in expected_files:
         is_documented_release = filename.startswith("docs/")
         path = ROOT / filename if is_documented_release else MIGRATIONS / filename
@@ -129,7 +162,7 @@ def validate() -> dict:
     unaccounted = []
     for path in MIGRATIONS.glob("*.sql"):
         match = STAMP.fullmatch(path.name)
-        if match and match.group(1) > LIVE_TIP and path.name not in STAGED_OPERATIONS:
+        if match and match.group(1) > LIVE_TIP and path.name not in STAGED_OPERATIONS + rehearsal_only:
             unaccounted.append(path.name)
     if unaccounted:
         raise ValueError("Unreviewed migrations newer than the live production tip: " + repr(sorted(unaccounted)))
@@ -140,13 +173,34 @@ def validate() -> dict:
         "post_phase_a_applied_sources": len(APPLIED_AFTER_PHASE_A),
         "staged_operations_sources": len(STAGED_OPERATIONS),
         "staged_operations": STAGED_OPERATIONS,
+        "checkout_candidate_for_disposable_rehearsal_only": checkout_candidates,
+        "exact_loose_opening_for_disposable_rehearsal_only": count_candidates,
+        "count_before_price_disposable_only": guided_opening,
+        "bulk_opening_disposable_only": bulk_opening,
+        "isolated_purchase_disposable_only": isolated_purchase,
         "release_authorized": False,
     }
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rehearse-unapplied-checkout", action="store_true",
+                        help="Validate the pinned checkout candidate for disposable CI, not a release")
+    parser.add_argument("--rehearse-unapplied-exact-loose-opening", action="store_true",
+                        help="Validate the pinned exact loose bottle opening for disposable CI only")
+    parser.add_argument("--rehearse-unapplied-count-before-price", action="store_true",
+                        help="Verify the pinned shared catalogue and guided opening on disposable CI")
+    parser.add_argument("--rehearse-unapplied-bulk-opening", action="store_true",
+                        help="Verify the pinned bulk drink counts on disposable CI")
+    parser.add_argument("--acknowledge-isolated-purchase", action="store_true",
+                        help="Verify the hash of the purchase candidate tested separately on disposable PG17")
+    args = parser.parse_args()
     try:
-        result = validate()
+        result = validate(rehearse_checkout=args.rehearse_unapplied_checkout,
+                          rehearse_exact_loose_opening=args.rehearse_unapplied_exact_loose_opening,
+                          rehearse_count_before_price=args.rehearse_unapplied_count_before_price,
+                          rehearse_bulk_opening=args.rehearse_unapplied_bulk_opening,
+                          acknowledge_isolated_purchase=args.acknowledge_isolated_purchase)
     except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
         print("CURRENT OPERATIONS RELEASE BLOCKED: " + str(exc), file=sys.stderr)
         return 2

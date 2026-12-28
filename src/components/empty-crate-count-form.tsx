@@ -2,12 +2,12 @@
 import { SessionRecoveryLink } from "./session-recovery-link";
 import { ReviewSaveActions } from "./review-save-actions";
 import { useActionState, useState } from "react";
+import Link from "next/link";
 import {
   reviewEmptyCrateCount,
   confirmEmptyCrateCount,
 } from "@/app/(shop)/empty-crates/count/actions";
-import type { EmptyCrateCountState } from "@/domain/empty-crates";
-import { emptyCrateQuantity } from "@/domain/empty-crates";
+import { emptyCrateHistoryPath, emptyCrateQuantity, emptyCrateSaveError, type EmptyCrateCountState, type EmptyCrateSaveState } from "@/domain/empty-crates";
 
 function ConfirmEmptyCrateCount({
   crateTypeId,
@@ -20,8 +20,16 @@ function ConfirmEmptyCrateCount({
   review: NonNullable<EmptyCrateCountState["review"]>;
   onBack: () => void;
 }) {
-  const [state, action, pending] = useActionState(
-    confirmEmptyCrateCount.bind(null, crateTypeId, requestId, review),
+  const [state, action, pending] = useActionState<EmptyCrateSaveState, FormData>(
+    async () => {
+      try {
+        return await confirmEmptyCrateCount(crateTypeId, requestId, review);
+      } catch {
+        // A dropped browser response can happen after the server commits.
+        // Keep this review and request ID instead of unmounting the form.
+        return emptyCrateSaveError();
+      }
+    },
     { message: "" },
   );
   return (
@@ -44,7 +52,15 @@ function ConfirmEmptyCrateCount({
         </div>
       </dl>
       <p>This replaces the recorded empty-crate count for this exact type.</p>
+      {state.checkHistory && (
+        <Link href={emptyCrateHistoryPath(review.businessDate)} target="_blank" rel="noopener noreferrer"
+          className="quiet-link inline-flex min-h-11 items-center">
+          Check empty crate history (opens in a new tab)
+        </Link>
+      )}
       <ReviewSaveActions message={state.message} pending={pending} retryable={state.retryable}
+        saveBlocked={Boolean(state.message) && !state.retryable}
+        changeBlocked={state.checkHistory || state.accessDenied}
         saveLabel="Save Current Count" retryLabel="Retry same count" changeLabel="Change count" onBack={onBack} />
     </form>
   );

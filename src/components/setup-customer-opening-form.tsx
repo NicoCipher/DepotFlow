@@ -5,6 +5,8 @@ import {
   saveCustomerOpening, type CustomerOpeningState,
 } from "@/app/businesses/[businessId]/customers/[customerId]/opening/actions";
 
+import { CustomerIcon } from "./customer-icon";
+
 type Item = { type: string; name: string };
 type Entry = { type: string; quantity: string };
 const initial: CustomerOpeningState = { message: "" };
@@ -21,8 +23,11 @@ function OwedTypes({
     !entries.some((row) => row.type === o.type));
   const key = label === "Empty crates" ? "crate" : "bottle";
   return (
-    <div className="space-y-2">
-      <h4 className="text-sm font-semibold">{label}</h4>
+    <div className="space-y-2 rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-3">
+      <h4 className="flex items-center gap-2 text-sm font-semibold">
+        <CustomerIcon name={key} className="size-4" /> {label}
+      </h4>
+      {!options.length && <p className="text-sm text-[var(--review-muted)]">No verified {key} types for customer balances yet.</p>}
       {entries.map((row, i) => (
         <div className="flex flex-wrap items-center gap-2" key={i}>
           <label className="sr-only" htmlFor={`owed-${key}-type-${i}`}>
@@ -53,11 +58,10 @@ function OwedTypes({
             aria-label={`Remove ${label.toLowerCase()} entry`}>Remove</button>
         </div>
       ))}
-      <button type="button" className="quiet-link min-h-11 text-sm"
-        disabled={!unused.length}
-        onClick={() => onChange([...entries, { type: "", quantity: "1" }])}>
+      {options.length>0&&<button type="button" className="depot-flow-control min-h-11 text-sm"
+        disabled={!unused.length} onClick={() => onChange([...entries, { type: "", quantity: "" }])}>
         {unused.length ? `+ Add ${label.toLowerCase()}` : "All types selected"}
-      </button>
+      </button>}
     </div>
   );
 }
@@ -83,9 +87,11 @@ export function SetupCustomerOpeningForm({
   const [bottleEntries, setBottleEntries] = useState<Entry[]>([]);
   const [state, action, pending] = useActionState(saveCustomerOpening, initial);
 
+  const [confirmed,setConfirmed]=useState(false);
+  const missingTypes=crates.length===0||bottleTypes.length===0;
+  const card="space-y-3 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4 sm:p-5";
   return (
-    <form action={action}
-      className="space-y-4 rounded-2xl border border-stone-200 bg-white p-4">
+    <form action={action} className="space-y-4">
       <input type="hidden" name="business_id" value={businessId} />
       <input type="hidden" name="customer_id" value={customerId} />
       <input type="hidden" name="request_id" value={originalRequestId} />
@@ -97,80 +103,54 @@ export function SetupCustomerOpeningForm({
         value={JSON.stringify(bottleEntries.map((x) =>
           ({ type: x.type, quantity: Number(x.quantity) })))} />
 
-      <div>
-        <h2 className="text-lg font-bold">Balances from before DepotFlow</h2>
-        <p className="mt-1 text-sm leading-6 text-stone-600">
-          Enter only what was already outstanding. This does not record a
-          new sale, payment or deposit collection.
-        </p>
-      </div>
-      <div className="grid grid-cols-2 gap-3">
-        <div>
-          <label htmlFor="customer-opening-debt"
-            className="block text-sm font-semibold">
-            Customer owes depot (₦)
-          </label>
-          <input id="customer-opening-debt" name="old_debt"
-            type="number" inputMode="numeric" min={0} step={1}
-            defaultValue={0} required className="mt-2 w-full"
-            disabled={pending} />
+      <section aria-label="Money balances" className={card}>
+        <h2 className="flex items-center gap-2 text-base font-extrabold"><CustomerIcon name="money" className="size-5" /> Money balances</h2>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <label htmlFor="customer-opening-debt" className="block text-sm font-semibold">Customer owes depot (₦)</label>
+            <p id="customer-opening-debt-help" className="text-xs text-[var(--review-muted)]">Unpaid sales from before DepotFlow.</p>
+            <input id="customer-opening-debt" name="old_debt" type="number" inputMode="numeric" min={0} step={1} required
+              aria-describedby="customer-opening-debt-help" placeholder="Enter amount" className="w-full" disabled={pending} />
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="customer-opening-held" className="block text-sm font-semibold">Refundable deposit held (₦)</label>
+            <p id="customer-opening-held-help" className="text-xs text-[var(--review-muted)]">Deposit money you still hold for this customer.</p>
+            <input id="customer-opening-held" name="refundable_deposit" type="number" inputMode="numeric" min={0} step={1} required
+              aria-describedby="customer-opening-held-help" placeholder="Enter amount" className="w-full" disabled={pending} />
+          </div>
         </div>
-        <div>
-          <label htmlFor="customer-opening-held"
-            className="block text-sm font-semibold">
-            Refundable deposit held (₦)
-          </label>
-          <input id="customer-opening-held" name="refundable_deposit"
-            type="number" inputMode="numeric" min={0} step={1}
-            defaultValue={0} required className="mt-2 w-full"
-            disabled={pending} />
+        <p className="text-xs text-[var(--review-muted)]">Enter 0 only after checking there is no amount.</p>
+      </section>
+      <section aria-label="Empties owed" className={card}>
+        <div className="space-y-1">
+          <h2 className="flex items-center gap-2 text-base font-extrabold"><CustomerIcon name="crate" className="size-5"/> Empties owed</h2>
+          <p className="text-sm text-[var(--review-muted)]">Count only crates and bottles still with the customer. Use the exact type.</p>
         </div>
-      </div>
-      <details className="rounded-xl bg-stone-100 p-3">
-        <summary className="cursor-pointer text-sm font-bold">
-          Empty crates and bottles the customer owes (optional)
-        </summary>
-        <p className="mt-2 text-xs leading-5 text-stone-600">
-          These are with the customer, NOT empty containers already inside
-          the depot. Select their exact type rather than matching pocket count.
-        </p>
-        <div className="mt-4 space-y-4">
-          <OwedTypes label="Empty crates" options={crates}
-            entries={crateEntries} onChange={setCrateEntries} />
-          <OwedTypes label="Empty bottles" options={bottleTypes}
-            entries={bottleEntries} onChange={setBottleEntries} />
-        </div>
-      </details>
-      <div>
-        <label htmlFor="customer-opening-note" className="block text-sm font-semibold">
-          Source or note (optional)
+        {missingTypes&&<p className="rounded-xl border border-amber-600/60 p-3 text-sm">
+          {crates.length||bottleTypes.length?"Some empties aren’t set up for customer balances yet. ":"Crate and bottle types aren’t set up for customer balances yet. "}
+          If the customer owes a type you can’t choose, don’t confirm.
+        </p>}
+        {(crates.length>0||bottleTypes.length>0)&&<div className="grid gap-3 sm:grid-cols-2">
+          {crates.length>0&&<OwedTypes label="Empty crates" options={crates} entries={crateEntries} onChange={setCrateEntries} />}
+          {bottleTypes.length>0&&<OwedTypes label="Empty bottles" options={bottleTypes} entries={bottleEntries} onChange={setBottleEntries} />}
+        </div>}
+      </section>
+      <section aria-label="Confirm before saving" className={card}>
+        <h2 className="flex items-center gap-2 text-base font-extrabold"><CustomerIcon name="clipboard" className="size-5"/> Check before saving</h2>
+        <p className="text-sm">This saves once. If the depot owes the customer money other than a refundable deposit, this form cannot record it. Leave the opening unconfirmed.</p>
+        <p className="text-xs text-[var(--review-muted)]">Nothing to record? Confirm the customer’s history during the final owner review instead.</p>
+        <label htmlFor="customer-opening-note" className="block text-sm font-semibold">Source or note <span className="font-normal text-[var(--review-muted)]">(optional)</span></label>
+        <input id="customer-opening-note" name="note" maxLength={300} className="w-full" placeholder="e.g. Previous notebook balance" disabled={pending} />
+        <label className="min-h-12 items-start gap-3 rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-3 text-sm leading-5" style={{display:"flex"}}>
+          <input type="checkbox" name="confirmed" required checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}
+            className="mt-0.5 size-5 shrink-0 accent-emerald-700" disabled={pending} />
+          <span>I checked these previous balances. Nothing is missing from this entry.</span>
         </label>
-        <input id="customer-opening-note" name="note"
-          maxLength={300} className="mt-2 w-full"
-          placeholder="e.g. Previous notebook balance"
-          disabled={pending} />
-      </div>
-      <label className="flex min-h-12 items-start gap-3 text-sm leading-6">
-        <input type="checkbox" name="confirmed" required
-          className="mt-1 size-4 accent-emerald-800" disabled={pending} />
-        <span>
-          I checked these previous balances. They are not a new sale,
-          payment or stock delivery.
-        </span>
-      </label>
-      {state.message && (
-        <p role="alert" className="rounded-xl bg-stone-100 p-3 text-sm">
-          {state.message}
-        </p>
-      )}
-      <button type="submit" className="primary min-h-12 w-full" disabled={pending}>
-        {pending ? "Recording opening balances…" : "Confirm opening balances"}
-      </button>
-      <p className="text-xs leading-5 text-stone-600">
-        This entry saves once. If the customer owes nothing, leave the
-        financial fields at zero and confirm their history during the final
-        owner review instead of creating a zero-value transaction.
-      </p>
+        {state.message&&<p role="alert" className="rounded-xl border border-amber-600/60 p-3 text-sm">{state.message}</p>}
+        <button type="submit" className="primary min-h-12 w-full gap-2" disabled={pending||!confirmed}>
+          {pending?"Recording opening balances…":"Confirm opening balances"} <CustomerIcon name="check" className="size-4"/>
+        </button>
+      </section>
     </form>
   );
 }

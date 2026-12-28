@@ -3,9 +3,9 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { ownerAuthorized } from "@/domain/authorization";
-import { safeSignInReturnPath } from "@/domain/auth-navigation";
+import { receiptReturnDepotId, safeSignInReturnPath } from "@/domain/auth-navigation";
 import { clearRejectedSignInCookies } from "@/lib/auth/rejected-signin-cleanup";
-import { resolveSignInDestination } from "@/lib/auth/sign-in-destination";
+import { ownsActiveReceiptDepot, resolveSignInDestination } from "@/lib/auth/sign-in-destination";
 
 export type SignInState = { email: string; message: string };
 
@@ -65,7 +65,14 @@ export async function signIn(
       };
     }
 
-    if (returnTo === "/") {
+    const receiptDepotId = receiptReturnDepotId(returnTo);
+    if (receiptDepotId) {
+      if (!await ownsActiveReceiptDepot(supabase, receiptDepotId)) {
+        return rejectAuthenticatedLogin(
+          supabase, email, "Receipt access is not available to this account.",
+        );
+      }
+    } else if (returnTo === "/") {
       // One sign-in path: verified tenant membership takes the user to
       // their only depot or to the picker; legacy owners retain the shop.
       const resolved = await resolveSignInDestination(supabase, data.user.id);

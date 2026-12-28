@@ -36,6 +36,29 @@ export type OpeningReadinessSnapshot = {
   canActivate: false;
 };
 
+/** Accept only the read-only response for the selected setup depot. */
+export function setupOpeningSnapshot(raw: unknown, businessId: string): OpeningReadinessSnapshot | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const data = raw as Partial<OpeningReadinessSnapshot>;
+  return data.businessId === businessId && data.businessStatus === "setup" && data.canActivate === false
+    ? data as OpeningReadinessSnapshot : null;
+}
+
+export function setupProgressKnown(snapshot: OpeningReadinessSnapshot | null): boolean {
+  const { configured, physicalOpening: p, customerOpening: c } = snapshot ?? {};
+  return [configured?.activeCustomers, configured?.activeDrinks, configured?.returnableBottleTypes,
+    configured?.crateTypes, p?.missingDrinks, p?.missingCrates, p?.missingBottleTypes,
+    p?.changedAfterOpening, p?.unconfiguredReturnables, c?.customersWithoutOpening, c?.accountMismatches]
+    .every((value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0);
+}
+
+export function setupNeedsPhysicalCount(snapshot: OpeningReadinessSnapshot | null): boolean {
+  if (!snapshot || !setupProgressKnown(snapshot)) return false;
+  const { configured, physicalOpening: p } = snapshot;
+  return configured.activeDrinks > 0 && p.unconfiguredReturnables === 0 &&
+    (p.missingDrinks > 0 || p.missingCrates > 0 || p.missingBottleTypes > 0);
+}
+
 export type OpeningChecklistItem = {
   id: "profile" | "drinks" | "stock" | "crates" | "bottles" | "accounts" | "customer-history" | "previous-activity";
   label: string;

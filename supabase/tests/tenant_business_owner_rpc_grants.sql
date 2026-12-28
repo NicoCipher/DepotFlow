@@ -4,6 +4,8 @@ do $test$
 declare
   v_function regprocedure;
   v_definition text;
+  v_body text;
+  v_impl regprocedure:=to_regprocedure('private.count_business_product_stock_impl(uuid,uuid,uuid,numeric,numeric,integer,integer,date,boolean)');
   v_functions regprocedure[] := array[
     'public.confirm_business_opening_review(uuid,uuid,text,text,boolean,boolean,boolean,boolean,boolean)'::regprocedure,
     'public.count_business_empty_bottles(uuid,uuid,text,integer,integer,date)'::regprocedure,
@@ -31,6 +33,29 @@ begin
         and p.proconfig @> array['search_path=""']
         from pg_proc p where p.oid=v_function) then
       raise exception 'Tenant RPC must be SECURITY DEFINER, volatile and search_path empty: %',v_function;
+    end if;
+    -- The legacy replay has an inline writer. The upgraded schema has a
+    -- fixed wrapper, so test the exact route and the private security boundary
+    -- before checking the same writer authorization assertions below.
+    if v_impl is not null and v_function =
+        'public.count_business_product_stock(uuid,uuid,uuid,numeric,numeric,integer,integer,date)'::regprocedure then
+      select regexp_replace(prosrc,'[[:space:]]','','g') into v_body
+        from pg_proc where oid=v_function;
+      if v_body <> 'selectprivate.count_business_product_stock_impl(p_business_id,p_request_id,p_product_id,p_crates,p_loose_bottles,p_expected_total,p_expected_bottles_per_crate,p_business_date,false);'
+        or not exists (
+          select 1 from pg_proc p join pg_proc w on w.oid=v_function
+          where p.oid=v_impl and p.proowner=w.proowner and p.prosecdef
+                and p.provolatile='v' and p.proconfig @> array['search_path=""']
+        )
+        or has_function_privilege('authenticated',v_impl,'EXECUTE')
+        or has_function_privilege('anon',v_impl,'EXECUTE')
+        or has_function_privilege('service_role',v_impl,'EXECUTE') then
+        raise exception 'Stock-count wrapper must use the restricted writer in ordinary mode';
+      end if;
+      v_definition:=pg_get_functiondef(v_impl);
+      if strpos(v_definition,'p_exact_opening is not true and p_loose_bottles>=v_product.bottles_per_crate')=0 then
+        raise exception 'Private ordinary writer lost its loose-bottle cap';
+      end if;
     end if;
     if position('auth.uid' in lower(v_definition))=0
        or position('business_memberships' in lower(v_definition))=0

@@ -38,6 +38,53 @@ export function receivingSaveError(code?: string, message?: string) {
   }
   return { message: "Could not confirm whether stock was received. Retry these exact details; they will not be saved twice.", retryable: true };
 }
+export type BusinessReceivingSaveState =
+  | { outcome: "idle" | "rejected" | "unconfirmed"; message: string; signIn?: boolean }
+  | { outcome: "saved"; message: string; stockAfter: number; emptiesAfter: number };
+
+export function unconfirmedBusinessReceiving(signIn = false): BusinessReceivingSaveState {
+  return {
+    outcome: "unconfirmed",
+    signIn,
+    message: signIn
+      ? "Could not confirm this receipt. Sign in again as the same owner in a new tab, then retry this exact receipt."
+      : "Could not confirm this receipt. Retry this exact receipt in this tab; it will not be saved twice.",
+  };
+}
+
+export function businessReceivingSaveError(code?: string, message?: string): BusinessReceivingSaveState {
+  // The tenant RPC has its own wording. Only these explicit atomic rejections
+  // permit a fresh review; a reused identifier and unknown errors do not.
+  if (code === "22023") {
+    const rejected = {
+      "Stock or empty crate counts changed. Review again.": "Stock or empty crates changed. Go back and review the latest amounts.",
+      "Empty crate stock changed. Review again.": "Stock or empty crates changed. Go back and review the latest amounts.",
+      "Product stock changed. Review again.": "Stock or empty crates changed. Go back and review the latest amounts.",
+      "Drink or exact crate details changed. Review again.": "Drink or crate details changed. Go back and review the latest amounts.",
+      "Not enough empty crates of this exact type": "There are not enough matching empty crates. Go back and check the available amount.",
+      "That would exceed the stock limit": "Receiving these crates would exceed the stock limit. Change the amount and review again.",
+      "Drink is no longer available": "This drink is no longer available. Return to stock and choose another drink.",
+    } as const;
+    if (message && Object.hasOwn(rejected, message)) {
+      return { outcome: "rejected", message: rejected[message as keyof typeof rejected] };
+    }
+  }
+  // 42501 can mean the receiving gate or ownership changed, not necessarily
+  // an expired session. Do not promise a confirmed outcome or new request.
+  return unconfirmedBusinessReceiving(code === "PGRST301" || code === "401");
+}
+
+export function keepBusinessReceivingUncertainty(
+  previous: BusinessReceivingSaveState,
+  current: BusinessReceivingSaveState,
+): BusinessReceivingSaveState {
+  // A rejection on the retry does not necessarily settle an ambiguous first
+  // delivery. Only the exact receipt response unlocks the original review.
+  return previous.outcome === "unconfirmed" && current.outcome === "rejected"
+    ? unconfirmedBusinessReceiving(current.signIn)
+    : current;
+}
+
 export function receivingPreview(raw: string, snapshot: ReceivingSnapshot) {
   const crates = Number(raw.trim());
   if (

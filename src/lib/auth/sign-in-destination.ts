@@ -21,9 +21,7 @@ export async function resolveSignInDestination(
     const owned = businesses.data ?? [];
     if (owned.length === 1) {
       const business = owned[0];
-      return business.business_status === "setup"
-        ? `/businesses/${business.business_id}/drinks`
-        : `/businesses/${business.business_id}/sales`;
+      return `/businesses/${business.business_id}`;
     }
     if (owned.length > 1) return "/businesses";
 
@@ -37,4 +35,16 @@ export async function resolveSignInDestination(
   // unavailable or the account has no tenant memberships.
   const owner = await supabase.rpc("is_shop_owner");
   return ownerAuthorized(userId, owner.data, owner.error) ? "/" : null;
+}
+
+/** A requested receipt may be resumed only by its active depot owner. */
+export async function ownsActiveReceiptDepot(
+  supabase: SupabaseClient,
+  depotId: string,
+): Promise<boolean> {
+  const { data, error } = await supabase.rpc("list_my_businesses_for_setup");
+  return !error && (data?.some((business) =>
+    business.business_id === depotId && business.business_status === "active" &&
+    business.member_kind === "owner"
+  ) ?? false);
 }

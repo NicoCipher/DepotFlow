@@ -48,7 +48,7 @@ insert into public.crate_types(
   'A NBL shared 20 crate','NBL',20),
  ('89a00000-0000-4000-9000-000000000032',
   '89a00000-0000-4000-9000-000000000022',
-  'B NBL exact 20 crate','NBL',20);
+  'B NBL exact 12 crate','NBL',12);
 insert into public.products(
  id,business_id,name,bottles_per_crate,full_crate_price,
  bottles_returnable,bottle_type,crate_type_id
@@ -59,7 +59,7 @@ insert into public.products(
   '89a00000-0000-4000-9000-000000000031'),
  ('89a00000-0000-4000-9000-000000000042',
   '89a00000-0000-4000-9000-000000000022',
-  'B Goldberg',20,12000,true,'Goldberg return bottle',
+  'B Goldberg',12,12000,true,'Goldberg return bottle',
   '89a00000-0000-4000-9000-000000000032');
 alter table public.crate_types enable trigger legacy_scope_business_write;
 alter table public.products enable trigger legacy_scope_business_write;
@@ -207,7 +207,7 @@ begin
    '89a00000-0000-4000-9000-000000000021',
    '89a00000-0000-4000-9000-000000000067',
    'drink','89a00000-0000-4000-9000-000000000042',
-   1,0,20,'2026-10-18');
+   1,0,12,'2026-10-18');
   raise exception 'A counted B product' using errcode='PT001';
  exception when invalid_parameter_value then null;
  end;
@@ -229,14 +229,37 @@ select set_config('request.jwt.claim.sub',
 do $owner_b$
 declare drink jsonb;crate jsonb;
 begin
+ if not public.supports_exact_opening_drink_count('89a00000-0000-4000-9000-000000000022')
+    or public.supports_exact_opening_drink_count('89a00000-0000-4000-9000-000000000021')
+    or has_function_privilege('authenticated','private.count_business_product_stock_impl(uuid,uuid,uuid,numeric,numeric,integer,integer,date,boolean)','execute') then
+  raise exception 'Exact opening capability is not scoped';
+ end if;
+ begin
+  perform public.record_business_physical_opening(
+   '89a00000-0000-4000-9000-000000000022','89a00000-0000-4000-9000-000000000071',
+   'drink','89a00000-0000-4000-9000-000000000042',1,2147483647,12,'2026-10-18');
+  raise exception 'Stock overflow accepted' using errcode='PT001';
+ exception when invalid_parameter_value then null; end;
+ begin
+  perform public.count_business_product_stock(
+   '89a00000-0000-4000-9000-000000000022','89a00000-0000-4000-9000-000000000072',
+    '89a00000-0000-4000-9000-000000000042',0,13,0,12,'2026-10-18');
+  raise exception 'The ordinary count should still reject more than a pack loose' using errcode='PT001';
+ exception when invalid_parameter_value then null; end;
  drink:=public.record_business_physical_opening(
   '89a00000-0000-4000-9000-000000000022',
   '89a00000-0000-4000-9000-000000000061',
   'drink','89a00000-0000-4000-9000-000000000042',
-  1,1,20,'2026-10-18');
- if (drink->'count'->>'total')::integer<>21 then
-  raise exception 'B same request UUID did not save independent 21';
+  0,13,12,'2026-10-18');
+ if (drink->'count'->>'total')::integer<>13 then
+  raise exception 'B same request UUID did not save independent 13';
  end if;
+ begin
+  perform public.record_business_physical_opening(
+   '89a00000-0000-4000-9000-000000000022','89a00000-0000-4000-9000-000000000061',
+   'drink','89a00000-0000-4000-9000-000000000042',1,1,12,'2026-10-18');
+  raise exception 'A reused request normalized the physical split' using errcode='PT001';
+ exception when invalid_parameter_value then null; end;
  crate:=public.record_business_physical_opening(
   '89a00000-0000-4000-9000-000000000022',
   '89a00000-0000-4000-9000-000000000062',
@@ -306,8 +329,8 @@ begin
    '89a00000-0000-4000-9000-000000000022',
    '89a00000-0000-4000-9000-000000000061',
    'drink','89a00000-0000-4000-9000-000000000042',
-   1,1,20,'2026-10-18');
- if (v->'count'->>'total')::integer<>21 then
+   0,13,12,'2026-10-18');
+ if (v->'count'->>'total')::integer<>13 then
   raise exception 'Saved B drink opening not recoverable after activation';
  end if;
  begin
@@ -367,8 +390,14 @@ begin
  or (select count(*) from private.business_product_stock_counts)<>2
  or (select count(*) from private.business_empty_crate_counts)<>2
  or (select count(*) from private.business_empty_bottle_counts)<>1
+ or not exists(select 1 from private.business_product_stock_counts
+   where business_id='89a00000-0000-4000-9000-000000000022'
+      and crates=0 and loose_bottles=13 and bottles_per_crate=12 and new_total=13)
+ or not exists(select 1 from private.business_physical_opening_lines
+   where business_id='89a00000-0000-4000-9000-000000000022'
+      and kind='drink' and request_payload->>'quantity'='0' and request_payload->>'loose'='13')
  or (select count(*) from public.stock)<>2
- or (select sum(total_bottles) from public.stock)<>83
+ or (select sum(total_bottles) from public.stock)<>75
  or (select count(*) from public.empty_crate_stock)<>2
  or (select sum(quantity) from public.empty_crate_stock)<>14
  or (select count(*) from public.empty_bottle_stock)<>1
@@ -394,7 +423,7 @@ begin
    '89a00000-0000-4000-9000-000000000022',
    '89a00000-0000-4000-9000-000000000061',
    'drink','89a00000-0000-4000-9000-000000000042',
-   1,1,20,'2026-10-18');
+   0,13,12,'2026-10-18');
   raise exception 'Revoked owner replayed B stock opening' using errcode='PT001';
  exception when insufficient_privilege then null;
  end;

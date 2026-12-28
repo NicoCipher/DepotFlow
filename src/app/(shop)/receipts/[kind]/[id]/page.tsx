@@ -1,8 +1,11 @@
+import { ReceiptDrinksTable } from "@/components/receipt-drinks-table";
+import { AccountReceiptSummary } from "@/components/account-receipt-summary";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import QRCode from "qrcode";
 import Image from "next/image";
 import { requireOwner } from "@/lib/auth/owner";
+import { formatSaleTicketNaira, saleTicketRoundingNote } from "@/domain/sale-ticket-money";
 import { formatNaira } from "@/domain/products";
 import { formatBusinessDate, formatStoredQuantity } from "@/domain/sales";
 import { methodLabel, receiptUrl } from "@/lib/receipts";
@@ -121,6 +124,7 @@ export default async function ReceiptPage({
   const business = receipt.receipt_business;
   const account = receipt.kind === "sale" ? receipt.accountReceipt ?? null : null;
   const accountUnpaid = account ? account.cd > 0 : receipt.owed_after > 0;
+  const formatAmount = kind === "sale" ? formatSaleTicketNaira : formatNaira;
   const accountCollected = account ? account.collected : receipt.amount;
   // Query only real mixed receipts. Existing one-method history has no legs
   // and remains readable on deployments before the ledger migration.
@@ -148,6 +152,7 @@ export default async function ReceiptPage({
     throw new Error("Saved payment methods did not match this receipt.");
   }
   const items = itemsResult.data ?? [];
+  const showWholeNairaNote = kind === "sale" && items.some(item => !Number.isInteger(item.line_total));
   const url = receiptUrl(receipt.verification_token);
   const qr = await QRCode.toDataURL(url, {
     width: 224,
@@ -164,7 +169,7 @@ export default async function ReceiptPage({
         <Link className="inline-flex min-h-11 items-center gap-2 text-sm font-bold text-emerald-800" href="/records">
           <span aria-hidden="true">←</span> Records
         </Link>
-        <Link className="inline-flex min-h-11 items-center text-sm font-semibold text-emerald-800 underline underline-offset-4"
+        <Link className="inline-flex min-h-11 items-center text-sm font-semibold text-emerald-800 no-underline"
           href={kind === "sale" ? `/sales/${id}` : `/customers/${receipt.customer_id}`}>
           {kind === "sale" ? "Sale details" : "Customer account"} →
         </Link>
@@ -179,12 +184,14 @@ export default async function ReceiptPage({
         <h1 className="mt-5 text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
           {receipt.receipt_status === "voided" ? "Receipt voided" : kind === "sale" ? "Sale recorded" : "Payment received"}
         </h1>
+        {!account && <>
         <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-emerald-100">
-          {kind === "sale" && !account ? "Sale value" : account ? "Total money collected" : "Amount received"}
+          {kind === "sale" ? "Sale value" : "Amount received"}
         </p>
         <p className="mt-1 text-3xl font-extrabold tabular-nums text-white sm:text-4xl">
-          {formatNaira(kind === "sale" && !account ? receipt.total ?? 0 : accountCollected)}
+          {formatAmount(kind === "sale" ? receipt.total ?? 0 : accountCollected)}
         </p>
+        </>}
         <p className="mt-3 break-words text-sm font-semibold text-emerald-50">{receipt.receipt_customer_name}</p>
         <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-white/20 pt-4 text-xs text-emerald-100">
           <span>{formatBusinessDate(receipt.business_date)}</span>
@@ -228,26 +235,23 @@ export default async function ReceiptPage({
           method: methodLabel(receipt.method),
           tenders: paymentLegs.map((leg) => ({
             method: methodLabel(leg.method),
-            amount: formatNaira(leg.amount),
+            amount: formatAmount(leg.amount),
           })),
-          amount: formatNaira(accountCollected),
+          amount: formatAmount(accountCollected),
+          ...(showWholeNairaNote ? { wholeNairaNote: saleTicketRoundingNote } : {}),
           account: account ? {
-            bd: formatNaira(account.bd),
-            saleTotal: formatNaira(account.saleTotal),
-            due: formatNaira(account.bd + account.saleTotal),
-            paidOld: formatNaira(account.paidOld),
-            paidSale: formatNaira(account.paidSale),
-            collected: formatNaira(account.collected),
-            cd: formatNaira(account.cd),
-            debtPaymentReference: account.debtPaymentReference,
+            bd: formatAmount(account.bd),
+            saleTotal: formatAmount(account.saleTotal),
+            collected: formatAmount(account.collected),
+            cd: formatAmount(account.cd),
           } : undefined,
           total:
-            kind === "sale" ? formatNaira(receipt.total ?? 0) : undefined,
+            kind === "sale" ? formatAmount(receipt.total ?? 0) : undefined,
           balanceLabel:
             kind === "sale"
               ? "Balance on this sale"
               : "Customer balance after",
-          balance: formatNaira(receipt.owed_after),
+          balance: formatAmount(receipt.owed_after),
           status:
             receipt.receipt_status === "voided"
               ? "voided"
@@ -264,8 +268,8 @@ export default async function ReceiptPage({
             kind === "sale"
               ? items.map((item) => ({
                   name: item.product_name,
-                  quantity: formatStoredQuantity(item),
-                  amount: formatNaira(item.line_total),
+                  quantity: formatStoredQuantity(item, { compact: Boolean(account) }),
+                  amount: formatAmount(item.line_total),
                 }))
               : [],
         }}
@@ -310,7 +314,10 @@ export default async function ReceiptPage({
         className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6"
         aria-label="Receipt details"
       >
-        {kind === "sale" ? (
+        {account && <div className="mb-4"><AccountReceiptSummary formatAmount={formatAmount} account={account} voided={receipt.receipt_status === "voided"} /></div>}
+        {showWholeNairaNote && <p className="mb-2 text-xs text-[var(--review-muted)]">{saleTicketRoundingNote}</p>}
+        {account && items.length > 0 && <div className="mb-4"><ReceiptDrinksTable formatAmount={formatAmount} items={items.map(item => ({ ...item, name: item.product_name, amount: item.line_total }))} /></div>}
+        {!account && (kind === "sale" ? (
           <ul className="mb-5 divide-y divide-stone-200">
             {items.map((item) => (
               <li key={item.id} className="flex justify-between gap-4 py-4">
@@ -323,7 +330,7 @@ export default async function ReceiptPage({
                   </p>
                 </div>
                 <p className="shrink-0 font-semibold">
-                  {formatNaira(item.line_total)}
+                  {formatAmount(item.line_total)}
                 </p>
               </li>
             ))}
@@ -333,7 +340,7 @@ export default async function ReceiptPage({
             Payment towards money already owed. This receipt does not record a
             new sale.
           </p>
-        )}
+        ))}
         {paymentLegs.length > 0 && (
           <section aria-label="Saved payment methods" className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
             <h2 className="font-semibold text-emerald-950">How the customer paid</h2>
@@ -341,78 +348,29 @@ export default async function ReceiptPage({
               {paymentLegs.map((leg) => (
                 <div key={leg.method} className="flex justify-between gap-4 py-2 text-sm">
                   <dt>{methodLabel(leg.method)}</dt>
-                  <dd className="font-bold tabular-nums">{formatNaira(leg.amount)}</dd>
+                  <dd className="font-bold tabular-nums">{formatAmount(leg.amount)}</dd>
                 </div>
               ))}
             </dl>
           </section>
         )}
-        {account ? (
-          <section aria-label="Balance brought down and carried down" className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
-            <h2 className="font-bold text-emerald-950">Customer account for this transaction</h2>
-            <dl className="divide-y divide-emerald-100 text-sm">
-              {[
-                ["Previous balance (B/D)", formatNaira(account.bd)],
-                ["Today's sale", formatNaira(account.saleTotal)],
-                ["Total amount due", formatNaira(account.bd + account.saleTotal)],
-                ["Paid toward previous debt", "−" + formatNaira(account.paidOld)],
-                ["Paid toward today's sale", "−" + formatNaira(account.paidSale)],
-              ].map(([label, value]) => (
-                <div key={label} className="flex items-center justify-between gap-3 py-2">
-                  <dt className="text-emerald-950">{label}</dt>
-                  <dd className="font-semibold tabular-nums text-emerald-950">{value}</dd>
-                </div>
-              ))}
-            </dl>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-emerald-200 pt-3">
-              <span className="font-semibold text-emerald-950">Total collected now</span>
-              <strong className="text-2xl font-bold tabular-nums text-emerald-950">{formatNaira(account.collected)}</strong>
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-emerald-200 pt-3">
-              <span className="font-bold text-emerald-950">Balance carried down (C/D)</span>
-              <strong className="text-2xl font-bold tabular-nums text-emerald-950">{formatNaira(account.cd)}</strong>
-            </div>
-            <p className="text-xs text-emerald-900">
-              B/D is what was owed before this sale. C/D is what remained immediately after this transaction.
-            </p>
-            {account.debtPaymentReference && (
-              <p className="text-xs text-emerald-900">Old-debt payment reference: {account.debtPaymentReference}</p>
-            )}
-          </section>
-        ) : (
+        {!account && (
           <>
             {kind === "sale" && (
               <p className="mb-3 flex justify-between font-semibold">
-                <span>Sale total</span><span>{formatNaira(receipt.total ?? 0)}</span>
+                <span>Sale total</span><span>{formatAmount(receipt.total ?? 0)}</span>
               </p>
             )}
             <p className="text-sm text-stone-600">{receipt.amount === 0 ? "No payment recorded" : "Amount received"}</p>
-            <p className="text-3xl font-bold text-emerald-950">{formatNaira(receipt.amount)}</p>
+            <p className="text-3xl font-bold text-emerald-950">{formatAmount(receipt.amount)}</p>
           </>
-        )}
-        {accountUnpaid && (
-          <p className="mt-3 inline-block rounded-full bg-amber-100 px-3 py-1 text-sm font-semibold text-amber-950">
-            {accountCollected === 0 ? "Payment pending" : "Balance outstanding"}
-          </p>
         )}
         <dl className="mt-5 divide-y divide-stone-100">
           {[
-            [
-              "Customer",
-              `${receipt.receipt_customer_name} · ${receipt.customer_id.slice(-6)}`,
-            ],
-            ["Business date", formatBusinessDate(receipt.business_date)],
-            ["Method", methodLabel(receipt.method)],
-            ["Reference", receipt.receipt_number],
-            [
-              "Covers",
-              kind === "sale"
-                ? `Sale ${receipt.id.slice(0, 8)} · total ${formatNaira(receipt.total ?? 0)}`
-                : "Outstanding customer balance",
-            ],
+            ...(paymentLegs.length === 0 && accountCollected > 0 ? [["Paid by", methodLabel(receipt.method)]] : []),
             ...(account ? [] : [[
               kind === "sale" ? "Unpaid on this sale" : "Customer balance after",
-              formatNaira(receipt.owed_after),
+              formatAmount(receipt.owed_after),
             ]]),
           ].map(([label, value]) => (
             <div

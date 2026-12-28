@@ -1,3 +1,4 @@
+import { StockPurchasePage } from "@/components/stock-purchase-page";
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -6,7 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 import { BusinessReceiveStockForm } from "@/components/business-receive-stock-form";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 
-export default async function BusinessReceiveStockPage({
+async function ExistingDepotReceiveForm({
   params,
 }: {
   params: Promise<{ businessId: string; productId: string }>;
@@ -35,7 +36,7 @@ export default async function BusinessReceiveStockPage({
     );
   }
   const { data: product, error } = await supabase.from("products")
-    .select("id,business_id,name,size,bottles_per_crate,crate_type_id,is_active,crate_types(name),stock(total_bottles)")
+    .select("id,business_id,name,size,bottles_per_crate,crate_type_id,is_active,crate_types!products_crate_type_id_fkey(name),stock!stock_product_id_fkey(total_bottles)")
     .eq("id", productId).eq("business_id", businessId).maybeSingle();
   if (error || !product || product.business_id !== businessId || !product.is_active) notFound();
   const { data: empty, error: emptyError } = await supabase.from("empty_crate_stock")
@@ -56,6 +57,7 @@ export default async function BusinessReceiveStockPage({
         businessId={businessId}
         productId={productId}
         requestId={randomUUID()}
+        ownerId={user.id}
         businessDate={businessDateInLagos()}
         stock={product.stock?.total_bottles ?? 0}
         empties={empty?.quantity ?? 0}
@@ -63,4 +65,12 @@ export default async function BusinessReceiveStockPage({
       />
     </section>
   );
+}
+
+export default async function DepotReceiveDrinkPage({ params }: {
+  params: Promise<{ businessId: string; productId: string }>;
+}) {
+  const { businessId, productId } = await params;
+  if (!isUuid(businessId) || !isUuid(productId)) notFound();
+  return <StockPurchasePage businessId={businessId} drink={productId} legacy={() => ExistingDepotReceiveForm({ params })} />;
 }

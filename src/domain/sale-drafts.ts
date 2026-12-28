@@ -4,6 +4,7 @@ import type { SaleTenderMethod } from "./sale-tenders.ts";
 import {
   emptySaleDraft,
   readSaleDraft,
+  readDraftBareCrates,
   changeSaleCustomer,
   type SaleDraft,
 } from "./sale-builder.ts";
@@ -83,7 +84,7 @@ export function setActiveSaleSaveUncertain(
 }
 
 export function hasSaleWork(draft: SaleDraft) {
-  return Boolean(draft.customerId || draft.lines.length);
+  return Boolean(draft.customerId || draft.lines.length || draft.bareCrates !== undefined);
 }
 export function readSaleDrafts(raw: string | null): SaleDrafts {
   try {
@@ -132,6 +133,7 @@ function cleanDraft(draft: SaleDraft): SaleDraft {
   // predate the separate previous-debt payment field.
   return {
     ...draft,
+    ...(draft.bareCrates!==undefined?{bareCrates:readDraftBareCrates(draft.bareCrates)}:{}),
     oldDebtPaid: typeof draft.oldDebtPaid === "string" ? draft.oldDebtPaid : "0",
     paymentMode: draft.paymentMode === "split" ? "split" : draft.paymentMode === "multi" ? "multi" : "single",
     multiMethods: Array.isArray(draft.multiMethods) && draft.multiMethods.length <= 3 &&
@@ -155,6 +157,9 @@ export function updateActiveSale(
 ): SaleDrafts {
   if ((state.active?.id ?? null) !== expectedId)
     throw new Error("The active sale changed. Open it again before editing.");
+  if (state.active?.draft.bareCrates!==undefined &&
+      (state.active.saveUncertain || (patch.customerId!==undefined && patch.customerId!==state.active.draft.customerId)))
+    throw new Error("The active sale has extra empty crates. Review those crates before changing the customer or sale.");
   return {
     ...state,
     active: {
