@@ -1,5 +1,6 @@
 "use server";
 
+import { checkoutPricingIssue } from "@/domain/sale-pricing-choice";
 import { validSaleReviewCustomerId } from "@/domain/sale-review-customer";
 import { allocateSplitTender } from "@/domain/sale-tenders";
 import { allocateMultiTender } from "@/domain/multi-tenders";
@@ -9,6 +10,7 @@ import { currentProductImage } from "@/domain/product-images";
 import { ownerSession, requireOwner } from "@/lib/auth/owner";
 import {
   inactiveSaleCustomerMessage,
+  priceQuantity,
   type SaleCatalog,
   type SaleCustomer,
   type SaleProduct,
@@ -198,6 +200,16 @@ export async function reviewSaleInputs(customerId: string) {
 }
 
 export async function saveSale(requestId: string, draft: SaleDraft) {
+  const splitEnabled = process.env.NEXT_PUBLIC_SPLIT_TENDER_ENABLED === "true";
+  const multiEnabled = process.env.NEXT_PUBLIC_MULTI_TENDER_ENABLED === "true";
+  // Stale tabs for rolled-back tender modes only reconcile an existing
+  // request. Do not take a legacy receipt recovery through new pricing gates.
+  const recoveryOnly = (draft?.paymentMode === "split" && !splitEnabled) ||
+    (draft?.paymentMode === "multi" && !multiEnabled);
+  if (!recoveryOnly) {
+    const issue = checkoutPricingIssue(draft, "legacy");
+    if (issue) return { error: issue, code: "pricing_required" as const };
+  }
   const session = await ownerSession();
   if (!session.user) {
     if (isSaleSessionExpired(false, session.authError))
@@ -223,8 +235,6 @@ export async function saveSale(requestId: string, draft: SaleDraft) {
   )
     return { error: "Check the sale date and amount paid." };
 
-  const splitEnabled = process.env.NEXT_PUBLIC_SPLIT_TENDER_ENABLED === "true";
-  const multiEnabled = process.env.NEXT_PUBLIC_MULTI_TENDER_ENABLED === "true";
   let splitLegs: ReturnType<typeof allocateSplitTender> | null = null;
   let multiLegs: ReturnType<typeof allocateMultiTender> | null = null;
   if (draft.paymentMode === "multi") {
@@ -269,8 +279,15 @@ export async function saveSale(requestId: string, draft: SaleDraft) {
         code: "customer_unavailable" as const,
       };
 
-    if (draft.lines.some((line) => !fresh.products.some((p) => p.id === line.productId)))
-      return { error: "A drink in this sale is no longer available. Go back to Drinks and remove it before saving.", code: "product_unavailable" as const };
+    const products = new Map(fresh.products.map(product => [product.id, product]));
+    for (const line of draft.lines) {
+      const product = products.get(line.productId);
+      if (!product)
+        return { error: "A drink in this sale is no longer available. Go back to Drinks and remove it before saving.", code: "product_unavailable" as const };
+      // Same quantity/rate contract as the legacy RPC after the explicit
+      // selection check above; an unpriced quantity never reaches that RPC.
+      priceQuantity(product,line.quantity);
+    }
 
     const empties = matchSaleEmpties(draft, fresh);
     if (draft.emptiesV2.mode === "exact" && !hasConfirmedAllReturned(draft, empties))
@@ -417,6 +434,33 @@ export async function saveSale(requestId: string, draft: SaleDraft) {
   }
 }
 
+
+/** Positive-only original receipt lookup. An absent row is not a non-save fence. */
+export async function recoverSingleSale(requestId: string, draft: SaleDraft) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId) ||
+      !draft || draft.paymentMode !== "single")
+    return { error: saleSaveUncertainMessage, code: "save_uncertain" as const };
+  try {
+    const session = await ownerSession();
+    if(!session.allowed || !session.user)
+      return !session.user && isSaleSessionExpired(false,session.authError)
+        ? { error: saleSessionExpiredMessage, code: "session_expired" as const }
+        : { error: saleSaveUncertainMessage, code: "save_uncertain" as const };
+    // The shop owner's existing legacy sales SELECT policy applies. No
+    // write, price lookup, or retry of an uncertain payment is performed.
+    const { data: sale, error } = await session.supabase.from("sales")
+      .select("id,customer_id,business_date,paid_amount,payment_method,account_receipt")
+      .eq("request_id",requestId).eq("customer_id",draft.customerId)
+      .eq("business_date",draft.businessDate).maybeSingle();
+    const method = Number(draft.paid) > 0 || Number(draft.oldDebtPaid) > 0 ? draft.paymentMethod : "not_recorded";
+    if (error || !sale || sale.paid_amount !== Number(draft.paid) || sale.payment_method !== method ||
+        readAccountReceipt(sale.account_receipt)?.paidOld !== Number(draft.oldDebtPaid))
+      return { error: saleSaveUncertainMessage, code: "save_uncertain" as const };
+    return { recovered: { saleId:sale.id } } as const;
+  } catch {
+    return { error: saleSaveUncertainMessage, code: "save_uncertain" as const };
+  }
+}
 
 /**
  * Fenced status reconciliation when split payments are rolled back.

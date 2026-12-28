@@ -25,9 +25,9 @@ export async function saveCustomerActualReturn(input: {
     p_complete:ActualReturn["complete"];p_bare:ActualReturn["bare"];p_loose:ActualReturn["loose"];
   };
   const rpc=client.rpc.bind(client) as unknown as {
-    (name:"record_customer_return_v2",args:SharedArgs & {p_bottle_credits:ActualReturn["credits"];p_crate_credit:CrateReturnCredit|null}):Promise<{data:unknown;error:null|{code:string}}>;
-    (name:"record_customer_empty_intake",args:SharedArgs & {p_credits:ActualReturn["credits"]}):Promise<{data:unknown;error:null|{code:string}}>;
-    (name:"record_customer_empty_intake_by_agreement",args:SharedArgs & {p_expected:EmptyAgreement["expected"];p_reason:string}):Promise<{data:unknown;error:null|{code:string}}>;
+    (name:"record_customer_return_v2",args:SharedArgs & {p_bottle_credits:ActualReturn["credits"];p_crate_credit:CrateReturnCredit|null}):Promise<{data:unknown;error:null|{code:string;message?:string}}>;
+    (name:"record_customer_empty_intake",args:SharedArgs & {p_credits:ActualReturn["credits"]}):Promise<{data:unknown;error:null|{code:string;message?:string}}>;
+    (name:"record_customer_empty_intake_by_agreement",args:SharedArgs & {p_expected:EmptyAgreement["expected"];p_reason:string}):Promise<{data:unknown;error:null|{code:string;message?:string}}>;
   };
   const args:SharedArgs={p_business_id:businessId,p_customer_id:customerId,p_request_id:requestId,p_business_date:date,
     p_complete:plan.complete,p_bare:plan.bare,p_loose:plan.loose};
@@ -37,6 +37,9 @@ export async function saveCustomerActualReturn(input: {
     ? await rpc("record_customer_empty_intake_by_agreement",{...args,p_expected:agreement.expected,p_reason:agreement.reason})
     : await rpc("record_customer_empty_intake",{...args,p_credits:plan.credits});
   if(result.error){
+    if(result.error.code==="40001" && (result.error.message==="Check the original deposit receipt for these bottles" ||
+      result.error.message==="Check the original deposit receipt for these crates"))
+      return {ok:false,retry:false,message:"These empties are tied to a refundable deposit. Use that sale’s deposit receipt."};
     if(result.error.code==="40001") return {ok:false,retry:false,message:"The balance changed. Reload the customer before recording."};
     if(result.error.code==="22023") return {ok:false,retry:false,message:"These counts or bottle matches could not be verified. Review the return."};
     return {ok:false,retry:true,message:"Return not confirmed. Check the same return before entering it again."};

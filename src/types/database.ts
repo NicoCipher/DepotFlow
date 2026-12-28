@@ -1380,6 +1380,43 @@ export type Database = {
         };
         Returns: Json;
       };
+      owner_issued_crate_exact_capability: {
+        Args: { p_business_id: string; p_price_version: string };
+        Returns: boolean;
+      };
+      owner_issued_crate_checkout_capability: {
+        Args: { p_business_id: string };
+        Returns: Json;
+      };
+      owner_read_issued_crate_checkout_receipt: {
+        Args: { p_business_id: string; p_request_id: string };
+        Returns: Json;
+      };
+      owner_empties_settlement_available: {
+        Args: { p_business_id: string };
+        Returns: boolean;
+      };
+      owner_bare_crate_checkout_available: {
+        Args: { p_business_id: string };
+        Returns: boolean;
+      };
+      owner_save_checkout_split_with_bare_crates: {
+        Args: {
+          p_business_id: string; p_request_id: string; p_customer_id: string;
+          p_business_date: string; p_paid: number; p_lines: Json;
+          p_returned_crates: Json; p_returned_bottles: Json; p_tenders: Json;
+          p_selection: Json; p_owes_empties: boolean;
+        };
+        Returns: Json;
+      };
+      owner_check_checkout_split_with_bare_crates: {
+        Args: { p_business_id: string; p_request_id: string };
+        Returns: Json;
+      };
+      owner_split_owed_empties_available: {
+        Args: { p_business_id: string };
+        Returns: boolean;
+      };
       owner_checkout_deposit_rates: {
         Args: { p_business_id: string }
         Returns: Json
@@ -1430,12 +1467,57 @@ export type Database = {
         };
         Returns: Json;
       };
+      save_business_split_sale_with_empties_owed: {
+        Args: {
+          p_business_id: string; p_request_id: string; p_customer_id: string;
+          p_business_date: string; p_paid: number; p_lines: Json;
+          p_returned_crates: Json; p_returned_bottles: Json; p_tenders: Json;
+        };
+        Returns: Json;
+      };
       save_business_sale_with_deposit: {
+        Args: { p_business_id: string; p_request_id: string; p_customer_id: string; p_business_date: string; p_paid: number; p_payment_method: string; p_lines: Json; p_returned_crates: Json; p_returned_bottles: Json; p_deposit_revision: number; p_deposit_received: number; p_deposit_method: string }
+        Returns: Json
+      }
+      save_business_sale_with_optional_deposit: {
         Args: { p_business_id: string; p_request_id: string; p_customer_id: string; p_business_date: string; p_paid: number; p_payment_method: string; p_lines: Json; p_returned_crates: Json; p_returned_bottles: Json; p_deposit_revision: number; p_deposit_received: number; p_deposit_method: string }
         Returns: Json
       }
       check_business_deposit_sale_request: {
         Args: { p_business_id: string; p_request_id: string; p_close?: boolean }
+        Returns: Json
+      }
+      save_business_sale_with_change_and_extra_crate: {
+        Args: { p_business_id: string; p_request_id: string; p_customer_id: string; p_business_date: string;
+          p_sale_paid: number; p_lines: Json; p_returned_bottles: Json; p_received_cash: number;
+          p_received_transfer: number; p_change_owed: number; p_crate_type_id: string; p_crate_pockets: number;
+          p_crate_family: string; p_reviewed_crate_stock: number }
+        Returns: Json
+      }
+      owner_save_issued_crate_checkout: {
+        Args: { p_business_id: string; p_request_id: string; p_customer_id: string; p_business_date: string;
+          p_sale_paid: number; p_lines: Json; p_returned_bottles: Json; p_received_cash: number;
+          p_received_transfer: number; p_change_owed: number; p_crate_type_id: string; p_crate_pockets: number;
+          p_crate_family: string; p_reviewed_crate_stock: number }
+        Returns: Json
+      }
+      owner_save_issued_crate_checkout_exact: {
+        Args: { p_business_id: string; p_request_id: string; p_customer_id: string; p_business_date: string;
+          p_sale_paid: number; p_lines: Json; p_returned_bottles: Json; p_received_cash: number;
+          p_received_transfer: number; p_change_owed: number; p_crate_type_id: string; p_crate_pockets: number;
+          p_crate_family: string; p_reviewed_crate_stock: number; p_price_version: string }
+        Returns: Json
+      }
+      read_business_customer_money_position: {
+        Args: { p_business_id: string; p_customer_id: string };
+        Returns: Json;
+      };
+      record_business_customer_change_status: {
+        Args: { p_business_id: string; p_customer_id: string; p_sale_id: string; p_request_id: string; p_kind: string };
+        Returns: string;
+      };
+      check_business_sale_change_and_extra_crate: {
+        Args: { p_business_id: string; p_request_id: string }
         Returns: Json
       }
       check_business_sale_request: {
@@ -1449,6 +1531,11 @@ export type Database = {
       save_walk_in_sale: {
         Args: { p_business_id: string; p_request_id: string; p_business_date: string; p_paid: number;
           p_payment_method: string; p_lines: Json; p_returned_crates: Json; p_returned_bottles: Json }
+        Returns: Json
+      }
+      save_business_sale_with_empties_owed: {
+        Args: { p_business_id: string; p_request_id: string; p_customer_id: string; p_business_date: string;
+          p_paid: number; p_payment_method: string; p_lines: Json; p_returned_crates: Json; p_returned_bottles: Json }
         Returns: Json
       }
       save_business_sale_v2: {
