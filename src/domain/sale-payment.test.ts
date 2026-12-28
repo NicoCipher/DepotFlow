@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { debtPaymentInputError, salePaymentTotals, paymentReviewIssue, needsClearHiddenOldDebtPayment, splitTenderShortfallChoices, splitPaymentFromReceived, oneMethodAmountsFromReceived, showPaymentMethodControls, returnedCashChange } from "./sale-payment.ts";
+import { debtPaymentInputError, salePaymentTotals, paymentReviewIssue, needsClearHiddenOldDebtPayment, splitTenderShortfallChoices, splitPaymentFromReceived, oneMethodAmountsFromReceived, showPaymentMethodControls, returnedCashChange, reviewedSaleRemaining } from "./sale-payment.ts";
 
 test("old debt is settled independently of today's sale", () => {
   assert.deepEqual(salePaymentTotals(12000, 8000, 5000, 3000), {
@@ -338,4 +338,19 @@ test("cash handed back is calculated separately from the sale and previous debt"
     assert.equal(returnedCashChange({...cash,...patch}), null);
   }
   assert.throws(() => salePaymentTotals(1100, 1500, 0, 0), /cannot exceed/);
+});
+
+
+test("reviewed sale remainder is separate from old debt, deposits and return change", () => {
+  assert.equal(reviewedSaleRemaining(47750, "4800"), 42950);
+  assert.equal(reviewedSaleRemaining(47750, "48000"), null);
+  assert.equal(reviewedSaleRemaining(47750, "47750"), 0);
+  assert.equal(reviewedSaleRemaining(47750, "0"), 47750);
+  assert.equal(reviewedSaleRemaining(8000, "7500"), 500);
+  assert.deepEqual(salePaymentTotals(8000,7500,2200,1000),{saleRemaining:500,oldDebtRemaining:1200,collectNow:8500,totalOwedAfter:1700});
+  const change=returnedCashChange({method:"cash",mode:"single",amount:"48150",saleTotal:47750,oldDebtPaid:"0",depositState:"none"});
+  assert.equal(change?.change,400);
+  assert.equal(reviewedSaleRemaining(47750,String(change?.salePaid)),0);
+  for(const invalid of ["", "-1", "4.5", "1e3", "Infinity", "99999999999999"]) assert.equal(reviewedSaleRemaining(47750,invalid),null);
+  for(const invalid of [undefined,0,-1,NaN,1.5,2147483648]) assert.equal(reviewedSaleRemaining(invalid,"0"),null);
 });
