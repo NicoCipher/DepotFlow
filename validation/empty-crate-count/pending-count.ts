@@ -13,18 +13,24 @@ type Pending = { kind: "none" } | { kind: "held" } | { kind: "pending"; count: C
 type Recovery = { kind: "none" | "held" | "uncertain" } |
   { kind: "saved"; count: Count; deviceCleared: boolean };
 
+function validBusinessDate(value: unknown): boolean {
+  if (typeof value !== "string" || !/^[2-9]\d{3}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value + "T00:00:00.000Z");
+  return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === value;
+}
+
 function isCount(x: unknown): x is Count {
   if (!x || typeof x !== "object" || Array.isArray(x)) return false;
   const c=x as Record<string,unknown>;
   const number=(v:unknown)=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=0&&v<=2147483647;
   return typeof c.requestId==="string"&&isUuid(c.requestId)&&typeof c.crateTypeId==="string"&&isUuid(c.crateTypeId)&&
-    typeof c.businessDate==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(c.businessDate)&&
+    validBusinessDate(c.businessDate)&&
     number(c.previous)&&number(c.quantity);
 }
 
 function key(s: Scope): string {
   if(!isUuid(s.businessId)||!isUuid(s.ownerId)) throw new Error("Sign in and choose the depot again.");
-  return `depotflow:pending-empty-crate-count:v1:${s.ownerId}:${s.businessId}`;
+  return `depotflow:pending-empty-crate-count:v1:${s.ownerId.toLowerCase()}:${s.businessId.toLowerCase()}`;
 }
 
 export function readPendingCount(s: Scope, storage: Storage): Pending {

@@ -544,3 +544,28 @@ html[data-theme="dark"] .customer-account-balance[data-balance-tone="due"] {
   border-color: #775a34;
 }
 html[data-theme="dark"] .customer-account-balance[data-balance-tone="due"] [data-balance-label] { color: #f0cc82; }
+
+/* Monetary direction is written on the tile; colour is a secondary cue. */
+.customer-account-balance[data-balance-tone="receivable"] {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #064e3b;
+}
+.customer-account-balance[data-balance-tone="payable"] {
+  background: #fff1f2;
+  border-color: #fecdd3;
+  color: #881337;
+}
+.customer-account-balance:is([data-balance-tone="receivable"], [data-balance-tone="payable"]) [data-balance-label] {
+  color: inherit;
+}
+html[data-theme="dark"] .customer-account-balance[data-balance-tone="receivable"] {
+  background: #102c22;
+  border-color: #317254;
+  color: #bcf5d5;
+}
+html[data-theme="dark"] .customer-account-balance[data-balance-tone="payable"] {
+  background: #361921;
+  border-color: #96495f;
+  color: #fecdd3;
+}

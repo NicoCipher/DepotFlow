@@ -670,9 +670,36 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   console.log("PASS: completed counts, including a confirmed zero, remove the count shortcut.");
 
   await page.goto(APP + depot + "/customers");
-  await page.getByLabel("Customer name", { exact: true }).fill("E2E opening customer");
-  await page.locator("#add-customer").getByLabel(/^Phone number(?:\s*\(optional\))?$/).fill("08000000006");
+  const customerForm = page.locator("#add-customer");
+  const contactButton = customerForm.getByRole("button", { name: "Add from contacts", exact: true });
+  assert.equal(await contactButton.count(), 0, "Manual customer entry stays available without a browser picker");
+  await page.addInitScript(() => {
+    let calls = 0;
+    Object.defineProperty(navigator, "contacts", { configurable: true, value: {
+      async select(properties, options) {
+        if (properties.join(",") !== "name,tel" || options.multiple !== false) throw Error("Overbroad contact request");
+        if (!navigator.userActivation.isActive) throw Error("Missing user activation");
+        if (calls++ === 0) return [];
+        return [{ name: ["E2E opening customer"], tel: ["08000000005", "08000000006"] }];
+      },
+    } });
+  });
+  await page.reload();
+  const contactName = customerForm.getByLabel("Customer name", { exact: true });
+  const contactPhone = customerForm.getByLabel(/^Phone number(?:\s*\(optional\))?$/);
+  await contactName.fill("Unsaved manual name");
+  await contactPhone.fill("08000000009");
+  await contactButton.click();
+  assert.equal(await contactName.inputValue(), "Unsaved manual name", "Cancel must leave existing input alone");
+  assert.equal(await contactPhone.inputValue(), "08000000009");
+  await contactButton.click();
+  const numberChoice = customerForm.getByRole("group", { name: "Choose a phone number" });
+  await numberChoice.getByRole("button", { name: "+2348000000006", exact: true }).click();
+  assert.equal(await contactName.inputValue(), "E2E opening customer");
+  assert.equal(await contactPhone.inputValue(), "+2348000000006");
+  assert.equal(sql("select count(*) from public.customers where name='E2E opening customer'"), "0");
   await page.getByRole("button", { name: "Save customer" }).click();
+  console.log("PASS: one contact fills editable customer fields, cancellation leaves input intact, and Save creates the record.");
   await page.getByRole("link", { name: /Record old balances for E2E opening customer/ }).click();
   assert.equal(await page.getByLabel("Customer owes depot").inputValue(), "");
   assert.equal(await page.getByLabel("Refundable deposit held").inputValue(), "");
@@ -2520,6 +2547,106 @@ try {
   assert.equal((await ownerBPage.goto(historyPath))?.status(), 404);
   console.log("PASS: recent linked customer sales follow business dates without showing another customer's sales.");
   await rehearseLegacyRetailPrice(browser, legacyEmail, password, legacyUser.data.user.id, legacyCustomerId, legacyCountCrateId);
+
+  // Last: simulate the new balance capability only in the disposable loopback database.
+  // Keep the ordinary account tests above exercising the older-schema fallback.
+  const oldChangeSale = randomUUID(), newChangeSale = randomUUID();
+  sql(`begin;
+    select set_config('request.jwt.claim.sub','${historyOwner}',true);
+    alter table public.sales disable trigger legacy_scope_business_write;
+    alter table public.sales disable trigger capture_sale_business;
+    insert into public.sales(id,business_id,customer_id,total_amount,paid_amount,business_date,
+      receipt_status,receipt_number,receipt_customer_name,receipt_customer_name_source,receipt_business)
+    values ('${oldChangeSale}','${businessA}','${historyBuyer}',1000,1000,'2026-12-17','valid','DF-HISTORY-CHANGE','Synthetic account','captured','{"name":"Synthetic Depot"}'),
+      ('${newChangeSale}','${businessA}','${historyBuyer}',1000,1000,'2026-12-18','valid','DF-NEW-CHANGE','Synthetic account','captured','{"name":"Synthetic Depot"}');
+    set constraints all immediate;
+    alter table public.sales enable trigger capture_sale_business;
+    alter table public.sales enable trigger legacy_scope_business_write;
+    create table private.unpaid_sale_change_receipts (
+      sale_id uuid primary key, business_id uuid not null, customer_id uuid not null,
+      request_id uuid not null, received_cash int not null, received_transfer int not null, amount int not null,
+      unique (business_id,request_id)
+    );
+    insert into private.unpaid_sale_change_receipts values
+      ('${oldChangeSale}','${businessA}','${historyBuyer}','${randomUUID()}',1400,0,400);
+    update private.business_customer_payment_gate set enabled=true where singleton;
+    update private.legacy_write_scope_gate set enabled=true where singleton;
+    commit;`);
+  execFileSync("psql",[DB,"-X","-v","ON_ERROR_STOP=1","-f","validation/customer_money_position/checkout_change_lifecycle.sql"],{
+    timeout:15000,stdio:"pipe",
+  });
+  sql(`insert into private.unpaid_sale_change_receipts values
+    ('${newChangeSale}','${businessA}','${historyBuyer}','${randomUUID()}',1300,0,300);
+    notify pgrst,'reload schema';`);
+  // A real verified debt can remain collectible while historical change is
+  // unresolved. Seed only this disposable ledger and keep the payment cap.
+  sql(`begin;
+    alter table public.money_owed disable trigger legacy_scope_business_write;
+    insert into public.money_owed(customer_id,business_id,amount) values('${historyBuyer}','${businessA}',825);
+    alter table public.money_owed enable trigger legacy_scope_business_write;
+    commit;`);
+  const changeEventsBefore=sql(`select count(*) from private.customer_change_events where customer_id='${historyBuyer}'`);
+  const gross=page.getByRole("button",{name:/^They owe us/});
+  for (let attempt=0;attempt<8;attempt++) {
+    await page.goto(historyPath+"?open=payment");
+    if (await gross.getByText("Outstanding debt only. Net balance unavailable until change is reviewed",{exact:true}).isVisible()) break;
+    await delay(300);
+  }
+  await gross.getByText("₦825",{exact:true}).waitFor();
+  await gross.getByText("Outstanding debt only. Net balance unavailable until change is reviewed",{exact:true}).waitFor();
+  assert.equal(await page.getByLabel("Amount received (₦)",{exact:true}).getAttribute("max"),"825");
+  await gross.click();
+  await page.getByText("Confirm earlier change before this account can show a net balance.").waitFor();
+
+  // Simulate an RPC failure without changing either ledger or the separate
+  // authenticated debt read. Restore the exact function immediately.
+  const positionDefinition=sql("select pg_get_functiondef('public.read_business_customer_money_position(uuid,uuid)'::regprocedure)");
+  try {
+    sql(`create or replace function public.read_business_customer_money_position(p_business_id uuid,p_customer_id uuid)
+      returns jsonb language plpgsql security definer set search_path='' as $fixture$
+      begin raise exception 'Synthetic position read failure' using errcode='22023'; end $fixture$;`);
+    await page.goto(historyPath+"?open=payment");
+    await gross.getByText("₦825",{exact:true}).waitFor();
+    await gross.getByText("Outstanding debt only. Net balance unavailable",{exact:true}).waitFor();
+    assert.equal(await page.getByLabel("Amount received (₦)",{exact:true}).getAttribute("max"),"825");
+    await gross.click();
+    await page.getByText("The two-way balance couldn’t load. Refresh to try again.").waitFor();
+  } finally { sql(positionDefinition); }
+  assert.equal(sql(`select amount from public.money_owed where business_id='${businessA}' and customer_id='${historyBuyer}'`),"825");
+  assert.equal(sql(`select count(*) from private.customer_change_events where customer_id='${historyBuyer}'`),changeEventsBefore);
+  sql(`begin;
+    alter table public.money_owed disable trigger legacy_scope_business_write;
+    delete from public.money_owed where business_id='${businessA}' and customer_id='${historyBuyer}';
+    alter table public.money_owed enable trigger legacy_scope_business_write;
+    commit;`);
+  console.log("PASS: signed account shows verified gross debt and unchanged payment limit with unresolved change or failed net RPC.");
+  const needsReview = page.getByRole("button",{name:/^Money balance unavailable/});
+  for (let attempt=0;attempt<8;attempt++) {
+    await page.goto(historyPath);
+    if (await needsReview.isVisible()) break;
+    await delay(300);
+  }
+  await needsReview.waitFor();
+  await needsReview.click();
+  await page.getByText("Confirm earlier change before this account can show a net balance.").waitFor();
+  const earlier = page.getByRole("listitem").filter({hasText:"DF-HISTORY-CHANGE"}).filter({has:page.getByRole("button",{name:"Mark change paid",exact:true})});
+  await earlier.getByLabel("We already gave the full change back. This only records it.").check();
+  await earlier.getByRole("button",{name:"Mark change paid",exact:true}).click();
+  const payable=page.getByRole("button",{name:/^We owe them/});
+  await payable.getByText("₦300",{exact:true}).waitFor();
+  assert.equal(await payable.getAttribute("data-balance-tone"),"payable");
+  await page.reload();
+  await payable.click();
+  const current = page.getByRole("listitem").filter({hasText:"DF-NEW-CHANGE"}).filter({has:page.getByRole("button",{name:"Mark change paid",exact:true})});
+  await current.getByLabel("We already gave the full change back. This only records it.").check();
+  await current.getByRole("button",{name:"Mark change paid",exact:true}).click();
+  await page.getByText("Nothing owed",{exact:true}).waitFor();
+  assert.equal((await ownerBPage.goto(historyPath))?.status(),404);
+  assert.equal(sql(`select count(*) from private.customer_change_events where customer_id='${historyBuyer}' and kind='paid'`),"2");
+  assert.equal(sql(`select count(*) from public.money_owed where customer_id='${historyBuyer}'`),"0");
+  assert.equal(sql(`select sum(amount) from private.unpaid_sale_change_receipts where customer_id='${historyBuyer}'`),"700");
+  console.log("PASS: signed customer account withholds unreconciled history, shows change owed in red, and clears after recording payment.");
+
   await openingContext.close();
   await ownerBContext.close();
 } finally {

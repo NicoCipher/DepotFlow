@@ -7,6 +7,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
 import { checkShortageChoices } from "../validation/empties-settlement/signed-phone-cases.mjs";
+import { checkMultiBareCratePhone } from "../validation/multi_bare_crate_checkout/signed-phone-case.mjs";
+import { checkSignedPosPairs } from "../validation/split_tender_pos_pairs/signed-phone-case.mjs";
 import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
 import { verifySavedPurchaseReceiptBrowser } from "./test-saved-purchase-receipt-browser.mjs";
 import { installPausedReturnUiOverlay } from "../docs/release-evidence/paused-return-recovery/phone-overlay.mjs";
@@ -65,6 +67,10 @@ if (runEmptiesFixture) {
     assert.match(fixture,/^rollback;\s*$/m);
     return fixture.replace(/^begin;$/m,"").replace(/^rollback;\s*$/m,"");
   });
+  const splitChoice=readFileSync(new URL("../validation/split_owed_empties/candidate.sql",import.meta.url),"utf8");
+  assert.match(splitChoice,/^begin;$/m);
+  assert.match(splitChoice,/^commit;\s*$/m);
+  packageSql.push(splitChoice.replace(/^begin;$/m,"").replace(/^commit;\s*$/m,""));
   sql("begin;\n"+packageSql.join("\n")+"\nnotify pgrst, 'reload schema';\ncommit;");
 }
 let before=Number(sql("select count(*) from public.sales where business_id='"+depot+"'"));
@@ -836,6 +842,8 @@ try{
  }
  const ordinaryTotal="₦"+ordinaryPrice.toLocaleString("en-NG");
  await screen.getByRole("button",{name:"Review · Collect "+ordinaryTotal,exact:true}).click();
+ await screen.getByText("Still owed on this sale",{exact:true}).locator("xpath=following-sibling::dd[1]").getByText("₦0",{exact:true}).waitFor();
+ assert.equal(await screen.getByRole("button",{name:"Edit amount received",exact:true}).count(),0);
  const normalBreakdown=screen.getByRole("region",{name:"Collection breakdown"});
  assert.equal(await normalBreakdown.getByLabel("How was the deposit paid?").count(),0);
  await assertActionInView(screen.getByRole("button",{name:"Continue to save",exact:true}));
@@ -1113,6 +1121,23 @@ try{
  await screen.getByLabel("POS for old debt (₦)",{exact:true}).fill("1000");
  await screen.getByRole("button",{name:"Review · Collect ₦14,500",exact:true}).click();
  await screen.getByRole("heading",{name:"Review",exact:true}).waitFor();
+ const remainingToday=screen.getByText("Still owed on this sale",{exact:true}).locator("xpath=following-sibling::dd[1]");
+ await remainingToday.getByText("₦500",{exact:true}).waitFor();
+ await screen.getByText("Paid toward previous debt",{exact:true}).locator("xpath=following-sibling::dd[1]").getByText("₦1,000",{exact:true}).waitFor();
+ const editState=()=>sql(`select json_build_array(
+   (select count(*) from public.sales where business_id='${depot}'),
+   (select count(*) from public.customer_payments where business_id='${depot}'),
+   (select count(*) from public.stock_movements where business_id='${depot}'),
+   (select count(*) from public.sale_tender_legs l join public.sales s on s.id=l.sale_id where s.business_id='${depot}'))`);
+ const beforeEdit=editState();
+ await remainingToday.getByRole("button",{name:"Edit amount received",exact:true}).click();
+ for(const [method,value] of [["Cash","3500"],["POS","2500"],["Transfer","2500"]])
+   assert.equal(await screen.getByLabel(method+" received (₦)",{exact:true}).inputValue(),value);
+ assert.equal(await screen.getByLabel("POS for old debt (₦)",{exact:true}).inputValue(),"1000");
+ await screen.getByRole("button",{name:"Review · Collect ₦14,500",exact:true}).click();
+ await remainingToday.getByText("₦500",{exact:true}).waitFor();
+ assert.equal(editState(),beforeEdit,"Editing reviewed money must not write a sale, tender or stock movement");
+ console.log("PASS: partial Review shows today's ₦500 unpaid separately, edits preserve all tenders and explicit older debt, and no save has occurred.");
  const amounts=screen.getByRole("region",{name:"Collection breakdown"});
  await screen.getByText("Total to collect now",{exact:true})
    .locator("xpath=following-sibling::dd[1]").filter({hasText:/^₦14,500$/}).waitFor();
@@ -1561,6 +1586,9 @@ try{
      execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","docs/release-evidence/candidate-"+name+".sql"],{stdio:"inherit"});
    const sample = JSON.parse(sql("select private.exact_checkout_per_line_charge('[[10100,1],[10100,1],[11000,1],[30001,3]]'::jsonb)"));
    assert.deepEqual(sample, {totalKobo:44000,subtotalKobo:44000,roundingKobo:0,lineKobo:[11000,11000,11000,11000]});
+   execFileSync("psql",[db,"-X","-v","ON_ERROR_STOP=1","-f","docs/release-evidence/candidate-exact-five-naira-cutover.sql"],{stdio:"inherit"});
+   const five=JSON.parse(sql("select private.exact_checkout_five_naira_charge('[[10100,1],[10500,1],[10501,1],[30001,3]]'::jsonb)"));
+   assert.deepEqual(five,{totalKobo:42500,subtotalKobo:42500,roundingKobo:0,lineKobo:[10500,10500,11000,10500]});
    assert.equal(sql("select price_version from private.exact_checkout_gate where singleton"),"exact-naira10-up-v3");
    const product="a7300000-0000-4000-9000-000000000042";
    const client="a7300000-0000-4000-9000-000000000051";
@@ -1892,12 +1920,18 @@ try{
      assert.deepEqual(getStock(),beforeStock);
      console.log("PASS: old paused Wholesale defaults cannot pass after browsing Retail; deliberate per-line Retail keeps quantity and updates the unsaved quote only.");
    } finally { await pausedPrice.context().close(); }
-   for (const [mode, quantities, lineCharges, total] of [
+   for (const [mode, quantities, lineCharges, total, fiveNaira] of [
      ["Wholesale",[1,1],[110,110],220],
      ["Wholesale",[2],[210],210],
      ["Retail",[1],[150],150],
      ["Mixed",[1,1],[110,150],260],
+     ["Wholesale",[1,1],[105,105],210,true],
    ]) {
+     if(fiveNaira) {
+       sql("update private.exact_checkout_gate set price_version='exact-naira5-per-line-v5' where singleton");
+       await getVersion(own,"exact-naira5-per-line-v5");
+       await getVersion(foreign,null);
+     }
      const phone=await signIn("rehearsal-owner-a@example.test");
      const receiptContext=await b.newContext({viewport:{width:393,height:852},isMobile:true,hasTouch:true});
      try {
@@ -1957,6 +1991,7 @@ try{
        const stored=JSON.parse(sql(`select json_build_array(total_amount,paid_amount,verification_token)
          from public.sales where id='${saleId}' and business_id='${depot}'`));
        assert.deepEqual(stored.slice(0,2),[total,total]);
+       if(fiveNaira) assert.equal(sql(`select price_version from private.exact_receipt_rounding where sale_id='${saleId}'`),"exact-naira5-per-line-v5");
        assert.deepEqual(JSON.parse(sql(`select json_agg(json_build_array(product_id,line_total) order by product_id)
          from public.sale_items where sale_id='${saleId}'`)),
          lineCharges.map((charge,index)=>[fixtureDrinks[index].id,charge]).sort(([a],[b])=>a.localeCompare(b)));
@@ -1989,6 +2024,7 @@ try{
        }
        console.log(`PASS: selected ${mode} ${quantities.join("+")} bottle quantities collect ₦${total}, agreeing across Review, storage, both receipts and the PNG.`);
      } finally {
+       if(fiveNaira) sql("update private.exact_checkout_gate set price_version='exact-naira10-per-line-v4' where singleton");
        await receiptContext.close();
        await phone.context().close();
      }
@@ -2089,6 +2125,8 @@ try{
            assert.deepEqual(savedState(),baseline,"Reading change must not create a sale or movement");
          }
          await form.getByRole("button",{name:takeDeposit?/^Review · Collect /:"Review · Collect "+format(price),exact:!takeDeposit}).click();
+         await form.getByText("Still owed on this sale",{exact:true}).locator("xpath=following-sibling::dd[1]").getByText("₦0",{exact:true}).waitFor();
+         assert.equal(await form.getByRole("button",{name:"Edit amount received",exact:true}).count(),0);
          const proceed=form.getByRole("button",{name:"Continue to save",exact:true});
          const method=form.getByLabel("How was the deposit paid?");
          if(takeDeposit){
@@ -2344,6 +2382,67 @@ try{
        assert.equal(sql(`select total_bottles from public.stock where business_id='${second}' and product_id='${drink}'`),"12");
        assert.equal(Number(sql(`select count(*) from public.sales where business_id='${depot}'`)),before);
        console.log("PASS: a separately enrolled depot saved its own deposit from the phone without moving the first depot's ledger.");
+       for (const [client,target,expected] of [[secondOwner,second,true],[secondOwner,depot,false],[foreignOwner,second,false]]) {
+         const capability=await client.rpc("owner_split_owed_empties_available",{p_business_id:target});
+         assert.ifError(capability.error);
+         assert.equal(capability.data,expected);
+       }
+       const beforeOwed=Number(sql(`select coalesce((select quantity from public.crate_obligations
+         where business_id='${second}' and customer_id='${customer}' and crate_type_id='${crate}'),0)`));
+       const localRoute="/businesses/"+second+"/sales";
+       await phone.goto(app+localRoute);
+       await form.getByRole("heading",{name:"Who is buying?",exact:true}).waitFor();
+       await form.getByRole("list",{name:"Choose a customer",exact:true})
+         .getByRole("button",{name:/^Second Empties Customer\b/}).click();
+       await pickPrice(form,"Wholesale");
+       await form.getByRole("list",{name:"Available drinks to choose"})
+         .getByRole("button",{name:/^Second Depot Test Drink 60 cl\b/}).click();
+       await form.getByLabel(/Whole crates/).fill("1");
+       await form.getByRole("button",{name:"Add to sale",exact:true}).click();
+       await form.getByRole("button",{name:"Next: Empty returns",exact:true}).click();
+       await form.getByRole("button",{name:"Nothing returned",exact:true}).click();
+       await form.getByRole("button",{name:"Let customer owe the empties",exact:true}).click();
+       await form.getByRole("button",{name:"Multiple methods",exact:true}).click();
+       const methods=form.getByRole("group",{name:"Select methods received"});
+       for (const [method,amount] of [["Cash",2500],["Transfer",3500]]) {
+         const option=methods.getByRole("button",{name:method,exact:true});
+         if(await option.getAttribute("aria-pressed")!=="true") await option.click();
+         await form.getByLabel(method+" received (₦)",{exact:true}).fill(String(amount));
+       }
+       await form.getByRole("button",{name:/^Review · Collect /}).click();
+       await form.getByRole("button",{name:"Continue to save",exact:true}).click();
+       const matchSave=url=>url.pathname===localRoute;
+       let dropped=false;
+       await phone.route(matchSave,async intercepted=>{
+         const req=intercepted.request();
+         if(dropped || req.method()!=="POST" || !req.headers()["next-action"]) return intercepted.continue();
+         dropped=true;
+         assert.equal((await intercepted.fetch()).status(),200);
+         await intercepted.abort();
+       });
+       const responseLost=phone.waitForEvent("requestfailed",{
+         predicate:req=>new URL(req.url()).pathname===localRoute && req.method()==="POST" && Boolean(req.headers()["next-action"]),
+       });
+       await form.getByRole("button",{name:"Confirm & save sale",exact:true}).click();
+       await responseLost;
+       await phone.unroute(matchSave);
+       await form.getByRole("region",{name:"Check interrupted sale",exact:true})
+         .getByRole("button",{name:"Check Sale",exact:true}).click();
+       await form.getByRole("heading",{name:"Sale already recorded",exact:true}).waitFor();
+       const owedReceipt=JSON.parse(sql(`select coalesce(json_agg(json_build_array(
+         s.total_amount,s.paid_amount,s.request_payload->'splitTenders')),'[]'::json)
+         from public.sales s where s.business_id='${second}' and s.customer_id='${customer}'
+         and s.request_payload->>'emptySettlement'='owe-this-sale'`));
+       assert.deepEqual(owedReceipt,[[6000,6000,[{method:"cash",amount:2500},{method:"transfer",amount:3500}]]]);
+       assert.equal(Number(sql(`select quantity from public.crate_obligations
+         where business_id='${second}' and customer_id='${customer}' and crate_type_id='${crate}'`)),beforeOwed+1);
+       assert.equal(sql(`select count(*) from private.sale_deposit_liabilities where business_id='${second}'`),"1");
+       assert.equal(sql(`select total_bottles from public.stock where business_id='${second}' and product_id='${drink}'`),"0");
+       assert.equal(Number(sql(`select count(*) from public.sales where business_id='${depot}'`)),before);
+       console.log("PASS: signed split checkout preserved both tenders, posted current-sale empties once, and recovered one receipt after losing the response.");
+       await checkMultiBareCratePhone({env:process.env,sql,app,second,secondOwner,foreignOwner,phone,form,drink,customer,pickPrice});
+       await checkSignedPosPairs({env:process.env,sql,app,second,phone,form,drink,customer,pickPrice});
+
      } finally {await phone.context().close();}
    } finally {sql(`update private.empties_settlement_checkout_pilot set enabled=false where business_id='${second}'`);}
  }

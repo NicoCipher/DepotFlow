@@ -905,3 +905,13 @@ test("exact return confirmation survives reconstruction but not a different quan
     assert.equal(hasConfirmedAllReturned(draft, matchSaleEmpties(draft, catalog)), false);
   }
 });
+
+test("baseline: a half-crate sale cannot record a separate 12-pocket crate going out", () => {
+  const draft = sale(trophy.id, 0);
+  draft.lines[0].quantity.fraction = 2;
+  const before = matchSaleEmpties(draft, catalog);
+  assert.equal(before.lines[0].bottlesOut, 6);
+  assert.equal(before.lines[0].cratesOut, 0);
+  draft.emptiesV2.cratesTaken = { [trophy.id]: "1" };
+  assert.throws(() => matchSaleEmpties(draft, catalog), /Physical crates taken cannot exceed whole crates sold/);
+});

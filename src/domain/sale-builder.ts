@@ -1,8 +1,11 @@
+import type { BareCrateReceiptLine } from "./depot-bare-crate-recovery.ts";
+import { isUuid } from "./ids.ts";
 import { formatQuantity, toBottles, validateStock } from "./quantity.ts";
 import { normalizePhone } from "./customers.ts";
 import { formatNaira } from "./products.ts";
 import { emptyMultiAmounts, paymentMethods, type MultiMethodAmounts } from "./multi-tenders.ts";
 import type { SaleTenderMethod } from "./sale-tenders.ts";
+import { readConfirmedIssuedCrate, type ConfirmedIssuedCrate } from "./depot-issued-crate-checkout.ts";
 import { acceptedSaleSellingMode, type SaleSellingMode } from "./sale-pricing-choice.ts";
 export type SaleProduct = {
   id: string;
@@ -291,6 +294,8 @@ export type SaleDraft = {
   customerId: string;
   optionalDepositKey?: string | null;
   oweEmptiesKey?: string | null;
+  issuedCrate?: ConfirmedIssuedCrate | null;
+  bareCrates?: BareCrateReceiptLine[] | null;
   lines: DraftLine[];
   step:
     | "customer"
@@ -340,7 +345,7 @@ export type SaleDraft = {
 /** Only customer-bound decisions require an extra confirmation when switching accounts. */
 export function hasCustomerBoundSaleWork(draft: SaleDraft): boolean {
   const empties = draft.emptiesV2;
-  return draft.optionalDepositKey !== undefined || draft.oweEmptiesKey !== undefined || draft.lines.length > 0 ||
+  return draft.optionalDepositKey !== undefined || draft.oweEmptiesKey !== undefined || draft.issuedCrate !== undefined || draft.bareCrates !== undefined || draft.lines.length > 0 ||
     Number(draft.paid) > 0 || Number(draft.oldDebtPaid) > 0 ||
     Boolean(draft.paymentMethod) ||
     (draft.paymentMode !== "single") ||
@@ -363,6 +368,7 @@ export function changeSaleCustomer(draft: SaleDraft, customerId: string): Partia
     customerId,
     optionalDepositKey: undefined,
     oweEmptiesKey: undefined,
+    issuedCrate: undefined,
     step: "drinks",
     paid: "0",
     oldDebtPaid: "0",
@@ -399,7 +405,7 @@ export function modeForSaleDrink(
 /** A review confirmation is valid only for the exact contents and checked debt. */
 export function saleSaveConfirmationKey(draft: SaleDraft, currentOldDebt: number | null, reviewedAmount: number | undefined): string {
   return JSON.stringify([
-    draft.customerId, draft.lines, draft.emptiesV2, draft.optionalDepositKey, draft.oweEmptiesKey,
+    draft.customerId, draft.lines, draft.emptiesV2, draft.optionalDepositKey, draft.oweEmptiesKey, draft.issuedCrate, draft.bareCrates,
     draft.paid, draft.oldDebtPaid, draft.paymentMethod,
     draft.paymentMode, draft.splitCash, draft.splitTransfer, draft.splitCashToSale,
     draft.multiMethods, draft.multiReceived, draft.multiOldDebt,
@@ -441,6 +447,28 @@ export const emptySaleDraft: SaleDraft = {
   customerQuery: "",
   productQuery: "",
 };
+/** Preserve a malformed selection as a blocking marker rather than treating
+ * the draft as an ordinary sale. Only explicit removal can clear it. */
+export function readDraftBareCrates(raw: unknown): BareCrateReceiptLine[] | null {
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > 30) return null;
+  const rows: BareCrateReceiptLine[]=[];
+  const seen=new Set<string>();
+  for (const row of raw) {
+    if (!row || typeof row!=="object" || Array.isArray(row) || Object.keys(row).length!==5 ||
+        typeof row.crateTypeId!=="string" || !isUuid(row.crateTypeId) ||
+        typeof row.family!=="string" || !row.family.trim() || row.family.length>80 ||
+        !Number.isSafeInteger(row.pocketCount) || row.pocketCount<1 || row.pocketCount>120 ||
+        !Number.isSafeInteger(row.quantity) || row.quantity<1 || row.quantity>100 ||
+        !Number.isSafeInteger(row.observedAvailable) || row.observedAvailable<row.quantity ||
+        row.observedAvailable>2147483647) return null;
+    const crateTypeId=row.crateTypeId.toLowerCase();
+    if (seen.has(crateTypeId)) return null;
+    seen.add(crateTypeId);
+    rows.push({crateTypeId,family:row.family,pocketCount:row.pocketCount,quantity:row.quantity,observedAvailable:row.observedAvailable});
+  }
+  return rows.sort((a,b)=>a.crateTypeId<b.crateTypeId?-1:a.crateTypeId>b.crateTypeId?1:0);
+}
+
 export function readSaleDraft(raw: string | null): SaleDraft {
   try {
     const d = JSON.parse(raw ?? "null");
@@ -517,7 +545,7 @@ export function readSaleDraft(raw: string | null): SaleDraft {
     const unconfirmedExact = !legacyNeedsReentry && rawEmpties.mode !== "actual" &&
       (typeof rawEmpties.confirmedAllReturned !== "string" || !rawEmpties.confirmedAllReturned);
     const {salePricingChoice: rawSalePricing, editingPricingChoice: rawEditingPricing,
-      optionalDepositKey: rawOptionalDeposit, oweEmptiesKey: rawOweEmpties, ...storedDraft} = d;
+      optionalDepositKey: rawOptionalDeposit, oweEmptiesKey: rawOweEmpties, issuedCrate: rawIssuedCrate, bareCrates: rawBareCrates, ...storedDraft} = d;
     // If a held deposit choice is damaged, preserve the need to recheck it.
     const readChoiceKey=(raw:unknown)=>raw===undefined ? undefined :
       typeof raw==="string" && raw.length>0 && raw.length<=20000 ? raw : null;
@@ -530,6 +558,8 @@ export function readSaleDraft(raw: string | null): SaleDraft {
       ...storedDraft,
       ...(optionalDepositKey !== undefined ? { optionalDepositKey } : {}),
       ...(oweEmptiesKey !== undefined ? { oweEmptiesKey } : {}),
+      ...(rawIssuedCrate !== undefined ? { issuedCrate:readConfirmedIssuedCrate(rawIssuedCrate) } : {}),
+      ...(rawBareCrates !== undefined ? { bareCrates:readDraftBareCrates(rawBareCrates) } : {}),
       ...(salePricingChoice ? {salePricingChoice} : {}),
       ...(editingPricingChoice ? {editingPricingChoice} : {}),
       step:

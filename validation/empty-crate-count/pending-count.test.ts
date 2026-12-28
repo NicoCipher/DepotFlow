@@ -69,3 +69,29 @@ test("an earlier receipt lookup cannot clear a newer request staged by another t
   assert.deepEqual(oldCheck,{kind:"saved",count,deviceCleared:false});
   assert.deepEqual(readPendingCount(scope,storage),{kind:"pending",count:newer});
 });
+
+test("calendar errors neither reserve an uncheckable request nor unlock damaged storage",async()=>{
+  const storage=memory();
+  for (const businessDate of ["2027-02-29","2026-06-31","2026-13-01","0000-01-01"]) {
+    assert.equal(await stageCount(scope,storage,locks,{...count,businessDate}),false);
+    assert.equal(storage.values.size,0);
+  }
+  assert.equal(await stageCount(scope,storage,locks,{...count,businessDate:"2028-02-29"}),true);
+  const [id]=storage.values.keys();
+  storage.setItem(id,JSON.stringify({key:id,count:{...count,businessDate:"2026-02-30"}}));
+  assert.deepEqual(readPendingCount(scope,storage),{kind:"held"});
+  assert.equal(await stageCount(scope,storage,locks,count),false);
+});
+
+test("owner and depot UUID letter case cannot create a second reservation",async()=>{
+  const storage=memory();
+  assert.equal(await stageCount(scope,storage,locks,count),true);
+  for(const alternate of [
+    {...scope,ownerId:scope.ownerId.toUpperCase()},
+    {...scope,businessId:scope.businessId.toUpperCase()},
+  ]){
+    assert.equal(await stageCount(alternate,storage,locks,{...count,requestId:uuid(104)}),false);
+    assert.deepEqual(readPendingCount(alternate,storage),{kind:"pending",count});
+  }
+  assert.equal(storage.values.size,1);
+});

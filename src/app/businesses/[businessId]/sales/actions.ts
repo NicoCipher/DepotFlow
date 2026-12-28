@@ -1,5 +1,6 @@
 "use server";
-import { readDepotCheckoutPriceVersion, readEmptiesSettlementAvailability } from "@/lib/businesses/sales-availability";
+import { knownDepotCheckoutRejection } from "@/domain/depot-checkout-failure";
+import { readDepotCheckoutPriceVersion, readDepotIssuedCrateCapability, readDepotIssuedCrateExactAvailability, readEmptiesSettlementAvailability, readSplitOwedEmptiesAvailability, readBareCrateCheckoutAvailability } from "@/lib/businesses/sales-availability";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { checkoutDeposit, depositCheckoutIssueText, readCheckoutDepositRates, readSavedDeposit, type ReviewedDeposit, type SavedDeposit } from "@/domain/checkout-deposit";
@@ -12,6 +13,12 @@ import { actualSaleEmpties, assertSaleEmptiesResolved, cratesTakenFor, hasConfir
 
 import { EXACT_CHECKOUT_PRICE_VERSION, reviewExactCheckout } from "@/domain/exact-checkout-review";
 import { canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
+import { readIssuedCrateSaleRecovery } from "@/domain/depot-issued-crate-recovery";
+import { readBareCrateLines, readBareCrateSaleRecovery, type BareCrateReceiptLine } from "@/domain/depot-bare-crate-recovery";
+import { reviewIssuedCrateSale } from "@/domain/depot-issued-crate-checkout";
+import { oweEmptiesForSaleOffer } from "@/domain/optional-sale-deposit";
+import { readConfirmedIssuedCrate, type ConfirmedIssuedCrate } from "@/domain/depot-issued-crate-checkout";
+import { emptyMultiAmounts } from "@/domain/multi-tenders";
 import { readDepotSaleQuantity } from "@/domain/shared-depot-checkout";
 
 type ReviewedTerms = Omit<NonNullable<DraftLine["reviewExpected"]>, "stock">;
@@ -21,8 +28,12 @@ type Input = {
   paid: number; paymentMethod: DrinkMethod | "mixed"; tenders?: DrinkTender[]; lines: Line[];
   emptiesV2: SaleDraft["emptiesV2"];
   emptiesSettlement?: "owe-this-sale";
+  splitOwedEmptiesReview?: string;
   deposit?: ReviewedDeposit & { method: DrinkMethod; intent?: "one-off" };
   previous?: { opening: number; amount: number; method: DrinkMethod };
+  /** Exact explicit cash and crate choices, accepted only by the scoped owner writer or disposable rehearsal. */
+  issuedCrate?: ConfirmedIssuedCrate;
+  bareCrates?: BareCrateReceiptLine[];
 };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -60,9 +71,15 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
       input.previous.opening > 2147483647 || !Number.isSafeInteger(input.previous.amount) ||
       input.previous.amount <= 0 || input.previous.amount > input.previous.opening || !isDrinkMethod(input.previous.method)))
     return unresolved("Check the previous-balance payment before recording this sale.");
+  const issued=readConfirmedIssuedCrate(input.issuedCrate);
+  if (input.issuedCrate!==undefined && !issued)
+    return unresolved("Check the original crate and change before continuing.");
   const split = input.paymentMethod === "mixed" ? readSplitDrinkPayment(input.tenders,input.paid) : null;
   if ((input.paymentMethod === "mixed" && !split) || (input.paymentMethod !== "mixed" && input.tenders !== undefined))
     return unresolved("Check that the split payments add up to the amount paid for drinks.");
+  const bareCrates=readBareCrateLines(input.bareCrates);
+  if (input.bareCrates!==undefined && (!bareCrates || !split || walkIn || issued || input.previous || input.deposit))
+    return unresolved("Review the separate empty crates and actual split payments before saving.");
 
   const supabase = await createClient();
   const { data: { user }, error: authError } = await supabase.auth.getUser();
@@ -75,6 +92,16 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
     b.business_id === input.businessId && b.business_status === "active" && b.member_kind === "owner")) {
     return unresolved("This depot is not available for sales on this account.");
   }
+
+  if (issued) {
+    const available=issued.exactPriceVersion
+      ? await readDepotIssuedCrateExactAvailability(supabase,input.businessId,issued.exactPriceVersion)
+      : (await readDepotIssuedCrateCapability(supabase,input.businessId)).canRecord;
+    if (!available) return unresolved("Crate and change checkout is unavailable. Keep the original sale to check its status.");
+  }
+
+  if(bareCrates && !await readBareCrateCheckoutAvailability(supabase,input.businessId))
+    return unresolved("Recording several separate crates is not available for this checkout.");
 
   // The recovery RPC and its write fence are installed by one migration.
   // Never reach the old writer if the app deploys ahead of that migration.
@@ -229,10 +256,19 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
   const oweEmpties=input.emptiesSettlement==="owe-this-sale";
   const oneOff=input.deposit?.intent==="one-off";
   const settlementReady=(oweEmpties||oneOff) && await readEmptiesSettlementAvailability(supabase,input.businessId);
+  const splitOwedEmpties=Boolean(oweEmpties && split && !issued && settlementReady &&
+    !walkIn && !input.deposit && !input.previous && empties.hasShortage &&
+    await readSplitOwedEmptiesAvailability(supabase,input.businessId));
   if (input.emptiesSettlement!==undefined && (!oweEmpties || walkIn || input.deposit || input.previous ||
-      split || !empties.hasShortage ||
+      (split&&!issued&&!splitOwedEmpties) || !empties.hasShortage ||
       !settlementReady))
     return rejectBeforeWrite("Review the empties owed before saving this sale.");
+  if (splitOwedEmpties || input.splitOwedEmptiesReview!==undefined) {
+    const currentOweKey=oweEmptiesForSaleOffer({enabled:splitOwedEmpties,businessId:input.businessId,
+      draftId:input.requestId,customerId:input.customerId,businessDate:input.businessDate,empties});
+    if (!currentOweKey || input.splitOwedEmptiesReview!==currentOweKey)
+      return rejectBeforeWrite("The empties owed have changed. Review them again before saving.");
+  }
   const required=customer.empties_deposit_required && !oweEmpties;
   if (input.deposit?.intent!==undefined&&!oneOff)
     return rejectBeforeWrite("Choose how to record this deposit again.");
@@ -291,7 +327,58 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
     p_returned_bottles: actual.bottles,
   };
   const {p_payment_method: paymentMethodForRpc, ...commonSaleArgs} = saleArgs;
-  const {data,error}=walkIn
+  let issuedArgs: ReturnType<typeof reviewIssuedCrateSale> = null;
+  if (issued) {
+    if (issued.emptiesKey!==oweEmptiesForSaleOffer({enabled:settlementReady,businessId:input.businessId,
+        draftId:input.requestId,customerId:input.customerId,businessDate:input.businessDate,empties}) ||
+        walkIn || (exact ? !issued.exactPriceVersion || exactVersion!==issued.exactPriceVersion
+          : issued.exactPriceVersion!==undefined) ||
+        !split || !oweEmpties || oneOff || input.previous || input.deposit ||
+        actual.crates.length || rpcLines.some(line=>line.cratesTaken!==0))
+      return rejectBeforeWrite("Review the separate empty crate and split payments before saving.");
+    const [identity,stock]=await Promise.all([
+      supabase.from("crate_types").select("id,business_id,pocket_count,empty_family,is_legacy")
+        .eq("business_id",input.businessId).eq("id",issued.crateTypeId).maybeSingle(),
+      supabase.from("empty_crate_stock").select("quantity").eq("business_id",input.businessId)
+        .eq("crate_type_id",issued.crateTypeId).maybeSingle(),
+    ]);
+    const crate=identity.data;
+    if (identity.error || stock.error || !crate || crate.business_id!==input.businessId || !stock.data ||
+        crate.empty_family!==issued.family || crate.pocket_count!==issued.pocketCount ||
+        stock.data.quantity!==issued.observedStock)
+      return rejectBeforeWrite("The selected empty crate or stock changed. Review the sale again.");
+    issuedArgs=reviewIssuedCrateSale({
+      businessId:input.businessId,customerId:input.customerId,requestId:input.requestId,businessDate:input.businessDate,
+      reviewedAmount:exactTotal??reviewedTotal(draftLines),depositAmount:0,previousDebtPayment:0,explicitEmptiesOwed:true,
+      payment:{ methods:["cash","transfer"], received:{...emptyMultiAmounts(),cash:issued.cashReceived,transfer:issued.transferReceived},
+        towardOldDebt:emptyMultiAmounts(),changeStillOwed:true,namedCustomer:true,saleTotal:input.paid },
+      crateReview:{businessId:input.businessId,customerId:input.customerId,selectedCrateId:issued.crateTypeId,
+        confirmedCrateId:issued.crateTypeId,quantity:1,observedAvailable:stock.data.quantity},
+      crate:{id:crate.id,businessId:crate.business_id,pocketCount:crate.pocket_count,
+        family:crate.empty_family,isLegacy:crate.is_legacy},
+    });
+    if (!issuedArgs || split.length!==2 || split[0]?.method!=="cash" || split[1]?.method!=="transfer" ||
+        split[0].amount!==issuedArgs.p_received_cash-issuedArgs.p_change_owed ||
+        split[1].amount!==issuedArgs.p_received_transfer)
+      return rejectBeforeWrite("The split amounts and unpaid change no longer match the reviewed sale.");
+    const status=await supabase.rpc("owner_read_issued_crate_checkout_receipt",statusArgs);
+    if (status.error || !status.data || typeof status.data!=="object" ||
+        Array.isArray(status.data) || status.data.status!=="unknown")
+      return unresolved("Check the original crate and change receipt before starting another sale.");
+  }
+  const {data,error}=bareCrates && split
+    ? await supabase.rpc("owner_save_checkout_split_with_bare_crates",{
+      ...commonSaleArgs,p_tenders:split,p_selection:bareCrates,p_owes_empties:oweEmpties,
+    })
+    : issuedArgs
+    ? issued?.exactPriceVersion
+      ? await supabase.rpc("owner_save_issued_crate_checkout_exact",{
+        ...issuedArgs,p_lines:rpcLines,p_returned_bottles:actual.bottles,p_price_version:issued.exactPriceVersion,
+      })
+      : await supabase.rpc("owner_save_issued_crate_checkout",{
+      ...issuedArgs,p_lines:rpcLines,p_returned_bottles:actual.bottles,
+    })
+    : walkIn
     ? await supabase.rpc("save_walk_in_sale",{
       p_business_id:input.businessId,p_request_id:input.requestId,p_business_date:input.businessDate,
       p_paid:input.paid,p_payment_method:paymentMethodForRpc,p_lines:rpcLines,
@@ -302,6 +389,8 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
       p_opening:input.previous.opening,p_old_amount:input.previous.amount,p_old_method:input.previous.method,
       p_tenders:split,p_deposit_revision:quote.state==="ready"?quote.revision:null,
       p_deposit_received:quote.state==="ready"?quote.amount:null,p_deposit_method:input.deposit?.method??null})
+    : split && splitOwedEmpties
+    ? await supabase.rpc("save_business_split_sale_with_empties_owed",{...commonSaleArgs,p_tenders:split})
     : split
     ? await supabase.rpc("save_business_split_sale",{...commonSaleArgs,p_tenders:split,
       p_deposit_revision:quote.state==="ready"?quote.revision:null,
@@ -311,6 +400,11 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
         p_deposit_revision:quote.revision,p_deposit_received:quote.amount,p_deposit_method:input.deposit.method})
       : await supabase.rpc(oweEmpties?"save_business_sale_with_empties_owed":"save_business_sale_v2",saleArgs);
   if (error) {
+    const rejection = knownDepotCheckoutRejection(error.code, error.message, Boolean(issuedArgs));
+    if (rejection) {
+      console.warn("[depot-checkout]", { phase: "save", reason: rejection.reason, code: error.code });
+      return rejectBeforeWrite(rejection.message);
+    }
     if (error.code==="22023" && error.message==="Checkout pricing changed. Refresh and review the sale again.")
       return rejectBeforeWrite(error.message);
     if (process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY === "I_VERIFY_DISPOSABLE_LOOPBACK_ONLY") {
@@ -330,6 +424,15 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
   if (!data || typeof data !== "object" || Array.isArray(data) ||
       typeof data.id !== "string" || !isUuid(data.id) || data.businessId !== input.businessId || data.requestId !== input.requestId)
     return { kind: "unknown", message: "The save response could not be verified." };
+  if (bareCrates && split && readBareCrateSaleRecovery({
+    status:"saved",saleId:data.id,extraEmptyCrates:data.extraEmptyCrates,tenders:data.tenders,
+  },{extraEmptyCrates:bareCrates,tenders:split}).kind!=="saved")
+    return unresolved("The outgoing crates and payment receipt could not be verified. Check the original sale.");
+  if (issuedArgs && !readIssuedCrateSaleRecovery({ ...data, status:"saved", saleId:data.id }, {
+      receivedCash:issuedArgs.p_received_cash,receivedTransfer:issuedArgs.p_received_transfer,
+      amount:issuedArgs.p_change_owed,crateTypeId:issuedArgs.p_crate_type_id,
+      pocketCount:issuedArgs.p_crate_pockets,family:issuedArgs.p_crate_family,
+  })) return unresolved("The crate and change receipt could not be verified. Check the original sale.");
   const deposit=readSavedDeposit(data.deposit);
   if (quote.state==="ready" && (!deposit || deposit.amount!==quote.amount || deposit.method!==input.deposit?.method))
     return unresolved("The deposit receipt could not be verified. Check the last sale before recording another.");
