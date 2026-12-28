@@ -138,6 +138,16 @@ if (process.env.DEPOTFLOW_VERIFY_EMPTY_AGREEMENT === "1") {
   const fixture="supabase/tests/business-browser/verify_owner_agreed_empty_settlement.sql";
   if (!/\nrollback;\s*$/.test(fs.readFileSync(fixture,"utf8"))) throw new Error("Agreement fixture must roll back");
   await go(fixture);
+  // Reuse the deposit calculation without installing the separate V2 return
+  // writers in this disposable checkout fixture.
+  const protection = fs.readFileSync("validation/empties-settlement/candidate-protect-deposit-backed-empties.sql","utf8");
+  const guard = protection.split("\ndo $protect$");
+  if (guard.length !== 2 || !/\nrollback;\s*$/.test(protection) ||
+      !/\nbegin;\ncreate function private\.deposit_reserved_empty_units\(/.test(guard[0]) ||
+      !/from public,anon,authenticated,service_role;\s*$/.test(guard[0])) {
+    throw new Error("Review the changed deposit reservation fixture before composing checkout");
+  }
+  await db.exec(guard[0] + "\ncommit;");
   await go("docs/release-evidence/candidate-checkout-older-empty-balances.sql");
   await go("docs/release-evidence/candidate-lock-checkout-older-empty-credits.sql");
   await go("docs/release-evidence/candidate-checkout-extra-empty-receipt-lines.sql");

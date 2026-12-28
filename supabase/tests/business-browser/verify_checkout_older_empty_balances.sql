@@ -57,8 +57,8 @@ begin
   v_preview:=public.preview_checkout_older_empty_balances(depot,customer,array[crate],array['Synthetic Trophy']);
   if v_preview is distinct from jsonb_build_object('depotId',depot,'customerId',customer,'balances',
     jsonb_build_array(
-      jsonb_build_object('depotId',depot,'customerId',customer,'kind','bottle','type','Synthetic Trophy','outstanding',18),
-      jsonb_build_object('depotId',depot,'customerId',customer,'kind','crate','type',crate,'outstanding',1)))
+      jsonb_build_object('depotId',depot,'customerId',customer,'kind','bottle','type','Synthetic Trophy','outstanding',18,'reserved',0),
+      jsonb_build_object('depotId',depot,'customerId',customer,'kind','crate','type',crate,'outstanding',1,'reserved',0)))
   then raise exception 'Wrong physical pre-sale balances: %',v_preview; end if;
   v_preview:=public.preview_checkout_older_empty_balances(depot,customer,'{}',array['Different Trophy bottle']);
   if v_preview->'balances' is distinct from '[]'::jsonb
@@ -674,6 +674,19 @@ begin
      or (select count(*) from public.customer_payments where business_id=depot and customer_id=customer)<>1
      or (select count(*) from private.sale_deposit_liabilities where business_id=depot and sale_id=(receipt->>'id')::uuid)<>1
   then raise exception 'Combined checkout lost or duplicated a money or empties compartment: %',receipt; end if;
+  -- This actual deposit backs both outstanding bottles. A forged ordinary
+  -- older-debt credit must not be allowed to consume either of them.
+  if not (public.preview_checkout_older_empty_balances(depot,customer,'{}',array['Synthetic Castle Lite'])
+      @> '{"balances":[{"kind":"bottle","type":"Synthetic Castle Lite","outstanding":2,"reserved":2}]}'::jsonb)
+  then raise exception 'Pre-sale balance did not identify the reserved bottles'; end if;
+  begin
+    perform private.lock_checkout_older_empty_credits(depot,customer,
+      'aac00000-0000-4000-8000-000000000078',
+      '[{"kind":"bottle","type":"Synthetic Castle Lite","quantity":1,"expectedOutstanding":2}]'::jsonb);
+    raise exception 'Ordinary older credit consumed a deposit-backed bottle' using errcode='PT130';
+  exception when serialization_failure then
+    if sqlerrm<>'Check the original deposit receipt for these empties' then raise; end if;
+  end;
   -- Single-tender refundable shortage deposit without an older money payment
   -- uses the fourth original dispatch path, not a new payment implementation.
   declare

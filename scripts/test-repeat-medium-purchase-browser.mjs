@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
+import { verifyPausedReturnReceiptPostgrest } from "../docs/release-evidence/paused-return-recovery/verify-postgrest.mjs";
+import { verifyPausedReturnPhone } from "../docs/release-evidence/paused-return-recovery/verify-phone.mjs";
+import { verifySignedHomeTotalsLoading } from "./fixtures/verify-home-totals-loading.mjs";
 
 const base = "http://127.0.0.1:3000";
 const api = "http://127.0.0.1:54321";
@@ -11,7 +14,7 @@ const where = `p.business_id='${depot}' AND p.catalogue_product_id='${mediumSku}
 const route = `${base}/businesses/${depot}/stock/receive`;
 const readStock = sql => Number(sql(`select s.total_bottles from public.stock s join public.products p on (p.id,p.business_id)=(s.product_id,s.business_id) where ${where}`));
 
-export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
+export async function verifyRepeatMediumBrowser({ page, sql, ownerClient, foreignClient, anonymousClient, otherDepot, homeTotalsControl }) {
   assert.equal(process.env.GITHUB_ACTIONS, "true");
   assert.equal(process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE, "I_VERIFY_SYNTHETIC_WRITES_ONLY");
   assert.equal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY, "I_VERIFY_DISPOSABLE_LOOPBACK_ONLY");
@@ -39,9 +42,59 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
     "docs/release-evidence/candidate-first-big-ice-returned-sets.sql",
     "supabase/tests/business-browser/verify_first_big_ice_returned_sets.sql",
   ];
+  async function probeFirstPurchaseOptions() {
+    const names="private.first_catalogue_purchase_options(uuid),public.first_catalogue_purchase_options(uuid)";
+    const catalog=()=>sql(`select string_agg(provolatile::text,'' order by oid)
+      from pg_proc where oid in ('private.first_catalogue_purchase_options(uuid)'::regprocedure,
+        'public.first_catalogue_purchase_options(uuid)'::regprocedure)`);
+    assert.equal(catalog(),"vv","The base candidate must install both VOLATILE declarations itself");
+    const stockFacts=()=>sql(`select jsonb_build_array(
+      (select count(*) from public.products where business_id='${depot}'),
+      (select count(*) from public.stock where business_id='${depot}'),
+      (select coalesce(sum(total_bottles),0) from public.stock where business_id='${depot}'),
+      (select count(*) from public.stock_movements where business_id='${depot}'))`);
+    const before=stockFacts();
+    const params={p_business_id:depot};
+    const awaitOptions=async expected=>{
+      let result;
+      for(let i=0;i<30;i++){
+        result=await ownerClient.rpc("first_catalogue_purchase_options",params);
+        const code=result.error?.code;
+        if(expected==="25006" && code===expected)return result;
+        if(expected==="ok" && !result.error){assert.ok(Array.isArray(result.data));return result;}
+        // The schema cache can briefly report the missing or preceding shape.
+        if(code && code!=="PGRST202" && !(expected==="ok" && code==="25006"))assert.ifError(result.error);
+        await delay(350);
+      }
+      assert.fail(`PostgREST did not observe purchase-options mode ${expected}: ${result?.error?.code??"ok"}`);
+    };
+    // Probe the candidate itself now, not the later sealed-pack file whose
+    // compatibility ALTER would hide a broken initial declaration.
+    const installed=await awaitOptions("ok");
+    const setFixtureVolatility=mode=>{
+      assert.ok(mode==="stable"||mode==="volatile");
+      sql(names.split(",").map(name=>`alter function ${name} ${mode};`).join(" ")+" notify pgrst, 'reload schema'");
+    };
+    try {
+      setFixtureVolatility("stable");
+      const old=await awaitOptions("25006");
+      assert.match(old.error.message,/FOR SHARE.*read.only|read.only.*FOR SHARE/i);
+    } finally {
+      setFixtureVolatility("volatile");
+    }
+    const restored=await awaitOptions("ok");
+    assert.deepEqual(restored.data,installed.data);
+    assert.equal(stockFacts(),before);
+    console.log("PASS: signed PostgREST POST loads base first-purchase options before the sealed-pack repair; STABLE reproduces 25006, VOLATILE restores the same options without stock changes.");
+  }
   for (const file of fixtureFiles) {
     execFileSync("psql", [dbUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-f", file], {stdio:"inherit"});
+    if(file==="docs/release-evidence/candidate-first-catalogue-purchases.sql")await probeFirstPurchaseOptions();
   }
+  execFileSync("psql", [dbUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-v", "depotflow_disposable_mixed_return_probe=1", "-f",
+    "supabase/tests/business-browser/verify_mixed_empty_return_baseline.sql"], {stdio:"inherit"});
+  execFileSync("psql", [dbUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-v", "depotflow_disposable_mixed_return_probe=1", "-f",
+    "supabase/tests/business-browser/verify_guarded_mixed_empty_return_candidate.sql"], {stdio:"inherit"});
   sql("notify pgrst, 'reload schema'");
   let poolBefore;
   for (let i=0; i<15; i++) {
@@ -275,16 +328,22 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   assert.equal(sql(`select quantity from public.empty_crate_stock where crate_type_id='${gn}'`),"2");
   console.log("PASS: one Android purchase adds Big Ice, sealed Amstel and a stocked returnable; one declared complete Guinness return leaves once, and retry after a lost response recovers the same receipt.");
   const depotHome = `${base}/businesses/${depot}`;
+  await verifySignedHomeTotalsLoading(page,depotHome,homeTotalsControl);
   assert.equal((await page.goto(`${depotHome}/stock`)).status(),200);
   const stockItem=page.getByRole("list",{name:"Drinks on hand",exact:true})
     .getByRole("listitem").filter({has:page.getByRole("heading",{name:"Medium Heineken",exact:true})});
-  await stockItem.getByRole("link",{name:"Set selling price for Medium Heineken",exact:true}).waitFor();
+  await stockItem.getByText("Selling price not set",{exact:true}).waitFor();
+  assert.equal(await stockItem.getByRole("link",{name:/Add stock:|Set selling price/}).count(),0,
+    "Current stock drink rows are read-only; set prices from Home.");
   assert.equal(readStock(sql),60,"An unpriced drink must still be in current stock.");
   assert.equal((await page.goto(depotHome)).status(),200);
   const attention=page.getByRole("region",{name:"Needs attention",exact:true});
   // This rehearsal signs in a new phone context. Seed only that exact signed-in
   // user's synthetic draft; the earlier checkout test separately covers real pause.
-  await attention.getByRole("link",{name:/^Needs attention: Set selling prices/}).waitFor();
+  const pendingPricesHref=`/businesses/${depot}/prices/manage?pending=1`;
+  const visibleFirstPrices=attention.getByRole("link",{name:/^(Needs attention: Set selling prices|Set prices:)/});
+  await visibleFirstPrices.waitFor();
+  assert.equal(await visibleFirstPrices.getAttribute("href"),pendingPricesHref);
   const fixtureOwner=await ownerClient.auth.getUser();
   assert.ifError(fixtureOwner.error);
   const draftOwner=fixtureOwner.data.user?.id;
@@ -301,6 +360,208 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await quickPrice.waitFor();
   const summary=attention.locator("summary");
   const stripBounds=await summary.boundingBox();
+  const customerEmpties=page.getByRole("region",{name:"Quick actions",exact:true}).getByRole("link",{name:/^Return empties/});
+  const returnPath=await customerEmpties.getAttribute("href");
+  assert.equal(returnPath,`/businesses/${depot}/customers?task=receive-empties`);
+  const customerReturn=await page.context().newPage();
+  try {
+    const writerCustomer = "a7300000-0000-4000-9000-000000000051";
+    const writerCrate = "e2258000-0000-4000-9000-000000000112";
+    const writerPage=`${depotHome}/customers/${writerCustomer}/returns/receive`;
+    const recordLegacyReturn=async ({installed})=>{
+      assert.equal((await customerReturn.goto(writerPage+"?mode=deposit")).status(),200);
+      await customerReturn.getByText("A crate with all its empty bottles.",{exact:true}).waitFor();
+      assert.equal(await customerReturn.getByRole("heading",{name:"What came back?",exact:true}).count(),0);
+      assert.equal(await customerReturn.getByRole("link",{name:"Deposits",exact:true}).count(),0);
+      const start=performance.now();
+      assert.equal((await customerReturn.goto(writerPage)).status(),200);
+      await customerReturn.getByText("A crate with all its empty bottles.",{exact:true}).waitFor();
+      const readyMs=Math.round(performance.now()-start);
+      const legacyCrateStock=()=>sql(`select coalesce(sum(quantity),0) from public.empty_crate_stock where business_id='${depot}' and crate_type_id='${writerCrate}'`);
+      const legacyBottleStock=()=>sql(`select coalesce(jsonb_object_agg(bottle_type,quantity),'{}'::jsonb) from public.empty_bottle_stock where business_id='${depot}'`);
+      const gateOffStock=[legacyCrateStock(),legacyBottleStock()];
+      const gateOffReceipts=Number(sql(`select count(*) from private.customer_empty_intake_receipts where business_id='${depot}' and customer_id='${writerCustomer}'`));
+      const gateOffV2Receipts=installed?Number(sql(`select count(*) from private.customer_return_v2_stock_receipts where business_id='${depot}'`)):null;
+      const looseType=sql(`select bottle_type from public.products where business_id='${depot}' and bottles_returnable and bottle_type is not null order by bottle_type limit 1`);
+      assert.ok(looseType,"Fixture requires a safe loose bottle type");
+      const leftovers=customerReturn.locator("details").filter({has:customerReturn.getByText("Bare crates and loose bottles",{exact:true})});
+      await leftovers.getByText("Bare crates and loose bottles",{exact:true}).click();
+      await leftovers.getByLabel("Add crate type",{exact:true}).selectOption(writerCrate);
+      await leftovers.getByRole("textbox",{name:/Synthetic regular NB repeat guard.*12 pockets/}).fill("1");
+      await leftovers.getByLabel("Add bottle type",{exact:true}).selectOption(looseType);
+      await leftovers.getByLabel(looseType,{exact:true}).fill("2");
+      await customerReturn.getByRole("button",{name:"Review return",exact:true}).click();
+      await customerReturn.getByText("Saves the return and credits any matched bottles. No sale or refund.",{exact:true}).waitFor();
+      await customerReturn.getByRole("button",{name:"Record return",exact:true}).click();
+      await customerReturn.getByRole("heading",{name:"Return recorded",exact:true}).waitFor();
+      await customerReturn.getByText("No stock or money changed.",{exact:true}).waitFor();
+      assert.deepEqual([legacyCrateStock(),legacyBottleStock()],gateOffStock);
+      if(installed)assert.equal(Number(sql(`select count(*) from private.customer_return_v2_stock_receipts where business_id='${depot}'`)),gateOffV2Receipts);
+      assert.equal(Number(sql(`select count(*) from private.customer_empty_intake_receipts where business_id='${depot}' and customer_id='${writerCustomer}'`)),gateOffReceipts+1);
+      const legacyReceipt=JSON.parse(sql(`select receipt from private.customer_empty_intake_receipts where business_id='${depot}' and customer_id='${writerCustomer}' order by recorded_at desc limit 1`));
+      assert.deepEqual(legacyReceipt.bare,[{crateId:writerCrate,quantity:1}]);
+      assert.deepEqual(legacyReceipt.loose,[{bottleType:looseType,quantity:2}]);
+      assert.notEqual(legacyReceipt.stockPosted,true);
+      console.log(`PASS: signed-in phone with v2 ${installed?"installed but disabled":"not installed (PGRST202)"} uses the old wording and saves one bare/loose receipt without moving stock. Disposable route ready in ${readyMs}ms.`);
+    };
+    assert.equal(sql("select to_regprocedure('public.can_record_customer_return_v2(uuid)') is null"),"t");
+    const missingV2=await ownerClient.rpc("can_record_customer_return_v2",{p_business_id:depot});
+    assert.equal(missingV2.error?.code,"PGRST202","Production-shaped fixture must start without the v2 RPC");
+    const uppercaseCustomerPage=writerPage.replace(writerCustomer,writerCustomer.toUpperCase());
+    assert.notEqual(uppercaseCustomerPage,writerPage);
+    assert.equal((await customerReturn.goto(uppercaseCustomerPage)).status(),200);
+    await customerReturn.getByText("A crate with all its empty bottles.",{exact:true}).waitFor();
+    await recordLegacyReturn({installed:false});
+    execFileSync("psql", [dbUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-f", "docs/release-evidence/candidate-customer-return-v2.sql"], {stdio:"inherit"});
+    execFileSync("psql", [dbUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-v", "depotflow_disposable_mixed_return_probe=1", "-f",
+      "supabase/tests/business-browser/verify_customer_return_v2_gate.sql"], {stdio:"inherit"});
+    execFileSync("psql", [dbUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-f",
+      "docs/release-evidence/paused-return-recovery/candidate-paused-return-receipt.sql"], {stdio:"inherit"});
+    sql("notify pgrst, 'reload schema'");
+    let dormantV2;
+    for(let i=0;i<30;i++){
+      dormantV2=await ownerClient.rpc("can_record_customer_return_v2",{p_business_id:depot});
+      if(!dormantV2.error)break;
+      assert.equal(dormantV2.error.code,"PGRST202","Unexpected error before PostgREST picks up the staged RPC");
+      await delay(350);
+    }
+    assert.ifError(dormantV2?.error);
+    assert.equal(dormantV2?.data,false,"Installed v2 must not enroll the synthetic depot");
+    await recordLegacyReturn({installed:true});
+    sql(`insert into private.customer_return_v2_gate values ('${depot}',true)`);
+    assert.equal((await customerReturn.goto(base+returnPath)).status(),200);
+    await customerReturn.getByText("Choose who brought the empties back. They don’t need an existing balance.",{exact:true}).waitFor();
+    const returnsBefore=sql(`select count(*) from private.customer_empty_intake_receipts where business_id='${depot}'`);
+    const emptiesBefore=await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot});
+    assert.ifError(emptiesBefore.error);
+    const returnLink=customerReturn.getByRole("link",{name:/^Record return for /}).first();
+    const sharedPage=await returnLink.getAttribute("href");
+    assert.ok(sharedPage?.endsWith("/returns/receive"));
+    await returnLink.click();
+    await customerReturn.waitForURL(base+sharedPage);
+    assert.equal(new URL(customerReturn.url()).searchParams.has("mode"),false);
+    await customerReturn.getByLabel("Nigerian Breweries",{exact:true}).fill("3");
+    assert.equal(new URL(customerReturn.url()).pathname,sharedPage);
+    assert.equal(await customerReturn.getByRole("link",{name:"Recorded debt",exact:true}).count(),0);
+    await customerReturn.getByRole("button",{name:"Review return",exact:true}).click();
+    await customerReturn.getByRole("heading",{name:"Review return",exact:true}).waitFor();
+    assert.match(await customerReturn.getByRole("list",{name:"Complete sets returned",exact:true}).innerText(),/Nigerian Breweries: 3 complete/);
+    assert.equal(await customerReturn.getByRole("list",{name:"Bottles credited",exact:true}).count(),0);
+    assert.equal(await customerReturn.getByText("Customer debt: no change.",{exact:true}).count(),1);
+    assert.equal(await customerReturn.getByRole("group",{name:"Apply a return to the balance",exact:true}).count(),0);
+    const peerReturn=await page.context().newPage();
+    try {
+      assert.equal((await peerReturn.goto(base+sharedPage)).status(),200);
+      const returnCustomer=sharedPage.split("/").at(-3);
+      assert.match(returnCustomer??"",/^[a-f0-9-]{36}$/i);
+      const returnDraftKey=`depotflow:customer-empties-intake:${draftOwner}:${depot}:${returnCustomer}`;
+      await peerReturn.evaluate(key=>{
+        localStorage.setItem(key,JSON.stringify({requestId:"b7780000-0000-4000-8000-000000000001",date:"2026-12-14",version:2,
+          plan:{complete:[{brewery:"NB",quantity:2}],bare:[],loose:[],credits:[]}}));
+      },returnDraftKey);
+      await customerReturn.getByRole("heading",{name:"Check return",exact:true}).waitFor();
+      await peerReturn.evaluate(key=>localStorage.removeItem(key),returnDraftKey);
+      await customerReturn.getByRole("button",{name:"Review return",exact:true}).waitFor();
+      assert.equal(await customerReturn.getByRole("button",{name:"Record return",exact:true}).count(),0);
+      assert.equal(await customerReturn.getByRole("heading",{name:"Review return",exact:true}).count(),0);
+    } finally { await peerReturn.close(); }
+    assert.equal(await customerReturn.getByLabel("Nigerian Breweries",{exact:true}).inputValue(),"3");
+    await customerReturn.getByRole("button",{name:"Review return",exact:true}).click();
+    await customerReturn.getByRole("heading",{name:"Review return",exact:true}).waitFor();
+    await customerReturn.getByRole("button",{name:"Record return",exact:true}).waitFor();
+    console.log("PASS: a signed tab drops its stale review after another tab claims and clears; explicit fresh review still works.");
+    const [quietReturn,silentPeer]=await Promise.all([page.context().newPage(),page.context().newPage()]);
+    try {
+      const key=`depotflow:customer-empties-intake:${draftOwner}:${depot}:${sharedPage.split("/").at(-3)}`;
+      // Register on this separate tab before the app mounts any storage
+      // listeners. Suppress only the relevant notifications and count them
+      // so this test cannot pass merely because a message had not arrived.
+      await quietReturn.addInitScript(key=>{
+        window.returnFixtureBlockedEvents=[];
+        window.addEventListener("storage",event=>{
+          if(event.key!==key&&event.key!==key+":claim-epoch")return;
+          window.returnFixtureBlockedEvents.push({key:event.key,cleared:event.newValue===null});
+          event.stopImmediatePropagation();
+        });
+      },key);
+      assert.equal((await silentPeer.goto(base+sharedPage)).status(),200);
+      assert.equal((await quietReturn.goto(base+sharedPage)).status(),200);
+      await quietReturn.getByLabel("Nigerian Breweries",{exact:true}).fill("3");
+      await quietReturn.getByRole("button",{name:"Review return",exact:true}).click();
+      await quietReturn.getByRole("heading",{name:"Review return",exact:true}).waitFor();
+      const staleSave=quietReturn.getByRole("button",{name:"Record return",exact:true});
+      await staleSave.waitFor();
+      await silentPeer.evaluate(key=>{
+        localStorage.setItem(key+":claim-epoch","0123456789abcdef0123456789abcdef");
+        localStorage.setItem(key,JSON.stringify({requestId:"b7780000-0000-4000-9000-000000000001",date:"2026-12-14",version:2,
+          plan:{complete:[{brewery:"NB",quantity:2}],bare:[],loose:[],credits:[]}}));
+        localStorage.removeItem(key);
+      },key);
+      await quietReturn.waitForFunction(key=>{
+        const events=window.returnFixtureBlockedEvents;
+        return events.some(item=>item.key===key&&!item.cleared)&&events.some(item=>item.key===key&&item.cleared)
+          &&events.some(item=>item.key===key+":claim-epoch");
+      },key);
+      assert.equal(await quietReturn.getByRole("heading",{name:"Review return",exact:true}).count(),1,"The old Review must survive the suppressed events.");
+      await staleSave.click();
+      await quietReturn.getByText("Another tab started a return. Review these counts again before recording.",{exact:true}).waitFor();
+      assert.equal(await quietReturn.evaluate(key=>localStorage.getItem(key),key),null);
+      await quietReturn.getByRole("button",{name:"Review return",exact:true}).click();
+      await quietReturn.getByRole("heading",{name:"Review return",exact:true}).waitFor();
+      await staleSave.waitFor();
+      console.log("PASS: a signed tab with storage events suppressed must still Review again after a settled peer claim; no request was sent.");
+    } finally {await Promise.all([quietReturn.close(),silentPeer.close()]);}
+    assert.equal((await customerReturn.goto(depotHome+"/stock/empties")).status(),200);
+    assert.equal(await customerReturn.getByRole("link",{name:"Record returned crates",exact:true}).getAttribute("href"),returnPath);
+    const emptiesAfter=await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot});
+    assert.ifError(emptiesAfter.error);
+    assert.deepEqual(emptiesAfter.data.returnedCrateStock,emptiesBefore.data.returnedCrateStock);
+    assert.equal(sql(`select count(*) from private.customer_empty_intake_receipts where business_id='${depot}'`),returnsBefore);
+    console.log("PASS: Home and Stock share Return empties; enter counts first, review three unmatched sets without writing.");
+    sql(`begin;
+      alter table public.crate_obligations disable trigger legacy_scope_business_write;
+      insert into public.crate_obligations(customer_id,crate_type_id,business_id,quantity)
+      values('${writerCustomer}','${writerCrate}','${depot}',5)
+      on conflict(customer_id,crate_type_id) do update set quantity=excluded.quantity;
+      alter table public.crate_obligations enable trigger legacy_scope_business_write; commit;`);
+    try {
+      const activeV2=await ownerClient.rpc("can_record_customer_return_v2",{p_business_id:depot});
+      assert.ifError(activeV2.error);
+      assert.equal(activeV2.data,true,"Synthetic depot did not expose the v2 return capability");
+      const visibleDebt=await ownerClient.from("crate_obligations").select("crate_type_id,quantity")
+        .eq("business_id",depot).eq("customer_id",writerCustomer).eq("crate_type_id",writerCrate).maybeSingle();
+      assert.ifError(visibleDebt.error);
+      assert.equal(visibleDebt.data?.quantity,5,"Signed-in owner did not see exactly the synthetic crate balance");
+      const stockBefore=Number(sql(`select coalesce((select quantity from public.empty_crate_stock where business_id='${depot}' and crate_type_id='${writerCrate}'),0)`));
+      const receiptsBefore=Number(sql(`select count(*) from private.customer_return_v2_stock_receipts where business_id='${depot}'`));
+      const identity=await verifyPausedReturnPhone({
+        page:customerReturn,sql,writerPage,depot,customer:writerCustomer,actorId:draftOwner,crate:writerCrate,
+      });
+      const savedHeading=customerReturn.getByRole("heading",{name:"Return recorded",exact:true});
+      await savedHeading.waitFor();
+      const finalReceipt=savedHeading.locator("..");
+      await finalReceipt.getByText("4 bare crates recorded.",{exact:true}).waitFor();
+      await finalReceipt.getByText("2 crates applied · 3 still owed.",{exact:true}).waitFor();
+      await finalReceipt.getByText("Returned empties added to stock. No money moved.",{exact:true}).waitFor();
+      assert.equal(await finalReceipt.getByText("The customer’s balance did not change.",{exact:true}).count(),0);
+      assert.equal(Number(sql(`select quantity from public.empty_crate_stock where business_id='${depot}' and crate_type_id='${writerCrate}'`)),stockBefore+4);
+      assert.equal(Number(sql(`select quantity from public.crate_obligations where business_id='${depot}' and customer_id='${writerCustomer}' and crate_type_id='${writerCrate}'`)),3);
+      assert.equal(Number(sql(`select count(*) from private.customer_return_v2_stock_receipts where business_id='${depot}'`)),receiptsBefore+1);
+      console.log("PASS: signed-in final return receipt confirms four recorded, two applied, three still owed, no money moved and no contradictory no-change copy.");
+      // Compare the captured browser UUID against independently specified
+      // quantities/credit in the separate transport boundary checks.
+      await verifyPausedReturnReceiptPostgrest({
+        sql,ownerClient,foreignClient,anonymousClient,actorId:draftOwner,otherDepot,
+        args:{
+          p_business_id:depot,p_customer_id:writerCustomer,p_request_id:identity.id,p_business_date:identity.date,
+          p_complete:[],p_bare:[{crateId:writerCrate,quantity:4}],p_loose:[],p_bottle_credits:[],
+          p_crate_credit:{crateId:writerCrate,expectedOwed:5,quantity:2},
+        },
+      });
+    } finally {
+      sql(`update private.customer_return_v2_gate set enabled=false where business_id='${depot}'`);
+    }
+  } finally { await customerReturn.close(); }
   const quickActionsBounds=await page.getByRole("heading",{name:"Quick actions",exact:true}).boundingBox();
   assert.ok(stripBounds&&quickActionsBounds&&stripBounds.y<quickActionsBounds.y);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
@@ -308,10 +569,15 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient }) {
   await attention.getByRole("link",{name:/Paused sales/}).waitFor();
   await summary.press("Enter");
   assert.equal(await attention.getByRole("link",{name:/Paused sales/}).count(),0);
-  await quickPrice.click();
-  await page.getByRole("heading",{name:"Set selling prices",exact:true}).waitFor();
-  const priceItem=page.getByRole("listitem").filter({hasText:"Medium Heineken"});
-  const field=priceItem.getByLabel("New crate price (₦)",{exact:true});
+  const priceTile=page.getByRole("region",{name:"Quick actions",exact:true}).getByRole("link",{name:/^Selling price/});
+  assert.equal(await priceTile.getAttribute("href"),`/businesses/${depot}/prices/manage?pending=1`);
+  assert.equal(await priceTile.getAttribute("href"),await quickPrice.getAttribute("href"));
+  await priceTile.click();
+  await page.getByRole("heading",{name:"Selling prices",exact:true}).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("pending"),"1");
+  await page.getByRole("button",{name:/^Needs price/}).and(page.locator('[aria-pressed="true"]')).waitFor();
+  const priceItem=page.getByRole("list",{name:"Crate selling prices"}).getByRole("listitem").filter({hasText:"Medium Heineken"});
+  const field=priceItem.getByRole("textbox",{name:/^New crate price \(₦\).*Medium Heineken/});
   if (!(await field.isVisible())) await priceItem.locator("summary").click();
   await field.fill("19000");
   await priceItem.getByRole("button",{name:"Save price",exact:true}).click();

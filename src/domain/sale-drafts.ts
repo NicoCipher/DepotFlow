@@ -4,23 +4,16 @@ import type { SaleTenderMethod } from "./sale-tenders.ts";
 import {
   emptySaleDraft,
   readSaleDraft,
+  readDraftBareCrates,
   changeSaleCustomer,
   type SaleDraft,
 } from "./sale-builder.ts";
-const extraEmptiesRequestVersion = "extra-empties-v1" as const;
-type SaveRequestKind = "ordinary" | typeof extraEmptiesRequestVersion;
-export const unsupportedSaleRecoveryMessage =
-  "This screen can’t verify the original sale yet. Leave the sale open and don’t record it again.";
-export type PendingSaleRoute = { kind: SaveRequestKind; requestId: string } | { kind: "blocked" };
-
 export type StoredSaleDraft = {
   id: string;
   draft: SaleDraft;
   pausedAt: string | null;
   resumedAt?: string | null;
   saveUncertain?: boolean;
-  /** Persist only a discriminator, never the reviewed receipt or customer data. */
-  saveRequestKind?: typeof extraEmptiesRequestVersion | "unsupported";
 };
 export type SaleDrafts = {
   version: 2;
@@ -35,19 +28,6 @@ export const emptySaleDrafts: SaleDrafts = {
 
 export const isSaleRequestId = isUuid;
 
-export function pendingSaleRoute(entry: StoredSaleDraft | null): PendingSaleRoute | null {
-  if (!entry || (entry.saveUncertain !== true && entry.saveRequestKind === undefined)) return null;
-  if (!isSaleRequestId(entry.id) || entry.saveRequestKind === "unsupported" || entry.saveUncertain !== true)
-    return { kind: "blocked" };
-  return { kind: entry.saveRequestKind === extraEmptiesRequestVersion ? extraEmptiesRequestVersion : "ordinary", requestId: entry.id };
-}
-
-function restoreSaveState(entry: StoredSaleDraft): Pick<StoredSaleDraft,"saveUncertain"|"saveRequestKind"> {
-  const kind = entry.saveRequestKind === extraEmptiesRequestVersion && entry.saveUncertain === true
-    ? extraEmptiesRequestVersion : entry.saveRequestKind === undefined ? undefined : "unsupported";
-  return { saveUncertain: entry.saveUncertain === true || kind !== undefined, ...(kind ? {saveRequestKind: kind} : {}) };
-}
-
 export function replaceActiveSaleId(
   state: SaleDrafts,
   expectedId: string,
@@ -55,8 +35,6 @@ export function replaceActiveSaleId(
 ): SaleDrafts {
   if (state.active?.id !== expectedId)
     throw new Error("The active sale changed. Open it again before saving.");
-  if (state.active.saveRequestKind !== undefined)
-    throw new Error("Check the original sale request before replacing its ID.");
   if (!isSaleRequestId(requestId))
     throw new Error("Could not prepare this sale for saving.");
   if (state.paused.some((entry) => entry.id === requestId))
@@ -78,44 +56,35 @@ export function recoverConfirmedUnsavedSplit(
 ): SaleDrafts {
   if (state.active?.id !== expectedId || state.active.saveUncertain !== true)
     throw new Error("The active sale changed. Check Sale again before editing.");
-  if (state.active.saveRequestKind === "unsupported")
-    throw new Error("This request cannot be closed by this version of checkout.");
   if (!isSaleRequestId(expectedId) || !isSaleRequestId(newId) ||
       newId === expectedId || state.paused.some((entry) => entry.id === newId))
     throw new Error("Could not prepare a new sale request ID.");
-  const active: StoredSaleDraft = {
-    ...state.active, id: newId, saveUncertain: false,
-    draft: { ...state.active.draft, step: "payment" },
+  return {
+    ...state,
+    active: {
+      ...state.active,
+      id: newId,
+      saveUncertain: false,
+      draft: { ...state.active.draft, step: "payment" },
+    },
   };
-  delete active.saveRequestKind;
-  return { ...state, active };
 }
 
 export function setActiveSaleSaveUncertain(
   state: SaleDrafts,
   expectedId: string,
   saveUncertain: boolean,
-  requestKind?: SaveRequestKind,
 ): SaleDrafts {
   if (state.active?.id !== expectedId)
     throw new Error("The active sale changed. Open it again before saving.");
-  const current = pendingSaleRoute(state.active);
-  if (current?.kind === "blocked" ||
-      (saveUncertain && requestKind !== undefined && current && requestKind !== current.kind))
-    throw new Error("Check the original sale request before changing how it is recorded.");
-  if (saveUncertain && requestKind === extraEmptiesRequestVersion && !isSaleRequestId(expectedId))
-    throw new Error("Could not prepare this sale for saving.");
-  const kind = requestKind ?? current?.kind;
-  if (!saveUncertain && current?.kind === extraEmptiesRequestVersion)
-    throw new Error("Check and close the original request before editing this sale.");
-  const active = { ...state.active, saveUncertain };
-  if (saveUncertain && kind === extraEmptiesRequestVersion) active.saveRequestKind = extraEmptiesRequestVersion;
-  else delete active.saveRequestKind;
-  return { ...state, active };
+  return {
+    ...state,
+    active: { ...state.active, saveUncertain },
+  };
 }
 
 export function hasSaleWork(draft: SaleDraft) {
-  return Boolean(draft.customerId || draft.lines.length);
+  return Boolean(draft.customerId || draft.lines.length || draft.bareCrates !== undefined);
 }
 export function readSaleDrafts(raw: string | null): SaleDrafts {
   try {
@@ -144,13 +113,13 @@ export function readSaleDrafts(raw: string | null): SaleDrafts {
       active: data.active
         ? {
             ...data.active,
-            ...restoreSaveState(data.active),
+            saveUncertain: data.active.saveUncertain === true,
             draft: cleanDraft(data.active.draft),
           }
         : null,
       paused: data.paused.map((entry: StoredSaleDraft) => ({
         ...entry,
-        ...restoreSaveState(entry),
+        saveUncertain: entry.saveUncertain === true,
         draft: cleanDraft(entry.draft),
       })),
     };
@@ -164,6 +133,7 @@ function cleanDraft(draft: SaleDraft): SaleDraft {
   // predate the separate previous-debt payment field.
   return {
     ...draft,
+    ...(draft.bareCrates!==undefined?{bareCrates:readDraftBareCrates(draft.bareCrates)}:{}),
     oldDebtPaid: typeof draft.oldDebtPaid === "string" ? draft.oldDebtPaid : "0",
     paymentMode: draft.paymentMode === "split" ? "split" : draft.paymentMode === "multi" ? "multi" : "single",
     multiMethods: Array.isArray(draft.multiMethods) && draft.multiMethods.length <= 3 &&
@@ -187,13 +157,16 @@ export function updateActiveSale(
 ): SaleDrafts {
   if ((state.active?.id ?? null) !== expectedId)
     throw new Error("The active sale changed. Open it again before editing.");
+  if (state.active?.draft.bareCrates!==undefined &&
+      (state.active.saveUncertain || (patch.customerId!==undefined && patch.customerId!==state.active.draft.customerId)))
+    throw new Error("The active sale has extra empty crates. Review those crates before changing the customer or sale.");
   return {
     ...state,
     active: {
       id: expectedId ?? newId,
       pausedAt: null,
       resumedAt: state.active?.resumedAt ?? null,
-      ...(state.active ? restoreSaveState(state.active) : {saveUncertain: false}),
+      saveUncertain: state.active?.saveUncertain ?? false,
       draft: cleanDraft({
         ...(state.active?.draft ?? emptySaleDraft),
         ...patch,

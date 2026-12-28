@@ -5,7 +5,7 @@ import type { SaleCatalog, SaleDraft } from "./sale-builder.ts";
 type Scope = { depotId: string; customerId: string };
 type Identity = { kind: "crate" | "bottle"; type: string };
 type Piece = Identity & { quantity: number };
-type Debt = Scope & Identity & { outstanding: number };
+type Debt = Scope & Identity & { outstanding: number; reserved: number };
 type Decision = Piece & (
   | { disposition: "hold" | "unallocated" }
   | { disposition: "older_debt"; expectedOutstanding: number }
@@ -59,7 +59,8 @@ export function planCheckoutExtraEmpties(
   const byType = new Map<string, Debt>();
   for (const debt of earlierDebts) {
     if (debt.depotId !== scope.depotId || debt.customerId !== scope.customerId ||
-        !validQty(debt.outstanding))
+        !validQty(debt.outstanding) || !Number.isInteger(debt.reserved) ||
+        debt.reserved < 0 || debt.reserved > debt.outstanding)
       throw new Error("Earlier empties owed could not be confirmed.");
     const piece = key(debt);
     if (byType.has(piece)) throw new Error("Earlier empties owed could not be confirmed.");
@@ -82,10 +83,13 @@ export function planCheckoutExtraEmpties(
       if (!debt || debt.outstanding !== decision.expectedOutstanding ||
           decision.quantity > debt.outstanding)
         throw new Error("Earlier empties owed changed or use a different physical type.");
+      if (decision.quantity > debt.outstanding - debt.reserved)
+        throw new Error("Check the original deposit receipt for these empties.");
       olderCredits.push({ ...fields, disposition: "older_debt",
         expectedOutstanding: debt.outstanding });
       operation = JSON.stringify(["older_debt", piece]);
     } else if (decision.disposition === "hold" || decision.disposition === "unallocated") {
+      if (decision.quantity > 999999999) throw new Error("Check the number of held empties.");
       quarantined.push({ ...fields, disposition: decision.disposition });
       operation = JSON.stringify([decision.disposition, piece]);
     } else {
@@ -117,8 +121,26 @@ export function partitionCheckoutExtraEmpties(
   unmatched: Pick<EmptiesMatchResult, "unmatchedCrates" | "unmatchedBottles">,
   decisions: readonly Decision[],
   earlierDebts: readonly Debt[],
+  existingChoices: EmptiesMatchResult["decisions"] = [],
 ) {
   const extra = planCheckoutExtraEmpties(scope, unmatched, decisions, earlierDebts);
+  // The matcher removes both Accept and Hold choices from unmatched counts.
+  // Only accepted replacements may stay in the ordinary stock return.
+  // Validate the new decisions first so the same piece cannot be credited twice.
+  for (const choice of existingChoices) {
+    if (choice.decision !== "hold") continue;
+    const piece = { kind: choice.kind, type: choice.returnedType };
+    const quantity = Number(choice.quantity);
+    const id = key(piece);
+    const held = extra.quarantined.find(item => item.disposition === "hold" && key(item) === id);
+    if (!validQty(quantity) || quantity + (held?.quantity ?? 0) > 999999999)
+      throw new Error("Check the number of held empties.");
+    if (held) held.quantity += quantity;
+    else extra.quarantined.push({ ...scope, ...piece, disposition: "hold", quantity });
+  }
+  if (extra.quarantined.length + extra.olderCredits.length > 100)
+    throw new Error("Review a smaller group of empties.");
+  extra.quarantined.sort((a, b) => compare(key(a), key(b)) || compare(a.disposition, b.disposition));
   const remaining = new Map<string, Piece>();
   function put(piece: Piece) {
     const id = key(piece);
@@ -160,7 +182,7 @@ export function prepareCheckoutExtraEmptyInput(
     throw new Error("The customer changed; review the empty returns again.");
   const match = matchSaleEmpties(draft, catalogue);
   const actual = actualSaleEmpties(draft, catalogue);
-  const plan = partitionCheckoutExtraEmpties(scope, actual, match, decisions, earlierDebts);
+  const plan = partitionCheckoutExtraEmpties(scope, actual, match, decisions, earlierDebts, match.decisions);
   return {
     currentReturns: plan.currentReturns,
     held: plan.quarantined.map(({ kind, type, quantity, disposition }) => ({

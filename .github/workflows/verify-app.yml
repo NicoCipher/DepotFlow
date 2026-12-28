@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "src/**"
+      - "validation/phone_alerts_v1/transport/private-launch/**"
       - "public/icons/depotflow*"
       - "scripts/probe-hosted-auth-signup*.mjs"
       - "scripts/compare-pg17-schema*.mjs"
@@ -50,6 +51,12 @@ jobs:
 
       - name: Repeat purchase server action contract (no network)
         run: node --experimental-strip-types --test scripts/test-medium-repeat-action.test.mjs
+
+      - name: Check private preview launcher without opening a Codespace
+        run: |
+          bash -n validation/phone_alerts_v1/transport/private-launch/launch-codespace-setup.sh validation/phone_alerts_v1/transport/private-launch/prepare-isolated-preview-db.sh
+          node --check validation/phone_alerts_v1/transport/private-launch/codespace-setup-entry.mjs
+          node --test validation/phone_alerts_v1/transport/private-launch/*.test.mjs
 
       - name: Typecheck
         run: npm run typecheck

@@ -12,6 +12,7 @@ declare
   v_type text;
   v_before integer;
   v_count integer;
+  v_reserved bigint;
   v_plan jsonb := '[]'::jsonb;
 begin
   if v_actor is null or p_request_id is null or not exists (
@@ -83,6 +84,11 @@ begin
     end if;
     if v_before is distinct from (v_item->>'expectedOutstanding')::int
     then raise exception 'Previous empties owed changed; review the sale again' using errcode='40001'; end if;
+    -- A deposit is resolved only through its original receipt. Recheck after
+    -- locking the exact older balance, independently of the preview.
+    v_reserved := private.deposit_reserved_empty_units(p_business_id,p_customer_id,v_kind,v_type);
+    if v_reserved is null or v_reserved < 0 or v_count > v_before - v_reserved
+    then raise exception 'Check the original deposit receipt for these empties' using errcode='40001'; end if;
     v_plan := v_plan || jsonb_build_array(jsonb_build_object('kind',v_kind,'type',v_type,
       'before',v_before,'credited',v_count,'remainingBeforeTodaySale',v_before-v_count));
   end loop;

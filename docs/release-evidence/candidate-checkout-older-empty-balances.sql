@@ -28,7 +28,8 @@ begin
 
   select coalesce(jsonb_agg(jsonb_build_object(
       'depotId',p_business_id,'customerId',p_customer_id,
-      'kind',balance.kind,'type',balance.type,'outstanding',balance.quantity)
+      'kind',balance.kind,'type',balance.type,'outstanding',balance.quantity,
+      'reserved',private.deposit_reserved_empty_units(p_business_id,p_customer_id,balance.kind,balance.type))
       order by balance.kind,balance.type),'[]'::jsonb)
     into v_balances
   from (

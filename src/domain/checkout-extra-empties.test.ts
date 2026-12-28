@@ -7,7 +7,7 @@ const scope = { depotId: id("11"), customerId: id("12") };
 const crate = { kind: "crate" as const, type: id("21"), quantity: 1 };
 const bottles = { kind: "bottle" as const, type: "Goldberg 60cl", quantity: 2 };
 const extras = { unmatchedCrates: { [crate.type]: 1 }, unmatchedBottles: { [bottles.type]: 2 } };
-const oldNB = { ...scope, kind: crate.kind, type: crate.type, outstanding: 3 };
+const oldNB = { ...scope, kind: crate.kind, type: crate.type, outstanding: 3, reserved: 0 };
 const hold = { ...bottles, disposition: "hold" as const };
 const older = { ...crate, disposition: "older_debt" as const, expectedOutstanding: 3 };
 const unallocated = { ...crate, disposition: "unallocated" as const };
@@ -32,7 +32,7 @@ test("stale quantity, foreign balance, exact bottle mismatch and double disposit
     [{ ...oldNB, customerId: id("13") }]), /could not be confirmed/);
   assert.throws(() => planCheckoutExtraEmpties(scope, extras, [hold, older],
     [{ ...oldNB, depotId: id("14") }]), /could not be confirmed/);
-  const castle = { ...scope, kind: "bottle" as const, type: "Castle Lite", outstanding: 2 };
+  const castle = { ...scope, kind: "bottle" as const, type: "Castle Lite", outstanding: 2, reserved: 0 };
   assert.throws(() => planCheckoutExtraEmpties(scope, extras, [
     { ...bottles, disposition: "older_debt", expectedOutstanding: 2 }, unallocated,
   ], [castle]), /different physical type/);
@@ -66,4 +66,15 @@ test("actual returns are conserved without counting extras again in today's sale
     [hold, older], [oldNB]), /exceed the physical/);
   assert.throws(() => partitionCheckoutExtraEmpties(scope, { ...viewed, crates: [...viewed.crates, ...viewed.crates] },
     extras, [hold, older], [oldNB]), /physical return counts/);
+});
+
+test("ordinary older credits cannot consume the portion protected by a refundable deposit", () => {
+  const debt = { ...oldNB, reserved: 2 };
+  assert.equal(planCheckoutExtraEmpties(scope, extras, [hold, older], [debt]).olderCredits.length, 1);
+  assert.throws(() => planCheckoutExtraEmpties(scope, extras, [hold, older],
+    [{ ...debt, reserved: 3 }]), /deposit/);
+  for (const reserved of [-1, 4, 1.5, NaN]) {
+    assert.throws(() => planCheckoutExtraEmpties(scope, extras, [hold, older],
+      [{ ...debt, reserved }]), /could not be confirmed/);
+  }
 });
