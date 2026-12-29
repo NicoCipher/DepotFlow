@@ -14,10 +14,12 @@ export function CustomerMatchPanel({
   hrefFor: (id: string) => string;
 }) {
   if (!matches.length) return null;
-  return <section aria-label="Possible matches" className="space-y-1.5">
+  const exactMatch = matches.some(customer => !customer.close);
+  return <section aria-label="Possible matches" className={`space-y-2 ${exactMatch ? "rounded-xl border border-amber-200 bg-amber-50 p-2.5" : ""}`}>
     <p role="status" className="text-xs font-bold uppercase tracking-wide text-[var(--review-muted)]">
       {matches.length === 1 ? "Possible match" : "Possible matches"}
     </p>
+    {exactMatch && <p className="text-sm leading-5 text-amber-950">Use the existing account if this is the same customer.</p>}
     {matches.map(customer => {
       const label = <><span className="min-w-0 flex-1 break-words text-sm font-bold">{customer.name}
         {customer.phone && <span className="mt-0.5 block text-xs font-normal tabular-nums text-[var(--review-muted)]">{customer.phone}</span>}</span>
@@ -30,7 +32,7 @@ export function CustomerMatchPanel({
         className={style} onClick={() => onPick(customer.id)}>{label}</button> :
         <Link key={customer.id} data-customer-match-choice="" className={style} href={hrefFor(customer.id)}>{label}</Link>;
     })}
-    {matches.some(customer => !customer.close) && <label className="customer-match-confirm">
+    {exactMatch && <label className="customer-match-confirm">
       <input type="checkbox" checked={acknowledged} disabled={disabled}
         name="confirm_possible_duplicate" value="yes"
         onChange={event => onAcknowledge(event.currentTarget.checked)}/>
