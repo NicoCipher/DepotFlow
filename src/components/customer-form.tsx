@@ -1,5 +1,6 @@
 "use client";
 
+import { CustomerFieldError, CustomerFormNotice, focusFirstCustomerError, useCustomerErrorFocus } from "@/components/customer-form-feedback";
 import { CustomerContactPicker } from "@/components/customer-contact-picker";
 
 import Link from "next/link";
@@ -7,7 +8,7 @@ import { CheckoutCustomerField, quickCustomerInput } from "@/components/checkout
 import { CustomerIdentityFields } from "@/components/customer-identity-fields";
 import { CustomerMatchPanel } from "@/components/customer-match-panel";
 import { useCustomerMatchSuggestions } from "@/components/use-customer-match-suggestions";
-import { useActionState, useCallback, useEffect, useState } from "react";
+import { useActionState, useCallback, useEffect, useRef, useState } from "react";
 import {
   addCustomer,
   addCustomerForSale,
@@ -81,14 +82,18 @@ export function CustomerForm({
     },
     { values: initialValues, errors: {} } as CustomerFormState,
   );
-  const errors = { ...state.errors, ...clientErrors };
+  const formRef = useRef<HTMLFormElement>(null);
+  const serverErrors = changedSinceSubmit ? undefined : state.errors;
+  const errors = { ...serverErrors, ...clientErrors };
+  useCustomerErrorFocus(formRef, serverErrors, pending);
   const lookup = useCallback((form: FormData) =>
     addCustomer(id, { values: initialValues, errors: {} }, form), [id, initialValues]);
   const { suggestions, checking } = useCustomerMatchSuggestions(values.name, values.phone, !editing && !pending && !state.createdId, lookup, knownCustomers);
   const matches = pending ? undefined : (!changedSinceSubmit ? state.possibleMatches : undefined) ?? suggestions;
   const hasExactMatch = matches?.some(customer => !customer.close) ?? false;
   function changeField(field: keyof CustomerValues, value: string) {
-    setValues({ ...values, [field]: value });
+    setValues(previous => ({ ...previous, [field]: value }));
+    setClientErrors(previous => ({ ...previous, [field]: undefined }));
     setAcknowledged(false);
     setChangedSinceSubmit(true);
   }
@@ -106,6 +111,8 @@ export function CustomerForm({
 
   return (
     <form
+      ref={formRef}
+      noValidate
       action={action}
       className={quickCheckout ? "mx-auto w-full space-y-2.5 pb-3" : editing ? "mt-7 space-y-5" : "mt-4 space-y-3.5 pb-[var(--customer-keyboard-space,0px)]"}
       onSubmit={(event) => {
@@ -113,17 +120,18 @@ export function CustomerForm({
           event.preventDefault();
           return;
         }
-        setChangedSinceSubmit(false);
+        if (state.createdId) return;
         const checked = validateCustomer(values, { phoneOptional });
         setClientErrors(checked.errors);
-        if (!checked.valid) event.preventDefault();
+        if (!checked.valid) {
+          event.preventDefault();
+          setChangedSinceSubmit(true);
+          focusFirstCustomerError(event.currentTarget, checked.errors);
+          return;
+        }
+        setChangedSinceSubmit(false);
       }}
     >
-      {state.message && (
-        <p role="alert" className="text-red-800">
-          {state.message}
-        </p>
-      )}
       {(() => {
         const fields = [
           ["name", "Name", 120, true, "name"],
@@ -168,21 +176,10 @@ export function CustomerForm({
               readOnly={pending || Boolean(state.createdId)}
               aria-invalid={Boolean(errors[field])}
               aria-describedby={errors[field] ? `${field}-error` : undefined}
-              onChange={(e) => {
-                changeField(field, e.target.value);
-                setClientErrors({ ...clientErrors, [field]: undefined });
-              }}
+              onChange={(e) => changeField(field, e.target.value)}
             />
           );
-          const feedback = errors[field] && (
-            <p
-              id={`${field}-error`}
-              role="alert"
-              className="mt-2 text-sm text-red-800"
-            >
-              {errors[field]}
-            </p>
-          );
+          const feedback = <CustomerFieldError id={`${field}-error`} message={errors[field]}/>;
           return quickCheckout
             ? <CheckoutCustomerField key={field} id={field} label={field==="phone" ? "Phone number" : "Customer name"} icon={field==="phone"?"phone":"person"} feedback={feedback}>{input}</CheckoutCustomerField>
             : <div key={field}><label htmlFor={field}>{label}</label>{input}{feedback}</div>;
@@ -208,7 +205,9 @@ export function CustomerForm({
           </details>}
         </>;
       })()}
-      {selectionError && <p role="alert" className="text-sm text-red-800">{selectionError}</p>}
+      {!pending && !changedSinceSubmit && state.message && !Object.values(errors).some(Boolean) &&
+        <CustomerFormNotice title={state.createdId ? "Customer saved" : "Couldn’t complete the save"} message={state.message}/>}
+      {selectionError && <CustomerFormNotice title="Can’t open this customer" message={selectionError}/>}
       <button className={hasExactMatch && !acknowledged ? "customer-save-waiting w-full" : quickCheckout ? "primary w-full !min-h-11 !py-1.5 text-sm" : "primary w-full"} disabled={pending || selecting || (hasExactMatch && !acknowledged)}>
         {pending
           ? "Saving…"

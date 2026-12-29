@@ -71,44 +71,77 @@ export default async function BusinessCustomersPage({
     .eq("business_id", businessId)
     .is("archived_at", null);
   if (search) request = request.or(customerSearchFilter(search));
-  const [result, canSell, customerLinkSchema, taskAccess, paymentAccess] = await Promise.all([
-    request.order("name", { ascending: true })
-      .order("id", { ascending: true }).range(offset, offset + pageSize - 1),
-    !isSetup && depotPageSalesAvailable(supabase, businessId),
-    supabase.from("walk_in_sale_customers").select("sale_id", { head: true }).eq("business_id", businessId).limit(1),
-    task === "receive-empties" ? customerEmptiesRpc(supabase)("can_record_customer_empty_intake", { p_business_id: businessId })
-      : task === "returns" ? readDepotPageReturnAccess(supabase, businessId) : null,
-    !isSetup && (!task || task === "record-payment") ? supabase.rpc("can_record_business_customer_payment", { p_business_id: businessId }) : null,
-  ]);
-  const access = task === "record-payment" ? paymentAccess : taskAccess;
-  const activeTask = access?.data === true && !access.error ? task : null;
-  if (result.error || !result.data || result.count === null ||
-      result.data.some((customer) => customer.business_id !== businessId)) {
-    throw new Error("Could not verify the selected depot's customers.");
-  }
-
+  // Reuse one permission result for the payment picker and the money read.
+  // Supabase builders are lazy thenables, so resolve this one exactly once.
+  const paymentRead = Promise.resolve(!isSetup && (!task || task === "record-payment")
+    ? supabase.rpc("can_record_business_customer_payment", { p_business_id: businessId }) : null);
+  const taskRead = task === "record-payment" ? paymentRead
+    : task === "receive-empties" ? customerEmptiesRpc(supabase)("can_record_customer_empty_intake", { p_business_id: businessId })
+    : task === "returns" ? readDepotPageReturnAccess(supabase, businessId) : null;
   const addedId = query.added === "1" && typeof query.customer === "string" && isUuid(query.customer)
     ? query.customer : null;
-  const created = addedId
-    ? await supabase.from("customers").select("id,name,business_id")
-        .eq("business_id", businessId).eq("id", addedId)
-        .is("archived_at", null).maybeSingle()
-    : null;
-  if (created?.error || (created?.data && created.data.business_id !== businessId)) {
-    throw new Error("Could not verify the recently saved customer.");
-  }
+  const openedId = query.opened === "1" && typeof query.customer === "string" && isUuid(query.customer)
+    ? query.customer : null;
 
-  const openedId=query.opened==="1" && typeof query.customer==="string" && isUuid(query.customer) ? query.customer : null;
-  const openingConfirmation=openedId ? await supabase.from("customer_opening_balances").select("customer_id")
-    .eq("business_id",businessId).eq("customer_id",openedId).maybeSingle() : null;
+  // Only verified customers can trigger balance reads. The sales shortcut and
+  // add-customer schema check are independent and can finish alongside them.
+  const directoryRead = Promise.all([
+    request.order("name", { ascending: true })
+      .order("id", { ascending: true }).range(offset, offset + pageSize - 1),
+    taskRead,
+  ]).then(async ([result, access]) => {
+    if (result.error || !result.data || result.count === null ||
+        result.data.some((customer) => customer.business_id !== businessId)) {
+      throw new Error("Could not verify the selected depot's customers.");
+    }
+    const created = addedId
+      ? await supabase.from("customers").select("id,name,business_id")
+          .eq("business_id", businessId).eq("id", addedId)
+          .is("archived_at", null).maybeSingle()
+      : null;
+    if (created?.error || (created?.data && created.data.business_id !== businessId)) {
+      throw new Error("Could not verify the recently saved customer.");
+    }
+
+    const activeTask = access?.data === true && !access.error ? task : null;
+    const ids = result.data.map(customer => customer.id);
+    const showCardBalances = !isSetup && !activeTask && ids.length > 0;
+    const showMoney = (showCardBalances || activeTask === "record-payment") && ids.length > 0;
+    const [openingConfirmation, balances, amounts, crateRows, bottleRows] = await Promise.all([
+      openedId ? supabase.from("customer_opening_balances").select("customer_id")
+        .eq("business_id", businessId).eq("customer_id", openedId).maybeSingle() : null,
+      isSetup && ids.length > 0 ? supabase.from("customer_opening_balances")
+        .select("customer_id").eq("business_id", businessId).in("customer_id", ids) : null,
+      paymentRead.then(paymentAccess => showMoney && paymentAccess?.data === true && !paymentAccess.error
+        ? supabase.from("money_owed").select("amount,business_id,customer_id")
+          .eq("business_id", businessId).in("customer_id", ids) : null),
+      showCardBalances ? supabase.from("crate_obligations")
+        .select("business_id,customer_id,quantity", { count: "exact" })
+        .filter("business_id", "eq", businessId).in("customer_id", ids).gt("quantity", 0).limit(500) : null,
+      showCardBalances ? supabase.from("bottle_obligations")
+        .select("business_id,customer_id,quantity", { count: "exact" })
+        .filter("business_id", "eq", businessId).in("customer_id", ids).gt("quantity", 0).limit(500) : null,
+    ]);
+    return {
+      result: { data: result.data, count: result.count }, activeTask, ids, showCardBalances,
+      created, openingConfirmation, balances, amounts, crateRows, bottleRows,
+    };
+  });
+  const [directory, canSell, customerLinkSchema] = await Promise.all([
+    directoryRead,
+    !isSetup && depotPageSalesAvailable(supabase, businessId),
+    supabase.from("walk_in_sale_customers").select("sale_id", { head: true }).eq("business_id", businessId).limit(1),
+    // Observe early payment failures even if customer validation rejects.
+    paymentRead,
+  ]);
+  const { result, activeTask, ids, showCardBalances, created, openingConfirmation,
+    balances, amounts, crateRows, bottleRows } = directory;
   const total = result.count;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const base=`/businesses/${businessId}`;
   const list=base+"/customers";
   const clearSearch = task ? `${list}?task=${task}` : list;
   const newCustomerRequestId=randomUUID();
-  const balances=isSetup&&result.data.length>0 ? await supabase.from("customer_opening_balances")
-    .select("customer_id").eq("business_id",businessId).in("customer_id",result.data.map(c=>c.id)) : null;
   const recorded=balances&&!balances.error ? new Set(balances.data?.map(b=>b.customer_id)??[]) : null;
   const notices = <>
       {task && !activeTask && <p role="status" className="rounded-xl bg-stone-100 p-3 text-sm text-stone-700">This action isn’t available right now. You can still view customer accounts.</p>}
@@ -128,20 +161,6 @@ export default async function BusinessCustomersPage({
       )}
   </>;
   if(!isSetup){
-    const canReadMoney=paymentAccess?.data===true && !paymentAccess.error;
-    const ids=result.data.map(customer=>customer.id);
-    const showCardBalances = !activeTask && ids.length > 0;
-    const showMoney = (showCardBalances || activeTask === "record-payment") && ids.length > 0;
-    const [amounts, crateRows, bottleRows] = await Promise.all([
-      canReadMoney && showMoney ? supabase.from("money_owed")
-        .select("amount,business_id,customer_id").eq("business_id",businessId).in("customer_id",ids) : null,
-      showCardBalances ? supabase.from("crate_obligations")
-        .select("business_id,customer_id,quantity", { count: "exact" })
-        .filter("business_id", "eq", businessId).in("customer_id", ids).gt("quantity", 0).limit(500) : null,
-      showCardBalances ? supabase.from("bottle_obligations")
-        .select("business_id,customer_id,quantity", { count: "exact" })
-        .filter("business_id", "eq", businessId).in("customer_id", ids).gt("quantity", 0).limit(500) : null,
-    ]);
     const crateBalances = crateRows ? readDirectoryObligations(businessId, ids, crateRows) : null;
     const bottleBalances = bottleRows ? readDirectoryObligations(businessId, ids, bottleRows) : null;
     const verified=amounts && !amounts.error && amounts.data.every(row=>row.business_id===businessId && ids.includes(row.customer_id));
