@@ -9,6 +9,7 @@
       "fix/checkout-existing-crate-balance": false,
       "sage/depot-sale-customer-account-link": false,
       "chore/remove-unused-list-components": false,
+      "sage/depotflow-customers-runtime-performance-20261211": false,
       "chore/remove-unused-empties-code": false,
       "chore/remove-unused-starter-icons": false,
       "fix/customer-money-position": false,
