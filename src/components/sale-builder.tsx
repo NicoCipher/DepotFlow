@@ -1,6 +1,7 @@
 "use client";
 import { CheckoutBareCratePicker } from "./checkout-bare-crate-picker";
 import { issuedCrateReviewIssue } from "@/domain/depot-issued-crate-review-policy";
+import { isUuid } from "@/domain/ids";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import { SetupNewCustomerForm } from "@/components/setup-new-customer-form";
 import { WALK_IN, walkInPaymentMessage } from "@/domain/walk-in-sale";
@@ -173,7 +174,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const keepSaleButton = useRef<HTMLButtonElement>(null);
   const cancelSaleButton = useRef<HTMLButtonElement>(null);
   const [sessionExpired, setSessionExpired] = useState(false);
-  const [recoveredReceipt, setRecoveredReceipt] = useState<RecoveredCheckoutSale | null>(null);
+  const [recoveredReceipt, setRecoveredReceipt] = useState<(RecoveredCheckoutSale & { customerId?: string }) | null>(null);
   const [depotDepositMethod,setDepotDepositMethod]=useState<DrinkMethod|"">("");
   const [checkedDepotDeposit,setCheckedDepotDeposit]=useState<string|null>(null);
   const [saved, setSaved] = useState<{
@@ -1036,6 +1037,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
           <div className="flex justify-between gap-3"><dt>Empty crate taken</dt><dd>1 × {recoveredReceipt.confirmedCrateAndChange.pocketCount}-pocket</dd></div>
         </dl>}
         <Link className="primary flex min-h-11 w-full" href={links.receipt(recoveredReceipt.saleId)}>{recoveredReceipt.newlySaved?"View receipt":"View original receipt"}</Link>
+        {recoveredReceipt.customerId && <Link className="secondary flex min-h-11 w-full" href={links.customer(recoveredReceipt.customerId)}>View customer</Link>}
         <button className="secondary min-h-11 w-full" type="button" onClick={()=>setRecoveredReceipt(null)}>Back to checkout</button>
       </section>
     );
@@ -1202,7 +1204,12 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                   }
 
                   if ("recovered" in response && response.recovered) {
-                    setRecoveredReceipt(response.recovered);
+                    // Only a fresh named depot save confirms the submitted customer.
+                    // A recovered request may no longer match the local draft.
+                    const customerId = scope.kind === "depot" && !saveUncertain && !walkIn &&
+                      "newlySaved" in response.recovered && response.recovered.newlySaved &&
+                      isUuid(draft.customerId) ? draft.customerId : undefined;
+                    setRecoveredReceipt({ ...response.recovered, customerId });
                     // If the browser cannot clear local storage, the original
                     // receipt is still available; the request stays locked.
                     if (!(await sales.complete(requestId))) setMessage(sales.error || saleSaveUncertainMessage);

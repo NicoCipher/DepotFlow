@@ -1,5 +1,6 @@
 "use client";
 
+import { CustomerFormNotice } from "@/components/customer-form-feedback";
 import { CustomerContactPicker } from "@/components/customer-contact-picker";
 
 import { useActionState, useState } from "react";
@@ -11,6 +12,7 @@ export function CustomerLinkForm({ businessId, saleId, requestId, matches }: {
   businessId: string; saleId: string; requestId: string; matches: Choice[];
 }) {
   const [message, action, pending] = useActionState(linkWalkInCustomer, "");
+  const [attempt, setAttempt] = useState<"existing" | "new">();
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const scope = <>
@@ -18,9 +20,9 @@ export function CustomerLinkForm({ businessId, saleId, requestId, matches }: {
     <input type="hidden" name="saleId" value={saleId} />
     <input type="hidden" name="requestId" value={requestId} />
   </>;
+  const feedback = !pending && message && <CustomerFormNotice title="Couldn’t link the customer" message={message}/>;
   return <div className="space-y-3">
-    {message && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">{message}</p>}
-    {matches.length > 0 && <form action={action}>
+    {matches.length > 0 && <form action={action} onSubmit={() => setAttempt("existing")}>
       {scope}
       <fieldset disabled={pending} className="space-y-3 rounded-2xl border border-[var(--rule)] p-4">
         <legend className="px-1 text-sm font-bold">Matching customers</legend>
@@ -30,12 +32,13 @@ export function CustomerLinkForm({ businessId, saleId, requestId, matches }: {
             {customer.name}{customer.phone && <span className="block text-xs font-normal">{customer.phone}</span>}
           </span>
         </label>)}
-        <button type="submit" className="primary min-h-12 w-full">{pending ? "Saving…" : "Link customer"}</button>
+        {attempt === "existing" && feedback}
+        <button type="submit" className="primary min-h-12 w-full">{pending && attempt === "existing" ? "Saving…" : "Link customer"}</button>
       </fieldset>
     </form>}
     <details className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] p-4">
       <summary className="cursor-pointer py-2 font-extrabold">Add a new customer</summary>
-      <form action={action}>
+      <form action={action} onSubmit={() => setAttempt("new")}>
         {scope}
         <fieldset disabled={pending} className="mt-3 space-y-4">
           <CustomerContactPicker disabled={pending} onContact={details => {
@@ -48,7 +51,8 @@ export function CustomerLinkForm({ businessId, saleId, requestId, matches }: {
           <label className="block text-sm font-semibold">Phone number (optional)
             <input name="phone" value={phone} onChange={event => setPhone(event.target.value)} type="tel" maxLength={40} autoComplete="tel" className="mt-1 min-h-12 w-full" />
           </label>
-          <button type="submit" className="primary min-h-12 w-full">{pending ? "Saving…" : "Add and link customer"}</button>
+          {attempt === "new" && feedback}
+          <button type="submit" className="primary min-h-12 w-full">{pending && attempt === "new" ? "Saving…" : "Add and link customer"}</button>
         </fieldset>
       </form>
     </details>
