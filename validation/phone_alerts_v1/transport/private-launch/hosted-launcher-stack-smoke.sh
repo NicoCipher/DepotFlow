@@ -14,7 +14,9 @@ network_name=depotflow-private-android-setup-network
 network_created=false
 stack_started=false
 scope="$private_root/lease.json"
-jq -n --argjson until "$(( ($(date +%s)+1200)*1000 ))" '{pin:{until:$until}}' > "$scope"
+fixture_space=disposable-status-fixture
+jq -n --arg name "$fixture_space" --argjson until "$(( ($(date +%s)+1200)*1000 ))" \
+  '{pin:{kind:"setup-only",name:$name,until:$until}}' > "$scope"
 cleanup() {
   if $stack_started; then timeout 60s bash -c '
     cd "$1/stack" && env -i PATH="$2" HOME="$1/home" CI=1 \
@@ -34,8 +36,19 @@ prove_port() {
 }
 disposable_preset
 start_disposable_db
-stack_cli status -o env > "$private_root/observed-status.env"
-grep -qx 'API_URL="http://127.0.0.1:54321"' "$private_root/observed-status.env"
-grep -qx 'DB_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres"' "$private_root/observed-status.env"
+# Same pinned producer/pipe as the launcher, on the real disposable CLI
+# status. Do not store raw CLI output or print any connection credential.
+status="$private_root/observed-status.env"
+stack_cli status -o env 2>/dev/null |
+  node "$workspace/codespace-setup-entry.mjs" capture-status "$scope" "$fixture_space" "$status" \
+    4>"$private_root/diagnostic"
+test "$(stat -c '%a:%u' "$status")" = "600:$(id -u)"
+test "$(wc -l < "$status")" = "4"
+grep -qx 'API_URL="http://127.0.0.1:54321"' "$status"
+grep -qx 'DB_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres"' "$status"
+grep -qxE 'PUBLISHABLE_KEY="sb_publishable_[A-Za-z0-9_-]+"' "$status"
+grep -qxE 'SECRET_KEY="sb_secret_[A-Za-z0-9_-]+"' "$status"
+test ! -e "$status.pending"
+test ! -s "$private_root/diagnostic"
 test "$(psql_local -c "select (to_regclass('private.business_memberships') is not null)::text")" = true
-echo 'PASS: disposable launcher stack booted; every published service binds only to loopback; no hosted connection.'
+echo 'PASS: real disposable Supabase status used the canonical private handoff; every published service binds only to loopback; no hosted connection.'

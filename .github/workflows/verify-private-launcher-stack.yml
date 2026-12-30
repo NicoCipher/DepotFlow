@@ -8,6 +8,7 @@ permissions:
   contents: read
 jobs:
   isolated-setup-stack:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -16,8 +17,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Check out the exact reviewed launcher under test
+        uses: actions/checkout@v4
+        with:
+          ref: bf0c9983576c6c2c6d0bb57fa9abaed63b5eb0ad
+          path: launcher-under-test
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Start and verify isolated loopback stack
-        run: bash validation/phone_alerts_v1/transport/private-launch/hosted-launcher-stack-smoke.sh
+      - name: Prove exact launcher through a signed loopback render
+        env:
+          DEPOTFLOW_LAUNCH_PROOF_SHA: bf0c9983576c6c2c6d0bb57fa9abaed63b5eb0ad
+        run: node validation/phone_alerts_v1/transport/private-launch/hosted-signed-launcher-smoke.mjs
