@@ -22,6 +22,7 @@
       "feat/five-naira-checkout-rounding": false,
       "test/five-naira-cutover-recovery": false,
       "fix/customer-known-gross-debt": false,
+      "cipher/checkout-extra-empty-disposition": false,
       "cipher/depotflow-sentry-server-dec25": false,
       "fix/node-only-monitoring-import": false,
       "cipher/depotflow-sentry-backpressure-dec25": false,
