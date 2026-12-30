@@ -5,6 +5,7 @@
   ],
   "git": {
     "deploymentEnabled": {
+      "feat/business-analytics-financial-metrics": false,
       "fix/checkout-crate-change": false,
       "fix/checkout-existing-crate-balance": false,
       "sage/depot-sale-customer-account-link": false,
