@@ -18,6 +18,7 @@
       "fix/customer-error-ui": false,
       "fix/checkout-multiple-outgoing-crates": false,
       "fix/checkout-bare-crate-picker": false,
+      "review/count-activity-opening-provenance-20261215": false,
       "test/signed-pos-receipt-pairs": false,
       "feat/five-naira-checkout-rounding": false,
       "test/five-naira-cutover-recovery": false,
