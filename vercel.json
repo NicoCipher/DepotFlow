@@ -13,6 +13,7 @@
       "chore/remove-unused-empties-code": false,
       "fix/sales-error-ui": false,
       "chore/remove-unused-starter-icons": false,
+      "sage/owner-auth-delivery-runbook-2026-12-03": false,
       "fix/customer-money-position": false,
       "fix/customer-error-ui": false,
       "fix/checkout-multiple-outgoing-crates": false,
