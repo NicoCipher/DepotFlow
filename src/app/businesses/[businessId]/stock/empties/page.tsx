@@ -9,6 +9,8 @@ import { getDepotPageSession } from "@/lib/businesses/depot-page-session";
 import { readBreweryEmptyDetails } from "@/lib/depot/on-hand-empties";
 import { brewerySurplusRpc } from "@/lib/depot/brewery-surplus-empty-stock";
 import { BrewerySurplusForm } from "./surplus-form";
+import { ownerEmptySetsRpc } from "@/lib/depot/owner-empty-set-assembly";
+import { PackingRecoveryLink } from "./packing-recovery-link";
 
 export default async function StockEmptiesPage({ params, searchParams }: {
   params: Promise<{ businessId: string }>; searchParams: Promise<{ page?: string | string[] }>;
@@ -19,17 +21,29 @@ export default async function StockEmptiesPage({ params, searchParams }: {
   if (!isUuid(businessId)) notFound();
   const { supabase, user, authError } = await getDepotPageSession();
   if (!user || authError) notFound();
-  const [{ data, error }, intakeAccess] = await Promise.all([
+  const [{ data, error }, intakeAccess, packingOptions] = await Promise.all([
     brewerySurplusRpc(supabase)("owner_brewery_surplus_empty_stock", {
       p_business_id: businessId, p_include_returns: true, p_offset: (page - 1) * 20,
     }),
     customerEmptiesRpc(supabase)("can_record_customer_empty_intake", { p_business_id: businessId }),
+    ownerEmptySetsRpc(supabase)("list_owner_empty_set_assembly_options",{p_business:businessId}),
   ]);
   const snapshot = error ? null : parseBrewerySurplusRead(data);
   if (!snapshot) notFound();
 
   const details = await readBreweryEmptyDetails(supabase, businessId);
+  const packingLinks=new Map<string,string>();
+  if (!packingOptions.error && Array.isArray(packingOptions.data)) {
+    const repeated=new Set<string>();
+    for (const row of packingOptions.data as unknown[]) {
+      if (typeof row!=="object" || row===null || !("productId" in row) || typeof row.productId!=="string" || !isUuid(row.productId)
+        || !("bottleType" in row) || typeof row.bottleType!=="string" || !row.bottleType.trim() || repeated.has(row.bottleType)) continue;
+      if (packingLinks.has(row.bottleType)) { packingLinks.delete(row.bottleType); repeated.add(row.bottleType); }
+      else packingLinks.set(row.bottleType,`${href}/pack/${row.productId}`);
+    }
+  }
   return <DepotEmptyStockHeader details={details} stockHref={`/businesses/${businessId}/stock`} totals={snapshot.totals}
+    packingLinks={packingLinks} packingRecovery={<PackingRecoveryLink actor={user.id} businessId={businessId} />}
     customerReturnsHref={!intakeAccess.error && intakeAccess.data === true
       ? depotStockLinks(`/businesses/${businessId}`).receiveEmpties : undefined} hasSavedReturns={snapshot.returns.length>0} openSavedReturns={page > 1}>
     <section className="space-y-2" aria-labelledby="add-leftover-sets">
