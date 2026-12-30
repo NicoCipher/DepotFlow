@@ -11,6 +11,7 @@
       "chore/remove-unused-list-components": false,
       "sage/depotflow-customers-runtime-performance-20261211": false,
       "chore/remove-unused-empties-code": false,
+      "fix/sales-error-ui": false,
       "chore/remove-unused-starter-icons": false,
       "fix/customer-money-position": false,
       "fix/customer-error-ui": false,

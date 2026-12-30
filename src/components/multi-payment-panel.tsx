@@ -9,6 +9,7 @@ import {
 } from "@/domain/multi-tenders";
 import type { SaleTenderMethod } from "@/domain/sale-tenders";
 import type { SaleDraft } from "@/domain/sale-builder";
+import type { SaleDraftPatch } from "@/domain/sale-drafts";
 
 const labels: Record<SaleTenderMethod, string> = {
   cash: "Cash", transfer: "Transfer", pos: "POS",
@@ -23,7 +24,7 @@ export function MultiPaymentPanel({
   oldDebt: number | null;
   oldDebtError: string;
   onRetryDebt: () => void;
-  update: (patch: Partial<SaleDraft>) => void;
+  update: (patch: SaleDraftPatch) => void;
   onUseSingle: (method: SaleTenderMethod | "") => void;
 }) {
   const [removeMethod, setRemoveMethod] = useState<SaleTenderMethod | null>(null);
@@ -137,8 +138,8 @@ export function MultiPaymentPanel({
             <input id={`sale-multi-${method}`} inputMode="numeric" pattern="[0-9]+" maxLength={12}
               value={draft.multiReceived[method]}
               onFocus={event => event.currentTarget.select()}
-              onChange={event => change(methods,
-                { ...draft.multiReceived, [method]: event.target.value }, draft.multiOldDebt)} />
+              onChange={event => update({paymentField:"multiReceived", method, value:event.target.value,
+                expected:draft, saleTotal, verifiedOldDebt:oldDebt})} />
           </div>
         ))}
       </div>
@@ -211,8 +212,8 @@ export function MultiPaymentPanel({
                         <input id={`sale-multi-debt-${method}`} inputMode="numeric" pattern="[0-9]+" maxLength={12}
                           value={draft.multiOldDebt[method]}
                           onFocus={event => event.currentTarget.select()}
-                          onChange={event => change(methods, draft.multiReceived,
-                            { ...draft.multiOldDebt, [method]: event.target.value })} />
+                          onChange={event => update({paymentField:"multiOldDebt", method, value:event.target.value,
+                            expected:draft, saleTotal, verifiedOldDebt:oldDebt})} />
                       </div>
                     ))}
                   </div>

@@ -1,5 +1,6 @@
 // Test-only preload for the disposable signed checkout. The real PostgREST
-// response is delayed, never fabricated, and only for the Home totals read.
+// Home response is delayed. A separately armed owner-list read returns an
+// outage response without exposing fixture data or touching the database.
 import assert from "node:assert/strict";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -20,10 +21,16 @@ assert.equal(control?.replace(/depotflow-home-[A-Za-z0-9]{6}$/,""),process.env.R
 const armed=join(control,"hold"), observed=join(control,"observed");
 const fetchActual=globalThis.fetch.bind(globalThis);
 globalThis.fetch=async (input,init)=>{
-  const response=await fetchActual(input,init);
-  if(!existsSync(armed))return response;
+  const failMembership=existsSync(join(control,"membership-down"));
+  if(!failMembership&&!existsSync(armed))return fetchActual(input,init);
   const url=new URL(input instanceof Request?input.url:input);
   const method=init?.method??(input instanceof Request?input.method:"GET");
+  if(method==="POST"&&url.origin===api&&url.pathname==="/rest/v1/rpc/list_my_businesses_for_setup"&&failMembership){
+    writeFileSync(join(control,"membership-failed"),"blocked\n",{mode:0o600});
+    return Response.json({code:"TEST_READ_UNAVAILABLE",message:"Disposable membership lookup outage"}, {status:503});
+  }
+  const response=await fetchActual(input,init);
+  if(!existsSync(armed))return response;
   if(method==="GET" && url.origin===api && url.pathname==="/rest/v1/sales" &&
     url.searchParams.get("select")==="business_id,total_amount,paid_amount" &&
     url.searchParams.get("business_id")==="eq."+depot &&
