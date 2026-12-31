@@ -1,5 +1,7 @@
 "use client";
 
+import { CheckoutBareCratePicker } from "./checkout-bare-crate-picker";
+import type { CheckoutRuntime } from "./checkout-runtime";
 import { SaleFeedback } from "./sale-feedback";
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -55,6 +57,7 @@ type Props = {
   quoteDepositAmount?: (result: EmptiesMatchResult) => number | null;
   describeDepositIssue?: (result: EmptiesMatchResult) => { message: string; canOpenPrices: boolean } | null;
   refreshDepositPrices?: () => void;
+  carryCrateStock?: CheckoutRuntime["bareCrates"];
 };
 
 function add(map: Record<string, string>, key: string, amount: number) {
@@ -66,7 +69,7 @@ function selectDefaultZero(event: { currentTarget: HTMLInputElement }) {
   if (event.currentTarget.value === "0") event.currentTarget.select();
 }
 
-export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, extraEmptiesEnabled, previewOlderEmpties, allowDepositCheckout, oweEmptiesOffer, optionalDepositOffer, quoteDepositAmount, describeDepositIssue, refreshDepositPrices }: Props) {
+export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, extraEmptiesEnabled, previewOlderEmpties, allowDepositCheckout, oweEmptiesOffer, optionalDepositOffer, quoteDepositAmount, describeDepositIssue, refreshDepositPrices, carryCrateStock }: Props) {
   const state = draft.emptiesV2;
   const [choice, setChoice] = useState({
     productId: "",
@@ -260,7 +263,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, ex
   );
   const bulkCrateIds = new Set(visibleBulkGroups.map((group) => group.crateTypeId));
   const bulkBottleTypes = new Set(visibleBulkGroups.map((group) => group.bottleType));
-  const quickRetailSale = isQuickRetailEmptiesSale(draft);
+  const quickRetailSale = carryCrateStock===undefined && isQuickRetailEmptiesSale(draft);
 
   const shortages =
     result?.lines.filter((line) => line.cratesOwed || line.bottlesOwed) ?? [];
@@ -537,6 +540,13 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, ex
             </span>
           </button>
         </div>
+      {carryCrateStock!==undefined && <div className="space-y-2">
+        <CheckoutBareCratePicker purpose="carry" stock={carryCrateStock}
+          selected={draft.bareCrates} onChange={bareCrates=>update({bareCrates})}/>
+        {!!draft.bareCrates?.length && <p role="status" className="text-sm font-semibold">
+          Carry crates owed: {draft.bareCrates.reduce((sum,row)=>sum+row.quantity,0)}.
+        </p>}
+      </div>}
         {!editReturns && depositPanel}
         {state.mode === "exact" && !exactConfirmed && (
           <p role="status" className="flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-950">

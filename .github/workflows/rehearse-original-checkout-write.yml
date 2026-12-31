@@ -7,6 +7,7 @@ on:
       - "scripts/test-original-checkout-supabase-ci.mjs"
       - "validation/empties-settlement/**"
       - "validation/checkout_extra_empties/**"
+      - "validation/multi_bare_crate_checkout/**"
       - "src/app/**/sales/extra-empties-actions.ts"
       - "src/app/**/sales/[saleId]/receipt/page.tsx"
       - "src/domain/checkout-extra-empties*.ts"

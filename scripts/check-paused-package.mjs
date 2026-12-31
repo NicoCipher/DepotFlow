@@ -125,6 +125,11 @@ if (process.env.DEPOTFLOW_VERIFY_EMPTY_AGREEMENT === "1") {
   await go("supabase/tests/business-browser/verify_brewery_surplus_empty_stock.sql");
   console.log("PASS: agreed settlement and surplus stock compose without cross-depot or duplicate writes.");
 }
+if (process.env.DEPOTFLOW_VERIFY_CARRY_ORDINARY === "1") {
+  for (const file of ["atomic-candidate.sql","signed-guard-fixture.sql","owner-entry.sql","ordinary-payment-real-writer.sql"])
+    await go("validation/multi_bare_crate_checkout/"+file);
+  console.log("PASS: ordinary carry-crate checkout through the real disposable sales writer.");
+}
 if(process.env.GITHUB_ACTIONS==="true" && process.env.RUNNER_TEMP) {
  const output=path.join(process.env.RUNNER_TEMP,"depotflow-original-paused-evidence");
  fs.mkdirSync(output,{recursive:true});

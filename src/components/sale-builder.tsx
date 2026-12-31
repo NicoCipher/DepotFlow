@@ -61,6 +61,7 @@ import { formatSaleTicketNaira as formatWholeNaira } from "@/domain/sale-ticket-
 import { saleCardPrice } from "@/domain/sale-card-price";
 import { formatQuantity } from "@/domain/quantity";
 import {
+  carryCratePickerStep,
   matchesSaleCustomer,
   currentSaleFeedback,
   changeSaleCustomer,
@@ -851,12 +852,17 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   })();
   const bareCrateStock=runtime.bareCrates;
   const namedCrateCustomer=scope.kind==="depot" && Boolean(customer && !walkIn);
+  const hasLooseDrinks=draft.lines.some(line=>line.quantity.bottles>0||line.quantity.fraction>0||Boolean(line.quantity.eighths));
+  const ordinaryCarry=runtime.ordinaryBareCratesEnabled===true && namedCrateCustomer &&
+    !customer?.empties_deposit_required && draft.issuedCrate===undefined && !runtime.readOnly;
+  const cratePickerStep=carryCratePickerStep(ordinaryCarry,hasLooseDrinks);
+  const showCarryOnEmpties=cratePickerStep==="empties";
   const selectedBareCrates=draft.bareCrates;
   const hasBareCrateIntent=selectedBareCrates!==undefined;
   const showLegacyIssuedCrate=!hasBareCrateIntent && runtime.issuedCrates!==undefined && draft.paymentMode==="multi" &&
     (bareCrateStock===undefined || draft.issuedCrate!==undefined || Boolean(candidateIssuedChange) || Boolean(selectedExtraCrate));
   const showBareCratePicker=bareCrateStock!==undefined && draft.issuedCrate===undefined &&
-    (!showLegacyIssuedCrate || !selectedExtraCrate) && namedCrateCustomer && (hasBareCrateIntent || draft.paymentMode==="split" || draft.paymentMode==="multi");
+    (!showLegacyIssuedCrate || !selectedExtraCrate) && namedCrateCustomer && !showCarryOnEmpties && (hasBareCrateIntent || draft.paymentMode==="split" || draft.paymentMode==="multi");
   const checkedBareCrateStock=selectedBareCrates?.every(row=>bareCrateStock?.some(crate=>
     crate.crateTypeId===row.crateTypeId && crate.pocketCount===row.pocketCount &&
     crate.family===row.family && crate.observedStock===row.observedAvailable));
@@ -871,9 +877,12 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     : !checkedBareCrateStock ? "Extra crate stock or type has changed. Review the crate list again."
     : depotDeposit.state!=="none" || Number(draft.oldDebtPaid)!==0
       ? "Extra empty crates need a sale with no deposit or previous-debt payment."
-    : !tenderPreview || tenderPreview.length<2 ||
+    : draft.paymentMode==="single"
+      ? !ordinaryCarry ? "Carry crates on single-payment sales are not available for this customer yet."
+        : !hasLooseDrinks ? "The drinks are now whole crates. Review and remove the extra carry crates before saving." : null
+      : !tenderPreview || tenderPreview.length<2 ||
         tenderPreview.some(leg=>leg.saleAmount<=0 || leg.oldDebtAmount!==0) || !total || Number(draft.paid)!==total
-      ? "Use split payment with two or more positive payments that exactly cover these drinks. No change is recorded."
+      ? "Use one payment method or split the full drinks amount. No change is recorded."
     : null;
   const basePaymentIssue = paymentReviewIssue({
     saleTotal: total,
@@ -2203,6 +2212,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
               ? {...patch,businessDate:emptiesChoiceDate}
               : patch)}
             onBack={() => update({ step: "drinks" })}
+            carryCrateStock={showCarryOnEmpties?bareCrateStock:undefined}
             {...(scope.kind==="depot" ? {
               businessId:scope.businessId,
               extraEmptiesEnabled:runtime.extraEmptiesEnabled,
@@ -2842,7 +2852,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
               <p className="mt-2 text-xs text-stone-600">These are separate from the crates holding drinks.</p>
               {!saveUncertain && <>
                 {bareCrateIssue && <p role="alert" className="mt-2 text-sm font-medium text-amber-950">{bareCrateIssue}</p>}
-                <button type="button" className="secondary mt-2 min-h-11 px-3 text-sm" onClick={()=>update({step:"payment"})}>Edit extra empty crates</button>
+                <button type="button" className="secondary mt-2 min-h-11 px-3 text-sm" onClick={()=>update({step:cratePickerStep})}>Edit extra empty crates</button>
               </>}
             </section>}
             {emptiesReview && (

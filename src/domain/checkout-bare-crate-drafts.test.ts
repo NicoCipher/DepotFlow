@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { emptySaleDraft, readSaleDraft, saleSaveConfirmationKey } from "./sale-builder.ts";
+import { carryCratePickerStep, emptySaleDraft, readSaleDraft, saleSaveConfirmationKey } from "./sale-builder.ts";
 import { parkActiveSale, readSaleDrafts, resumeSale, selectSaleCustomer, type SaleDrafts } from "./sale-drafts.ts";
 import { transitionSaleToReview } from "./sale-review-transition.ts";
 
@@ -58,4 +58,17 @@ test("drafts with no bare crate choice remain absent, not a fake crate checkout"
   assert.equal(readSaleDraft(JSON.stringify(without)).bareCrates, undefined);
   assert.equal(readSaleDrafts(JSON.stringify({ ...stored(), active: { ...stored().active, draft: without } }))
     .active?.draft.bareCrates, undefined);
+});
+
+
+test("adding separate crates on payment cannot move the picker away from a whole-crate sale", () => {
+  assert.equal(carryCratePickerStep(true,false),"payment");
+  assert.equal(carryCratePickerStep(true,true),"empties");
+  assert.equal(carryCratePickerStep(false,true),"payment");
+  assert.equal(carryCratePickerStep(false,false),"payment");
+  // Changing loose drinks to only whole crates leaves the stale selection
+  // editable on payment, while the ordinary writer still rejects the save.
+  const changedToWhole = { ...payment, lines: [{ productId: newId,
+    quantity: { crates:1, fraction:0 as const, bottles:0 } }] };
+  assert.equal(carryCratePickerStep(true,changedToWhole.lines.some(line=>line.quantity.bottles>0||line.quantity.fraction>0)),"payment");
 });

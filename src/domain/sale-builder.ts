@@ -344,6 +344,11 @@ export type SaleDraft = {
   customerQuery: string;
   productQuery: string;
 };
+/** The location depends on drink quantities, not whether a crate was selected.
+ * Adding the first separate crate to a whole-crate sale must not hide its picker. */
+export function carryCratePickerStep(ordinaryAvailable: boolean, hasLooseDrinks: boolean): "empties" | "payment" {
+  return ordinaryAvailable && hasLooseDrinks ? "empties" : "payment";
+}
 /** Only customer-bound decisions require an extra confirmation when switching accounts. */
 export function hasCustomerBoundSaleWork(draft: SaleDraft): boolean {
   const empties = draft.emptiesV2;
