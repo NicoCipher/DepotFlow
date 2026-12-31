@@ -299,6 +299,26 @@ begin
   if v_read->>'status' is distinct from 'saved'
      or jsonb_array_length(v_read->'extraEmptyDisposition') <> 2
   then raise exception 'Paused recovery failed to return original receipt: %', v_read; end if;
+
+  if has_function_privilege('anon', 'public.owner_read_checkout_extra_empties_receipt(uuid,uuid)', 'EXECUTE')
+     or has_function_privilege('service_role', 'public.owner_read_checkout_extra_empties_receipt(uuid,uuid)', 'EXECUTE')
+     or not has_function_privilege('authenticated', 'public.owner_read_checkout_extra_empties_receipt(uuid,uuid)', 'EXECUTE')
+  then raise exception 'owner_read_checkout_extra_empties_receipt grants mismatch'; end if;
+
+  v_read := public.owner_read_checkout_extra_empties_receipt(depot, (select id from public.sales where business_id = depot and request_id = req));
+  if v_read is null or jsonb_array_length(v_read->'extraEmptyDisposition') <> 2
+  then raise exception 'Paused receipt read failed: %', v_read; end if;
+
+  -- Unknown/ordinary sale returns NULL cleanly without raising 23514.
+  if public.owner_read_checkout_extra_empties_receipt(depot, 'bbe00000-0000-4000-8000-000000000099') is not null
+  then raise exception 'Expected NULL for sale without extra empties'; end if;
+
+  perform set_config('request.jwt.claim.sub', 'bbe00000-0000-4000-8000-000000000002', true);
+  begin
+    perform public.owner_read_checkout_extra_empties_receipt(depot, (select id from public.sales where business_id = depot and request_id = req));
+    raise exception 'Foreign owner read extra-empties receipt' using errcode = 'PT130';
+  exception when insufficient_privilege then null;
+  end;
 end;
 $paused_recovery$;
 reset role;

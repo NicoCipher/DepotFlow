@@ -92,4 +92,74 @@ revoke all on function public.save_business_sale_with_extra_empties(
 grant execute on function public.save_business_sale_with_extra_empties(
   uuid, uuid, uuid, date, numeric, text, jsonb, jsonb, jsonb, integer, integer, text, bigint, integer, text
 ) to authenticated;
+
+-- Read-only receipt lookup for the depot receipt page. Returns NULL cleanly
+-- for ordinary sales (without raising 23514) and continues working even when
+-- the checkout pilot gate is paused.
+create function public.owner_read_checkout_extra_empties_receipt(
+  p_business_id uuid,
+  p_sale_id uuid
+) returns jsonb
+language plpgsql stable security definer set search_path = ''
+as $read_receipt$
+declare
+  v_actor uuid := auth.uid();
+  v_input private.checkout_extra_empty_request_inputs%rowtype;
+  v_lines jsonb;
+begin
+  if v_actor is null or p_business_id is null or p_sale_id is null or not exists (
+    select 1
+    from private.business_memberships m
+    join private.businesses b on b.id = m.business_id
+    where m.business_id = p_business_id
+      and m.user_id = v_actor
+      and m.member_kind = 'owner'
+      and m.status = 'active'
+      and b.status = 'active'
+      and b.legacy_singleton is null
+  ) then
+    raise exception 'Extra-empty receipt is unavailable' using errcode = '42501';
+  end if;
+
+  select i.* into v_input
+  from public.sales s
+  join private.checkout_extra_empty_request_inputs i
+    on i.business_id = s.business_id
+   and i.request_id = s.request_id
+   and i.customer_id = s.customer_id
+  where s.business_id = p_business_id
+    and s.id = p_sale_id
+    and s.receipt_status = 'valid'
+    and i.actor_id = v_actor;
+
+  if not found then
+    return null;
+  end if;
+
+  perform private.assert_checkout_extra_empty_receipt(v_input, p_sale_id);
+
+  select jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+    'kind', r.kind,
+    'type', r.physical_type,
+    'disposition', r.disposition,
+    'quantity', r.quantity,
+    'previousOwed', r.previous_owed,
+    'remainingBeforeSale', r.remaining_before_sale
+  )) order by r.kind, r.physical_type, r.disposition)
+  into v_lines
+  from private.checkout_extra_empty_receipt_lines r
+  where r.business_id = p_business_id
+    and r.sale_id = p_sale_id
+    and r.actor_id = v_actor;
+
+  if v_lines is null then
+    raise exception 'Exact special checkout receipt unavailable' using errcode = '23514';
+  end if;
+
+  return jsonb_build_object('saleId', p_sale_id, 'extraEmptyDisposition', v_lines);
+end;
+$read_receipt$;
+revoke all on function public.owner_read_checkout_extra_empties_receipt(uuid, uuid)
+  from public, anon, authenticated, service_role;
+grant execute on function public.owner_read_checkout_extra_empties_receipt(uuid, uuid) to authenticated;
 commit;

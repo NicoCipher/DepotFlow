@@ -1437,6 +1437,10 @@ export type Database = {
         Args: { p_business_id: string; p_request_id: string };
         Returns: Json;
       };
+      owner_read_checkout_extra_empties_receipt: {
+        Args: { p_business_id: string; p_sale_id: string };
+        Returns: Json;
+      };
       owner_save_checkout_split_with_bare_crates: {
         Args: {
           p_business_id: string; p_request_id: string; p_customer_id: string;

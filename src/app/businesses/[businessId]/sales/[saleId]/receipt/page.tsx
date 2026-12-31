@@ -2,6 +2,7 @@ import { ReceiptUnavailable } from "./receipt-unavailable";
 import { readDepotIssuedCrateCapability } from "@/lib/businesses/sales-availability";
 import { readIssuedCrateOwnerReceipt } from "@/domain/depot-issued-crate-recovery";
 import { readBareCrateOwnerReceipt } from "@/domain/depot-bare-crate-recovery";
+import { parseCheckoutExtraEmptyReceipt, type CheckoutExtraEmptyReceiptLine } from "@/domain/checkout-extra-empties-draft";
 import { randomUUID } from "node:crypto";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import { readSalePayments } from "@/lib/depot/sale-payments";
@@ -87,7 +88,34 @@ export default async function BusinessSaleReceiptPage({
       return null;
     }
   };
-  const [issuedFacts,bareFacts] = receiptRequestId ? await Promise.all([
+  const readExtraEmptiesFacts = async (): Promise<{ lines: CheckoutExtraEmptyReceiptLine[]; crateNames: Map<string, string> } | null> => {
+    try {
+      const { data, error } = await supabase.rpc("owner_read_checkout_extra_empties_receipt", {
+        p_business_id: businessId,
+        p_sale_id: sale.id,
+      });
+      if (error || !data || typeof data !== "object" || Array.isArray(data)) return null;
+      const record = data as Record<string, unknown>;
+      if (record.saleId !== sale.id) return null;
+      const lines = parseCheckoutExtraEmptyReceipt(record.extraEmptyDisposition);
+      if (!lines) return null;
+      const crateIds = lines.filter(row => row.kind === "crate").map(row => row.type);
+      const crateNames = new Map<string, string>();
+      if (crateIds.length > 0) {
+        const { data: crateRows } = await supabase.from("crate_types")
+          .select("id,name")
+          .eq("business_id", businessId)
+          .in("id", crateIds);
+        for (const crate of crateRows ?? []) {
+          crateNames.set(crate.id.toLowerCase(), crate.name);
+        }
+      }
+      return { lines, crateNames };
+    } catch {
+      return null;
+    }
+  };
+  const [issuedFacts,bareFacts,extraEmptiesFacts] = receiptRequestId ? await Promise.all([
     readIssuedFacts(receiptRequestId),
     sale.payment_method==="mixed" ? (async()=>{
       try {
@@ -97,7 +125,8 @@ export default async function BusinessSaleReceiptPage({
         return readBareCrateOwnerReceipt(error?null:data,sale.id,sale.paid_amount);
       } catch { return null; }
     })() : null,
-  ]) : [null,null];
+    readExtraEmptiesFacts(),
+  ]) : [null,null,null];
   const deposit=readDepositReceiptPayment({
     total:sale.total_amount,paid:sale.paid_amount,balance:sale.total_amount-sale.paid_amount,deposit:savedDeposit,priorBalancePaid:account?.paidOld,
   });
@@ -222,6 +251,24 @@ export default async function BusinessSaleReceiptPage({
         <ul className="mt-2 space-y-1">
           {bareFacts.map(row=><li key={row.crateTypeId}>{row.quantity} × {row.family} · {row.pocketCount} pockets</li>)}
         </ul>
+      </section>}
+      {extraEmptiesFacts && <section aria-label="Extra empties returned" className="rounded-2xl border border-[var(--rule)] p-4 text-sm">
+        <h2 className="font-bold">Extra empties returned</h2>
+        <ul className="mt-2 space-y-1.5">
+          {extraEmptiesFacts.lines.map((row, index) => {
+            const label = row.kind === "crate" ? (extraEmptiesFacts.crateNames.get(row.type) ?? row.type) : row.type;
+            const unit = row.kind === "crate"
+              ? (row.quantity === 1 ? "empty crate" : "empty crates")
+              : (row.quantity === 1 ? "empty bottle" : "empty bottles");
+            const detail = row.disposition === "older_debt"
+              ? `applied to earlier debt (was ${row.previousOwed} owed, ${row.remainingBeforeSale} left before today’s sale)`
+              : row.disposition === "unallocated"
+              ? "kept separately (not added to stock)"
+              : "held separately (not added to stock)";
+            return <li key={`${row.kind}-${row.type}-${row.disposition}-${index}`}>{row.quantity} {label} {unit} → {detail}</li>;
+          })}
+        </ul>
+        <p className="mt-2 text-xs text-[var(--review-muted)]">Held or kept empties are tracked separately from available stock.</p>
       </section>}
       {issuedFacts?.kind === "verified" && <section aria-label="Crate and change at checkout" className="rounded-2xl border border-[var(--rule)] p-4 text-sm">
         <h2 className="font-extrabold">Crate and change at checkout</h2>
