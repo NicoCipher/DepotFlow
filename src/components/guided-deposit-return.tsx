@@ -131,9 +131,12 @@ export function GuidedDepositReturn({ rows, moreReceipts, recording, refundsAvai
       {pending && <button type="button" className="primary min-h-12" disabled={sending} onClick={() => void record(pending)}>
         Check return
       </button>}
-      {!pending && <button type="button" className="depot-flow-control justify-self-start" onClick={() => {if (saved?.refundDue && refundsAvailable) window.location.hash="refunds"; window.location.reload();}}>
-        {changed ? "Reload counts" : saved?.refundDue && refundsAvailable ? "View refunds due" : "Back to returns"}
-      </button>}
+      {!pending && (saved?.refundDue && refundsAvailable ? <div className="grid gap-2">
+        <button type="button" className="primary min-h-12" onClick={()=>{window.location.hash="refunds";window.location.reload();}}>Pay refund</button>
+        <button type="button" className="secondary min-h-12" onClick={()=>{window.location.hash="";window.location.reload();}}>Pay later</button>
+      </div> : <button type="button" className="depot-flow-control justify-self-start" onClick={()=>window.location.reload()}>
+        {changed ? "Reload counts" : "Back to returns"}
+      </button>)}
     </section>
   );
 

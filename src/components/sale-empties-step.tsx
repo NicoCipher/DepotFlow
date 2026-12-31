@@ -59,6 +59,7 @@ type Props = {
   refreshDepositPrices?: () => void;
   carryCrateStock?: CheckoutRuntime["bareCrates"];
   combinedCarryDepositEnabled?: boolean;
+  newDepositTerms?: boolean;
 };
 
 function add(map: Record<string, string>, key: string, amount: number) {
@@ -70,7 +71,7 @@ function selectDefaultZero(event: { currentTarget: HTMLInputElement }) {
   if (event.currentTarget.value === "0") event.currentTarget.select();
 }
 
-export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, extraEmptiesEnabled, previewOlderEmpties, allowDepositCheckout, oweEmptiesOffer, optionalDepositOffer, quoteDepositAmount, describeDepositIssue, refreshDepositPrices, carryCrateStock, combinedCarryDepositEnabled }: Props) {
+export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, extraEmptiesEnabled, previewOlderEmpties, allowDepositCheckout, oweEmptiesOffer, optionalDepositOffer, quoteDepositAmount, describeDepositIssue, refreshDepositPrices, carryCrateStock, combinedCarryDepositEnabled, newDepositTerms }: Props) {
   const state = draft.emptiesV2;
   const [choice, setChoice] = useState({
     productId: "",
@@ -395,8 +396,9 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, ex
   const startPayment = (choice?: string, oweKey?: string) => {
     if (result && (oweKey ? oweKey === oweOffer : canEnterPayment))
       update({ ...paymentStepAfterEmpties(draft, result), optionalDepositKey: choice, oweEmptiesKey: oweKey,
-        ...(combinedShortage?{depositAgreement:!oweKey&&(requiredDeposit||choice)
-          ? (draft.depositAgreement ? {...draft.depositAgreement,refundPolicy:"per-piece"} : {pricing:"fixed",refundPolicy:"per-piece"})
+        ...(combinedShortage||newDepositTerms?{depositAgreement:!oweKey&&(requiredDeposit||choice)&&(result.hasShortage||combinedShortage)
+          ? (combinedShortage && draft.depositAgreement ? {...draft.depositAgreement,refundPolicy:"per-piece"} :
+             draft.depositAgreement===undefined ? {pricing:"fixed",refundPolicy:"per-piece"} : draft.depositAgreement)
           : undefined}:{}) });
   };
 
@@ -408,7 +410,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, ex
             </div>
             {depositAmount !== null ? (
               <>
-                <p className="mt-1 text-xs">Not part of the drinks bill. {combinedShortage?"Refund bottles and crates as they come back.":"Return the deposit when the missing empties come back."}</p>
+                <p className="mt-1 text-xs">Not part of the drinks bill.</p>
                 <button type="button" onClick={() => startPayment(oneOffOffer?.selectionKey)} className="primary mt-2 min-h-11 w-full">
                   Continue with deposit
                 </button>

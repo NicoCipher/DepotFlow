@@ -102,7 +102,6 @@ export async function checkCombinedCarryDepositPhone({env,sql,app,depot,ownerCli
       await form.getByRole("button",{name:/^Review · Collect /}).click();
       const agreement=form.getByRole("group",{name:"Deposit",exact:true});
       await agreement.waitFor();
-      await agreement.getByText("Refund bottles and crates as they come back.",{exact:true}).waitFor();
       assert.equal(await agreement.getByRole("group",{name:"How to refund",exact:true}).count(),0);
       if(index===1){
         await agreement.getByRole("radio",{name:"Enter amount",exact:true}).check();
@@ -149,6 +148,7 @@ export async function checkCombinedCarryDepositPhone({env,sql,app,depot,ownerCli
       try{
         const receipt=await publicContext.newPage();
         assert.equal((await receipt.goto(app+"/verify/"+saved.token)).status(),200);
+        await receipt.getByText("Empties covered",{exact:true}).click();
         await receipt.getByText("Carry crate · NB · 20 pockets",{exact:false}).waitFor();
       }finally{await publicContext.close();}
       assert.equal((await phone.goto(app+"/businesses/"+depot+"/customers/"+buyer+"/returns")).status(),200);
@@ -163,7 +163,12 @@ export async function checkCombinedCarryDepositPhone({env,sql,app,depot,ownerCli
       const refund=refunds.data.find(x=>x.amount===due).refundKey;
       assert.match(refund,/^[0-9a-f-]{36}$/);
       await phone.getByText("Refund due: "+format(due)+". Not paid yet.",{exact:true}).waitFor();
-      await phone.getByRole("button",{name:"View refunds due",exact:true}).click();
+      if(index===1){
+        await phone.getByRole("button",{name:"Pay later",exact:true}).click();
+        await phone.getByRole("region",{name:"Refunds",exact:true}).waitFor();
+        assert.equal(Number(sql(`select count(*) from private.deposit_refund_payout_receipts where business_id='${depot}' and credit_request_id='${refund}'`)),0);
+        assert.equal(Number(sql(`select quantity from public.empty_crate_stock where business_id='${depot}' and crate_type_id='${carrier}'`)),5);
+      }else await phone.getByRole("button",{name:"Pay refund",exact:true}).click();
       const panel=phone.getByRole("region",{name:"Refunds",exact:true});
       await panel.getByRole("button").filter({hasText:format(due)}).click();
       const dialog=phone.getByRole("dialog",{name:"Record refund",exact:true});

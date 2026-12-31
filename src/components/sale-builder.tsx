@@ -783,11 +783,20 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     scope.kind==="depot" && Boolean(customer && !walkIn) && !runtime.readOnly;
   const carryForDeposit=combinedReady && draft.bareCrates!==undefined ? draft.bareCrates : undefined;
   const combinedSelection=carryForDeposit!==undefined && carryForDeposit!==null && carryForDeposit.length>0;
+  // New sale deposit terms are redeemable for returned pieces. The seller
+  // chooses when to actually pay on the Returns screen. Old choices remain
+  // bound to their original quote/key until the seller starts a new choice.
+  const newDepositTerms=runtime.depositAgreementEnabled===true && scope.kind==="depot" &&
+    !runtime.readOnly && !walkIn && Boolean(customer) && draft.issuedCrate===undefined &&
+    draft.extraEmpties===undefined && (draft.bareCrates===undefined || combinedSelection) &&
+    (draft.depositAgreement===undefined || draft.depositAgreement?.refundPolicy==="per-piece" || combinedSelection) &&
+    (draft.optionalDepositKey===undefined || draft.optionalDepositKey?.startsWith('["optional-sale-deposit-return-v2",')===true || combinedSelection);
+  const standardOfferAgreement=newDepositTerms?STANDARD_CARRY_DEPOSIT:undefined;
   const optionalOffer = (match: ReturnType<typeof matchSaleEmpties>) =>
     scope.kind === "depot" && customer && saleRequestId ? optionalSaleDepositOffer({
       enabled: allowOptionalDeposit, businessId:scope.businessId, draftId:saleRequestId,
       customerId:customer.id, businessDate:emptiesChoiceDate,
-      depositRequired:customer.empties_deposit_required === true, empties:match, rates:depositRates,carry:carryForDeposit,
+      depositRequired:customer.empties_deposit_required === true, empties:match, rates:depositRates,carry:carryForDeposit,perPieceStandard:newDepositTerms,
     }) : null;
   const oweOffer = (match: ReturnType<typeof matchSaleEmpties>) =>
     scope.kind === "depot" && customer && saleRequestId && !(combinedSelection&&customer.empties_deposit_required) ? oweEmptiesForSaleOffer({
@@ -2239,23 +2248,24 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
             onBack={() => update({ step: "drinks" })}
             carryCrateStock={showCarryOnEmpties?bareCrateStock:undefined}
             combinedCarryDepositEnabled={combinedReady}
+            newDepositTerms={newDepositTerms}
             {...(scope.kind==="depot" ? {
               businessId:scope.businessId,
               extraEmptiesEnabled:runtime.extraEmptiesEnabled,
               previewOlderEmpties:runtime.previewOlderEmpties,
               allowDepositCheckout:(match:ReturnType<typeof matchSaleEmpties>)=>checkoutDeposit(
-                Boolean(customer?.empties_deposit_required),match,depositRates,undefined,carryForDeposit,
+                Boolean(customer?.empties_deposit_required),match,depositRates,draft.depositAgreement??standardOfferAgreement,carryForDeposit,
               ).state==="ready",
               ...(allowOptionalDeposit ? {
                 optionalDepositOffer: optionalOffer,
                 oweEmptiesOffer: oweOffer,
                 quoteDepositAmount: (match: ReturnType<typeof matchSaleEmpties>) => {
-                  const quote = checkoutDeposit(Boolean(customer?.empties_deposit_required), match, depositRates,undefined,carryForDeposit);
+                  const quote = checkoutDeposit(true, match, depositRates,draft.depositAgreement??standardOfferAgreement,carryForDeposit);
                   return quote.state === "ready" ? quote.amount : null;
                 },
               } : {}),
               describeDepositIssue: (match: ReturnType<typeof matchSaleEmpties>) => {
-                const issue = checkoutDeposit(Boolean(customer?.empties_deposit_required) || allowOptionalDeposit, match, depositRates,undefined,carryForDeposit);
+                const issue = checkoutDeposit(Boolean(customer?.empties_deposit_required) || allowOptionalDeposit, match, depositRates,draft.depositAgreement??standardOfferAgreement,carryForDeposit);
                 if (issue.state !== "blocked" || issue.reason === "review-empties") return null;
                 const crateName = "crateTypeId" in issue
                   ? catalog.crateTypes.find(crate => crate.id === issue.crateTypeId)?.name : undefined;
@@ -3026,7 +3036,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
               </div>}
               {agreementCanUse && emptiesReview && (emptiesReview.hasShortage||combinedSelection) && !saveUncertain && <DepositAgreementChoice
                 key={activeId+(combinedSelection?":carry":"")} value={draft.depositAgreement===undefined&&combinedSelection?STANDARD_CARRY_DEPOSIT:draft.depositAgreement} perPieceOnly={combinedSelection} onChange={agreement=>{update({depositAgreement:agreement});setCheckedDepotDeposit(null);}}
-                standardAmount={(()=>{const quote=checkoutDeposit(true,emptiesReview,depositRates,undefined,carryForDeposit);return quote.state==="ready"?quote.amount:null;})()}
+                standardAmount={(()=>{const quote=checkoutDeposit(true,emptiesReview,depositRates,expectedAgreement?{pricing:"fixed",refundPolicy:expectedAgreement.refundPolicy}:undefined,carryForDeposit);return quote.state==="ready"?quote.amount:null;})()}
                 />}
               {combinedAgreementMissing && <div role="status" className="space-y-2 text-sm">
                 <p>Choose the normal deposit or enter your own amount above.</p>

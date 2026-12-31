@@ -1,4 +1,4 @@
-import { checkoutDeposit, type CheckoutDepositRates } from "./checkout-deposit.ts";
+import { checkoutDeposit, STANDARD_CARRY_DEPOSIT, type CheckoutDepositRates } from "./checkout-deposit.ts";
 import { isUuid } from "./ids.ts";
 import { readBareCrateLines } from "./depot-bare-crate-recovery.ts";
 import { hasUnmatchedSaleEmpties, type EmptiesMatchResult } from "./sale-empties.ts";
@@ -13,6 +13,7 @@ type ChoiceInput = {
   empties: EmptiesMatchResult;
   rates: CheckoutDepositRates | null;
   carry?: unknown;
+  perPieceStandard?: boolean;
 };
 
 type Choice = { selectionKey: string; amount: number; revision: number };
@@ -20,19 +21,19 @@ type Choice = { selectionKey: string; amount: number; revision: number };
 // A one-off choice follows this exact sale and shortfall, not a customer's
 // future purchases. The server must still quote against current depot rates.
 export function optionalSaleDepositOffer(input: ChoiceInput): Choice | null {
-  const { enabled, businessId, draftId, customerId, businessDate, depositRequired, empties, rates, carry } = input;
+  const { enabled, businessId, draftId, customerId, businessDate, depositRequired, empties, rates, carry, perPieceStandard } = input;
   const selected = carry===undefined?undefined:readBareCrateLines(carry);
   if (!enabled || depositRequired ||
       ![businessId, draftId, customerId].every(isUuid) ||
       !/^\d{4}-\d{2}-\d{2}$/.test(businessDate) ||
       (!empties.hasShortage && !selected) || selected===null || hasUnmatchedSaleEmpties(empties) ||
       empties.lines.length > 100) return null;
-  const quote = checkoutDeposit(true, empties, rates,undefined,selected);
+  const quote = checkoutDeposit(true, empties, rates,perPieceStandard?STANDARD_CARRY_DEPOSIT:undefined,selected);
   if (quote.state !== "ready") return null;
   const shortfall = empties.lines.filter(line=>line.cratesOwed || line.bottlesOwed)
     .map(line=>[line.productId,line.crateTypeId,line.bottleType,line.cratesOwed,line.bottlesOwed]);
   const selectionKey = JSON.stringify([
-    selected?"optional-sale-deposit-carry-v1":"optional-sale-deposit-v1", businessId, draftId, customerId, businessDate,
+    selected?"optional-sale-deposit-carry-v1":perPieceStandard?"optional-sale-deposit-return-v2":"optional-sale-deposit-v1", businessId, draftId, customerId, businessDate,
     quote.revision, quote.amount, shortfall,
     ...(selected?[selected]:[]),
   ]);

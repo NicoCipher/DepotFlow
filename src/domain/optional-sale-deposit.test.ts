@@ -69,3 +69,16 @@ test("one-off carrier deposit binds exact physical selection and permits carrier
  const allReturned={...empties,hasShortage:false,lines:[{...empties.lines[0],bottlesSettled:12,bottlesOwed:0}]};
  assert.equal(optionalSaleDepositOffer({...sample,empties:allReturned,carry:selected})?.amount,1000);
 });
+
+test("new return-based optional deposit quotes bottles and crate separately and never reuses a prior complete-set key",()=>{
+ const full={...empties,lines:[{...empties.lines[0],cratesSettled:0,cratesOwed:1,bottlesSettled:0,bottlesOwed:12}]};
+ const old=optionalSaleDepositOffer({...sample,empties:full})!;
+ const now=optionalSaleDepositOffer({...sample,empties:full,perPieceStandard:true})!;
+ assert.equal(old.amount,4500);
+ assert.equal(now.amount,2200);
+ assert.notEqual(now.selectionKey,old.selectionKey);
+ assert.equal(confirmOptionalSaleDeposit(now,old.selectionKey).status,"recheck");
+ assert.equal(confirmOptionalSaleDeposit(old,now.selectionKey).status,"recheck");
+ assert.deepEqual(confirmOptionalSaleDeposit(now,now.selectionKey),{status:"optional",amount:2200,revision:7});
+ assert.equal(optionalSaleDepositOffer({...sample,empties:full,perPieceStandard:true,rates:{...rates,terms:{...rates.terms,bottleAmount:null}}}),null);
+});

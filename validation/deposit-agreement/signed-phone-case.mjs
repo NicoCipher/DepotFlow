@@ -92,10 +92,9 @@ export async function checkCustomDepositPhone({env,sql,app,depot,ownerClient,for
     assert.equal(await proceed.isDisabled(),true);
     const amount=5001;
     await input.fill(String(amount));
-    await choice.getByRole("radio",{name:"As bottles or crates come back",exact:true}).check();
-    await choice.getByRole("radio",{name:"When a full set comes back (crate + bottles)",exact:true}).check();
     assert.equal(await input.inputValue(),String(amount));
-    await choice.getByRole("radio",{name:"As bottles or crates come back",exact:true}).check();
+    assert.equal(await choice.getByRole("radio").count(),2,"No refund-timing question at checkout");
+    assert.equal(await choice.getByRole("group",{name:"How to refund",exact:true}).count(),0);
     const collected=form.getByRole("region",{name:"Collection breakdown",exact:true});
     await collected.getByLabel("How was the deposit paid?").selectOption("transfer");
     await collected.getByRole("checkbox",{name:"I collected the "+format(amount)+" deposit",exact:true}).check();

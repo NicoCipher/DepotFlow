@@ -13,7 +13,7 @@ export function DepositAgreementChoice({value,onChange,standardAmount,disabled=f
 }) {
   const id=useId();
   const [pricing,setPricing]=useState<"fixed"|"custom">(value?.pricing??(value===null?"custom":"fixed"));
-  const [refund,setRefund]=useState<"complete-set"|"per-piece">(value?.refundPolicy??"complete-set");
+  const [refund,setRefund]=useState<"complete-set"|"per-piece">(value?.refundPolicy??"per-piece");
   const [custom,setCustom]=useState(String(value===null?"":value?.customAmount??standardAmount??""));
   function change(p:"fixed"|"custom",r:"complete-set"|"per-piece",amount:string) {
     if(perPieceOnly){r="per-piece";setRefund("per-piece");}
@@ -36,14 +36,9 @@ export function DepositAgreementChoice({value,onChange,standardAmount,disabled=f
         </label>
         <p className="text-xs text-[var(--review-muted)]">For this sale only. We work out how much to refund for each bottle and crate.</p>
       </div>}
-    {perPieceOnly ? <div className="space-y-2">
-      <p className="text-sm">Refund bottles and crates as they come back.</p>
-      {refund!=="per-piece" && <button type="button" className="secondary min-h-11" onClick={()=>change(pricing,"per-piece",custom)}>Use this refund method</button>}
-    </div> : <div className="space-y-2" role="group" aria-label="How to refund">
-      <p className="text-sm font-bold">When will you give the money back?</p>
-      <label className={option}><input type="radio" name={id+"refund"} checked={refund==="complete-set"} onChange={()=>{setRefund("complete-set");change(pricing,"complete-set",custom)}}/> When a full set comes back (crate + bottles)</label>
-      <label className={option}><input type="radio" name={id+"refund"} checked={refund==="per-piece"} onChange={()=>{setRefund("per-piece");change(pricing,"per-piece",custom)}}/> As bottles or crates come back</label>
-    </div>}
+    {refund==="complete-set" && (perPieceOnly
+      ? <button type="button" className="secondary min-h-11" onClick={()=>change(pricing,"per-piece",custom)}>Use deposit for bottles and crate</button>
+      : <p className="text-xs text-[var(--review-muted)]">This saved sale refunds a full set together.</p>)}
     {value===null&&<p role="alert" className="text-sm text-amber-800">Enter a deposit amount greater than ₦0.</p>}
   </fieldset>
 }
