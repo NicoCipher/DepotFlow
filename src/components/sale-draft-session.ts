@@ -22,6 +22,7 @@ import {
   setActiveSaleSaveUncertain,
   recoverConfirmedUnsavedSplit,
   type SaleDrafts,
+  type SaleDraftPatch,
 } from "@/domain/sale-drafts";
 const eventName = "depotflow-sale-drafts";
 function subscribe(callback: () => void) {
@@ -112,7 +113,7 @@ export function useSaleDrafts(owner: string | CheckoutDraftScope) {
     state: state ?? emptySaleDrafts,
     draft: state.active?.draft ?? emptySaleDraft,
     error,
-    update: (patch: Partial<SaleDraft>) =>
+    update: (patch: SaleDraftPatch) =>
       mutate((current) =>
         updateActiveSale(current, activeId, patch, crypto.randomUUID()),
       ),

@@ -1,6 +1,7 @@
 "use client";
 import { CheckoutBareCratePicker } from "./checkout-bare-crate-picker";
 import { issuedCrateReviewIssue } from "@/domain/depot-issued-crate-review-policy";
+import { isUuid } from "@/domain/ids";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import { SetupNewCustomerForm } from "@/components/setup-new-customer-form";
 import { WALK_IN, walkInPaymentMessage } from "@/domain/walk-in-sale";
@@ -23,6 +24,7 @@ import { CustomerForm } from "./customer-form";
 import { emptyCustomer } from "@/domain/customers";
 import { ProductImage } from "@/components/product-image";
 import { SaleAddCustomerToggle, SaleCustomerSearch, SaleWalkInButton } from "./sale-customer-controls";
+import { SaleFeedback } from "./sale-feedback";
 import { SaleIcon } from "@/components/sale-icon";
 import { SalePriceCheck } from "@/components/sale-price-check";
 import { salePaymentTotals, debtPaymentInputError, paymentReviewIssue, needsClearHiddenOldDebtPayment, splitPaymentFromReceived, oneMethodAmountsFromReceived, returnedCashChange, reviewedSaleRemaining } from "@/domain/sale-payment";
@@ -31,7 +33,7 @@ import { allocateMultiTender, emptyMultiAmounts, multiPaymentFromReceived } from
 import { MultiPaymentPanel } from "./multi-payment-panel";
 import { isSaleReviewProgressMessage, saleReviewCheckingMessage, saleReviewOpeningMessage, contextualSaleReviewMessage, clearOwnSaleReviewProgress, canApplySaleBalancePreview, shouldDisableSaleDraftControls } from "@/domain/sale-review-feedback";
 import { shouldFocusSaleStep } from "@/domain/sale-step-focus";
-import { saleSaveBlocker, visibleSaleStep } from "@/domain/sale-save-action";
+import { previousDebtAllocationIssue, saleSaveBlocker, visibleSaleStep } from "@/domain/sale-save-action";
 import { useSaleDrafts } from "./sale-draft-session";
 import { hasSaleWork } from "@/domain/sale-drafts";
 import { PausedSales } from "./paused-sales";
@@ -173,7 +175,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const keepSaleButton = useRef<HTMLButtonElement>(null);
   const cancelSaleButton = useRef<HTMLButtonElement>(null);
   const [sessionExpired, setSessionExpired] = useState(false);
-  const [recoveredReceipt, setRecoveredReceipt] = useState<RecoveredCheckoutSale | null>(null);
+  const [recoveredReceipt, setRecoveredReceipt] = useState<(RecoveredCheckoutSale & { customerId?: string }) | null>(null);
   const [depotDepositMethod,setDepotDepositMethod]=useState<DrinkMethod|"">("");
   const [checkedDepotDeposit,setCheckedDepotDeposit]=useState<string|null>(null);
   const [saved, setSaved] = useState<{
@@ -247,7 +249,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const customer = catalog.customers.find((c) => c.id === draft.customerId);
   const visibleMessage = currentSaleFeedback(message, customer?.id ?? null);
   const product = catalog.products.find((p) => p.id === draft.editingId);
-  function update(patch: Partial<SaleDraft>) {
+  function update(patch: Parameters<typeof sales.update>[0]) {
     if (sessionExpired) {
       setMessage(saleSessionExpiredMessage);
       return;
@@ -855,7 +857,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const checkedBareCrateStock=selectedBareCrates?.every(row=>bareCrateStock?.some(crate=>
     crate.crateTypeId===row.crateTypeId && crate.pocketCount===row.pocketCount &&
     crate.family===row.family && crate.observedStock===row.observedAvailable));
-  const bareTenderPreview = draft.paymentMode==="split" ? splitLegsPreview : draft.paymentMode==="multi" ? multiLegsPreview : null;
+  const tenderPreview = draft.paymentMode==="split" ? splitLegsPreview : draft.paymentMode==="multi" ? multiLegsPreview : null;
+  const debtAllocationIssue = previousDebtAllocationIssue(scope.kind, tenderPreview);
   const bareCrateIssue = !hasBareCrateIntent ? null
     : !bareCrateStock || scope.kind!=="depot" || runtime.readOnly
       ? "Extra crate checkout is unavailable. Pause this sale to keep the crate list."
@@ -865,8 +868,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     : !checkedBareCrateStock ? "Extra crate stock or type has changed. Review the crate list again."
     : depotDeposit.state!=="none" || Number(draft.oldDebtPaid)!==0
       ? "Extra empty crates need a sale with no deposit or previous-debt payment."
-    : !bareTenderPreview || bareTenderPreview.length<2 ||
-        bareTenderPreview.some(leg=>leg.saleAmount<=0 || leg.oldDebtAmount!==0) || !total || Number(draft.paid)!==total
+    : !tenderPreview || tenderPreview.length<2 ||
+        tenderPreview.some(leg=>leg.saleAmount<=0 || leg.oldDebtAmount!==0) || !total || Number(draft.paid)!==total
       ? "Use split payment with two or more positive payments that exactly cover these drinks. No change is recorded."
     : null;
   const basePaymentIssue = paymentReviewIssue({
@@ -894,7 +897,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     selected:(showLegacyIssuedCrate && Boolean(selectedExtraCrate)) || draft.issuedCrate!==undefined,
     complete:Boolean(owesThisSale&&issuedChange),
   });
-  const paymentIssue = (bareCrateIssue ? { message:bareCrateIssue, target:"sale-bare-crates" as const } : null) ?? cratePaymentIssue ?? (draft.paymentMode === "multi"
+  const paymentIssue = (bareCrateIssue ? { message:bareCrateIssue, target:"sale-bare-crates" as const } : null) ?? cratePaymentIssue ?? debtAllocationIssue ?? (draft.paymentMode === "multi"
     ? !multiEnabled
       ? { message: "Multiple payment methods are temporarily unavailable. Pause this sale until they return.", target: "sale-method" as const }
       : multiEntry?.issue
@@ -931,7 +934,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     emptiesValid: Boolean(emptiesReview && !emptiesNeedConfirmation &&
       !hasUnmatchedSaleEmpties(emptiesReview)),
     paidWithinTotal: reviewTotal !== undefined && Number(draft.paid) <= reviewTotal,
-    paymentValid: Boolean(paymentBreakdown && !debtChecking && !oldDebtInputError &&
+    paymentValid: Boolean(paymentBreakdown && !debtAllocationIssue && !debtChecking && !oldDebtInputError &&
       (draft.paymentMode !== "split" || (splitEnabled && splitLegsPreview)) &&
       (draft.paymentMode !== "multi" || (multiEnabled && multiLegsPreview)) &&
       (paymentBreakdown.collectNow === 0 || draft.paymentMode !== "single" ||
@@ -1036,6 +1039,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
           <div className="flex justify-between gap-3"><dt>Empty crate taken</dt><dd>1 × {recoveredReceipt.confirmedCrateAndChange.pocketCount}-pocket</dd></div>
         </dl>}
         <Link className="primary flex min-h-11 w-full" href={links.receipt(recoveredReceipt.saleId)}>{recoveredReceipt.newlySaved?"View receipt":"View original receipt"}</Link>
+        {recoveredReceipt.customerId && <Link className="secondary flex min-h-11 w-full" href={links.customer(recoveredReceipt.customerId)}>View customer</Link>}
         <button className="secondary min-h-11 w-full" type="button" onClick={()=>setRecoveredReceipt(null)}>Back to checkout</button>
       </section>
     );
@@ -1107,15 +1111,10 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     return (
       <div className="space-y-5">
         <h1>Record Sale</h1>
-        <div
-          role="alert"
-          className="border-l-4 border-amber-700 pl-3 text-amber-950"
-        >
-          <p className="font-semibold">{saleSessionExpiredMessage}</p>
-          <p className="mt-1 text-sm">
-            Your unfinished sale is saved on this device.
-          </p>
-        </div>
+        <SaleFeedback title="Sign in to continue" tone="warning">
+          <p>{saleSessionExpiredMessage}</p>
+          <p>Your unfinished sale is kept on this device.</p>
+        </SaleFeedback>
         <Link
           href={links.signIn}
           className="primary block w-full text-center"
@@ -1202,7 +1201,12 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                   }
 
                   if ("recovered" in response && response.recovered) {
-                    setRecoveredReceipt(response.recovered);
+                    // Only a fresh named depot save confirms the submitted customer.
+                    // A recovered request may no longer match the local draft.
+                    const customerId = scope.kind === "depot" && !saveUncertain && !walkIn &&
+                      "newlySaved" in response.recovered && response.recovered.newlySaved &&
+                      isUuid(draft.customerId) ? draft.customerId : undefined;
+                    setRecoveredReceipt({ ...response.recovered, customerId });
                     // If the browser cannot clear local storage, the original
                     // receipt is still available; the request stays locked.
                     if (!(await sales.complete(requestId))) setMessage(sales.error || saleSaveUncertainMessage);
@@ -1362,17 +1366,16 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
 
   return (
     <>
-      {!ready && !sessionExpired && (
-        <div role={checkError ? "alert" : "status"} className="mb-3 rounded-lg border border-stone-200 bg-stone-50 p-3 text-sm text-stone-700">
-          <p>{checkError || "Checking current prices and stock in the background. You can keep preparing the sale."}</p>
-          {checkError && (
-            <button
-              className="secondary mt-3"
-              onClick={() => setCheckAttempt((n) => n + 1)}
-            >
-              Try again
+      {!ready && !sessionExpired && !saveUncertain && (
+        <div className="mb-3">
+          {checkError ? <SaleFeedback title="Couldn’t check prices and stock" tone="warning">
+            <p>{checkError}</p>
+            <button type="button" className="secondary mt-2 min-h-11 w-full" onClick={() => setCheckAttempt((n) => n + 1)}>
+              Check prices and stock again
             </button>
-          )}
+          </SaleFeedback> : <SaleFeedback title="Checking prices and stock…" tone="status">
+            <p>You can keep preparing the sale.</p>
+          </SaleFeedback>}
         </div>
       )}
       <fieldset
@@ -1466,8 +1469,14 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
           </section>
         )}
         {saveUncertain && saleHasWork && (
-          <section aria-label="Check interrupted sale" className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-950">
-            <p role="alert" className="text-sm">DepotFlow couldn’t confirm if this sale saved. Check this attempt before pausing, cancelling, or recording it again.</p>
+          <section aria-label="Check interrupted sale" className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-950">
+            {pending ? <p role="status" className="text-sm font-semibold">Waiting for sale status…</p> :
+              <div role="alert" className="space-y-1 text-sm">
+                <p className="font-bold">Sale status not confirmed</p>
+                <p>DepotFlow couldn’t confirm if this sale saved. Don’t record it again or collect payment twice.</p>
+                {visibleMessage && visibleMessage !== saleSaveUncertainMessage && <p>{visibleMessage}</p>}
+                {sales.error && sales.error !== visibleMessage && <p>{sales.error}</p>}
+              </div>}
             {step === "review" && <>
               {saveOrCheckControl}
               {closeMissingSaleControl}
@@ -1526,27 +1535,16 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
             </button>
           </div>
         )}
-        {sales.error && (
-          <p role="alert" className="text-red-800">
-            {sales.error}
-          </p>
+        {!saveUncertain && sales.error && sales.error !== visibleMessage && (
+          <SaleFeedback title="Couldn’t update this sale on this device"><p>{sales.error}</p></SaleFeedback>
         )}
-        {draftReview().warnings.length > 0 && (
-          <div role="alert" className="space-y-2 text-amber-900">
-            {draftReview().warnings.map(
-              (warning, index) => (
-                <p key={index}>{warning}</p>
-              ),
-            )}
-          </div>
+        {!saveUncertain && draftReview().warnings.length > 0 && (
+          <SaleFeedback title="Check the items in this sale" tone="warning">
+            {draftReview().warnings.map((warning, index) => <p key={index}>{warning}</p>)}
+          </SaleFeedback>
         )}
-        {visibleMessage && step !== "payment" && !isSaleReviewProgressMessage(visibleMessage) && (
-          <p
-            role="alert"
-            className={saveUncertain ? "text-amber-900" : "text-red-800"}
-          >
-            {visibleMessage}
-          </p>
+        {!saveUncertain && visibleMessage && step !== "payment" && step !== "review" && !isSaleReviewProgressMessage(visibleMessage) && (
+          <SaleFeedback title="Check this step"><p>{visibleMessage}</p></SaleFeedback>
         )}
         {step === "customer" && (
           <section aria-labelledby="sale-customer-heading" className="space-y-3 sm:space-y-4">
@@ -2185,7 +2183,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
         )}
         {step === "quantity" && !product && (
           <>
-            <p>This drink is no longer available.</p>
+            <SaleFeedback title="Drink unavailable"><p>Go back to Drinks and choose another one.</p></SaleFeedback>
             <button
               className="secondary w-full"
               onClick={backToDrinks}
@@ -2563,9 +2561,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
             </fieldset>
             <div className="sale-sticky-actions sticky z-10 -mx-4 space-y-2 border-t border-stone-200 bg-background px-4 py-2 sm:mx-0 sm:px-0">
             {paymentIssue && (
-              <p id="payment-review-help" role="alert" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-950">
-                {paymentIssue.message}
-              </p>
+              <SaleFeedback id="payment-review-help" title="Check payment before continuing" tone="warning"><p>{paymentIssue.message}</p></SaleFeedback>
             )}
             {!paymentIssue && oldDebtAmount === null && (
               <p role="status" className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-sm text-stone-700">
@@ -2578,9 +2574,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                   {paymentDisplayMessage}
                 </p>
               ) : (
-                <p id="payment-review-error" role="alert" className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm font-semibold text-red-900">
-                  {paymentDisplayMessage}
-                </p>
+                <SaleFeedback id="payment-review-error" title="Couldn’t continue to review"><p>{paymentDisplayMessage}</p></SaleFeedback>
               )
             )}
             <div className="flex items-center gap-3">
@@ -2981,6 +2975,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
             )}
             {debtErrorMessage && <p role="alert" className="text-sm text-amber-900">{debtErrorMessage}</p>}
             <div className="sale-sticky-actions sticky z-10 -mx-4 border-t border-stone-200 bg-background/95 px-4 pb-3 pt-3 shadow-[0_-6px_18px_rgba(0,0,0,0.04)] backdrop-blur-sm sm:mx-0 sm:px-0 sm:shadow-none">
+              {!saveUncertain && visibleMessage && !isSaleReviewProgressMessage(visibleMessage) &&
+                <div className="mb-2"><SaleFeedback title="Check before saving"><p>{visibleMessage}</p></SaleFeedback></div>}
               {walkInBlocked && <p role="status" className="text-sm text-amber-900">{walkInPaymentMessage}</p>}
               {!saveUncertain && oneOffPaymentBlocked && (
                 <p role="status" className="mb-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">

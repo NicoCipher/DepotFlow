@@ -1,6 +1,6 @@
 // Test-only preload for the disposable signed checkout. The real PostgREST
-// response is held only for the exact Home totals read. The failure case
-// asks local PostgREST for an invalid projection on the same signed read.
+// response is held only for the exact Home totals read. Failure probes are
+// restricted to the exact synthetic depot reads or the local membership RPC.
 import assert from "node:assert/strict";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -22,9 +22,14 @@ const armed=join(control,"hold"), observed=join(control,"observed"), failed=join
 const failLowStock=join(control,"fail-low-stock"), observedLowStock=join(control,"observed-low-stock");
 const fetchActual=globalThis.fetch.bind(globalThis);
 globalThis.fetch=async (input,init)=>{
-  if(!existsSync(armed)&&!existsSync(failed)&&!existsSync(failLowStock))return fetchActual(input,init);
+  const failMembership=existsSync(join(control,"membership-down"));
+  if(!failMembership&&!existsSync(armed)&&!existsSync(failed)&&!existsSync(failLowStock))return fetchActual(input,init);
   const url=new URL(input instanceof Request?input.url:input);
   const method=init?.method??(input instanceof Request?input.method:"GET");
+  if(method==="POST"&&url.origin===api&&url.pathname==="/rest/v1/rpc/list_my_businesses_for_setup"&&failMembership){
+    writeFileSync(join(control,"membership-failed"),"blocked\n",{mode:0o600});
+    return Response.json({code:"TEST_READ_UNAVAILABLE",message:"Disposable membership lookup outage"}, {status:503});
+  }
   if(existsSync(failLowStock) && method==="GET" && url.origin===api && url.pathname==="/rest/v1/products" &&
     url.searchParams.get("select")==="id,business_id,is_active,bottles_returnable,bottles_per_crate,stock!stock_product_id_fkey(product_id,total_bottles)" &&
     url.searchParams.get("business_id")==="eq."+depot &&

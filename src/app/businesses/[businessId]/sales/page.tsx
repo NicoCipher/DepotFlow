@@ -6,6 +6,7 @@ import { notFound, redirect } from "next/navigation";
 import { isUuid } from "@/domain/ids";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import { loadDepotCheckoutCatalogue } from "@/lib/businesses/checkout-catalogue";
+import { SaleFeedback } from "@/components/sale-feedback";
 import { BusinessCheckout } from "./business-checkout";
 import { OriginalCheckoutRehearsal,PausedOriginalCheckoutRehearsal } from "./original-checkout-rehearsal";
 import { canRehearseOriginalCheckout,canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
@@ -59,11 +60,11 @@ export default async function BusinessSalesPage({params,searchParams}:{
   }
 
   function checkoutUnavailable(message: string) {
-    if(pilot==="ready") return <><p role="alert">{message}</p><PausedOriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId} pilot/></>;
+    if(pilot==="ready") return <><SaleFeedback title="Can’t open checkout" tone="warning"><p>{message}</p></SaleFeedback><PausedOriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId} pilot/></>;
     return <section className="mx-auto max-w-2xl space-y-5 pb-8">
       <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
       <h1 className="text-2xl font-extrabold">Record a sale</h1>
-      <p role="alert">{message}</p>
+      <SaleFeedback title="Can’t open checkout" tone="warning"><p>{message}</p></SaleFeedback>
       <BusinessCheckout key={accountDepotKey} businessId={businessId} sessionOwnerId={sessionOwnerId} />
     </section>;
   }

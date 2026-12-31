@@ -441,3 +441,36 @@ test("older Cash + Transfer parked drafts remain on original saver after multi u
   assert.deepEqual(restored.multiMethods,[]);
   assert.deepEqual(restored.multiReceived,{cash:"0",transfer:"0",pos:"0"});
 });
+
+test("rapid payment edits use the latest locked draft without replacing other methods or paused sales", () => {
+  const id = "40000000-0000-4000-8000-000000009999";
+  const paused = parkActiveSale(updateActiveSale(emptySaleDrafts, null, draft,
+    "40000000-0000-4000-8000-000000009998"), "40000000-0000-4000-8000-000000009998", now);
+  const start = updateActiveSale(paused, null, {
+    ...draft, step: "payment", paymentMode: "multi", paymentMethod: "mixed",
+    multiMethods: ["cash", "transfer", "pos"],
+  }, id);
+  const expected = start.active!.draft;
+  const payment = { expected, saleTotal: 7500, verifiedOldDebt: 5000 };
+  let state = start;
+  for (const [paymentField, method, value] of [
+    ["multiReceived", "cash", "3500"], ["multiReceived", "pos", "2500"],
+    ["multiReceived", "transfer", "2500"], ["multiOldDebt", "cash", "500"],
+    ["multiOldDebt", "pos", "500"],
+  ] as const) {
+    state = updateActiveSale(state, id, { ...payment, paymentField, method, value }, id);
+  }
+  const restored = readSaleDrafts(JSON.stringify(state));
+  assert.deepEqual(restored.active?.draft.multiReceived, { cash: "3500", transfer: "2500", pos: "2500" });
+  assert.deepEqual(restored.active?.draft.multiOldDebt, { cash: "500", transfer: "0", pos: "500" });
+  assert.equal(restored.active?.draft.paid, "7500");
+  assert.equal(restored.active?.draft.oldDebtPaid, "1000");
+  assert.deepEqual(restored.paused, paused.paused);
+  const edit = { ...payment, paymentField: "multiOldDebt", method: "cash", value: "0" } as const;
+  for (const next of [
+    setActiveSaleSaveUncertain(state, id, true),
+    updateActiveSale(state, id, { step: "review" }, id),
+    updateActiveSale(state, id, { customerId: "other" }, id),
+    updateActiveSale(state, id, { multiMethods: ["transfer", "pos"] }, id),
+  ]) assert.throws(() => updateActiveSale(next, id, edit, id), /active sale changed/i);
+});
