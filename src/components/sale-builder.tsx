@@ -58,6 +58,7 @@ import { formatSaleTicketNaira as formatWholeNaira } from "@/domain/sale-ticket-
 import { saleCardPrice } from "@/domain/sale-card-price";
 import { formatQuantity } from "@/domain/quantity";
 import {
+  carryCratePickerStep,
   matchesSaleCustomer,
   currentSaleFeedback,
   changeSaleCustomer,
@@ -851,7 +852,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const hasLooseDrinks=draft.lines.some(line=>line.quantity.bottles>0||line.quantity.fraction>0||Boolean(line.quantity.eighths));
   const ordinaryCarry=runtime.ordinaryBareCratesEnabled===true && namedCrateCustomer &&
     !customer?.empties_deposit_required && draft.issuedCrate===undefined && !runtime.readOnly;
-  const showCarryOnEmpties=ordinaryCarry && (hasLooseDrinks || draft.bareCrates!==undefined);
+  const cratePickerStep=carryCratePickerStep(ordinaryCarry,hasLooseDrinks);
+  const showCarryOnEmpties=cratePickerStep==="empties";
   const selectedBareCrates=draft.bareCrates;
   const hasBareCrateIntent=selectedBareCrates!==undefined;
   const showLegacyIssuedCrate=!hasBareCrateIntent && runtime.issuedCrates!==undefined && draft.paymentMode==="multi" &&
@@ -2845,7 +2847,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
               <p className="mt-2 text-xs text-stone-600">These are separate from the crates holding drinks.</p>
               {!saveUncertain && <>
                 {bareCrateIssue && <p role="alert" className="mt-2 text-sm font-medium text-amber-950">{bareCrateIssue}</p>}
-                <button type="button" className="secondary mt-2 min-h-11 px-3 text-sm" onClick={()=>update({step:"payment"})}>Edit extra empty crates</button>
+                <button type="button" className="secondary mt-2 min-h-11 px-3 text-sm" onClick={()=>update({step:cratePickerStep})}>Edit extra empty crates</button>
               </>}
             </section>}
             {emptiesReview && (

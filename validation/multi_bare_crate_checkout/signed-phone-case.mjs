@@ -170,10 +170,11 @@ export async function checkOrdinaryCarryCratePhone({env,sql,app,second,secondOwn
   const route="/businesses/"+second+"/sales";
   await phone.goto(app+route);
   await form.getByRole("list",{name:"Choose a customer",exact:true}).getByRole("button",{name:/^Carry Crate Buyer\b/}).click();
-  await pickPrice(form,"Wholesale");
+  // The installed legacy wholesale path intentionally rejects loose bottles;
+  // choose the ordinary retail mode to exercise actual loose-bottle checkout.
+  await pickPrice(form,"Retail");
   await form.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/^Second Depot Test Drink 60 cl\b/}).click();
-  await form.getByLabel(/Whole crates/).fill("0");
-  await form.getByLabel(/Extra loose bottles/).fill("8");
+  await form.locator("#sale-bottles").fill("8");
   await form.getByRole("button",{name:"Add to sale",exact:true}).click();
   await form.getByRole("button",{name:"Next: Empty returns",exact:true}).click();
   await form.getByRole("button",{name:"Nothing returned",exact:true}).click();
