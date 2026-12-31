@@ -1,5 +1,6 @@
 "use server";
 
+import type { SaleDepositAgreement } from "@/domain/sale-deposit-quote";
 import { LEGACY_BASKET_PRICE_VERSION } from "@/domain/exact-checkout-review";
 import { expectedBareCrateReceipt, prepareSharedDepotSale, sharedDepotReceiptPath, type ConfirmedDepotPayment } from "@/domain/shared-depot-checkout";
 import { canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
@@ -33,17 +34,17 @@ async function submitSharedDepotSale(scope:SharedScope,requestId:string,draft:Sa
 
 /** An interrupted submission may already have committed. Look up its
  * existing reference without writing again or closing it implicitly. */
-export async function recoverSharedDepotSale(scope:SharedScope,requestId:string,requireDeposit=false) {
+export async function recoverSharedDepotSale(scope:SharedScope,requestId:string,requireDeposit=false,expectedDepositAgreement?:SaleDepositAgreement|null) {
   if(!scope) return {kind:"unavailable"} as const;
-  const result=await checkBusinessSale({...scope,requestId,close:false,requireDeposit});
+  const result=await checkBusinessSale({...scope,requestId,close:false,requireDeposit,expectedDepositAgreement});
   if(result.kind!=="saved") return result;
   return {...result,receipt:sharedDepotReceiptPath(scope.businessId,result.saleId)};
 }
 
 /** Implements the original checkout screen’s recovery contract.
  * No unavailable read or missing receipt can unlock a pending draft. */
-export async function recoverSharedDepotSaleForOriginal(scope:SharedScope,requestId:string,requireDeposit=false) {
-  try { return sharedCheckoutRecovery(await recoverSharedDepotSale(scope,requestId,requireDeposit)); }
+export async function recoverSharedDepotSaleForOriginal(scope:SharedScope,requestId:string,requireDeposit=false,expectedDepositAgreement?:SaleDepositAgreement|null) {
+  try { return sharedCheckoutRecovery(await recoverSharedDepotSale(scope,requestId,requireDeposit,expectedDepositAgreement)); }
   catch { return sharedCheckoutRecovery({kind:"unavailable"}); }
 }
 
@@ -68,9 +69,9 @@ async function runOriginalSale(scope:SharedScope,requestId:string,draft:SaleDraf
   return {error:result.message,code:"save_uncertain"} as const;
 }
 
-export async function recoverOriginalCheckoutRehearsal(scope:SharedScope,requestId:string,requireDeposit=false) {
+export async function recoverOriginalCheckoutRehearsal(scope:SharedScope,requestId:string,requireDeposit=false,expectedDepositAgreement?:SaleDepositAgreement|null) {
   if(!canWriteRehearsal(scope?.businessId)) throw new Error("This checkout rehearsal cannot check sales outside the disposable test.");
-  return recoverSharedDepotSaleForOriginal(scope,requestId,requireDeposit);
+  return recoverSharedDepotSaleForOriginal(scope,requestId,requireDeposit,expectedDepositAgreement);
 }
 
 async function originalPilotAccess(scope:SharedScope) {
@@ -98,18 +99,18 @@ export async function saveOriginalDepotPilotSale(scope:SharedScope,requestId:str
 
 /** User-confirmed close of an unsaved request. The database checks for an
  * existing receipt under the writer lock before recording the fence. */
-export async function closeMissingOriginalDepotPilotSale(scope:SharedScope,requestId:string,requireDeposit=false) {
+export async function closeMissingOriginalDepotPilotSale(scope:SharedScope,requestId:string,requireDeposit=false,expectedDepositAgreement?:SaleDepositAgreement|null) {
   try {
     const access=await originalPilotAccess(scope);
     if(access!=="ready"&&access!=="paused") return sharedCheckoutRecovery({kind:"unavailable"});
-    return sharedCheckoutRecovery(await checkBusinessSale({...scope,requestId,close:true,requireDeposit}));
+    return sharedCheckoutRecovery(await checkBusinessSale({...scope,requestId,close:true,requireDeposit,expectedDepositAgreement}));
   } catch { return sharedCheckoutRecovery({kind:"unavailable"}); }
 }
-export async function recoverOriginalDepotPilotSale(scope:SharedScope,requestId:string,requireDeposit=false) {
+export async function recoverOriginalDepotPilotSale(scope:SharedScope,requestId:string,requireDeposit=false,expectedDepositAgreement?:SaleDepositAgreement|null) {
   const access=await originalPilotAccess(scope);
   if(access!=="ready"&&access!=="paused")
     return sharedCheckoutRecovery({kind:"unavailable"});
-  return recoverSharedDepotSaleForOriginal(scope,requestId,requireDeposit);
+  return recoverSharedDepotSaleForOriginal(scope,requestId,requireDeposit,expectedDepositAgreement);
 }
 
 async function proofForBareCrateSale(scope:SharedScope,requestId:string,draft:SaleDraft,saleId:string) {

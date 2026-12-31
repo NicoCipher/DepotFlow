@@ -257,3 +257,11 @@ test("extraEmptyReceiptMatchesDraft checks complete list including held empties 
   ]), true);
   assert.equal(extraEmptyReceiptMatchesDraft(mergedDraft, exactReceipt), false);
 });
+
+test("earlier empty returns hold an explicit deposit agreement before review",()=>{
+  const extraEmpties=[{kind:"bottle",type:"Trophy",quantity:3,disposition:"older_debt",expectedOutstanding:1}] as const;
+  const incoming=extraEmpties.map(x=>({...x}));
+  assert.equal(checkoutExtraEmptiesCombinationIssue({extraEmpties:incoming,depositAgreement:{pricing:"fixed",refundPolicy:"per-piece"}})?.target,"payment-review-help");
+  assert.equal(checkoutExtraEmptiesCombinationIssue({extraEmpties:incoming,depositAgreement:null})?.target,"payment-review-help");
+  assert.equal(checkoutExtraEmptiesCombinationIssue({extraEmpties:incoming}),null);
+});

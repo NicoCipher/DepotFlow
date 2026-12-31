@@ -78,3 +78,19 @@ test("ordinary older credits cannot consume the portion protected by a refundabl
       [{ ...debt, reserved }]), /could not be confirmed/);
   }
 });
+
+test("three deposit-backed Trophy bottles cannot also settle one ordinary bottle debt",()=>{
+ const type="Trophy";
+ const unmatched={unmatchedCrates:{},unmatchedBottles:{[type]:3}};
+ const balance={...scope,kind:"bottle" as const,type,outstanding:4,reserved:3};
+ const attempted={kind:"bottle" as const,type,quantity:3,disposition:"older_debt" as const,expectedOutstanding:4};
+ assert.throws(()=>planCheckoutExtraEmpties(scope,unmatched,[attempted],[balance]),/deposit/);
+ const decision={...attempted,quantity:1};
+ const held={kind:"bottle" as const,type,quantity:2,disposition:"hold" as const};
+ const plan=planCheckoutExtraEmpties(scope,unmatched,[decision,held],[balance]);
+ assert.equal(plan.olderCredits[0].quantity,1);
+ assert.equal(plan.quarantined[0].quantity,2);
+ // This is the ordinary allocation planner, not an authorization to refund
+ // the held bottles as well. The deposit receipt return path is separate.
+ assert.equal(balance.reserved,3);
+});

@@ -1,3 +1,4 @@
+import { readSaleDepositAgreement, type SaleDepositAgreement } from "./sale-deposit-quote.ts";
 import type { BareCrateReceiptLine } from "./depot-bare-crate-recovery.ts";
 import { readDraftExtraEmpties, type CheckoutExtraEmptyDecision } from "./checkout-extra-empties-draft.ts";
 import { isUuid } from "./ids.ts";
@@ -293,6 +294,7 @@ export function matchesSaleCustomer(customer: SaleCustomer, query: string) {
 }
 export type SaleDraft = {
   customerId: string;
+  depositAgreement?: SaleDepositAgreement | null;
   optionalDepositKey?: string | null;
   oweEmptiesKey?: string | null;
   issuedCrate?: ConfirmedIssuedCrate | null;
@@ -352,7 +354,7 @@ export function carryCratePickerStep(ordinaryAvailable: boolean, hasLooseDrinks:
 /** Only customer-bound decisions require an extra confirmation when switching accounts. */
 export function hasCustomerBoundSaleWork(draft: SaleDraft): boolean {
   const empties = draft.emptiesV2;
-  return draft.optionalDepositKey !== undefined || draft.oweEmptiesKey !== undefined || draft.issuedCrate !== undefined || draft.bareCrates !== undefined || draft.extraEmpties !== undefined || draft.lines.length > 0 ||
+  return draft.depositAgreement !== undefined || draft.optionalDepositKey !== undefined || draft.oweEmptiesKey !== undefined || draft.issuedCrate !== undefined || draft.bareCrates !== undefined || draft.extraEmpties !== undefined || draft.lines.length > 0 ||
     Number(draft.paid) > 0 || Number(draft.oldDebtPaid) > 0 ||
     Boolean(draft.paymentMethod) ||
     (draft.paymentMode !== "single") ||
@@ -373,6 +375,7 @@ export function changeSaleCustomer(draft: SaleDraft, customerId: string): Partia
   if (draft.customerId === customerId) return { customerId, step: "drinks" };
   return {
     customerId,
+    depositAgreement: undefined,
     optionalDepositKey: undefined,
     oweEmptiesKey: undefined,
     issuedCrate: undefined,
@@ -413,7 +416,7 @@ export function modeForSaleDrink(
 /** A review confirmation is valid only for the exact contents and checked debt. */
 export function saleSaveConfirmationKey(draft: SaleDraft, currentOldDebt: number | null, reviewedAmount: number | undefined): string {
   return JSON.stringify([
-    draft.customerId, draft.lines, draft.emptiesV2, draft.optionalDepositKey, draft.oweEmptiesKey, draft.issuedCrate, draft.bareCrates, draft.extraEmpties,
+    draft.customerId, draft.lines, draft.emptiesV2, draft.depositAgreement, draft.optionalDepositKey, draft.oweEmptiesKey, draft.issuedCrate, draft.bareCrates, draft.extraEmpties,
     draft.paid, draft.oldDebtPaid, draft.paymentMethod,
     draft.paymentMode, draft.splitCash, draft.splitTransfer, draft.splitCashToSale,
     draft.multiMethods, draft.multiReceived, draft.multiOldDebt,
@@ -553,7 +556,7 @@ export function readSaleDraft(raw: string | null): SaleDraft {
     const unconfirmedExact = !legacyNeedsReentry && rawEmpties.mode !== "actual" &&
       (typeof rawEmpties.confirmedAllReturned !== "string" || !rawEmpties.confirmedAllReturned);
     const {salePricingChoice: rawSalePricing, editingPricingChoice: rawEditingPricing,
-      optionalDepositKey: rawOptionalDeposit, oweEmptiesKey: rawOweEmpties, issuedCrate: rawIssuedCrate, bareCrates: rawBareCrates, extraEmpties: rawExtraEmpties, ...storedDraft} = d;
+      depositAgreement: rawDepositAgreement, optionalDepositKey: rawOptionalDeposit, oweEmptiesKey: rawOweEmpties, issuedCrate: rawIssuedCrate, bareCrates: rawBareCrates, extraEmpties: rawExtraEmpties, ...storedDraft} = d;
     // If a held deposit choice is damaged, preserve the need to recheck it.
     const readChoiceKey=(raw:unknown)=>raw===undefined ? undefined :
       typeof raw==="string" && raw.length>0 && raw.length<=20000 ? raw : null;
@@ -565,6 +568,7 @@ export function readSaleDraft(raw: string | null): SaleDraft {
     return {
       ...emptySaleDraft,
       ...storedDraft,
+      ...(rawDepositAgreement !== undefined ? {depositAgreement:readSaleDepositAgreement(rawDepositAgreement)} : {}),
       ...(optionalDepositKey !== undefined ? { optionalDepositKey } : {}),
       ...(oweEmptiesKey !== undefined ? { oweEmptiesKey } : {}),
       ...(rawIssuedCrate !== undefined ? { issuedCrate:readConfirmedIssuedCrate(rawIssuedCrate) } : {}),

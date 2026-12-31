@@ -33,3 +33,15 @@ test("one visit can return a bare crate and loose bottles charged on the same sa
   assert.equal(planReturnReceiptMatches([bare,{...loose,saleId:"different"}],input).length,0);
   assert.equal(planReturnReceiptMatches([bare,{...loose,productId:"different"}],input).length,0);
 });
+
+test("custom total refunds cumulative exact shares, including the final naira",()=>{
+ const bottles:ReceiptRow={...older,kind:"loose-bottle",unitAmount:500,customAmount:4001,originalUnits:20,cratesStillOwed:0,bottlesStillOwed:20};
+ const a=previewDepositReturn(bottles,{crates:0,bottles:3});
+ assert.equal(a?.additionalCredit,600);
+ const b=previewDepositReturn({...bottles,bottlesStillOwed:17,creditEarned:600},{crates:0,bottles:17});
+ assert.equal(b?.additionalCredit,3401);
+ const tiny=previewDepositReturn({...bottles,customAmount:1},{crates:0,bottles:3});
+ assert.equal(tiny?.additionalCredit,0);
+ const last=previewDepositReturn({...bottles,customAmount:1,bottlesStillOwed:1},{crates:0,bottles:1});
+ assert.equal(last?.additionalCredit,1);
+});

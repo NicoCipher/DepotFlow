@@ -154,3 +154,25 @@ test("Review refuses changed older-return and legacy outgoing-crate intent, incl
   assert.deepEqual(allowed.active?.draft.extraEmpties, extraEmpties);
   assert.equal(allowed.active?.draft.step, "review");
 });
+
+
+test("Review rejects stale custom amount or refund arrangement and preserves the exact agreement", () => {
+  const depositAgreement = {pricing:"custom",refundPolicy:"per-piece",customAmount:5001} as const;
+  const original = { ...draft, depositAgreement };
+  const current = { ...state, active: { ...state.active!, draft: original } };
+  const advance = (value: SaleDrafts) => transitionSaleToReview(value,state.active!.id,original,reviewed,crypto.randomUUID());
+  assert.deepEqual(advance(current).active?.draft.depositAgreement,depositAgreement);
+  for(const changed of [
+    {...depositAgreement,customAmount:5000},
+    {...depositAgreement,refundPolicy:"complete-set" as const},
+    {pricing:"fixed" as const,refundPolicy:"per-piece" as const},
+    undefined,
+    null,
+  ]) {
+    const stale = {...current,active:{...current.active,draft:{...original,depositAgreement:changed}}};
+    assert.throws(()=>advance(stale),/sale changed while Review/i);
+    assert.equal(stale.active.draft.step,"payment");
+  }
+  assert.throws(()=>transitionSaleToReview(current,state.active!.id,original,
+    {...reviewed,returnedCashSaleTotal:1100},crypto.randomUUID()),/Check the cash received/);
+});

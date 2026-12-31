@@ -19,7 +19,8 @@ import { methodLabel, receiptUrl } from "@/lib/receipts";
 import { AccountReceiptSummary } from "@/components/account-receipt-summary";
 import { readCheckoutAccountReceipt } from "@/domain/account-receipt";
 import { DepositReceiptSummary } from "@/components/deposit-receipt-summary";
-import { readDepositReceiptPayment, readReceiptEmpties, receiptEmptyPieces } from "@/domain/deposit-receipt-payment";
+import { depositAgreementReceiptTerms, readDepositReceiptPayment, readReceiptEmpties, receiptEmptyPieces } from "@/domain/deposit-receipt-payment";
+import { sameSaleDepositAgreement } from "@/domain/sale-deposit-quote";
 import { readDepositDrinkTenders, receiptItemsMatchTotal } from "@/domain/deposit-receipt-tenders";
 import { ReceiptDrinksTable } from "@/components/receipt-drinks-table";
 import { readReceiptRounding } from "@/domain/receipt-rounding";
@@ -166,7 +167,8 @@ export default async function BusinessSaleReceiptPage({
     verified.total===sale.total_amount && verified.amount===sale.paid_amount && verified.balance===sale.total_amount-sale.paid_amount &&
     (!mixed||shareTenders) &&
     matchingAmounts &&
-    (deposit ? publicDeposit?.deposit.amount===deposit.deposit.amount && publicDeposit.deposit.method===deposit.deposit.method
+    (deposit ? publicDeposit?.deposit.amount===deposit.deposit.amount && publicDeposit.deposit.method===deposit.deposit.method &&
+      sameSaleDepositAgreement(publicDeposit.deposit.agreement,deposit.deposit.agreement)
       : verified.refundable_deposit==null));
 
   const empties=shareAllowed&&verified&&typeof verified==="object"&&!Array.isArray(verified)
@@ -317,7 +319,7 @@ export default async function BusinessSaleReceiptPage({
           tenders: shareTenders?.map(tender=>({method:methodLabel(tender.method),amount:formatSaleTicketNaira(tender.amount)}))??[],
           amount: formatSaleTicketNaira(collected),
           ...(deposit?{deposit:{amount:formatSaleTicketNaira(deposit.deposit.amount),method:methodLabel(deposit.deposit.method),
-            totalReceived:formatSaleTicketNaira(deposit.totalReceived),empties:details}}:{}),
+            totalReceived:formatSaleTicketNaira(deposit.totalReceived),empties:details,agreement:depositAgreementReceiptTerms(deposit.deposit.agreement)}}:{}),
           ...(account?{account:{bd:formatSaleTicketNaira(account.bd),saleTotal:formatSaleTicketNaira(account.saleTotal),
             collected:formatSaleTicketNaira(account.collected),cd:formatSaleTicketNaira(account.cd),priorPaid:formatSaleTicketNaira(account.paidOld),
             priorMethod:methodLabel(account.oldDebtMethod ?? "not_recorded")}}:{}),

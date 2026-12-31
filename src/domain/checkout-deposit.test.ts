@@ -42,3 +42,12 @@ test("missing bottle-only price is identified separately from the crate",()=>{
   const rates=readCheckoutDepositRates({...raw,bottleAmount:null});
   assert.deepEqual(checkoutDeposit(true,{...missing,lines:[line]},rates),{state:"blocked",reason:"price-not-set",kind:"loose-bottle",productId:"demo"});
 });
+
+test("checked custom receipt preserves the immutable agreement and rejects a malformed one",()=>{
+ const agreement={pricing:"custom",refundPolicy:"per-piece",customAmount:12500} as const;
+ const rates=readCheckoutDepositRates(raw);
+ assert.deepEqual(checkoutDeposit(true,missing,rates,agreement),{state:"ready",amount:12500,revision:4,agreement});
+ assert.deepEqual(readSavedDeposit({amount:12500,method:"cash",agreement}),{amount:12500,method:"cash",agreement});
+ assert.equal(readSavedDeposit({amount:12500,method:"cash",agreement:{...agreement,customAmount:0}}),null);
+ assert.equal(readSavedDeposit({amount:12500,method:"cash",agreement:{...agreement,customAmount:5000}}),null);
+});

@@ -293,3 +293,14 @@ test("ordinary carry-crate checkout requires its exact capability and preserves 
  assert.throws(()=>prepareSharedDepotSale(scope,request,value,{previousBalance:500},false,true,true,true,true),/old-debt/);
  assert.throws(()=>prepareSharedDepotSale(scope,request,{...value,oldDebtPaid:"0"},{deposit:{amount:500,revision:1,method:"cash"}},false,true,true,true,true),/deposit/);
 });
+
+test("the one-sale deposit agreement survives translation only when explicitly confirmed",()=>{
+  const agreement={pricing:"custom",refundPolicy:"per-piece",customAmount:12500} as const;
+  const reviewed={amount:12500,revision:4,method:"cash" as const,agreement};
+  const d=draft({depositAgreement:agreement});
+  assert.deepEqual(prepareSharedDepotSale(scope,request,d,{deposit:reviewed}).deposit,reviewed);
+  assert.throws(()=>prepareSharedDepotSale(scope,request,d,{}),/Confirm the original deposit agreement/);
+  assert.throws(()=>prepareSharedDepotSale(scope,request,d,{deposit:{...reviewed,agreement:{...agreement,refundPolicy:"complete-set"}}}),/Confirm the original deposit agreement/);
+  assert.throws(()=>prepareSharedDepotSale(scope,request,{...d,depositAgreement:null},{deposit:reviewed}),/Confirm the original deposit agreement/);
+  assert.equal(prepareSharedDepotSale(scope,request,{...d,oldDebtPaid:"1000"},{previousBalance:1900,deposit:reviewed}).deposit?.agreement?.refundPolicy,"per-piece");
+});

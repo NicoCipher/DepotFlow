@@ -20,6 +20,7 @@ const messages: Record<string, string> = {
   packaging: "A crate configuration changed. Review it before saving another deposit price.",
   invalid: "Use a positive whole naira amount, or leave the price blank.",
   unknown: "Couldn’t confirm the save. Check what’s shown below before trying again.",
+  fixed: "Set a bottle price and a positive crate-only price first.",
 };
 export function DepotDepositPricesView({businessId,depotName,settings,status,savePriceAction}:{
   businessId:string; depotName:string; settings:DepotDepositPriceSettings|null; status?:string;
@@ -86,10 +87,14 @@ export function DepotDepositPricesView({businessId,depotName,settings,status,sav
                 <input type="hidden" name="fingerprint" value={crate.physicalIdentity} />
                 {changed && <p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-950">This crate changed. Its old prices were not carried over. Enter new prices or leave both blank to clear them.</p>}
                 <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
-                  <PriceField name="full" label="Crate + all bottles" value={full} />
+                  <PriceField name="full" label="Custom full-set price" value={full} />
                   <PriceField name="crateOnly" label="Crate only" value={crateOnly} />
                 </div>
-                <button className={saveClass} type="submit">Save crate prices</button>
+                <p className="text-xs leading-5 text-[var(--review-muted)]">Standard full-set deposit = crate-only price + {crate.pockets} × saved bottle price. Save a custom price if you need a different full-set amount. Saved full-set prices don’t automatically change when you edit the bottle price.</p>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <button className={saveClass} type="submit" name="priceMode" value="fixed" formNoValidate disabled={settings.bottleAmount === null}>Save standard price</button>
+                  <button className="min-h-12 rounded-xl border border-[var(--rule)] px-4 text-sm font-bold" type="submit" name="priceMode" value="custom">Save custom price</button>
+                </div>
               </form>
             </details>;
           })}

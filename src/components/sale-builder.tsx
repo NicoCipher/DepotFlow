@@ -1,4 +1,5 @@
 "use client";
+import { DepositAgreementChoice } from "./deposit-agreement-choice";
 import { CheckoutBareCratePicker } from "./checkout-bare-crate-picker";
 import { issuedCrateReviewIssue } from "@/domain/depot-issued-crate-review-policy";
 import { isUuid } from "@/domain/ids";
@@ -795,14 +796,23 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const optionalDeposit = confirmOptionalSaleDeposit(
     emptiesReview ? optionalOffer(emptiesReview) : null, draft.optionalDepositKey,
   );
-  const depotDeposit=oweChoiceStale ? {state:"blocked"} as const
+  const agreementCanUse = runtime.depositAgreementEnabled===true && scope.kind==="depot" &&
+    !runtime.readOnly && !walkIn && Boolean(emptiesReview?.hasShortage) &&
+    (Boolean(customer?.empties_deposit_required) && draft.optionalDepositKey===undefined ||
+      optionalDeposit.status==="optional" && draft.paymentMode==="single" && Number(draft.oldDebtPaid)===0) &&
+    draft.oweEmptiesKey===undefined &&
+    draft.bareCrates===undefined && draft.issuedCrate===undefined && draft.extraEmpties===undefined;
+  const agreementHeld = draft.depositAgreement!==undefined && (!agreementCanUse || draft.depositAgreement===null);
+  const expectedAgreement = agreementCanUse ? draft.depositAgreement??undefined : undefined;
+  const depotDeposit=agreementHeld || oweChoiceStale ? {state:"blocked"} as const
     : owesThisSale ? {state:"none"} as const
     : optionalDeposit.status==="optional"
-    ? {state:"ready",amount:optionalDeposit.amount,revision:optionalDeposit.revision} as const
+    ? expectedAgreement && emptiesReview ? checkoutDeposit(true,emptiesReview,depositRates,expectedAgreement)
+      : {state:"ready",amount:optionalDeposit.amount,revision:optionalDeposit.revision} as const
     : optionalDeposit.status==="recheck" ? {state:"blocked"} as const
     : scope.kind!=="depot"||!customer?.empties_deposit_required
       ? {state:"none"} as const
-      : emptiesReview ? checkoutDeposit(true,emptiesReview,depositRates)
+      : emptiesReview ? checkoutDeposit(true,emptiesReview,depositRates,expectedAgreement)
         : {state:"blocked"} as const;
   const oneOffPaymentBlocked = (owesThisSale || optionalDeposit.status==="optional") &&
     (Number(draft.oldDebtPaid)!==0 || (draft.paymentMode!=="single" &&
@@ -923,9 +933,10 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const navigationBusy = pending || reviewBusy;
   const reviewKey = saleSaveConfirmationKey(draft, oldDebtAmount, reviewTotal);
   const depositConfirmationKey=depotDeposit.state==="ready"&&depotDepositMethod
-    ? JSON.stringify([reviewKey,activeId,depotDeposit.amount,depotDeposit.revision,depotDepositMethod]):null;
+    ? JSON.stringify([reviewKey,activeId,depotDeposit.amount,depotDeposit.revision,depotDepositMethod,expectedAgreement]):null;
   const confirmedDeposit=depotDeposit.state==="ready"&&depotDepositMethod&&depositConfirmationKey!==null&&checkedDepotDeposit===depositConfirmationKey
     ? {amount:depotDeposit.amount,revision:depotDeposit.revision,method:depotDepositMethod,
+      ...(expectedAgreement?{agreement:expectedAgreement}:{}),
       ...(optionalDeposit.status==="optional"?{intent:"one-off" as const}:{})}:undefined;
   const saveConfirmationKey=scope.kind==="depot"?JSON.stringify([reviewKey,depositConfirmationKey,Boolean(confirmedDeposit)]):reviewKey;
   const finalSaveConfirmed = confirmedSaveKey === saveConfirmationKey;
@@ -2583,7 +2594,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
             </fieldset>
             <div className="sale-sticky-actions sticky z-10 -mx-4 space-y-2 border-t border-stone-200 bg-background px-4 py-2 sm:mx-0 sm:px-0">
             {paymentIssue && (
-              <SaleFeedback id="payment-review-help" title="Check payment before continuing" tone="warning"><p>{paymentIssue.message}</p>{extraEmptiesCombinationIssue && <button type="button" className="quiet-link mt-2" onClick={()=>update({step:"empties"})}>Edit empty returns</button>}</SaleFeedback>
+              <SaleFeedback id="payment-review-help" title="Check payment before continuing" tone="warning"><p>{paymentIssue.message}</p>{extraEmptiesCombinationIssue && <button type="button" className="quiet-link mt-2" onClick={()=>update({step:"empties"})}>Edit empty returns</button>}{extraEmptiesCombinationIssue && draft.depositAgreement!==undefined && <button type="button" className="quiet-link mt-2" onClick={()=>{update({depositAgreement:undefined});setCheckedDepotDeposit(null);}}>Discard agreement and review standard deposit</button>}</SaleFeedback>
             )}
             {!paymentIssue && oldDebtAmount === null && (
               <p role="status" className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-sm text-stone-700">
@@ -2992,6 +3003,14 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 <p>Empty crate taken: <strong>1 × {pickedExtraCrate.name}</strong></p>
                 <p>Change we still owe: <strong>{formatNaira(issuedChange.changeOwed)}</strong></p>
                 <p>No deposit or old-debt payment.</p>
+              </div>}
+              {agreementCanUse && emptiesReview?.hasShortage && !saveUncertain && <DepositAgreementChoice
+                key={activeId} value={draft.depositAgreement} onChange={agreement=>{update({depositAgreement:agreement});setCheckedDepotDeposit(null);}}
+                standardAmount={(()=>{const quote=checkoutDeposit(true,emptiesReview,depositRates);return quote.state==="ready"?quote.amount:null;})()}
+                />}
+              {agreementHeld && !agreementCanUse && <div role="alert" className="space-y-2 text-sm text-amber-900">
+                <p>This saved deposit agreement is not supported by the current checkout configuration. Review the empties and payment or pause the sale.</p>
+                {!saveUncertain && <button type="button" className="quiet-link" onClick={()=>{update({depositAgreement:undefined});setCheckedDepotDeposit(null);}}>Discard agreement and review standard deposit</button>}
               </div>}
               {depotDeposit.state==="ready"&&<p>Refundable deposit: <strong>{formatNaira(depotDeposit.amount)}</strong></p>}
               {depotDeposit.state==="blocked"&&<p className="mt-1 text-sm text-amber-900">The deposit must be verified before this sale can be recorded.</p>}

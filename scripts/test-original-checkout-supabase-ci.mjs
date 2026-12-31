@@ -9,6 +9,7 @@ import { chromium } from "playwright";
 import { checkShortageChoices } from "../validation/empties-settlement/signed-phone-cases.mjs";
 import { checkMultiBareCratePhone, checkOrdinaryCarryCratePhone } from "../validation/multi_bare_crate_checkout/signed-phone-case.mjs";
 import { checkExtraEmptiesPhone } from "../validation/checkout_extra_empties/signed-phone-case.mjs";
+import { checkCustomDepositPhone } from "../validation/deposit-agreement/signed-phone-case.mjs";
 import { checkSignedPosPairs } from "../validation/split_tender_pos_pairs/signed-phone-case.mjs";
 import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
 import { verifySavedPurchaseReceiptBrowser } from "./test-saved-purchase-receipt-browser.mjs";
@@ -2769,6 +2770,10 @@ try{
 
      } finally {await phone.context().close();}
    } finally {sql(`update private.empties_settlement_checkout_pilot set enabled=false where business_id='${second}'`);}
+ }
+ if(runEmptiesFixture && process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true") {
+   await checkCustomDepositPhone({env:process.env,sql,app,depot,ownerClient:clients.get(depot),
+     foreignClient:clients.get(second),signIn,pickPrice});
  }
 }finally{
  try{if(b) await b.close();}
