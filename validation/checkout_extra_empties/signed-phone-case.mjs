@@ -73,7 +73,8 @@ export async function checkExtraEmptiesPhone({
     insert into public.crate_obligations(customer_id, business_id, crate_type_id, crate_type, quantity) values
       ('${buyer}', '${second}', '${nbCrate}', 'Walnik NB 12', 1);
     insert into public.stock(product_id, total_bottles, business_id) values
-      ('${castleDrink}', 12, '${second}');
+      ('${castleDrink}', 12, '${second}'),
+      ('${goldbergDrink}', 0, '${second}');
     update private.checkout_extra_empty_pilot set enabled = true, business_id = '${second}' where singleton;
     alter table public.crate_types enable trigger legacy_scope_business_write;
     alter table public.products enable trigger legacy_scope_business_write;
