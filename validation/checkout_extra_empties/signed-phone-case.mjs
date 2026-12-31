@@ -186,6 +186,24 @@ export async function checkExtraEmptiesPhone({
         'additional', (select coalesce(json_agg(row_to_json(a)), '[]'::json) from private.additional_depot_checkout a),
         'buyer', (select row_to_json(c) from public.customers c where id='${buyer}')
       )`);
+      const probeLine = {
+        productId: castleDrink,
+        quantity: { crates: 0, fraction: 0, bottles: 2 },
+        cratesTaken: 0,
+        returnedCrates: 0,
+        returnedBottles: 0,
+        expected: {
+          full: 12000,
+          half: null,
+          quarter: null,
+          bottle: 1000,
+          size: 12,
+          crate: castleCrate,
+          returnable: true,
+          bottleType: "Castle Lite bottle",
+          stock: 12,
+        },
+      };
       const probe = await secondOwner.rpc("save_business_sale_with_extra_empties", {
         p_business_id: second,
         p_customer_id: buyer,
@@ -193,7 +211,7 @@ export async function checkExtraEmptiesPhone({
         p_business_date: "2026-12-31",
         p_paid: 2000,
         p_payment_method: "mixed",
-        p_lines: [],
+        p_lines: [probeLine],
         p_reviewed: {
           currentReturns: { crates: [], bottles: [] },
           held: [{ kind: "bottle", type: "Goldberg 60cl", disposition: "hold", quantity: 2 }],
