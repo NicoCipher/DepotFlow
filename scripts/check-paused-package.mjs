@@ -95,6 +95,33 @@ if (process.env.DEPOTFLOW_VERIFY_EMPTY_AGREEMENT === "1") {
   const fixture="supabase/tests/business-browser/verify_owner_agreed_empty_settlement.sql";
   if (!/\nrollback;\s*$/.test(fs.readFileSync(fixture,"utf8"))) throw new Error("Agreement fixture must roll back");
   await go(fixture);
+  // Reuse the deposit calculation without installing the separate V2 return
+  // writers in this disposable checkout fixture.
+  const protection = fs.readFileSync("validation/empties-settlement/candidate-protect-deposit-backed-empties.sql","utf8");
+  const guard = protection.split("\ndo $protect$");
+  if (guard.length !== 2 || !/\nrollback;\s*$/.test(protection) ||
+      !/\nbegin;\ncreate function private\.deposit_reserved_empty_units\(/.test(guard[0]) ||
+      !/from public,anon,authenticated,service_role;\s*$/.test(guard[0])) {
+    throw new Error("Review the changed deposit reservation fixture before composing checkout");
+  }
+  await db.exec(guard[0] + "\ncommit;");
+  await go("docs/release-evidence/candidate-checkout-older-empty-balances.sql");
+  await go("docs/release-evidence/candidate-lock-checkout-older-empty-credits.sql");
+  await go("docs/release-evidence/candidate-checkout-extra-empty-receipt-lines.sql");
+  await go("docs/release-evidence/candidate-checkout-older-empty-credit-intents.sql");
+  await go("docs/release-evidence/candidate-apply-checkout-older-empty-credits.sql");
+  await go("docs/release-evidence/candidate-attach-checkout-older-empty-credit-receipt.sql");
+  await go("docs/release-evidence/candidate-checkout-extra-empty-request-inputs.sql");
+  await go("docs/release-evidence/candidate-attach-checkout-held-empty-receipt.sql");
+  await go("docs/release-evidence/candidate-checkout-extra-empties-rpc.sql");
+  const extrasFixture="supabase/tests/business-browser/verify_checkout_older_empty_balances.sql";
+  if (!/\nrollback;\s*$/.test(fs.readFileSync(extrasFixture,"utf8"))) throw new Error("Checkout quote fixture must roll back");
+  await go(extrasFixture);
+  console.log("PASS: #404 extra-empties SQL candidates and older-empty balance checks passed.");
+  const e2eFixture="supabase/tests/business-browser/verify_checkout_extra_empties_e2e.sql";
+  if (!/\nrollback;\s*$/.test(fs.readFileSync(e2eFixture,"utf8"))) throw new Error("Extra-empties E2E fixture must roll back");
+  await go(e2eFixture);
+  console.log("PASS: complete Castle Lite checkout via public RPC wrapper (2 Goldberg held, 1 NB crate credited, lost response recovered, retry idempotent, paused recovery works).");
   await go("supabase/tests/business-browser/verify_brewery_surplus_empty_stock.sql");
   console.log("PASS: agreed settlement and surplus stock compose without cross-depot or duplicate writes.");
 }
