@@ -252,10 +252,12 @@ begin
      or (select count(*) from public.stock_movements where business_id = depot and sale_id = v_sale_id) <> 1
   then raise exception 'Drink stock or stock movement mismatch'; end if;
 
-  -- Held Goldberg bottles and credited NB crate do NOT enter usable empty stock here.
+  -- Accepted older-debt NB crate enters depot empty stock once (despite retry).
+  -- Held Goldberg bottles stay separate and do NOT enter available empty stock.
   if exists (select 1 from public.empty_bottle_stock where business_id = depot)
-     or exists (select 1 from public.empty_crate_stock where business_id = depot)
-  then raise exception 'Held/credited extra empties leaked into available empty stock'; end if;
+     or (select quantity from public.empty_crate_stock where business_id = depot and crate_type_id = nb_crate) is distinct from 1
+     or (select count(*) from public.empty_crate_stock where business_id = depot) <> 1
+  then raise exception 'Accepted older-debt crate or held bottle stock mismatch'; end if;
 
   -- Customer balances: owes 2 Castle Lite bottles (0 Goldberg) and 0 NB crates (1 -> 0).
   if (select quantity from public.bottle_obligations where business_id = depot and customer_id = customer and bottle_type = 'Castle Lite bottle') <> 2

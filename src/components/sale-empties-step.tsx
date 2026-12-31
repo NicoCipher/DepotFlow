@@ -546,6 +546,12 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, ex
         {!!draft.bareCrates?.length && <p role="status" className="text-sm font-semibold">
           Carry crates owed: {draft.bareCrates.reduce((sum,row)=>sum+row.quantity,0)}.
         </p>}
+        {(draft.bareCrates !== undefined || draft.issuedCrate !== undefined) &&
+          (rawUnmatchedCrateTypes.length > 0 || rawUnmatchedBottleTypes.length > 0 || (draft.extraEmpties?.length ?? 0) > 0) && (
+          <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm font-medium text-amber-950">
+            Outgoing carry crates and extra or earlier empty returns can’t be saved on the same sale yet. Remove the carry crate to handle the extra return here, or leave the extra return out and record it on the customer page.
+          </p>
+        )}
       </div>}
         {!editReturns && depositPanel}
         {state.mode === "exact" && !exactConfirmed && (
@@ -873,11 +879,17 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, ex
                 </>
               ) : (
                 <div className="space-y-3">
-                  <p className="text-sm leading-6 text-stone-700">
-                    {canHandleExtraInline
-                      ? "These extra empties are not owed in today’s sale. Apply them to eligible earlier debt or keep them separately on this sale."
-                      : "These extra empties are not owed in today’s sale. Leave them out here, then record the earlier return from the customer’s page."}
-                  </p>
+                  {!canHandleExtraInline && (draft.bareCrates !== undefined || draft.issuedCrate !== undefined) ? (
+                    <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm font-medium text-amber-950">
+                      Outgoing carry crates and extra or earlier empty returns can’t be saved together yet. Remove the carry crate above to handle this here, or leave the extra return out and record it from the customer’s page.
+                    </p>
+                  ) : (
+                    <p className="text-sm leading-6 text-stone-700">
+                      {canHandleExtraInline
+                        ? "These extra empties are not owed in today’s sale. Apply them to eligible earlier debt or keep them separately on this sale."
+                        : "These extra empties are not owed in today’s sale. Leave them out here, then record the earlier return from the customer’s page."}
+                    </p>
+                  )}
                   {canHandleExtraInline && olderBalanceState.loading && (
                     <p role="status" className="text-sm text-stone-600">Checking earlier empties owed…</p>
                   )}

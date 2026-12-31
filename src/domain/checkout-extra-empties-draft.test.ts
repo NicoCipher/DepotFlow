@@ -168,3 +168,72 @@ test("receipt proof matches canonical #404 payload regardless of order", () => {
   const summary = formatExtraEmptyDecision(draft.extraEmpties![1], new Map([[nb, "NB 12"]]));
   assert.equal(summary, "1 NB 12 empty crate → applied to earlier debt");
 });
+
+test("extraEmptyReceiptMatchesDraft checks complete list including held empties from emptiesV2.decisions", async () => {
+  const { expectedExtraEmptyReceiptFromDraft, extraEmptyReceiptMatchesDraft } = await import("./checkout-extra-empties-draft.ts");
+  const draft: Pick<SaleDraft, "extraEmpties" | "emptiesV2"> = {
+    extraEmpties: [
+      { kind: "crate", type: nb, quantity: 1, disposition: "older_debt", expectedOutstanding: 1 },
+    ],
+    emptiesV2: {
+      mode: "actual",
+      cratesTaken: {},
+      returnedCrates: { [nb]: "1" },
+      returnedBottles: { "Goldberg 60cl": "2" },
+      decisions: [
+        { productId: "castle", kind: "bottle", returnedType: "Goldberg 60cl", quantity: "2", decision: "hold" },
+        { productId: "castle", kind: "bottle", returnedType: "Castle Lite bottle", quantity: "1", decision: "accept" },
+      ],
+    },
+  };
+  assert.deepEqual(expectedExtraEmptyReceiptFromDraft(draft), [
+    { kind: "bottle", type: "Goldberg 60cl", disposition: "hold", quantity: 2 },
+    { kind: "crate", type: nb, disposition: "older_debt", quantity: 1, previousOwed: 1, remainingBeforeSale: 0 },
+  ]);
+
+  const exactReceipt = parseCheckoutExtraEmptyReceipt([
+    { kind: "bottle", type: "Goldberg 60cl", disposition: "hold", quantity: 2 },
+    { kind: "crate", type: nb, disposition: "older_debt", quantity: 1, previousOwed: 1, remainingBeforeSale: 0 },
+  ])!;
+  assert.equal(extraEmptyReceiptMatchesDraft(draft, exactReceipt), true);
+
+  // Missing held bottle from receipt must fail recovery
+  assert.equal(extraEmptyReceiptMatchesDraft(draft, [exactReceipt[1]]), false);
+  // Extra unexpected line in receipt must fail recovery
+  assert.equal(extraEmptyReceiptMatchesDraft(draft, [
+    ...exactReceipt,
+    { kind: "bottle", type: "Hero 60cl", disposition: "unallocated", quantity: 1 },
+  ]), false);
+  // Wrong held quantity must fail recovery
+  assert.equal(extraEmptyReceiptMatchesDraft(draft, [
+    { ...exactReceipt[0], quantity: 1 },
+    exactReceipt[1],
+  ]), false);
+  // Wrong previousOwed must fail recovery
+  assert.equal(extraEmptyReceiptMatchesDraft(draft, [
+    exactReceipt[0],
+    { kind: "crate", type: nb, disposition: "older_debt", quantity: 1, previousOwed: 2, remainingBeforeSale: 1 },
+  ]), false);
+
+  // Merges duplicate hold entries across extraEmpties and emptiesV2.decisions
+  const mergedDraft: Pick<SaleDraft, "extraEmpties" | "emptiesV2"> = {
+    extraEmpties: [
+      { kind: "bottle", type: "Goldberg 60cl", quantity: 1, disposition: "hold" },
+      { kind: "crate", type: nb, quantity: 1, disposition: "older_debt", expectedOutstanding: 1 },
+    ],
+    emptiesV2: {
+      mode: "actual",
+      cratesTaken: {},
+      returnedCrates: { [nb]: "1" },
+      returnedBottles: { "Goldberg 60cl": "3" },
+      decisions: [
+        { productId: "castle", kind: "bottle", returnedType: "Goldberg 60cl", quantity: "2", decision: "hold" },
+      ],
+    },
+  };
+  assert.equal(extraEmptyReceiptMatchesDraft(mergedDraft, [
+    { kind: "bottle", type: "Goldberg 60cl", disposition: "hold", quantity: 3 },
+    exactReceipt[1],
+  ]), true);
+  assert.equal(extraEmptyReceiptMatchesDraft(mergedDraft, exactReceipt), false);
+});

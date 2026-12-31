@@ -2,6 +2,7 @@
 
 import {
   extraEmptiesReceiptMatchesExpected,
+  extraEmptyReceiptMatchesDraft,
   parseCheckoutExtraEmptyPreview,
   parseCheckoutExtraEmptyReceipt,
   prepareReviewedExtraEmptiesPayload,
@@ -225,16 +226,7 @@ export async function recoverExtraEmptiesDepotSale(
     }
     const receipt = parseCheckoutExtraEmptyReceipt(reply.extraEmptyDisposition);
     if (!receipt) return uncertain;
-    const receiptMatchesKeys = draft.extraEmpties.every(d =>
-      receipt.some(r =>
-        r.kind === d.kind &&
-        r.type === d.type &&
-        r.disposition === d.disposition &&
-        r.quantity === d.quantity &&
-        (d.disposition !== "older_debt" || r.previousOwed === d.expectedOutstanding),
-      ),
-    );
-    return receiptMatchesKeys
+    return extraEmptyReceiptMatchesDraft(draft, receipt)
       ? { recovered: { saleId: reply.saleId } } as const
       : uncertain;
   } catch {

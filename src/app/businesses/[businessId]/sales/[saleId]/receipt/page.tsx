@@ -88,17 +88,24 @@ export default async function BusinessSaleReceiptPage({
       return null;
     }
   };
-  const readExtraEmptiesFacts = async (): Promise<{ lines: CheckoutExtraEmptyReceiptLine[]; crateNames: Map<string, string> } | null> => {
+  const readExtraEmptiesFacts = async (): Promise<
+    | { kind: "verified"; lines: CheckoutExtraEmptyReceiptLine[]; crateNames: Map<string, string> }
+    | { kind: "unavailable" }
+    | null
+  > => {
     try {
       const { data, error } = await supabase.rpc("owner_read_checkout_extra_empties_receipt", {
         p_business_id: businessId,
         p_sale_id: sale.id,
       });
-      if (error || !data || typeof data !== "object" || Array.isArray(data)) return null;
+      if (error && ["PGRST202", "42883"].includes(error.code)) return null;
+      if (error) return { kind: "unavailable" };
+      if (data === null) return null;
+      if (typeof data !== "object" || Array.isArray(data)) return { kind: "unavailable" };
       const record = data as Record<string, unknown>;
-      if (record.saleId !== sale.id) return null;
+      if (record.saleId !== sale.id) return { kind: "unavailable" };
       const lines = parseCheckoutExtraEmptyReceipt(record.extraEmptyDisposition);
-      if (!lines) return null;
+      if (!lines) return { kind: "unavailable" };
       const crateIds = lines.filter(row => row.kind === "crate").map(row => row.type);
       const crateNames = new Map<string, string>();
       if (crateIds.length > 0) {
@@ -110,9 +117,9 @@ export default async function BusinessSaleReceiptPage({
           crateNames.set(crate.id.toLowerCase(), crate.name);
         }
       }
-      return { lines, crateNames };
+      return { kind: "verified", lines, crateNames };
     } catch {
-      return null;
+      return { kind: "unavailable" };
     }
   };
   const [issuedFacts,bareFacts,extraEmptiesFacts] = receiptRequestId ? await Promise.all([
@@ -254,7 +261,7 @@ export default async function BusinessSaleReceiptPage({
         </ul>
       </section>}
       {bareFacts?.kind==="unavailable" && <p role="status" className="text-sm">Could not verify extra empty crate details. Check the original sale before relying on this receipt.</p>}
-      {extraEmptiesFacts && <section aria-label="Extra empties returned" className="rounded-2xl border border-[var(--rule)] p-4 text-sm">
+      {extraEmptiesFacts?.kind==="verified" && <section aria-label="Extra empties returned" className="rounded-2xl border border-[var(--rule)] p-4 text-sm">
         <h2 className="font-bold">Extra empties returned</h2>
         <ul className="mt-2 space-y-1.5">
           {extraEmptiesFacts.lines.map((row, index) => {
@@ -272,6 +279,7 @@ export default async function BusinessSaleReceiptPage({
         </ul>
         <p className="mt-2 text-xs text-[var(--review-muted)]">Held or kept empties are tracked separately from available stock.</p>
       </section>}
+      {extraEmptiesFacts?.kind==="unavailable" && <p role="status" className="text-sm">Could not verify extra empty return details. Check the original sale before relying on this receipt.</p>}
       {issuedFacts?.kind === "verified" && <section aria-label="Crate and change at checkout" className="rounded-2xl border border-[var(--rule)] p-4 text-sm">
         <h2 className="font-extrabold">Crate and change at checkout</h2>
         <dl className="mt-2 space-y-2">

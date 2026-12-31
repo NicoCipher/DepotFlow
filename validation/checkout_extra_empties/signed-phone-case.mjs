@@ -192,7 +192,7 @@ export async function checkExtraEmptiesPhone({
       method: "mixed",
       castleStock: 10,
       goldbergEmptyStock: beforeGoldbergStock,
-      nbEmptyCrateStock: beforeNbCrateStock,
+      nbEmptyCrateStock: beforeNbCrateStock + 1,
       castleOwed: 2,
       goldbergOwed: 0,
       nbCrateOwed: 0,
@@ -212,7 +212,7 @@ export async function checkExtraEmptiesPhone({
     await pausedReceipt.waitFor();
     await pausedReceipt.getByText("1 Walnik NB 12 empty crate → applied to earlier debt (was 1 owed, 0 left before today’s sale)", { exact: true }).waitFor();
 
-    console.log("PASS: signed phone Castle Lite checkout held 2 Goldberg bottles, applied 1 NB crate to earlier debt, survived a lost save response, and rendered both lines on the receipt even after pausing the gate.");
+    console.log("PASS: signed phone Castle Lite checkout held 2 Goldberg bottles separately, applied 1 NB crate to earlier debt and added it to depot empty stock once, survived a lost save response, and rendered both lines on the receipt even after pausing the gate.");
   } finally {
     sql("update private.checkout_extra_empty_pilot set enabled = false, business_id = null where singleton");
   }

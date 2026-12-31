@@ -301,6 +301,80 @@ export function extraEmptiesReceiptMatchesExpected(
   return expectedKey.every((item, i) => item === observedKey[i]);
 }
 
+/** Build the complete expected extra-empty receipt from a draft, combining
+ * explicit draft.extraEmpties decisions with any "hold" decisions recorded in
+ * draft.emptiesV2.decisions (merging duplicate (kind, type, "hold") counts). */
+export function expectedExtraEmptyReceiptFromDraft(
+  draft: Pick<SaleDraft, "extraEmpties" | "emptiesV2">,
+): CheckoutExtraEmptyReceiptLine[] | null {
+  const parsedExtras = readDraftExtraEmpties(draft.extraEmpties);
+  if (parsedExtras === null) return null;
+  const rows: CheckoutExtraEmptyReceiptLine[] = (parsedExtras ?? []).map(row =>
+    row.disposition === "older_debt"
+      ? {
+          kind: row.kind,
+          type: row.type,
+          disposition: "older_debt",
+          quantity: row.quantity,
+          previousOwed: row.expectedOutstanding,
+          remainingBeforeSale: row.expectedOutstanding! - row.quantity,
+        }
+      : {
+          kind: row.kind,
+          type: row.type,
+          disposition: row.disposition,
+          quantity: row.quantity,
+        },
+  );
+  const v2Decisions = draft.emptiesV2?.decisions;
+  if (v2Decisions !== undefined) {
+    if (!Array.isArray(v2Decisions)) return null;
+    for (const choice of v2Decisions) {
+      if (!choice || choice.decision !== "hold") continue;
+      if ((choice.kind !== "crate" && choice.kind !== "bottle") ||
+          !validPhysicalType(choice.kind, choice.returnedType) ||
+          typeof choice.quantity !== "string" ||
+          !/^[1-9][0-9]{0,8}$/.test(choice.quantity)) {
+        return null;
+      }
+      const quantity = Number(choice.quantity);
+      if (!validPositiveInt(quantity)) return null;
+      const existing = rows.find(
+        item => item.disposition === "hold" && item.kind === choice.kind && item.type === choice.returnedType,
+      );
+      if (existing) {
+        if (existing.quantity + quantity > MAX_QTY) return null;
+        existing.quantity += quantity;
+      } else {
+        rows.push({ kind: choice.kind, type: choice.returnedType, disposition: "hold", quantity });
+      }
+    }
+  }
+  if (rows.length === 0 || rows.length > MAX_ITEMS) return null;
+  return rows.sort((a, b) =>
+    compareText(a.kind, b.kind) ||
+    compareText(a.type, b.type) ||
+    compareText(a.disposition, b.disposition),
+  );
+}
+
+/** Strict 1-to-1 match between the complete expected draft extra empties
+ * (including held empties from emptiesV2.decisions) and a recovered receipt. */
+export function extraEmptyReceiptMatchesDraft(
+  draft: Pick<SaleDraft, "extraEmpties" | "emptiesV2">,
+  observed: readonly CheckoutExtraEmptyReceiptLine[],
+): boolean {
+  const expected = expectedExtraEmptyReceiptFromDraft(draft);
+  if (!expected || expected.length !== observed.length) return false;
+  const expectedKey = expected.map(row =>
+    JSON.stringify([row.kind, row.type, row.disposition, row.quantity, row.disposition === "older_debt" ? row.previousOwed ?? null : null]),
+  ).sort();
+  const observedKey = observed.map(row =>
+    JSON.stringify([row.kind, row.type, row.disposition, row.quantity, row.disposition === "older_debt" ? row.previousOwed ?? null : null]),
+  ).sort();
+  return expectedKey.every((item, i) => item === observedKey[i]);
+}
+
 export function formatExtraEmptyDecision(
   decision: CheckoutExtraEmptyDecision,
   crateNames: Map<string, string>,

@@ -31,6 +31,33 @@ declare
     then return new; end if;
   end if;
 
+  if tg_table_schema='public' and tg_op in ('INSERT','UPDATE') and tg_table_name='empty_crate_stock' then
+    if exists(
+      select 1 from private.checkout_older_empty_credit_context c
+      where c.tx=txid_current() and c.actor_id=auth.uid()
+        and c.business_id=new.business_id and c.kind='crate'
+        and c.physical_type=new.crate_type_id::text
+        and case when tg_op='INSERT' then new.quantity=(c.expected_count-c.remaining_count)
+          else old.business_id is not distinct from new.business_id
+            and old.crate_type_id is not distinct from new.crate_type_id
+            and old.crate_type is not distinct from new.crate_type
+            and new.quantity=old.quantity+(c.expected_count-c.remaining_count) end
+    ) then return new; end if;
+  end if;
+  if tg_table_schema='public' and tg_op in ('INSERT','UPDATE') and tg_table_name='empty_bottle_stock' then
+    if exists(
+      select 1 from private.checkout_older_empty_credit_context c
+      where c.tx=txid_current() and c.actor_id=auth.uid()
+        and c.business_id=new.business_id and c.kind='bottle'
+        and c.physical_type=new.bottle_type
+        and case when tg_op='INSERT' then new.quantity=(c.expected_count-c.remaining_count)
+          else old.business_id is not distinct from new.business_id
+            and old.bottle_type is not distinct from new.bottle_type
+            and old.stock_id is not distinct from new.stock_id
+            and new.quantity=old.quantity+(c.expected_count-c.remaining_count) end
+    ) then return new; end if;
+  end if;
+
 $body$;
 begin
   if length(source)-length(replace(source,anchor,''))<>length(anchor) then
@@ -53,6 +80,7 @@ declare
   v_type text;
   v_before integer;
   v_after integer;
+  v_credited integer;
   v_updated integer;
 begin
   v_plan := private.lock_checkout_older_empty_credits(p_business_id,p_customer_id,p_request_id,p_credits);
@@ -62,6 +90,7 @@ begin
   for v_item in select value from jsonb_array_elements(v_plan) loop
     v_kind := v_item->>'kind'; v_type := v_item->>'type';
     v_before := (v_item->>'before')::int; v_after := (v_item->>'remainingBeforeTodaySale')::int;
+    v_credited := v_before - v_after;
     insert into private.checkout_older_empty_credit_context
     values(txid_current(),p_business_id,p_request_id,p_customer_id,v_actor,v_kind,v_type,v_before,v_after);
     if v_kind='bottle' then
@@ -73,6 +102,22 @@ begin
     end if;
     get diagnostics v_updated=row_count;
     if v_updated<>1 then raise exception 'Earlier empties owed changed' using errcode='40001'; end if;
+    if v_kind='bottle' then
+      insert into public.empty_bottle_stock(business_id,bottle_type,quantity)
+        values(p_business_id,v_type,v_credited)
+      on conflict(business_id,bottle_type) do update
+        set quantity=public.empty_bottle_stock.quantity+excluded.quantity;
+    else
+      insert into public.empty_crate_stock(business_id,crate_type,crate_type_id,quantity)
+        select p_business_id,t.name,t.id,v_credited
+        from public.crate_types t
+        where t.business_id=p_business_id and t.id=v_type::uuid and not t.is_legacy
+      on conflict(crate_type_id) do update
+        set quantity=public.empty_crate_stock.quantity+excluded.quantity
+        where public.empty_crate_stock.business_id=p_business_id;
+    end if;
+    get diagnostics v_updated=row_count;
+    if v_updated<>1 then raise exception 'Could not post accepted empty return to depot stock' using errcode='23514'; end if;
     delete from private.checkout_older_empty_credit_context
       where tx=txid_current() and business_id=p_business_id and customer_id=p_customer_id
         and kind=v_kind and physical_type=v_type;

@@ -241,8 +241,10 @@ begin
     perform private.apply_checkout_older_empty_credits(depot,customer,unsaved,inputs);
     if (select quantity from public.crate_obligations where business_id=depot and customer_id=customer)<>0
        or (select quantity from public.bottle_obligations where business_id=depot and customer_id=customer)<>16
+       or (select quantity from public.empty_crate_stock where business_id=depot and crate_type_id='aac00000-0000-4000-8000-000000000031') is distinct from 1
+       or (select quantity from public.empty_bottle_stock where business_id=depot and bottle_type='Synthetic Trophy') is distinct from 2
        or exists(select from private.checkout_older_empty_credit_context)
-    then raise exception 'Exact credit did not reduce the two locked balances'; end if;
+    then raise exception 'Exact credit did not reduce the two locked balances and post depot empty stock'; end if;
     set constraints private.require_checkout_older_empty_credit_receipt immediate;
     raise exception 'Real obligations changed without the matching sale' using errcode='PT130';
   exception when check_violation then
@@ -250,6 +252,8 @@ begin
   end;
   if (select quantity from public.crate_obligations where business_id=depot and customer_id=customer)<>1
     or (select quantity from public.bottle_obligations where business_id=depot and customer_id=customer)<>18
+    or exists(select from public.empty_crate_stock where business_id=depot)
+    or exists(select from public.empty_bottle_stock where business_id=depot)
     or exists(select from private.checkout_older_empty_credit_intents where request_id=unsaved)
     or exists(select from private.checkout_older_empty_credit_context)
   then raise exception 'No-sale rollback failed to preserve stock, debt or context'; end if;
@@ -291,9 +295,9 @@ begin
     or (select quantity from public.crate_obligations where business_id=depot and customer_id=customer)<>0
     or (select quantity from public.bottle_obligations where business_id=depot and customer_id=customer)<>16
     or exists(select from private.checkout_older_empty_credit_context)
-    or exists(select from public.empty_crate_stock where business_id=depot)
-    or exists(select from public.empty_bottle_stock where business_id=depot)
-  then raise exception 'Older credits were not attached exactly once to their checkout'; end if;
+    or (select quantity from public.empty_crate_stock where business_id=depot and crate_type_id='aac00000-0000-4000-8000-000000000031') is distinct from 1
+    or (select quantity from public.empty_bottle_stock where business_id=depot and bottle_type='Synthetic Trophy') is distinct from 2
+  then raise exception 'Older credits were not attached and posted to empty stock exactly once'; end if;
 end;
 $attach_receipt$;
 set constraints all immediate;
@@ -392,9 +396,9 @@ begin
     perform private.attach_checkout_held_empty_receipt(depot,customer,req,v_sale);
     set constraints private.require_checkout_older_empty_credit_receipt immediate;
     set constraints private.require_checkout_extra_empty_input_sale immediate;
-    if (select quantity from public.empty_bottle_stock where business_id=depot and bottle_type='Synthetic Trophy') is distinct from 1
+    if (select quantity from public.empty_bottle_stock where business_id=depot and bottle_type='Synthetic Trophy') is distinct from 5
       or (select quantity from public.bottle_obligations where business_id=depot and customer_id=customer) is distinct from 15
-    then raise exception 'Verified current return was not kept separate from held and older items'; end if;
+    then raise exception 'Verified current return and older credit stock were not kept separate from held items'; end if;
     raise exception 'Rollback verified positive fixture' using errcode='PT131';
   exception when sqlstate 'PT131' then null;
   end;
@@ -438,7 +442,8 @@ begin
     or (select count(*) from private.checkout_extra_empty_receipt_lines
          where sale_id=v_sale and business_id=depot and disposition='hold'
            and previous_owed is null and quantity=1)<>1
-    or exists(select from public.empty_bottle_stock where business_id=depot)
+    or (select quantity from public.empty_bottle_stock where business_id=depot and bottle_type='Synthetic Trophy') is distinct from 4
+    or (select count(*) from public.empty_bottle_stock where business_id=depot)<>1
   then raise exception 'Previous bottles and today''s sale did not compose atomically: %',v_receipt; end if;
 end;
 $real_checkout$;
@@ -564,8 +569,8 @@ begin
        or not exists(select from private.checkout_extra_empty_receipt_lines r where r.business_id=depot and r.sale_id=v_mixed_sale
            and r.kind='crate' and r.physical_type=crate::text and r.quantity=1
            and r.disposition=(case when fixture.credit_crate then 'older_debt' else 'unallocated' end))
-       or exists(select from public.empty_crate_stock where business_id=depot)
-       or exists(select from public.empty_bottle_stock where business_id=depot)
+       or (select quantity from public.empty_crate_stock where business_id=depot and crate_type_id=crate) is distinct from 1
+       or exists(select from public.empty_bottle_stock where business_id=depot and bottle_type='Synthetic Goldberg')
     then raise exception 'Mixed-return test did not preserve exact held bottles, today debt and the explicit older crate choice'; end if;
   end loop;
   update private.full_checkout_pilot set enabled=false where singleton;
@@ -668,6 +673,8 @@ begin
   if not receipt @> '{"paid":2000,"account":{"paidOld":300,"oldDebtMethod":"pos","paidSale":2000,"cd":700},"deposit":{"amount":200,"method":"transfer"}}'
      or (select amount from public.money_owed where business_id=depot and customer_id=customer) is distinct from 700
      or (select quantity from public.crate_obligations where business_id=depot and customer_id=customer and crate_type_id=crate) is distinct from 0
+     or (select quantity from public.empty_crate_stock where business_id=depot and crate_type_id=crate) is distinct from 2
+     or exists(select from public.empty_bottle_stock where business_id=depot and bottle_type='Synthetic Goldberg')
      or (select total_bottles from public.stock where business_id=depot and product_id=castle) is distinct from stock_before-2
      or (select count(*) from private.checkout_extra_empty_receipt_lines where business_id=depot and sale_id=(receipt->>'id')::uuid)<>2
      or pg_temp.compose_extra_return_checkout(depot,customer,req,today,2000,lines,reviewed,null,1000,rev) is distinct from receipt

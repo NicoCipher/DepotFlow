@@ -874,6 +874,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     : !namedCrateCustomer ? "Choose a named customer before recording extra empty crates."
     : selectedBareCrates===null ? "The saved extra crates couldn’t be verified. Review the crate list again."
     : draft.issuedCrate!==undefined ? "Keep only one extra crate option for this sale."
+    : (draft.extraEmpties?.length ?? 0) > 0 ? "Outgoing carry crates and extra or earlier empty returns can’t be saved together yet. Remove the carry crate or the extra return before continuing."
     : !checkedBareCrateStock ? "Extra crate stock or type has changed. Review the crate list again."
     : depotDeposit.state!=="none" || Number(draft.oldDebtPaid)!==0
       ? "Extra empty crates need a sale with no deposit or previous-debt payment."
@@ -2544,6 +2545,11 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 </dl>
                 </div>
               </section>
+              {(showBareCratePicker || showLegacyIssuedCrate) && (draft.extraEmpties?.length ?? 0) > 0 && (
+                <p role="alert" className="mt-3 rounded-lg bg-amber-50 p-3 text-sm font-medium text-amber-950">
+                  Outgoing carry crates and extra or earlier empty returns can’t be saved together yet. Leave carry crates blank, or go back to Empties to remove the extra return.
+                </p>
+              )}
               {showBareCratePicker && bareCrateStock && <CheckoutBareCratePicker stock={bareCrateStock}
                 selected={selectedBareCrates} onChange={bareCrates=>update({bareCrates})} />}
               {showLegacyIssuedCrate && runtime.issuedCrates && <section id="sale-issued-extra-crate" tabIndex={-1}
