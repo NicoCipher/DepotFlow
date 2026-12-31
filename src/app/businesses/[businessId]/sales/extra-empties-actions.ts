@@ -124,11 +124,15 @@ export async function saveExtraEmptiesDepotSale(
     );
     const resolutions = new Map(empties.lines.map(line => [line.productId, line]));
     const submittedLines = new Map(prepared.lines.map(line => [line.productId, line]));
+    // Hold decisions are already partitioned out of currentReturns into reviewed.held;
+    // the ordinary writer validates emptyDecisions strictly against currentReturns.
+    const acceptedDecisions = empties.decisions.filter(choice => choice.decision === "accept");
     rpcLines = draft.lines.map(line => {
       if (!line.reviewExpected) throw new Error("Review current prices and stock before saving.");
       const resolved = resolutions.get(line.productId);
       if (!resolved) throw new Error("Check the returned empties.");
       const submitted = submittedLines.get(line.productId);
+      const lineAccepted = acceptedDecisions.filter(choice => choice.productId === line.productId);
       return {
         productId: line.productId,
         quantity: line.quantity,
@@ -138,9 +142,7 @@ export async function saveExtraEmptiesDepotSale(
         cratesTaken: cratesTakenFor(draft, line),
         returnedCrates: resolved.cratesSettled,
         returnedBottles: resolved.bottlesSettled,
-        ...(empties.decisions.length
-          ? { emptyDecisions: empties.decisions.filter(choice => choice.productId === line.productId) }
-          : {}),
+        ...(lineAccepted.length ? { emptyDecisions: lineAccepted } : {}),
         expected: line.reviewExpected,
       };
     });
