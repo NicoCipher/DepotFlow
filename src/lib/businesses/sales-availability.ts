@@ -131,3 +131,12 @@ export async function readBareCrateCheckoutAvailability(client:SupabaseClient,bu
     return !error&&data===true;
   } catch { return false; }
 }
+
+/** Ordinary carry crates appear only when their exact scoped RPC is installed. */
+export async function readOrdinaryBareCrateCheckoutAvailability(client:SupabaseClient,businessId:string) {
+  if(!isUuid(businessId)) return false;
+  try {
+    const {data,error}=await client.rpc("owner_ordinary_bare_crate_checkout_available",{p_business_id:businessId});
+    return !error&&data===true;
+  } catch { return false; }
+}

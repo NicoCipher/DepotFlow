@@ -34,6 +34,8 @@ try {
       tx bigint primary key,business_id uuid,request_id uuid,customer_id uuid,actor_id uuid);
     create table private.tenant_split_sale_attempts(
       transaction_id bigint primary key,business_id uuid,request_id uuid,actor_id uuid,tenders jsonb);
+    create table public.customers(id uuid primary key,business_id uuid,empties_deposit_required boolean not null default false);
+    insert into public.customers values ('${customer}','${depot}',false);
     create table public.sales(
       id uuid primary key default gen_random_uuid(),business_id uuid,request_id uuid,
       customer_id uuid,business_date date,paid_amount integer,total_amount integer,request_payload jsonb,receipt_status text default 'valid',
@@ -73,12 +75,18 @@ try {
     begin
       if not private.full_checkout_pilot_allowed(d)
         or not exists(select from private.owner_scope where depot=d and customer_id=c)
-        or m<>'mixed' then raise exception 'Unauthorized sale' using errcode='42501'; end if;
-      select a.tenders into strict mixed from private.tenant_split_sale_attempts a
-        where (a.transaction_id,a.business_id,a.request_id,a.actor_id)=(txid_current(),d,r,auth.uid());
+        then raise exception 'Unauthorized sale' using errcode='42501'; end if;
+      if m='mixed' then
+        select a.tenders into strict mixed from private.tenant_split_sale_attempts a
+          where (a.transaction_id,a.business_id,a.request_id,a.actor_id)=(txid_current(),d,r,auth.uid());
+      elsif (p=0 and m='not_recorded') or (p>0 and m in ('cash','transfer','pos')) then
+        if p>coalesce((lines->0->>'fixtureTotal')::int,p::int)
+          then raise exception 'Payment exceeds sale' using errcode='22023'; end if;
+      else raise exception 'Invalid payment' using errcode='22023'; end if;
       select exists(select from private.owe_empties_checkout_attempts a
         where (a.tx,a.business_id,a.request_id,a.customer_id,a.actor_id)=(txid_current(),d,r,c,auth.uid())) into owes;
-      payload=jsonb_build_object('splitTenders',mixed,'lines',lines,'returnedCrates',returned_crates,'returnedBottles',returned_bottles)
+      payload=jsonb_build_object('lines',lines,'returnedCrates',returned_crates,'returnedBottles',returned_bottles)
+        ||case when m='mixed' then jsonb_build_object('splitTenders',mixed) else jsonb_build_object('paymentMethod',m,'paid',p) end
         ||case when owes then '{"emptySettlement":"owe-this-sale"}'::jsonb else '{}'::jsonb end;
       perform pg_advisory_xact_lock(hashtextextended(d::text||':'||r::text,0));
       select * into s from public.sales where business_id=d and request_id=r;
@@ -88,7 +96,9 @@ try {
       else
         insert into public.sales(business_id,request_id,customer_id,business_date,paid_amount,total_amount,request_payload)
           values(d,r,c,bdate,p,coalesce((lines->0->>'fixtureTotal')::int,p::int),payload) returning * into s;
+        if m='mixed' then
         insert into public.sale_tender_legs select s.id,x->>'method',(x->>'amount')::integer from jsonb_array_elements(mixed) x;
+        end if;
         for came_back in select value from jsonb_array_elements(returned_crates) loop
           back_id:=(came_back->>'crateTypeId')::uuid;
           back_qty:=(came_back->>'quantity')::integer;
@@ -101,6 +111,21 @@ try {
         end loop;
       end if;
       return jsonb_build_object('id',s.id,'requestId',s.request_id,'paid',s.paid_amount);
+    end $$;
+    -- Ordinary payment seam for this disposable fixture. No new public
+    -- entry or role grants in the production candidate.
+    create function public.save_business_sale_v2(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb)
+      returns jsonb language sql as $$ select private.save_business_sale_v2($1,$2,$3,$4,$5,$6,$7,$8,$9) $$;
+    create function public.save_business_sale_with_empties_owed(
+      d uuid,r uuid,c uuid,bdate date,p numeric,m text,lines jsonb,returned_crates jsonb,returned_bottles jsonb
+    ) returns jsonb language plpgsql as $$
+    declare result jsonb;
+    begin
+      if not private.full_checkout_pilot_allowed(d) then raise exception 'Unauthorized sale' using errcode='42501'; end if;
+      insert into private.owe_empties_checkout_attempts values(txid_current(),d,r,c,auth.uid());
+      result:=private.save_business_sale_v2(d,r,c,bdate,p,m,lines,returned_crates,returned_bottles);
+      delete from private.owe_empties_checkout_attempts where tx=txid_current();
+      return result;
     end $$;
   `);
   const base=read("../../docs/release-evidence/candidate-tenant-split-checkout.sql");
@@ -204,7 +229,7 @@ try {
   assert.deepEqual(receipt.tenders,legs);
   assert.deepEqual(await recover(),{status:"saved",saleId:receipt.id,extraEmptyCrates:four,tenders:legs});
   await actor(outsider);
-  await assert.rejects(recover(),{code:"42501"});
+  assert.deepEqual(await recover(),{status:"unknown"}, "An unauthorized owner receives no receipt or details");
   await actor(owner);
   assert.deepEqual(await snapshot(),{stocks:[4,7,3,6],debts:[4,1,2,1],sales:1,tender_legs:2,receipts:1,receipt_lines:4,attempts:0});
   assert.deepEqual(await save(retryId,[...four].reverse(),true,[...legs].reverse()),receipt);
@@ -216,12 +241,46 @@ try {
     [depot,ordinaryId,customer,json([{fixture:"drinks"}]),json(legs)]);
   await assert.rejects(save(ordinaryId,four,false),{code:"40001"});
   assert.deepEqual(await recover(ordinaryId),{status:"unknown"});
+  // New ordinary-payment proof uses the same physical stock/obligation
+  // rows and receipt, with no manufactured split-tender rows.
+  const ordinaryCrate={crateTypeId:id(17),family:"NB",pocketCount:12,quantity:1,observedAvailable:5};
+  await db.query("insert into public.crate_types values ($1,$2,'Loose crate',12,'NB',false)",[ordinaryCrate.crateTypeId,depot]);
+  await db.query("insert into public.empty_crate_stock values($1,$2,5)",[depot,ordinaryCrate.crateTypeId]);
+  const ordinarySave=async(request,method,paid,selection,owes=true)=>
+    (await db.query("select private.save_checkout_with_bare_crates_test_only($1,$2,$3,'2026-01-01',$4,$5,'[]','[]',null,$6,$7,$8) receipt",
+      [depot,request,customer,paid,json([{fixture:"eight loose bottles",fixtureTotal:8000,quantity:{crates:0,fraction:0,bottles:8}}]),json([selection]),owes,method])).rows[0].receipt;
+  const ordinaryStock=async()=>(await db.query("select (select quantity from public.empty_crate_stock where crate_type_id=$1) stock,(select quantity from public.crate_obligations where crate_type_id=$1 and customer_id=$2) owed",[ordinaryCrate.crateTypeId,customer])).rows[0];
+  for (const [index,method,amount] of [[0,"cash",8000],[1,"transfer",3000],[2,"pos",8000],[3,"not_recorded",0]]) {
+    const request=id(100+index), selection={...ordinaryCrate,observedAvailable:5-index};
+    const row=await ordinarySave(request,method,amount,selection);
+    assert.deepEqual(row.extraEmptyCrates,[selection]);
+    assert.deepEqual(row.tenders,amount?[{method,amount}]:[]);
+    assert.equal((await db.query("select count(*)::int n from public.sale_tender_legs where sale_id=$1",[row.id])).rows[0].n,0);
+    assert.deepEqual((await db.query("select paid_amount paid,total_amount total,request_payload->>'paymentMethod' method from public.sales where id=$1",[row.id])).rows[0],
+      {paid:amount,total:8000,method});
+
+    assert.deepEqual(await ordinaryStock(),{stock:4-index,owed:1+index});
+    assert.deepEqual(await recover(request),{status:"saved",saleId:row.id,extraEmptyCrates:[selection],tenders:row.tenders});
+    assert.deepEqual(await ordinarySave(request,method,amount,selection),row);
+    assert.deepEqual(await ordinaryStock(),{stock:4-index,owed:1+index});
+  }
+  const beforeInvalid=await snapshot();
+  await actor(outsider);
+  assert.deepEqual(await recover(id(100)),{status:"unknown"});
+  await assert.rejects(ordinarySave(id(104),"cash",8000,{...ordinaryCrate,observedAvailable:1}),{code:"42501"});
+  assert.deepEqual(await snapshot(),beforeInvalid);
+  await actor(owner);
+
+  await assert.rejects(ordinarySave(id(105),"cash",4000,{...ordinaryCrate,observedAvailable:2}),{code:"40001"});
+  assert.deepEqual(await snapshot(),beforeInvalid);
+  await assert.rejects(ordinarySave(id(100),"transfer",8000,ordinaryCrate),{code:"40001"});
+  assert.deepEqual(await snapshot(),beforeInvalid);
   // Deliberate corruption of the disposable receipt shows that a bare-crate
   // request never reports saved from the parent sale alone.
   await db.query("delete from private.checkout_bare_crate_lines where sale_id=$1 and crate_type_id=$2",[receipt.id,four[3].crateTypeId]);
-  assert.deepEqual(await recover(),{status:"unknown"});
+  assert.deepEqual(await recover(),{status:"unavailable",saleId:receipt.id});
   await assert.rejects(save(),{code:"40001"});
-  assert.equal((await snapshot()).receipt_lines,3);
+  assert.equal((await snapshot()).receipt_lines,7);
   if(oldGuard) {
     // The new path must leave a legitimate prior mechanism exact and intact.
     // This isolated transaction does not enter the new bare-crate lease.
@@ -252,5 +311,5 @@ try {
     [{stock_reviewed:4,returned_same_type:1,stock_before:5,stock_after:4}]);
   assert.equal((await db.query("select quantity from public.crate_obligations where customer_id=$1 and crate_type_id=$2",[customer,four[0].crateTypeId])).rows[0].quantity,5);
   assert.deepEqual(await save(id(51),sameType,false,legs,9000,cameBack),combined);
-  console.log("PASS: four separate crate types saved with both tenders, exact replay changed nothing, and stale fourth crate rolled back the whole sale.");
+  console.log("PASS: split and ordinary cash/transfer/POS/pay-later save with exact crate stock/debt, matching receipt, unchanged retry, stale/invalid rollback and owner-scoped recovery in disposable fixture.");
 } finally { await db.close(); }
