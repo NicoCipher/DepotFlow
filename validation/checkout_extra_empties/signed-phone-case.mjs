@@ -121,7 +121,20 @@ export async function checkExtraEmptiesPhone({
     // Apply the extra NB crate directly to eligible earlier NB crate debt.
     await form.getByRole("button", { name: "Apply 1 to earlier debt", exact: true }).click();
     // Hold the incompatible Goldberg bottles against today's Castle Lite bottle obligation.
-    await form.getByRole("button", { name: "Kept aside · Customer still owes the correct type", exact: true }).click();
+    try {
+      await form.getByRole("button", { name: "Kept aside · Customer still owes the correct type", exact: true }).click({ timeout: 10000 });
+    } catch (cause) {
+      const diag = await phone.evaluate(() => {
+        const region = document.querySelector('[aria-label="Original depot checkout"]');
+        const buttons = [...(region?.querySelectorAll("button") ?? [])].map(b => b.textContent?.trim()).filter(Boolean);
+        const drafts = Object.fromEntries(
+          Object.keys(localStorage).filter(k => k.includes("draft") || k.includes("sale")).map(k => [k, localStorage.getItem(k)]),
+        );
+        return { text: region?.textContent?.slice(0, 1500), buttons, drafts };
+      });
+      console.error("EXTRA_EMPTIES_STEP_DIAG:", JSON.stringify(diag, null, 2));
+      throw cause;
+    }
     await form.getByRole("button", { name: "Record what happened", exact: true }).click();
     await form.getByRole("button", { name: "Next: Enter payment", exact: true }).click();
 
