@@ -131,3 +131,13 @@ export async function readBareCrateCheckoutAvailability(client:SupabaseClient,bu
     return !error&&data===true;
   } catch { return false; }
 }
+
+/** Fail-closed probe for #130 extra-empties checkout integration.
+ * Returns false on current schemas until the candidate SQL and gate are enabled. */
+export async function readExtraEmptiesCheckoutAvailability(client:SupabaseClient,businessId:string) {
+  if(!isUuid(businessId)) return false;
+  try {
+    const {data,error}=await client.rpc("can_use_checkout_extra_empties",{p_business_id:businessId});
+    return !error&&data===true;
+  } catch { return false; }
+}

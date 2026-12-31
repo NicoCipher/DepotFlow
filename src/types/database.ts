@@ -1400,6 +1400,43 @@ export type Database = {
         Args: { p_business_id: string };
         Returns: boolean;
       };
+      can_use_checkout_extra_empties: {
+        Args: { p_business_id: string };
+        Returns: boolean;
+      };
+      preview_checkout_older_empty_balances: {
+        Args: {
+          p_business_id: string;
+          p_customer_id: string;
+          p_crate_ids: string[];
+          p_bottle_types: string[];
+        };
+        Returns: Json;
+      };
+      save_business_sale_with_extra_empties: {
+        Args: {
+          p_business_id: string;
+          p_customer_id: string;
+          p_request_id: string;
+          p_business_date: string;
+          p_paid: number;
+          p_payment_method: string;
+          p_lines: Json;
+          p_reviewed: Json;
+          p_tenders?: Json | null;
+          p_opening?: number | null;
+          p_old_amount?: number | null;
+          p_old_method?: string | null;
+          p_revision?: number | null;
+          p_deposit_amount?: number | null;
+          p_deposit_method?: string | null;
+        };
+        Returns: Json;
+      };
+      check_business_extra_empties_sale_request: {
+        Args: { p_business_id: string; p_request_id: string };
+        Returns: Json;
+      };
       owner_save_checkout_split_with_bare_crates: {
         Args: {
           p_business_id: string; p_request_id: string; p_customer_id: string;

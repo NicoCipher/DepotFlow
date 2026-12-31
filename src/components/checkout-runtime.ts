@@ -26,6 +26,12 @@ export type CheckoutRuntime = {
   readOnly?: boolean;
   optionalDepositEnabled?: boolean;
   splitOwedEmptiesEnabled?: boolean;
+  extraEmptiesEnabled?: boolean;
+  previewOlderEmpties?(
+    customerId: string,
+    crateIds: string[],
+    bottleTypes: string[],
+  ): Promise<{ ok: true; balances: import("@/domain/checkout-extra-empties-draft").CheckoutExtraEmptyBalance[] } | { ok: false; message: string }>;
   /** Exact depot crate stock allowed for the issued-crate checkout option. */
   issuedCrates?: (IssuedCrateSelection & {name:string})[];
   bareCrates?: (IssuedCrateSelection & {name:string})[];

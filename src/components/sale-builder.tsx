@@ -44,9 +44,12 @@ import {
   allReturnedConfirmationKey,
   hasConfirmedAllReturned,
   hasNoExpectedSaleEmpties,
-  hasUnmatchedSaleEmpties,
   missingEmptiesMessage,
 } from "@/domain/sale-empties";
+import {
+  formatExtraEmptyDecision,
+  hasUnresolvedExtraEmpties,
+} from "@/domain/checkout-extra-empties-draft";
 import { wholeNumberInputMessage } from "@/domain/sale-input";
 import {
   saleNetworkMessage,
@@ -932,7 +935,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     hasBusinessDate: Boolean(draft.businessDate),
     reviewedTotalAvailable: reviewTotal !== undefined,
     emptiesValid: Boolean(emptiesReview && !emptiesNeedConfirmation &&
-      !hasUnmatchedSaleEmpties(emptiesReview)),
+      !hasUnresolvedExtraEmpties(emptiesReview, draft.extraEmpties)),
     paidWithinTotal: reviewTotal !== undefined && Number(draft.paid) <= reviewTotal,
     paymentValid: Boolean(paymentBreakdown && !debtAllocationIssue && !debtChecking && !oldDebtInputError &&
       (draft.paymentMode !== "split" || (splitEnabled && splitLegsPreview)) &&
@@ -2202,6 +2205,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
             onBack={() => update({ step: "drinks" })}
             {...(scope.kind==="depot" ? {
               businessId:scope.businessId,
+              extraEmptiesEnabled:runtime.extraEmptiesEnabled,
+              previewOlderEmpties:runtime.previewOlderEmpties,
               allowDepositCheckout:(match:ReturnType<typeof matchSaleEmpties>)=>checkoutDeposit(
                 Boolean(customer?.empties_deposit_required),match,depositRates,
               ).state==="ready",
@@ -2868,7 +2873,15 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
               </section>
             )}
             {emptiesNeedConfirmation && <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"><p className="font-semibold text-amber-950">Empty crates and empty bottles need confirmation.</p><p className="mt-1 text-amber-950">Check the empty crates and empty bottles expected before saving.</p><button type="button" className="quiet-link mt-2" onClick={() => update({ step: "empties" })}>Confirm empty returns</button></div>}
-            {emptiesReview && hasUnmatchedSaleEmpties(emptiesReview) && <div role="alert" className="rounded-lg bg-amber-50 p-3"><p>Some different empty crates or empty bottles still need a decision.</p><button type="button" className="quiet-link" onClick={() => update({ step: "empties" })}>Check different empty returns</button></div>}
+            {emptiesReview && hasUnresolvedExtraEmpties(emptiesReview, draft.extraEmpties) && <div role="alert" className="rounded-lg bg-amber-50 p-3"><p>Some different empty crates or empty bottles still need a decision.</p><button type="button" className="quiet-link" onClick={() => update({ step: "empties" })}>Check different empty returns</button></div>}
+            {draft.extraEmpties && draft.extraEmpties.length > 0 && (
+              <section aria-label="Extra empties on this sale" className="space-y-1.5 rounded-lg border border-stone-200 bg-stone-50 p-3 text-sm text-stone-800">
+                <h3 className="font-bold text-stone-950">Extra empties returned</h3>
+                {draft.extraEmpties.map((entry, index) => (
+                  <p key={`extra-review-${index}`}>{formatExtraEmptyDecision(entry, new Map(catalog.crateTypes.map(crate => [crate.id, crate.name])))}</p>
+                ))}
+              </section>
+            )}
             {emptiesReview?.decisions.map((choice, index) => <p key={`empty-choice-${index}`} className="rounded-lg bg-amber-50 p-3 text-sm">{catalog.products.find(product => product.id === choice.productId)?.name} · {choice.quantity} {choice.kind === "crate" ? catalog.crateTypes.find(crate => crate.id === choice.returnedType)?.name : choice.returnedType} {choice.kind === "crate" ? "empty crates" : "empty bottles"}: {choice.decision === "hold" ? "held for customer; correct type is still owed" : "accepted for this sale"}.</p>)}
             {emptiesReview?.swaps.map((swap) => {
               const from = catalog.crateTypes.find(
