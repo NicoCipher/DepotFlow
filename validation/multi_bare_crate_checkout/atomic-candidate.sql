@@ -249,10 +249,14 @@ create function private.check_checkout_split_with_bare_crates(p_business_id uuid
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 declare state jsonb; receipt private.checkout_bare_crate_receipts%rowtype;
 begin
-  if private.business_sale_write_allowed(p_business_id,auth.uid()) is not true then
+  -- Recovery is read-only. Reuse the ordinary authorized receipt reader,
+  -- which locks active owner membership and supports retrieval while paused.
+  -- An unauthorized request still has no receipt or details.
+  begin
+    state:=public.check_business_sale_request(p_business_id,p_request_id,false);
+  exception when insufficient_privilege then
     return jsonb_build_object('status','unknown');
-  end if;
-  state:=public.check_business_sale_request(p_business_id,p_request_id,false);
+  end;
   if state->>'status' is distinct from 'saved' then
     return jsonb_build_object('status','unknown');
   end if;

@@ -52,3 +52,16 @@ a current hosted schema or signed browser rehearsal. Before application
 integration, verify the real existing writer, exact protected receipt/delta
 contract, and checkout recovery with current disposable Supabase. Never use
 this candidate SQL as a production installation.
+
+Run the actual disposable checkout writer on the existing paused release
+reconstruction (never a database connection string):
+```sh
+DEPOTFLOW_VERIFY_CARRY_ORDINARY=1 node scripts/check-paused-package.mjs
+```
+The rollback-only fixture checks four eight-bottle sales with actual cash,
+partial transfer, POS and unpaid amounts. It verifies the drink stock,
+bottle and crate obligations, money still owing, exact retries, stale crate
+rollback and owner-scoped recovery on pause. The read-only recovery uses the
+existing owner-authorized sale status reader, not the sale-write gate.
+This is still a disposable historical release reconstruction and fixture
+integration, not hosted schema parity or a signed phone test.
