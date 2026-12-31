@@ -1,5 +1,6 @@
 import { updateActiveSale, type SaleDrafts } from "./sale-drafts.ts";
 import { checkoutExtraEmptiesCombinationIssue } from "./checkout-extra-empties-draft.ts";
+import { sameSaleDepositAgreement } from "./sale-deposit-quote.ts";
 import { returnedCashChange } from "./sale-payment.ts";
 import type { SaleDraft } from "./sale-builder.ts";
 
@@ -36,6 +37,7 @@ export function transitionSaleToReview(
       JSON.stringify(stored.multiReceived) !== JSON.stringify(original.multiReceived) ||
       JSON.stringify(stored.multiOldDebt) !== JSON.stringify(original.multiOldDebt) ||
       stored.optionalDepositKey !== original.optionalDepositKey ||
+      !sameSaleDepositAgreement(stored.depositAgreement, original.depositAgreement) ||
       stored.oweEmptiesKey !== original.oweEmptiesKey ||
       JSON.stringify(stored.issuedCrate) !== JSON.stringify(original.issuedCrate) ||
       JSON.stringify(stored.bareCrates) !== JSON.stringify(original.bareCrates) ||
@@ -54,7 +56,7 @@ export function transitionSaleToReview(
   const cashChange = reviewed.returnedCashSaleTotal === undefined ? null : returnedCashChange({
     method: stored.paymentMethod, mode: stored.paymentMode, amount: stored.paid,
     saleTotal: reviewed.returnedCashSaleTotal, oldDebtPaid: stored.oldDebtPaid,
-    depositState: stored.optionalDepositKey === undefined ? "none" : "blocked",
+    depositState: stored.optionalDepositKey === undefined && stored.depositAgreement === undefined ? "none" : "blocked",
   });
   if (reviewed.returnedCashSaleTotal !== undefined && !cashChange)
     throw new Error("Check the cash received before reviewing this sale.");

@@ -25,6 +25,7 @@ export type CheckoutRuntime = {
   /** Rehearsal must never claim a request ID or show a save control. */
   readOnly?: boolean;
   optionalDepositEnabled?: boolean;
+  depositAgreementEnabled?: boolean;
   splitOwedEmptiesEnabled?: boolean;
   extraEmptiesEnabled?: boolean;
   previewOlderEmpties?(

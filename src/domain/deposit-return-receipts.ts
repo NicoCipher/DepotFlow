@@ -2,7 +2,7 @@ import { isUuid } from "./ids.ts";
 
 export type ReceiptRow = {
   saleId: string; saleDate: string; productId: string; productName: string;
-  kind: "complete-set" | "bare-crate" | "loose-bottle"; unitAmount: number;
+  kind: "complete-set" | "bare-crate" | "loose-bottle"; unitAmount: number; customAmount?: number;
   originalUnits: number; pockets: number; cratesStillOwed: number; bottlesStillOwed: number;
   creditEarned: number; payoutRecorded: number;
 };
@@ -24,7 +24,9 @@ export function parseDepositReturnReceipts(x: unknown,businessId: string,custome
         !count(y.unitAmount) || y.unitAmount===0 || !count(y.originalUnits) || y.originalUnits===0 ||
         !count(y.pockets) || y.pockets<1 || y.pockets>120 || !count(y.cratesStillOwed) || !count(y.bottlesStillOwed) ||
         !count(y.creditEarned) || !count(y.payoutRecorded) || y.payoutRecorded>y.creditEarned ||
-        !Number.isSafeInteger(y.unitAmount*y.originalUnits) || y.creditEarned>y.unitAmount*y.originalUnits ||
+        !Number.isSafeInteger(y.unitAmount*y.originalUnits) ||
+        (y.customAmount!==undefined && (!count(y.customAmount) || y.customAmount>2147483647)) ||
+        y.creditEarned>(typeof y.customAmount==="number"?y.customAmount:y.unitAmount*y.originalUnits) ||
         y.cratesStillOwed>(y.kind==="loose-bottle"?0:y.originalUnits) ||
         y.bottlesStillOwed>(y.kind==="complete-set"?y.originalUnits*y.pockets:y.kind==="loose-bottle"?y.originalUnits:0))
       return null;
@@ -32,7 +34,7 @@ export function parseDepositReturnReceipts(x: unknown,businessId: string,custome
     if(seen.has(id)) return null;
     seen.add(id);
     items.push({saleId:y.saleId,saleDate:y.saleDate,productId:y.productId,productName:y.productName,kind:y.kind,
-      unitAmount:y.unitAmount,originalUnits:y.originalUnits,pockets:y.pockets,cratesStillOwed:y.cratesStillOwed,
+      unitAmount:y.unitAmount,...(typeof y.customAmount==="number"?{customAmount:y.customAmount}:{}),originalUnits:y.originalUnits,pockets:y.pockets,cratesStillOwed:y.cratesStillOwed,
       bottlesStillOwed:y.bottlesStillOwed,creditEarned:y.creditEarned,payoutRecorded:y.payoutRecorded});
   }
   return { customerName:x.customerName,hasMore:x.hasMore,items };

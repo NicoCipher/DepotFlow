@@ -9,6 +9,7 @@ import { isDrinkMethod, readSplitDrinkPayment, type DrinkMethod, type DrinkTende
 import { exactDraftQuote } from "./exact-checkout-draft.ts";
 import type { ExactCheckoutPriceVersion } from "./exact-checkout-review.ts";
 import type { ReviewedDeposit } from "./checkout-deposit.ts";
+import { readSaleDepositAgreement, sameSaleDepositAgreement } from "./sale-deposit-quote.ts";
 import { readBareCrateLines, ordinaryBareCrateTenders, type ExpectedBareCrateReceipt } from "./depot-bare-crate-recovery.ts";
 
 export type ConfirmedDepotPayment = {
@@ -138,6 +139,12 @@ export function prepareSharedDepotSale(
     previous={opening,amount:paidOld,method:oldMethod};
   }
   const deposit=confirmed?.deposit;
+  const agreement=draft.depositAgreement===undefined?undefined:readSaleDepositAgreement(draft.depositAgreement);
+  if (agreement===null || !sameSaleDepositAgreement(agreement,deposit?.agreement))
+    throw new Error("Confirm the original deposit agreement before recording.");
+  if (agreement && (bareCrates || draft.extraEmpties!==undefined || oweEmpties))
+    throw new Error("This deposit agreement cannot be combined with separate empties choices.");
+
   if(deposit!==undefined&&(!deposit||!validMoney(deposit.amount)||deposit.amount===0||
     !Number.isSafeInteger(deposit.revision)||deposit.revision<=0||!isDrinkMethod(deposit.method)))
     throw new Error("Confirm the deposit and how it was paid.");
@@ -155,7 +162,7 @@ export function prepareSharedDepotSale(
     ...(oweEmpties?{emptiesSettlement:"owe-this-sale" as const,
       ...(tenders && typeof draft.oweEmptiesKey==="string"?{splitOwedEmptiesReview:draft.oweEmptiesKey}:{})}:{}),
     ...(tenders?{tenders}:{}),...(previous?{previous}:{}),...(bareCrates?{bareCrates}:{}),
-    ...(deposit?{deposit:{amount:deposit.amount,revision:deposit.revision,method:deposit.method,...(oneOff?{intent:"one-off" as const}:{})}}:{}),
+    ...(deposit?{deposit:{amount:deposit.amount,revision:deposit.revision,method:deposit.method,...(agreement?{agreement}:{}),...(oneOff?{intent:"one-off" as const}:{})}}:{}),
   };
 }
 
@@ -193,7 +200,7 @@ export function sharedDepotReceiptPath(businessId:string,saleId:string) {
 
 export function reviewedIssuedCrateDraft(draft:SaleDraft) {
   const crate=readConfirmedIssuedCrate(draft.issuedCrate);
-  if (!crate || draft.oweEmptiesKey!==crate.emptiesKey || draft.optionalDepositKey!==undefined ||
+  if (!crate || draft.oweEmptiesKey!==crate.emptiesKey || draft.optionalDepositKey!==undefined || draft.depositAgreement!==undefined ||
       draft.paymentMode!=="multi" || draft.oldDebtPaid!=="0" ||
       draft.multiMethods.length!==2 || !draft.multiMethods.includes("cash") ||
       !draft.multiMethods.includes("transfer") ||

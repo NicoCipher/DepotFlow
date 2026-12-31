@@ -1,4 +1,5 @@
 import { readSavedDeposit, type SavedDeposit } from "./checkout-deposit.ts";
+import type { SaleDepositAgreement } from "./sale-deposit-quote.ts";
 
 export type DepositReceiptPayment = {
   drinksTotal: number;
@@ -38,4 +39,14 @@ export function readReceiptEmpties(value: unknown): ReceiptEmpties[] {
 export function receiptEmptyPieces({crates,bottles}:ReceiptEmpties) {
   return [crates ? `${crates} ${crates===1?"crate":"crates"}` : "",
     bottles ? `${bottles} matching ${bottles===1?"bottle":"bottles"}` : ""].filter(Boolean).join(" + ");
+}
+
+
+// These labels come from the immutable sale-time agreement, not today's rates.
+export function depositAgreementReceiptTerms(agreement:SaleDepositAgreement|undefined) {
+  if(!agreement) return undefined;
+  return {
+    pricing:agreement.pricing==="custom"?"Custom amount":"Standard prices",
+    refund:agreement.refundPolicy==="per-piece"?"As each piece returns":"When the matching set returns",
+  };
 }

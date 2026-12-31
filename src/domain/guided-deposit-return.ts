@@ -26,16 +26,22 @@ export function previewDepositReturn(row: ReceiptRow,input: ReturnCounts) {
   const bottlesStillOwed=row.bottlesStillOwed-input.bottles;
   if (cratesStillOwed<0||bottlesStillOwed<0) return null;
   let newlyComplete: number;
+  let previouslyComplete: number;
   if(row.kind==="complete-set"){
     const complete=(cratesLeft:number,bottlesLeft:number)=>Math.min(
       row.originalUnits-cratesLeft,
       Math.floor((row.originalUnits*row.pockets-bottlesLeft)/row.pockets),
     );
-    newlyComplete=complete(cratesStillOwed,bottlesStillOwed)-complete(row.cratesStillOwed,row.bottlesStillOwed);
+    previouslyComplete=complete(row.cratesStillOwed,row.bottlesStillOwed);
+    newlyComplete=complete(cratesStillOwed,bottlesStillOwed)-previouslyComplete;
   } else {
     newlyComplete=row.kind==="bare-crate"?input.crates:input.bottles;
+    previouslyComplete=row.originalUnits-(row.kind==="bare-crate"?row.cratesStillOwed:row.bottlesStillOwed);
   }
-  return {cratesStillOwed,bottlesStillOwed,additionalCredit:newlyComplete*row.unitAmount};
+  const additionalCredit=row.customAmount===undefined?newlyComplete*row.unitAmount:
+    Number((BigInt(row.customAmount)*BigInt(previouslyComplete+newlyComplete)/BigInt(row.originalUnits))
+    -(BigInt(row.customAmount)*BigInt(previouslyComplete)/BigInt(row.originalUnits)));
+  return {cratesStillOwed,bottlesStillOwed,additionalCredit};
 }
 
 export function planReturnReceiptMatches(rows: ReceiptRow[],input: ReturnCounts) {

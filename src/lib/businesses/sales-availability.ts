@@ -150,3 +150,11 @@ export async function readOrdinaryBareCrateCheckoutAvailability(client:SupabaseC
     return !error&&data===true;
   } catch { return false; }
 }
+
+export async function readDepotDepositAgreementAvailability(client:SupabaseClient,businessId:string):Promise<boolean> {
+  if(!isUuid(businessId)) return false;
+  try {
+    const {data,error}=await client.rpc("owner_deposit_agreement_available",{p_business_id:businessId});
+    return !error&&data===true;
+  } catch { return false; }
+}

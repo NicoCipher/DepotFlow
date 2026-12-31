@@ -25,7 +25,7 @@ type ReceiptImageData = {
   wholeNairaNote?: string;
   balanceLabel: string;
   balance: string;
-  deposit?: { amount: string; method: string; totalReceived: string; empties?: string[] };
+  deposit?: { amount: string; method: string; totalReceived: string; empties?: string[]; agreement?: { pricing:string; refund:string } };
   account?: {
     bd: string;
     saleTotal: string;
@@ -241,7 +241,14 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
     c.font = "400 26px Arial, sans-serif";
     return wrapReceiptLabel(c, value, end - pad - 40);
   }) : [];
-  const heightBudget = (data.deposit ? (data.account ? 1700 : 1470) + coverageLines.length * 34 : 1560) + rowsHeight + (data.rounding ? 42 : 0) + (data.wholeNairaNote ? 36 : 0);
+  const agreementLines=data.deposit?.agreement ? [
+    "Deposit pricing: "+data.deposit.agreement.pricing,
+    "Refund: "+data.deposit.agreement.refund,
+  ].flatMap(value=>{
+    c.font="400 26px Arial, sans-serif";
+    return wrapReceiptLabel(c,value,end-pad-40);
+  }) : [];
+  const heightBudget = (agreementLines.length ? 74+agreementLines.length*34 : 0)+(data.deposit ? (data.account ? 1700 : 1470) + coverageLines.length * 34 : 1560) + rowsHeight + (data.rounding ? 42 : 0) + (data.wholeNairaNote ? 36 : 0);
   if (heightBudget > 4000) throw new ReceiptTooLongError(longReceiptMessage);
   canvas.height = heightBudget;
 
@@ -365,6 +372,14 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
     text("Empties covered by deposit", pad + 20, y + 36, { size: 26, weight: 700 });
     coverageLines.forEach((part, index) => text(part, pad + 20, y + 68 + index * 34, { size: 26, color: muted, weight: 400, max: end - pad - 40 }));
     y += height + 16;
+  }
+
+  if (agreementLines.length) {
+    const height=58+agreementLines.length*34;
+    box(pad,y,end-pad,height,15,"#ebf2ed");
+    text("Original deposit agreement",pad+20,y+36,{size:26,weight:700});
+    agreementLines.forEach((part,index)=>text(part,pad+20,y+68+index*34,{size:26,color:muted,weight:400,max:end-pad-40}));
+    y+=height+16;
   }
 
   if (data.wholeNairaNote) {

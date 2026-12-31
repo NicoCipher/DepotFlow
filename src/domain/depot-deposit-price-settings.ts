@@ -48,3 +48,11 @@ export function parseDepositPrice(x: FormDataEntryValue | null): number | null |
   if (!/^[1-9]\d{0,9}$/.test(value) || Number(value) > MAX_NAIRA) return undefined;
   return Number(value);
 }
+
+// Standard full-set price is the empty crate plus each bottle. The saved rate
+// is still explicit, so a custom complete-set price is supported separately.
+export function fixedCompleteDepositPrice(bottle: number | null, bareCrate: number | null, pocketCount: number): number | null {
+  if (!rate(bottle) || !rate(bareCrate) || bottle === null || bareCrate === null || !pockets(pocketCount)) return null;
+  const total = bareCrate + bottle * pocketCount;
+  return rate(total) ? total : null;
+}

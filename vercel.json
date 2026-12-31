@@ -30,7 +30,8 @@
       "fix/sale-review-outstanding-today": false,
       "feat/checkout-extra-empties-integration": false,
       "cipher/carry-crate-ordinary-payments": false,
-      "cipher/carry-crate-upgrade-rehearsal": false
+      "cipher/carry-crate-upgrade-rehearsal": false,
+      "cipher/custom-sale-deposit": false
     }
   }
 }

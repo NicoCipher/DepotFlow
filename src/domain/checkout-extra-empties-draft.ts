@@ -18,9 +18,13 @@ export type CheckoutExtraEmptyDecision = {
  * An explicit outgoing choice (including a damaged restored marker) must not
  * be silently discarded. This does not change or authorize either writer. */
 export function checkoutExtraEmptiesCombinationIssue(
-  draft: Pick<SaleDraft, "extraEmpties" | "bareCrates" | "issuedCrate">,
-): { message: string; target: "sale-bare-crates" | "sale-issued-extra-crate" } | null {
-  if (!(draft.extraEmpties?.length) || (draft.bareCrates === undefined && draft.issuedCrate === undefined)) return null;
+  draft: Pick<SaleDraft, "extraEmpties" | "bareCrates" | "issuedCrate" | "depositAgreement">,
+): { message: string; target: "sale-bare-crates" | "sale-issued-extra-crate" | "payment-review-help" } | null {
+  if (!(draft.extraEmpties?.length)) return null;
+  if (draft.depositAgreement !== undefined) {
+    return {message:"This deposit agreement and earlier empty returns can’t be saved together yet. Keep both choices until they are reviewed.",target:"payment-review-help"};
+  }
+  if (draft.bareCrates === undefined && draft.issuedCrate === undefined) return null;
   return {
     message: "Outgoing carry crates and extra or earlier empty returns can’t be saved together yet. Check both choices before continuing.",
     target: draft.issuedCrate !== undefined ? "sale-issued-extra-crate" : "sale-bare-crates",

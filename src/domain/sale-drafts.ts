@@ -85,7 +85,7 @@ export function setActiveSaleSaveUncertain(
 }
 
 export function hasSaleWork(draft: SaleDraft) {
-  return Boolean(draft.customerId || draft.lines.length || draft.bareCrates !== undefined || draft.extraEmpties !== undefined);
+  return Boolean(draft.customerId || draft.lines.length || draft.depositAgreement !== undefined || draft.bareCrates !== undefined || draft.extraEmpties !== undefined);
 }
 export function readSaleDrafts(raw: string | null): SaleDrafts {
   try {

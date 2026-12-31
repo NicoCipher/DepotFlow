@@ -52,7 +52,10 @@ export function GuidedDepositReturn({ rows, moreReceipts, recording, refundsAvai
       plan.parts.reduce((n, p) => n + p.row.cratesStillOwed, 0),
       plan.parts.reduce((n, p) => n + p.row.bottlesStillOwed, 0),
     );
-    const deposit = plan.parts.length === 1
+    const kindLabel=(kind:typeof plan.row.kind)=>kind==="complete-set"?"full set":kind==="bare-crate"?"crate":"bottles";
+    const deposit = plan.parts.some(p=>p.row.customAmount!==undefined)
+      ? plan.parts.map(p=>`${money(p.row.customAmount??p.row.originalUnits*p.row.unitAmount)} for ${kindLabel(p.row.kind)}`).join(" · ")
+      : plan.parts.length === 1
       ? `${money(plan.row.unitAmount)} per ${plan.row.kind === "complete-set" ? "full crate" : plan.row.kind === "bare-crate" ? "crate" : "bottle"}`
       : `${money(plan.parts[0].row.unitAmount)} per crate · ${money(plan.parts[1].row.unitAmount)} per bottle`;
     return { plan, owed, deposit, label: JSON.stringify([plan.row.productName, saleDate(plan.row), deposit, owed]) };

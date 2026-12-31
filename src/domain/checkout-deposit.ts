@@ -1,10 +1,10 @@
 import { isUuid } from "./ids.ts";
-import { quoteSaleDeposit, type DepositComponent, type SaleDepositTerms } from "./sale-deposit-quote.ts";
+import { quoteSaleDeposit, readSaleDepositAgreement, type DepositComponent, type SaleDepositTerms, type SaleDepositAgreement } from "./sale-deposit-quote.ts";
 import type { EmptiesMatchResult } from "./sale-empties.ts";
 
 export type CheckoutDepositRates = { revision: number; terms: SaleDepositTerms; staleCrateIds?: string[] };
-export type ReviewedDeposit = { amount: number; revision: number };
-export type SavedDeposit = { amount: number; method: "cash" | "transfer" | "pos" };
+export type ReviewedDeposit = { amount: number; revision: number; agreement?: SaleDepositAgreement };
+export type SavedDeposit = { amount: number; method: "cash" | "transfer" | "pos"; agreement?: SaleDepositAgreement };
 const amount = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n > 0 && n <= 2147483647;
 const optionalAmount = (n: unknown): n is number | null => n === null || amount(n);
 
@@ -40,12 +40,12 @@ export type CheckoutDepositIssue =
   | { state: "blocked"; reason: "price-not-set"; kind: DepositComponent["kind"]; productId: string; crateTypeId?: string };
 type CheckoutDeposit = { state: "none" } | CheckoutDepositIssue | ({ state: "ready" } & ReviewedDeposit);
 
-export function checkoutDeposit(required: boolean, empties: EmptiesMatchResult, rates: CheckoutDepositRates | null): CheckoutDeposit {
+export function checkoutDeposit(required: boolean, empties: EmptiesMatchResult, rates: CheckoutDepositRates | null, agreement?: SaleDepositAgreement): CheckoutDeposit {
   if (!required || !empties.hasShortage) return {state:"none"};
   if (!rates) return {state:"blocked",reason:"unavailable"};
-  const quote=quoteSaleDeposit(empties,rates.terms);
+  const quote=quoteSaleDeposit(empties,rates.terms,agreement);
   if (quote.state==="ready") return amount(quote.amount) && rates.revision>0
-    ? {state:"ready",amount:quote.amount,revision:rates.revision} : {state:"blocked",reason:"invalid"};
+    ? {state:"ready",amount:quote.amount,revision:rates.revision,...(agreement?{agreement}: {})} : {state:"blocked",reason:"invalid"};
   if (quote.reason==="unresolved-returns") return {state:"blocked",reason:"review-empties"};
   const line=empties.lines.find(x=>x.productId===quote.productId);
   if (quote.reason==="unknown-crate" && line) return {state:"blocked",
@@ -73,6 +73,8 @@ export function depositCheckoutIssueText(issue: CheckoutDepositIssue, crateName?
 export function readSavedDeposit(value: unknown): SavedDeposit | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const v=value as Record<string,unknown>;
+  const agreement=v.agreement===undefined?undefined:readSaleDepositAgreement(v.agreement);
+  if (agreement===null || (agreement?.pricing==="custom" && agreement.customAmount!==v.amount)) return null;
   return amount(v.amount) && (v.method==="cash" || v.method==="transfer" || v.method==="pos")
-    ? {amount:v.amount,method:v.method} : null;
+    ? {amount:v.amount,method:v.method,...(agreement?{agreement}: {})} : null;
 }
