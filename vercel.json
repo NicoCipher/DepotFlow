@@ -6,6 +6,7 @@
   "git": {
     "deploymentEnabled": {
       "fix/checkout-crate-change": false,
+      "sage/parallel-browser-ci-bootstrap-20261211": false,
       "fix/checkout-existing-crate-balance": false,
       "sage/depot-sale-customer-account-link": false,
       "chore/remove-unused-list-components": false,

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 npm install --no-save --package-lock=false playwright@1.58.2
-npx playwright install chromium
+npx playwright install --only-shell chromium
 
 # Use the runner's system libraries when the pinned browser can already render.
 probe_chromium() {
