@@ -36,3 +36,19 @@ a different fingerprint or a second application. In the disposable rehearsal
 it keeps the exact earlier one-crate delta valid, rejects a changed delta, and
 allows the new four-crate proof through the same function entry point. This
 does not confirm production still has that fingerprint.
+
+## Ordinary payment extension (disposable proof only)
+
+This experiment keeps the same physical crate records, stock and customer
+obligations. It does not add a production migration or a public single-payment
+entry point. The existing split entry and its full-payment checks remain in
+place. The ordinary test-only seam reads the actual saved payment method and
+amount; an unpaid sale has no tender and a single payment is not turned into
+a split. The fixture tests cash, partial transfer, POS, and pay-later; each
+deducts an exact crate and increases the same customer obligation once, with
+matching receipt recovery, unchanged replay, stale-stock rollback and denied
+cross-owner save/read. The fixture models the ordinary sale writer; it is not
+a current hosted schema or signed browser rehearsal. Before application
+integration, verify the real existing writer, exact protected receipt/delta
+contract, and checkout recovery with current disposable Supabase. Never use
+this candidate SQL as a production installation.
