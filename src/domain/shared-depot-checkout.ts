@@ -9,7 +9,7 @@ import { isDrinkMethod, readSplitDrinkPayment, type DrinkMethod, type DrinkTende
 import { exactDraftQuote } from "./exact-checkout-draft.ts";
 import type { ExactCheckoutPriceVersion } from "./exact-checkout-review.ts";
 import type { ReviewedDeposit } from "./checkout-deposit.ts";
-import { readBareCrateLines, type ExpectedBareCrateReceipt } from "./depot-bare-crate-recovery.ts";
+import { readBareCrateLines, ordinaryBareCrateTenders, type ExpectedBareCrateReceipt } from "./depot-bare-crate-recovery.ts";
 
 export type ConfirmedDepotPayment = {
   /** Checked against the current ledger again at save. Required only when paying earlier debt. */
@@ -60,10 +60,11 @@ export function prepareSharedDepotSale(
   allowOneOff=false,
   allowSplitOwedEmpties=false,
   allowBareCrates=false,
+  allowOrdinaryBareCrates=false,
 ) {
   if (draft.issuedCrate !== undefined) throw new Error("Use the exact reviewed crate and change flow for this sale.");
   const bareCrates=readBareCrateLines(draft.bareCrates);
-  if (draft.bareCrates!==undefined && (!allowBareCrates || !bareCrates))
+  if (draft.bareCrates!==undefined && ((!allowBareCrates && !allowOrdinaryBareCrates) || !bareCrates))
     throw new Error("Review the separate empty crates before saving.");
   const {businessId,sessionOwnerId}=scope;
   const choseOneOff = draft.optionalDepositKey !== undefined;
@@ -142,8 +143,8 @@ export function prepareSharedDepotSale(
     throw new Error("Confirm the deposit and how it was paid.");
   if (draft.customerId === WALK_IN && (paid <= 0 || paid !== total || paidOld > 0 || deposit || draft.paymentMode !== "single"))
     throw new Error(walkInPaymentMessage);
-  if (bareCrates && (!tenders || paid!==total || paidOld!==0 || deposit || draft.customerId===WALK_IN))
-    throw new Error("This separate-crate checkout needs the full drinks amount split between the real payment methods, without old-debt or deposit collection.");
+  if (bareCrates && (paidOld!==0 || deposit || draft.customerId===WALK_IN || (tenders ? !allowBareCrates || paid!==total : !allowOrdinaryBareCrates || draft.paymentMode!=="single")))
+    throw new Error("This separate-crate checkout needs the full drinks amount for split payments, or supported ordinary payment, without old-debt or deposit collection.");
   if(!validMoney(paid+paidOld+(deposit?.amount??0)))
     throw new Error("Total payment is too large.");
   return {
@@ -164,6 +165,12 @@ export function expectedBareCrateReceipt(draft:SaleDraft):ExpectedBareCrateRecei
     || draft.oldDebtPaid!=="0" || !isUuid(draft.customerId)) return null;
   try {
     const paid=checkedMoney(draft.paid,"drinks payment");
+    if(draft.paymentMode==="single") {
+      const method=paid===0?"not_recorded":draft.paymentMethod;
+      if(method!=="cash"&&method!=="transfer"&&method!=="pos"&&method!=="not_recorded") return null;
+      const tenders=ordinaryBareCrateTenders(method,paid);
+      return tenders?{extraEmptyCrates,tenders,ordinaryPayment:{method,paid}}:null;
+    }
     const apportioned=draft.paymentMode==="split"
       ? allocateSplitTender(paid,0,{cash:draft.splitCash,transfer:draft.splitTransfer,
         ...(draft.splitCashToSale?{cashToSale:draft.splitCashToSale}:{})})

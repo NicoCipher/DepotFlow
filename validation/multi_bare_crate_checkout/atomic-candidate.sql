@@ -151,6 +151,11 @@ begin
         p_business_id,p_request_id,p_customer_id,p_business_date,p_paid,p_lines,p_returned_crates,p_returned_bottles,p_tenders,null,null,null);
     end if;
   else
+    -- Initial ordinary carry-crate scope is named customers without a required
+    -- deposit. This does not override deposit rules or combine old-debt payments.
+    perform 1 from public.customers c where c.id=p_customer_id and c.business_id=p_business_id
+      and c.empties_deposit_required is false for share;
+    if not found then raise exception 'Carry crates with a required deposit need separate review.' using errcode='22023'; end if;
     if p_tenders is not null or p_paid is null or p_paid<0
       or (p_paid=0 and p_ordinary_method<>'not_recorded')
       or (p_paid>0 and p_ordinary_method not in ('cash','transfer','pos'))

@@ -273,3 +273,21 @@ test("bare crates require the dedicated capability and exact payment, including 
   assert.throws(()=>prepareSharedDepotSale(scope,request,{...full,paid:"7000",
     multiReceived:{cash:"2000",transfer:"5000",pos:"0"}},{},false,true,true,true),/full drinks amount/);
 });
+
+test("ordinary carry-crate checkout requires its exact capability and preserves actual single or unpaid amount", () => {
+ const extraEmptyCrates=[{crateTypeId:id(11),family:"IB",pocketCount:12,quantity:1,observedAvailable:5}];
+ for(const [method,paid] of [["cash","8000"],["transfer","3000"],["pos","8000"],["","0"]] as const) {
+  const value=draft({bareCrates:extraEmptyCrates,paymentMode:"single",paymentMethod:method,paid});
+  assert.throws(()=>prepareSharedDepotSale(scope,request,value,{},false,true,true,true),/separate-crate checkout/);
+  const result=prepareSharedDepotSale(scope,request,value,{},false,true,true,true,true);
+  assert.equal(result.paid,Number(paid));
+  assert.deepEqual(result.bareCrates,extraEmptyCrates);
+  assert.equal(result.tenders,undefined);
+  const verified=expectedBareCrateReceipt(value);
+  assert.deepEqual(verified?.tenders,paid==="0"?[]:[{method,amount:Number(paid)}]);
+  assert.deepEqual(verified?.ordinaryPayment,{method:paid==="0"?"not_recorded":method,paid:Number(paid)});
+ }
+ const value=draft({bareCrates:extraEmptyCrates,paymentMode:"single",paymentMethod:"cash",oldDebtPaid:"500"});
+ assert.throws(()=>prepareSharedDepotSale(scope,request,value,{previousBalance:500},false,true,true,true,true),/old-debt/);
+ assert.throws(()=>prepareSharedDepotSale(scope,request,{...value,oldDebtPaid:"0"},{deposit:{amount:500,revision:1,method:"cash"}},false,true,true,true,true),/deposit/);
+});

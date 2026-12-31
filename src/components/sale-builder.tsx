@@ -848,12 +848,16 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   })();
   const bareCrateStock=runtime.bareCrates;
   const namedCrateCustomer=scope.kind==="depot" && Boolean(customer && !walkIn);
+  const hasLooseDrinks=draft.lines.some(line=>line.quantity.bottles>0||line.quantity.fraction>0||Boolean(line.quantity.eighths));
+  const ordinaryCarry=runtime.ordinaryBareCratesEnabled===true && namedCrateCustomer &&
+    !customer?.empties_deposit_required && draft.issuedCrate===undefined && !runtime.readOnly;
+  const showCarryOnEmpties=ordinaryCarry && (hasLooseDrinks || draft.bareCrates!==undefined);
   const selectedBareCrates=draft.bareCrates;
   const hasBareCrateIntent=selectedBareCrates!==undefined;
   const showLegacyIssuedCrate=!hasBareCrateIntent && runtime.issuedCrates!==undefined && draft.paymentMode==="multi" &&
     (bareCrateStock===undefined || draft.issuedCrate!==undefined || Boolean(candidateIssuedChange) || Boolean(selectedExtraCrate));
   const showBareCratePicker=bareCrateStock!==undefined && draft.issuedCrate===undefined &&
-    (!showLegacyIssuedCrate || !selectedExtraCrate) && namedCrateCustomer && (hasBareCrateIntent || draft.paymentMode==="split" || draft.paymentMode==="multi");
+    (!showLegacyIssuedCrate || !selectedExtraCrate) && namedCrateCustomer && !showCarryOnEmpties && (hasBareCrateIntent || draft.paymentMode==="split" || draft.paymentMode==="multi");
   const checkedBareCrateStock=selectedBareCrates?.every(row=>bareCrateStock?.some(crate=>
     crate.crateTypeId===row.crateTypeId && crate.pocketCount===row.pocketCount &&
     crate.family===row.family && crate.observedStock===row.observedAvailable));
@@ -868,9 +872,11 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     : !checkedBareCrateStock ? "Extra crate stock or type has changed. Review the crate list again."
     : depotDeposit.state!=="none" || Number(draft.oldDebtPaid)!==0
       ? "Extra empty crates need a sale with no deposit or previous-debt payment."
-    : !tenderPreview || tenderPreview.length<2 ||
+    : draft.paymentMode==="single"
+      ? ordinaryCarry ? null : "Carry crates on single-payment sales are not available for this customer yet."
+      : !tenderPreview || tenderPreview.length<2 ||
         tenderPreview.some(leg=>leg.saleAmount<=0 || leg.oldDebtAmount!==0) || !total || Number(draft.paid)!==total
-      ? "Use split payment with two or more positive payments that exactly cover these drinks. No change is recorded."
+      ? "Use one payment method or split the full drinks amount. No change is recorded."
     : null;
   const basePaymentIssue = paymentReviewIssue({
     saleTotal: total,
@@ -2200,6 +2206,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
               ? {...patch,businessDate:emptiesChoiceDate}
               : patch)}
             onBack={() => update({ step: "drinks" })}
+            carryCrateStock={showCarryOnEmpties?bareCrateStock:undefined}
             {...(scope.kind==="depot" ? {
               businessId:scope.businessId,
               allowDepositCheckout:(match:ReturnType<typeof matchSaleEmpties>)=>checkoutDeposit(

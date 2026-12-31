@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readBareCrateSaleRecovery, type ExpectedBareCrateReceipt } from "./depot-bare-crate-recovery.ts";
+import { readBareCrateSaleRecovery, readBareCrateOwnerReceipt, type ExpectedBareCrateReceipt } from "./depot-bare-crate-recovery.ts";
 
 const saleId = "11223344-1111-4111-8111-111111111111";
 const ids = ["10000000-1111-4111-8111-111111111111", "20000000-1111-4111-8111-111111111111",
@@ -51,4 +51,18 @@ test("fails closed on malformed status and envelope fields", () => {
     null, {}, { ...response, status: "unknown" }, { ...response, status: true },
     { ...response, saleId: "bad" }, { ...response, unexpected: true },
   ]) assert.deepEqual(readBareCrateSaleRecovery(value, expected), { kind: "unknown" });
+});
+
+test("ordinary crate receipt requires its actual method/amount, including truly unpaid",()=>{
+  for(const [method,paid] of [["cash",100],["transfer",50],["pos",100],["not_recorded",0]] as const) {
+    const tenders=paid? [{method:method as "cash"|"transfer"|"pos",amount:paid}]:[];
+    const proof={status:"saved",saleId,extraEmptyCrates:rows,tenders};
+    const expected={extraEmptyCrates:rows,tenders,ordinaryPayment:{method,paid}};
+    assert.equal(readBareCrateSaleRecovery(proof,expected).kind,"saved");
+    assert.equal(readBareCrateSaleRecovery(proof,{extraEmptyCrates:rows,tenders}).kind,"unknown");
+    assert.deepEqual(readBareCrateOwnerReceipt(proof,saleId,paid,method),rows);
+    assert.equal(readBareCrateOwnerReceipt(proof,saleId,paid,"mixed"),null);
+    assert.equal(readBareCrateOwnerReceipt(proof,saleId,paid+1,method),null);
+    assert.equal(readBareCrateSaleRecovery({...proof,tenders:[{method:"cash",amount:123}]},expected).kind,"unknown");
+  }
 });

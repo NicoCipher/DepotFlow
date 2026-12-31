@@ -7,7 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
 import { checkShortageChoices } from "../validation/empties-settlement/signed-phone-cases.mjs";
-import { checkMultiBareCratePhone } from "../validation/multi_bare_crate_checkout/signed-phone-case.mjs";
+import { checkMultiBareCratePhone, checkOrdinaryCarryCratePhone } from "../validation/multi_bare_crate_checkout/signed-phone-case.mjs";
 import { checkSignedPosPairs } from "../validation/split_tender_pos_pairs/signed-phone-case.mjs";
 import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
 import { verifySavedPurchaseReceiptBrowser } from "./test-saved-purchase-receipt-browser.mjs";
@@ -2763,6 +2763,7 @@ try{
          if(v5Bare) sql(`update private.exact_checkout_gate set business_id='${depot}',price_version='exact-naira10-per-line-v4' where singleton`);
        }
        await checkSignedPosPairs({env:process.env,sql,app,second,phone,form,drink,customer,pickPrice});
+       await checkOrdinaryCarryCratePhone({env:process.env,sql,app,second,secondOwner,phone,form,drink,pickPrice});
 
      } finally {await phone.context().close();}
    } finally {sql(`update private.empties_settlement_checkout_pilot set enabled=false where business_id='${second}'`);}

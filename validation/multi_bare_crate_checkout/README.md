@@ -65,3 +65,14 @@ rollback and owner-scoped recovery on pause. The read-only recovery uses the
 existing owner-authorized sale status reader, not the sale-write gate.
 This is still a disposable historical release reconstruction and fixture
 integration, not hosted schema parity or a signed phone test.
+
+The application integration is capability-based. Ordinary carry-crate selection
+uses the existing empty-crate stock picker during the empties step for a named
+customer with loose drinks and no required deposit. No assumed crate quantity,
+new credentials or separate packing ledger. The ordinary candidate endpoint is
+introduced only in this disposable fixture, so deployed checkout remains off
+until a separately reviewed release. Split payments retain their prior exact
+checks. Receipt readback verifies ordinary cash/transfer/POS/unpaid evidence
+without inventing split legs. The signed browser case is required before any
+release discussion; deposit-backed carry crates and prior-balance allocation
+are separate, currently unsupported combinations.

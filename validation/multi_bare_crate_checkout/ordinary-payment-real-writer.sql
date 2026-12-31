@@ -19,7 +19,8 @@ insert into public.business_profiles(business_id,name) values
  ('cec00000-0000-4000-8000-000000000011','Disposable carry crate depot');
 select set_config('request.jwt.claim.sub','cec00000-0000-4000-8000-000000000001',true);
 insert into public.customers(id,business_id,name,phone,empties_deposit_required) values
- ('cec00000-0000-4000-8000-000000000021','cec00000-0000-4000-8000-000000000011','Fixture buyer','08000000000',false);
+ ('cec00000-0000-4000-8000-000000000021','cec00000-0000-4000-8000-000000000011','Fixture buyer','08000000000',false),
+ ('cec00000-0000-4000-8000-000000000022','cec00000-0000-4000-8000-000000000011','Fixture deposit buyer','08000000002',true);
 update private.business_assortment_setup_gate set enabled=true;
 insert into public.crate_types(id,business_id,name,empty_family,pocket_count,is_legacy) values
  ('cec00000-0000-4000-8000-000000000031','cec00000-0000-4000-8000-000000000011','IB 12','International Breweries',12,false);
@@ -62,8 +63,8 @@ begin
     'cratesTaken',0,'returnedCrates',0,'returnedBottles',0));
    selection:=jsonb_build_array(jsonb_build_object('crateTypeId',crate,'family','International Breweries',
        'pocketCount',12,'quantity',1,'observedAvailable',5-idx));
-   receipt:=private.save_checkout_with_bare_crates_test_only(depot,request,customer,current_date,paid,
-      lines,'[]','[]',null,selection,false,method);
+   receipt:=public.owner_save_checkout_ordinary_with_bare_crates(depot,request,customer,current_date,paid,method,
+      lines,'[]','[]',selection,false);
    expected_tenders:=case when paid=0 then '[]'::jsonb else jsonb_build_array(jsonb_build_object('method',method,'amount',paid)) end;
    if receipt->'extraEmptyCrates' is distinct from selection or receipt->'tenders' is distinct from expected_tenders
       or (receipt->>'paid')::int is distinct from paid or (receipt->>'total')::int is distinct from 8000
@@ -73,8 +74,8 @@ begin
       or (select quantity from public.bottle_obligations where business_id=depot and customer_id=customer and bottle_type='Trophy 60cl')<>(idx+1)*8
       or exists(select from public.sale_tender_legs where sale_id=(receipt->>'id')::uuid)
    then raise exception 'Ordinary carry crate sale did not match the stock, debt and payment: %',receipt; end if;
-   retry:=private.save_checkout_with_bare_crates_test_only(depot,request,customer,current_date,paid,
-      lines,'[]','[]',null,selection,false,method);
+   retry:=public.owner_save_checkout_ordinary_with_bare_crates(depot,request,customer,current_date,paid,method,
+      lines,'[]','[]',selection,false);
    if retry is distinct from receipt or (select count(*) from public.sales where business_id=depot)<>idx+1
       or (select quantity from public.empty_crate_stock where business_id=depot and crate_type_id=crate)<>4-idx
       or private.check_checkout_split_with_bare_crates(depot,request) is distinct from
@@ -83,13 +84,25 @@ begin
  end loop;
  if (select amount from public.money_owed where business_id=depot and customer_id=customer)<>13000
  then raise exception 'Money still owing differs from real payments'; end if;
+ -- Named customers who require a deposit must not bypass that rule through this experiment.
+ if has_function_privilege('anon','public.owner_save_checkout_ordinary_with_bare_crates(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb,jsonb,boolean)','EXECUTE')
+   or has_function_privilege('service_role','public.owner_save_checkout_ordinary_with_bare_crates(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb,jsonb,boolean)','EXECUTE')
+   or not has_function_privilege('authenticated','public.owner_save_checkout_ordinary_with_bare_crates(uuid,uuid,uuid,date,numeric,text,jsonb,jsonb,jsonb,jsonb,boolean)','EXECUTE')
+ then raise exception 'Unexpected ordinary carry crate RPC grants'; end if;
+ begin
+   perform public.owner_save_checkout_ordinary_with_bare_crates(depot,'cec00000-0000-4000-8000-000000000108','cec00000-0000-4000-8000-000000000022',current_date,8000,'cash',
+      jsonb_set(lines,'{0,expected,stock}','16'::jsonb),'[]','[]',jsonb_set(selection,'{0,observedAvailable}','1'::jsonb),false);
+   raise exception 'Deposit-required buyer could bypass deposit';
+ exception when invalid_parameter_value then
+   if sqlerrm<>'Carry crates with a required deposit need separate review.' then raise; end if;
+ end;
  -- A stale reviewed crate must roll back every portion of the actual sale.
  request:='cec00000-0000-4000-8000-000000000106';
  lines:=jsonb_set(lines,'{0,expected,stock}','16'::jsonb);
  selection:=jsonb_set(selection,'{0,observedAvailable}','2'::jsonb);
  begin
-  perform private.save_checkout_with_bare_crates_test_only(depot,request,customer,current_date,8000,
-     lines,'[]','[]',null,selection,false,'cash');
+  perform public.owner_save_checkout_ordinary_with_bare_crates(depot,request,customer,current_date,8000,'cash',
+     lines,'[]','[]',selection,false);
   raise exception 'Stale crate quote accepted';
  exception when serialization_failure then null; end;
  if (select count(*) from public.sales where business_id=depot)<>4

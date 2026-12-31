@@ -34,6 +34,8 @@ try {
       tx bigint primary key,business_id uuid,request_id uuid,customer_id uuid,actor_id uuid);
     create table private.tenant_split_sale_attempts(
       transaction_id bigint primary key,business_id uuid,request_id uuid,actor_id uuid,tenders jsonb);
+    create table public.customers(id uuid primary key,business_id uuid,empties_deposit_required boolean not null default false);
+    insert into public.customers values ('${customer}','${depot}',false);
     create table public.sales(
       id uuid primary key default gen_random_uuid(),business_id uuid,request_id uuid,
       customer_id uuid,business_date date,paid_amount integer,total_amount integer,request_payload jsonb,receipt_status text default 'valid',

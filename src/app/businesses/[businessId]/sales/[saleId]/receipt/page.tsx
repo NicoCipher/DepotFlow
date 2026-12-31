@@ -89,14 +89,14 @@ export default async function BusinessSaleReceiptPage({
   };
   const [issuedFacts,bareFacts] = receiptRequestId ? await Promise.all([
     readIssuedFacts(receiptRequestId),
-    sale.payment_method==="mixed" ? (async()=>{
+    (async()=>{
       try {
         const {data,error}=await supabase.rpc("owner_check_checkout_split_with_bare_crates",{
           p_business_id:businessId,p_request_id:receiptRequestId,
         });
-        return readBareCrateOwnerReceipt(error?null:data,sale.id,sale.paid_amount);
+        return readBareCrateOwnerReceipt(error?null:data,sale.id,sale.paid_amount,sale.payment_method);
       } catch { return null; }
-    })() : null,
+    })(),
   ]) : [null,null];
   const deposit=readDepositReceiptPayment({
     total:sale.total_amount,paid:sale.paid_amount,balance:sale.total_amount-sale.paid_amount,deposit:savedDeposit,priorBalancePaid:account?.paidOld,
