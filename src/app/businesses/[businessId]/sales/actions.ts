@@ -319,6 +319,9 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
     };
   });
 
+  if (bareCrates && !split && !rpcLines.some(line=>line.quantity.bottles>0||line.quantity.fraction>0||Boolean(line.quantity.eighths)))
+    return rejectBeforeWrite("Review extra carry crates after changing the drinks to whole crates.");
+
   const saleArgs = {
     p_business_id: input.businessId, p_request_id: input.requestId,
     p_customer_id: input.customerId, p_business_date: input.businessDate,

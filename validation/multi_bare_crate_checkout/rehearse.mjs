@@ -248,7 +248,7 @@ try {
   await db.query("insert into public.empty_crate_stock values($1,$2,5)",[depot,ordinaryCrate.crateTypeId]);
   const ordinarySave=async(request,method,paid,selection,owes=true)=>
     (await db.query("select private.save_checkout_with_bare_crates_test_only($1,$2,$3,'2026-01-01',$4,$5,'[]','[]',null,$6,$7,$8) receipt",
-      [depot,request,customer,paid,json([{fixture:"eight loose bottles",fixtureTotal:8000}]),json([selection]),owes,method])).rows[0].receipt;
+      [depot,request,customer,paid,json([{fixture:"eight loose bottles",fixtureTotal:8000,quantity:{crates:0,fraction:0,bottles:8}}]),json([selection]),owes,method])).rows[0].receipt;
   const ordinaryStock=async()=>(await db.query("select (select quantity from public.empty_crate_stock where crate_type_id=$1) stock,(select quantity from public.crate_obligations where crate_type_id=$1 and customer_id=$2) owed",[ordinaryCrate.crateTypeId,customer])).rows[0];
   for (const [index,method,amount] of [[0,"cash",8000],[1,"transfer",3000],[2,"pos",8000],[3,"not_recorded",0]]) {
     const request=id(100+index), selection={...ordinaryCrate,observedAvailable:5-index};
@@ -278,7 +278,7 @@ try {
   // Deliberate corruption of the disposable receipt shows that a bare-crate
   // request never reports saved from the parent sale alone.
   await db.query("delete from private.checkout_bare_crate_lines where sale_id=$1 and crate_type_id=$2",[receipt.id,four[3].crateTypeId]);
-  assert.deepEqual(await recover(),{status:"unknown"});
+  assert.deepEqual(await recover(),{status:"unavailable",saleId:receipt.id});
   await assert.rejects(save(),{code:"40001"});
   assert.equal((await snapshot()).receipt_lines,7);
   if(oldGuard) {

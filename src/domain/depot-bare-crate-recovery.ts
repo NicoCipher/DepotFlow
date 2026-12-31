@@ -96,6 +96,16 @@ export function readBareCrateSaleRecovery(value: unknown, expected: ExpectedBare
 }
 
 
+/** Readback status for an existing receipt. Absence is not evidence of an
+ * ordinary sale when the reader is installed but its response is malformed. */
+export function bareCrateOwnerReceiptState(value:unknown,saleId:string,paid:number,paymentMethod:unknown) {
+  const rows=readBareCrateOwnerReceipt(value,saleId,paid,paymentMethod);
+  if (rows) return {kind:"verified",rows} as const;
+  const absent=exactRecord(value,["status"]);
+  if (absent?.status==="unknown") return {kind:"absent"} as const;
+  return {kind:"unavailable"} as const;
+}
+
 /** Readback for a signed owner who already opened the saved receipt. The
  * route and amount must both match; the public receipt token is not used. */
 export function readBareCrateOwnerReceipt(value:unknown,saleId:string,paid:number,paymentMethod:unknown="mixed") {

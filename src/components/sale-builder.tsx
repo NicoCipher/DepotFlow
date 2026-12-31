@@ -873,7 +873,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     : depotDeposit.state!=="none" || Number(draft.oldDebtPaid)!==0
       ? "Extra empty crates need a sale with no deposit or previous-debt payment."
     : draft.paymentMode==="single"
-      ? ordinaryCarry ? null : "Carry crates on single-payment sales are not available for this customer yet."
+      ? !ordinaryCarry ? "Carry crates on single-payment sales are not available for this customer yet."
+        : !hasLooseDrinks ? "The drinks are now whole crates. Review and remove the extra carry crates before saving." : null
       : !tenderPreview || tenderPreview.length<2 ||
         tenderPreview.some(leg=>leg.saleAmount<=0 || leg.oldDebtAmount!==0) || !total || Number(draft.paid)!==total
       ? "Use one payment method or split the full drinks amount. No change is recorded."

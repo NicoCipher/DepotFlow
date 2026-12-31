@@ -143,6 +143,8 @@ export function prepareSharedDepotSale(
     throw new Error("Confirm the deposit and how it was paid.");
   if (draft.customerId === WALK_IN && (paid <= 0 || paid !== total || paidOld > 0 || deposit || draft.paymentMode !== "single"))
     throw new Error(walkInPaymentMessage);
+  if (bareCrates && !tenders && !lines.some(line=>line.bottles>0||line.fraction>0||Boolean(line.eighths)))
+    throw new Error("Review extra carry crates after changing the drinks to whole crates.");
   if (bareCrates && (paidOld!==0 || deposit || draft.customerId===WALK_IN || (tenders ? !allowBareCrates || paid!==total : !allowOrdinaryBareCrates || draft.paymentMode!=="single")))
     throw new Error("This separate-crate checkout needs the full drinks amount for split payments, or supported ordinary payment, without old-debt or deposit collection.");
   if(!validMoney(paid+paidOld+(deposit?.amount??0)))

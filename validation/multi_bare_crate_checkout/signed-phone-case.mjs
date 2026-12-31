@@ -212,7 +212,7 @@ export async function checkOrdinaryCarryCratePhone({env,sql,app,second,secondOwn
   await form.getByRole("heading",{name:"Sale already recorded",exact:true}).waitFor();
   await form.getByRole("link",{name:"View original receipt",exact:true}).click();
   const saved=phone.getByRole("region",{name:"Saved extra empty crates",exact:true});
-  await saved.getByText("Second Test Crate",{exact:false}).waitFor();
+  await saved.getByText("1 × NBL · 12 pockets",{exact:true}).waitFor();
   assert.equal(Number(sql(`select count(*) from public.sales where business_id='${second}'`)),countBefore+1);
   assert.equal(Number(sql(`select total_bottles from public.stock where business_id='${second}' and product_id='${drink}'`)),4);
   assert.equal(Number(sql(`select quantity from public.empty_crate_stock where business_id='${second}' and crate_type_id='${crate}'`)),crateBefore-1);

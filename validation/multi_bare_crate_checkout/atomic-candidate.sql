@@ -156,6 +156,12 @@ begin
     perform 1 from public.customers c where c.id=p_customer_id and c.business_id=p_business_id
       and c.empties_deposit_required is false for share;
     if not found then raise exception 'Carry crates with a required deposit need separate review.' using errcode='22023'; end if;
+    if jsonb_typeof(p_lines) is distinct from 'array' or not exists (
+      select from jsonb_array_elements(p_lines) line
+      where coalesce(line#>>'{quantity,bottles}','0') ~ '^[1-9][0-9]*$'
+        or coalesce(line#>>'{quantity,fraction}','0') ~ '^[123]$'
+        or coalesce(line#>>'{quantity,eighths}','0') ~ '^[1357]$'
+    ) then raise exception 'Review extra carry crates after changing the drinks to whole crates.' using errcode='22023'; end if;
     if p_tenders is not null or p_paid is null or p_paid<0
       or (p_paid=0 and p_ordinary_method<>'not_recorded')
       or (p_paid>0 and p_ordinary_method not in ('cash','transfer','pos'))
@@ -273,6 +279,11 @@ begin
     and private.checkout_bare_crate_paid_terms(s.request_payload,s.paid_amount)=b.tenders
     and coalesce(s.request_payload->>'emptySettlement'='owe-this-sale',false)=b.owes_empties;
   if not found or private.checkout_bare_crate_receipt_complete(receipt.sale_id,receipt.selection) is not true then
+    if exists(select from private.checkout_bare_crate_receipts b
+      where b.business_id=p_business_id and b.request_id=p_request_id
+       and b.sale_id=(state->>'saleId')::uuid) then
+      return jsonb_build_object('status','unavailable','saleId',state->>'saleId');
+    end if;
     return jsonb_build_object('status','unknown');
   end if;
   return jsonb_build_object('status','saved','saleId',receipt.sale_id,

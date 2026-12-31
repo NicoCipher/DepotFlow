@@ -96,6 +96,15 @@ begin
  exception when invalid_parameter_value then
    if sqlerrm<>'Carry crates with a required deposit need separate review.' then raise; end if;
  end;
+ -- Stale carry selection cannot be saved after changing every drink to a whole crate.
+ begin
+   perform public.owner_save_checkout_ordinary_with_bare_crates(depot,'cec00000-0000-4000-8000-000000000109',customer,current_date,12000,'cash',
+      jsonb_set(jsonb_set(lines,'{0,expected,stock}','16'::jsonb),'{0,quantity}','{"crates":1,"fraction":0,"bottles":0}'::jsonb),
+      '[]','[]',jsonb_set(selection,'{0,observedAvailable}','1'::jsonb),false);
+   raise exception 'Stale carry selection accepted for a whole-crate sale';
+ exception when invalid_parameter_value then
+   if sqlerrm<>'Review extra carry crates after changing the drinks to whole crates.' then raise; end if;
+ end;
  -- A stale reviewed crate must roll back every portion of the actual sale.
  request:='cec00000-0000-4000-8000-000000000106';
  lines:=jsonb_set(lines,'{0,expected,stock}','16'::jsonb);

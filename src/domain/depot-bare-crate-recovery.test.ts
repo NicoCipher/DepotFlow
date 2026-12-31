@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readBareCrateSaleRecovery, readBareCrateOwnerReceipt, type ExpectedBareCrateReceipt } from "./depot-bare-crate-recovery.ts";
+import { bareCrateOwnerReceiptState, readBareCrateSaleRecovery, readBareCrateOwnerReceipt, type ExpectedBareCrateReceipt } from "./depot-bare-crate-recovery.ts";
 
 const saleId = "11223344-1111-4111-8111-111111111111";
 const ids = ["10000000-1111-4111-8111-111111111111", "20000000-1111-4111-8111-111111111111",
@@ -65,4 +65,11 @@ test("ordinary crate receipt requires its actual method/amount, including truly 
     assert.equal(readBareCrateOwnerReceipt(proof,saleId,paid+1,method),null);
     assert.equal(readBareCrateSaleRecovery({...proof,tenders:[{method:"cash",amount:123}]},expected).kind,"unknown");
   }
+});
+
+test("saved receipt distinguishes no extra crates from unverifiable details",()=>{
+  assert.deepEqual(bareCrateOwnerReceiptState(response,saleId,15000,"mixed"),{kind:"verified",rows});
+  assert.deepEqual(bareCrateOwnerReceiptState({status:"unknown"},saleId,15000,"mixed"),{kind:"absent"});
+  for(const value of [null,{status:"unavailable",saleId},{...response,tenders:[]},{}])
+    assert.deepEqual(bareCrateOwnerReceiptState(value,saleId,15000,"mixed"),{kind:"unavailable"});
 });

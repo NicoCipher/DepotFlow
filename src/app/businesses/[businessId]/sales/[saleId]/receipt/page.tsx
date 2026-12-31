@@ -1,7 +1,7 @@
 import { ReceiptUnavailable } from "./receipt-unavailable";
 import { readDepotIssuedCrateCapability } from "@/lib/businesses/sales-availability";
 import { readIssuedCrateOwnerReceipt } from "@/domain/depot-issued-crate-recovery";
-import { readBareCrateOwnerReceipt } from "@/domain/depot-bare-crate-recovery";
+import { bareCrateOwnerReceiptState } from "@/domain/depot-bare-crate-recovery";
 import { randomUUID } from "node:crypto";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import { readSalePayments } from "@/lib/depot/sale-payments";
@@ -94,8 +94,9 @@ export default async function BusinessSaleReceiptPage({
         const {data,error}=await supabase.rpc("owner_check_checkout_split_with_bare_crates",{
           p_business_id:businessId,p_request_id:receiptRequestId,
         });
-        return readBareCrateOwnerReceipt(error?null:data,sale.id,sale.paid_amount,sale.payment_method);
-      } catch { return null; }
+        if (error && ["PGRST202","42883"].includes(error.code)) return null;
+        return bareCrateOwnerReceiptState(error?null:data,sale.id,sale.paid_amount,sale.payment_method);
+      } catch { return {kind:"unavailable"} as const; }
     })(),
   ]) : [null,null];
   const deposit=readDepositReceiptPayment({
@@ -217,12 +218,13 @@ export default async function BusinessSaleReceiptPage({
         </dl>
       </section>}
       {deposit && <DepositReceiptSummary formatAmount={formatSaleTicketNaira} payment={deposit} voided={sale.receipt_status==="voided"} empties={empties} />}
-      {bareFacts && <section aria-label="Saved extra empty crates" className="rounded-2xl border border-[var(--rule)] p-4 text-sm">
+      {bareFacts?.kind==="verified" && <section aria-label="Saved extra empty crates" className="rounded-2xl border border-[var(--rule)] p-4 text-sm">
         <h2 className="font-bold">Extra empty crates taken</h2>
         <ul className="mt-2 space-y-1">
-          {bareFacts.map(row=><li key={row.crateTypeId}>{row.quantity} × {row.family} · {row.pocketCount} pockets</li>)}
+          {bareFacts.rows.map(row=><li key={row.crateTypeId}>{row.quantity} × {row.family} · {row.pocketCount} pockets</li>)}
         </ul>
       </section>}
+      {bareFacts?.kind==="unavailable" && <p role="status" className="text-sm">Could not verify extra empty crate details. Check the original sale before relying on this receipt.</p>}
       {issuedFacts?.kind === "verified" && <section aria-label="Crate and change at checkout" className="rounded-2xl border border-[var(--rule)] p-4 text-sm">
         <h2 className="font-extrabold">Crate and change at checkout</h2>
         <dl className="mt-2 space-y-2">
