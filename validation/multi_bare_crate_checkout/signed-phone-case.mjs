@@ -11,11 +11,15 @@ export async function checkMultiBareCratePhone({
     || app!=="http://127.0.0.1:3000" || second!=="a7300000-0000-4000-9000-000000000002"
     || drink!=="a7300000-0000-4000-9000-00000000d912" || customer!=="a7300000-0000-4000-9000-00000000d913")
     throw new Error("Four-crate phone proof requires exact disposable fixtures.");
-  const parts=["atomic-candidate.sql","signed-guard-fixture.sql","owner-entry.sql"].map(file=>{
+  // Use the historical split-only installation first. The trigger splice
+  // is for this disposable schema only; the deployed guard already calls
+  // the existing bare-crate predicate.
+  const parts=["historical-installed-split.sql","signed-guard-fixture.sql"].map(file=>{
     const raw=readFileSync(new URL(file,import.meta.url),"utf8");
-    return raw.replace(/^begin;$/m,"").replace(/^commit;\s*$/m,"");
+    return raw.replace(/^begin;$/gm,"").replace(/^commit;\s*$/gm,"");
   });
   sql("begin;\n"+parts.join("\n")+"\nnotify pgrst, 'reload schema';\ncommit;");
+  assert.equal(sql("select to_regprocedure('public.owner_ordinary_bare_crate_checkout_available(uuid)') is null"),"t");
   let ready;
   for(let trial=0;trial<12;trial++){
     ready=await secondOwner.rpc("owner_bare_crate_checkout_available",{p_business_id:second});
@@ -117,7 +121,7 @@ export async function checkMultiBareCratePhone({
   const saved=phone.getByRole("region",{name:"Saved extra empty crates",exact:true});
   await saved.waitFor();
   assert.equal(await saved.getByRole("listitem").count(),4);
-  const recorded=JSON.parse(sql(`select json_build_object(
+  const readRecorded=()=>JSON.parse(sql(`select json_build_object(
     'count',(select count(*) from public.sales where business_id='${second}'),
     'depositCount',(select count(*) from private.sale_deposit_liabilities where business_id='${second}'),
     'salePaid',(select s.paid_amount from public.sales s join private.checkout_bare_crate_receipts r on r.sale_id=s.id where r.business_id='${second}'),
@@ -128,6 +132,7 @@ export async function checkMultiBareCratePhone({
       join public.crate_obligations o on o.business_id=r.business_id and o.customer_id=r.customer_id and o.crate_type_id=l.crate_type_id
       where r.business_id='${second}')
   )`));
+  const recorded=readRecorded();
   assert.deepEqual(recorded,{
     count:before+1,depositCount:deposits,salePaid:6000,
     payment:[{method:"cash",amount:2500},{method:"transfer",amount:3500}],
@@ -141,6 +146,40 @@ export async function checkMultiBareCratePhone({
   assert.ifError(foreignReceipt.error);
   assert.deepEqual(foreignReceipt.data,{status:"unknown"});
   console.log("PASS: signed phone selected four separate empty crate types, posted distinct return and issue movements once, preserved both tenders, and recovered the complete receipt.");
+
+  const beforeUpgrade=await secondOwner.rpc("owner_check_checkout_split_with_bare_crates",{
+    p_business_id:second,p_request_id:recordedRequest,
+  });
+  assert.ifError(beforeUpgrade.error);
+  assert.equal(beforeUpgrade.data.status,"saved");
+  assert.equal(beforeUpgrade.data.extraEmptyCrates.length,4);
+  const originalReceiptUrl=phone.url();
+
+  // Upgrade the already-used split-only schema, keeping its tables and sale.
+  // Never install this candidate against any non-disposable database.
+  sql(readFileSync(new URL("upgrade-existing-split.sql",import.meta.url),"utf8"));
+  sql("notify pgrst, 'reload schema'");
+  for(let trial=0;trial<12;trial++){
+    ready=await secondOwner.rpc("owner_ordinary_bare_crate_checkout_available",{p_business_id:second});
+    if(!ready.error&&ready.data===true) break;
+    await delay(250);
+  }
+  assert.ifError(ready?.error);
+  assert.equal(ready.data,true);
+  const afterUpgrade=await secondOwner.rpc("owner_check_checkout_split_with_bare_crates",{
+    p_business_id:second,p_request_id:recordedRequest,
+  });
+  assert.ifError(afterUpgrade.error);
+  assert.deepEqual(afterUpgrade.data,beforeUpgrade.data);
+  const outsideUpgrade=await foreignOwner.rpc("owner_ordinary_bare_crate_checkout_available",{p_business_id:second});
+  assert.ifError(outsideUpgrade.error);
+  assert.equal(outsideUpgrade.data,false);
+  await phone.reload();
+  assert.equal(phone.url(),originalReceiptUrl);
+  await saved.waitFor();
+  assert.equal(await saved.getByRole("listitem").count(),4);
+  assert.deepEqual(readRecorded(),recorded,"upgrading and reopening a prior receipt must not change stock, debt, payment or sale count");
+  console.log("PASS: signed existing split receipt and exact stock/debt/payment survive in-place ordinary carry-crate upgrade.");
 }
 
 // Same signed disposable depot and scoped candidate installation as the

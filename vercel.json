@@ -29,7 +29,8 @@
       "cipher/depotflow-sentry-backpressure-dec25": false,
       "fix/sale-review-outstanding-today": false,
       "feat/checkout-extra-empties-integration": false,
-      "cipher/carry-crate-ordinary-payments": false
+      "cipher/carry-crate-ordinary-payments": false,
+      "cipher/carry-crate-upgrade-rehearsal": false
     }
   }
 }
