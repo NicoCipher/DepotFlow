@@ -217,9 +217,9 @@ async function DepotTodayMoney({ today, ...props }: Omit<Parameters<typeof Money
   return <MoneyHighlights {...props} snapshot={await today}/>;
 }
 
-export function DepotDashboard({ businessId, businessName, ownerId, canResume, dayLabel, canSell, canSwitch, today, canReceive, canPay, canIntake, firstPriceCount = 0, retailPriceCount = 0, lowStockCount = null }: {
+export function DepotDashboard({ businessId, businessName, ownerId, canResume, dayLabel, canSell, canSwitch, today, canReceive, canPay, canIntake, firstPriceCount = 0, retailPriceCount = 0, lowStockCount = null, attentionStatus = null }: {
   businessId: string; businessName: string; ownerId: string; canResume: boolean; dayLabel: string; canSell: boolean; canSwitch: boolean; today: Promise<TodaySales | null>;
-  canReceive: boolean; canPay: boolean; canIntake: boolean; firstPriceCount?: number; retailPriceCount?: number; lowStockCount?: number | null;
+  canReceive: boolean; canPay: boolean; canIntake: boolean; firstPriceCount?: number; retailPriceCount?: number; lowStockCount?: number | null; attentionStatus?: string | null;
 }) {
   const base = `/businesses/${businessId}`;
   const targets: HomeTargets = depotHomeActionTargets(base,{ canReceive, canPay, canIntake, firstPriceCount });
@@ -238,7 +238,11 @@ export function DepotDashboard({ businessId, businessName, ownerId, canResume, d
             href:`${base}/prices/manage?unit=bottle&retailPending=1` }] : []),
           ...(lowStockCount !== null && lowStockCount > 0 ? [{id:"low-stock", icon:"box" as const, title:"Low stock", action:"Check low stock", amount:lowStockCount,
             note:`${lowStockCount} ${lowStockCount===1?"drink":"drinks"} at one crate or less`, href:`${base}/stock?filter=low#stock-drinks`}] : []),
-        ]}/></>}
+        ]}/>
+      {attentionStatus && <p role="status" className="rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-700">
+        {attentionStatus}
+      </p>}
+    </>}
     money={<Suspense fallback={<MoneyHighlights {...money} snapshot={null} loading/>}>
       <DepotTodayMoney {...money} today={today}/>
     </Suspense>}
@@ -247,7 +251,7 @@ export function DepotDashboard({ businessId, businessName, ownerId, canResume, d
 }
 
 export function HomeDashboard({
-  ownerId, dayLabel, snapshot, emptiesCustomers, heldCrates, heldBottles, drinksNeedingSetup,
+  ownerId, dayLabel, snapshot, emptiesCustomers, heldCrates, heldBottles, activeDrinkCount, drinksNeedingSetup,
 }: {
   ownerId: string;
   dayLabel: string;
@@ -255,6 +259,7 @@ export function HomeDashboard({
   emptiesCustomers: number;
   heldCrates: number;
   heldBottles: number;
+  activeDrinkCount: number;
   drinksNeedingSetup: number;
 }) {
   const hasHeldEmpties = heldCrates > 0 || heldBottles > 0;
@@ -274,7 +279,13 @@ export function HomeDashboard({
     title:"Drinks need setup", action:"Open drinks", note:`${drinksNeedingSetup} ${drinksNeedingSetup===1?"drink":"drinks"} to set up`});
 
   return <ShopHomeLayout dayLabel={dayLabel}
-    sale={<><SaleHero href="/record-sale"/><HomeAttention ownerId={ownerId} canResume tasks={tasks}/></>}
+    sale={<>{activeDrinkCount === 0 ? (
+      <section aria-label="Start setup" className="space-y-3 rounded-2xl bg-white p-5">
+        <h2 className="text-lg font-bold">No active drinks to monitor</h2>
+        <Link className="primary flex min-h-12 w-full" href="/products/catalogue">Choose a drink</Link>
+        <Link className="secondary flex min-h-12 w-full" href="/products?show=removed">View removed drinks</Link>
+      </section>
+    ) : <SaleHero href="/record-sale"/>}<HomeAttention ownerId={ownerId} canResume tasks={tasks}/></>}
     money={<MoneyHighlights recordsHref="/sales" snapshot={{ paid: snapshot.received, value: snapshot.sales_value, count: snapshot.sales_count }}/>}
     targets={originalTargets} navigation={{ Customers: "/customers", Stock: "/stock", Records: "/sales", "Deposit prices": "/empties-rules" }}
     footer={

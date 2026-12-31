@@ -18,6 +18,7 @@
       "fix/customer-money-position": false,
       "fix/customer-error-ui": false,
       "fix/checkout-multiple-outgoing-crates": false,
+      "rehearsal/home-attention-unavailable": false,
       "fix/checkout-bare-crate-picker": false,
       "test/signed-pos-receipt-pairs": false,
       "feat/five-naira-checkout-rounding": false,
