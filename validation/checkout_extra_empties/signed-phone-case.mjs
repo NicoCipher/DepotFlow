@@ -143,12 +143,15 @@ export async function checkExtraEmptiesPhone({
 
     // Intercept & drop the save response AFTER the server commits HTTP 200.
     let dropped = false;
+    let saveResponseBody = "";
     const atSale = url => url.pathname === route;
     await phone.route(atSale, async intercepted => {
       const req = intercepted.request();
       if (dropped || req.method() !== "POST" || !req.headers()["next-action"]) return intercepted.continue();
       dropped = true;
-      assert.equal((await intercepted.fetch()).status(), 200);
+      const resp = await intercepted.fetch();
+      assert.equal(resp.status(), 200);
+      saveResponseBody = await resp.text();
       await intercepted.abort();
     });
     const failed = phone.waitForEvent("requestfailed", {
@@ -161,7 +164,22 @@ export async function checkExtraEmptiesPhone({
     // Recover strictly via Check Sale and open the saved receipt.
     await form.getByRole("region", { name: "Check interrupted sale", exact: true })
       .getByRole("button", { name: "Check Sale", exact: true }).click();
-    await form.getByRole("heading", { name: "Sale already recorded", exact: true }).waitFor();
+    try {
+      await form.getByRole("heading", { name: "Sale already recorded", exact: true }).waitFor({ timeout: 10000 });
+    } catch (cause) {
+      const ui = await phone.evaluate(() => {
+        const region = document.querySelector('[aria-label="Original depot checkout"]');
+        return { text: region?.textContent?.slice(0, 1200) };
+      });
+      const dbState = sql(`select json_build_object(
+        'sales', (select count(*) from public.sales where business_id='${second}' and customer_id='${buyer}'),
+        'inputs', (select coalesce(json_agg(json_build_object('requestId', request_id, 'terms', terms)), '[]'::json) from private.checkout_extra_empty_request_inputs where business_id='${second}'),
+        'lines', (select coalesce(json_agg(row_to_json(r)), '[]'::json) from private.checkout_extra_empty_receipt_lines r where r.business_id='${second}'),
+        'crateOwed', (select quantity from public.crate_obligations where business_id='${second}' and customer_id='${buyer}' and crate_type_id='${nbCrate}')
+      )`);
+      console.error("SAVE_RECOVERY_DIAG:", JSON.stringify({ saveResponseBody: saveResponseBody.slice(0, 2000), ui, dbState }, null, 2));
+      throw cause;
+    }
     await form.getByRole("link", { name: "View original receipt", exact: true }).click();
 
     const receiptRegion = phone.getByRole("region", { name: "Extra empties returned", exact: true });
