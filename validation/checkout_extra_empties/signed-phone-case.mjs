@@ -115,8 +115,8 @@ export async function checkExtraEmptiesPhone({
     await form.getByText("Add a different type", { exact: true }).click();
     await form.getByLabel("Different empty crate type", { exact: true }).selectOption(nbCrate);
     await form.getByLabel("Different empty bottle type", { exact: true }).selectOption("Goldberg 60cl");
-    await form.getByRole("textbox", { name: "Walnik NB 12 empty crates returned", exact: true }).fill("1");
-    await form.getByRole("textbox", { name: "Goldberg 60cl empty bottles returned", exact: true }).fill("2");
+    await form.getByRole("textbox", { name: "Walnik NB 12 empty crates", exact: true }).fill("1");
+    await form.getByRole("textbox", { name: "Empty bottles · Goldberg 60cl", exact: true }).fill("2");
 
     // Apply the extra NB crate directly to eligible earlier NB crate debt.
     await form.getByRole("button", { name: "Apply 1 to earlier debt", exact: true }).click();
