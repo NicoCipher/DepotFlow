@@ -44,9 +44,13 @@ import {
   allReturnedConfirmationKey,
   hasConfirmedAllReturned,
   hasNoExpectedSaleEmpties,
-  hasUnmatchedSaleEmpties,
   missingEmptiesMessage,
 } from "@/domain/sale-empties";
+import {
+  checkoutExtraEmptiesCombinationIssue,
+  formatExtraEmptyDecision,
+  hasUnresolvedExtraEmpties,
+} from "@/domain/checkout-extra-empties-draft";
 import { wholeNumberInputMessage } from "@/domain/sale-input";
 import {
   saleNetworkMessage,
@@ -865,6 +869,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     crate.family===row.family && crate.observedStock===row.observedAvailable));
   const tenderPreview = draft.paymentMode==="split" ? splitLegsPreview : draft.paymentMode==="multi" ? multiLegsPreview : null;
   const debtAllocationIssue = previousDebtAllocationIssue(scope.kind, tenderPreview);
+  const extraEmptiesCombinationIssue = checkoutExtraEmptiesCombinationIssue(draft);
   const bareCrateIssue = !hasBareCrateIntent ? null
     : !bareCrateStock || scope.kind!=="depot" || runtime.readOnly
       ? "Extra crate checkout is unavailable. Pause this sale to keep the crate list."
@@ -906,7 +911,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     selected:(showLegacyIssuedCrate && Boolean(selectedExtraCrate)) || draft.issuedCrate!==undefined,
     complete:Boolean(owesThisSale&&issuedChange),
   });
-  const paymentIssue = (bareCrateIssue ? { message:bareCrateIssue, target:"sale-bare-crates" as const } : null) ?? cratePaymentIssue ?? debtAllocationIssue ?? (draft.paymentMode === "multi"
+  const paymentIssue = extraEmptiesCombinationIssue ?? (bareCrateIssue ? { message:bareCrateIssue, target:"sale-bare-crates" as const } : null) ?? cratePaymentIssue ?? debtAllocationIssue ?? (draft.paymentMode === "multi"
     ? !multiEnabled
       ? { message: "Multiple payment methods are temporarily unavailable. Pause this sale until they return.", target: "sale-method" as const }
       : multiEntry?.issue
@@ -941,7 +946,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     hasBusinessDate: Boolean(draft.businessDate),
     reviewedTotalAvailable: reviewTotal !== undefined,
     emptiesValid: Boolean(emptiesReview && !emptiesNeedConfirmation &&
-      !hasUnmatchedSaleEmpties(emptiesReview)),
+      !hasUnresolvedExtraEmpties(emptiesReview, draft.extraEmpties)),
     paidWithinTotal: reviewTotal !== undefined && Number(draft.paid) <= reviewTotal,
     paymentValid: Boolean(paymentBreakdown && !debtAllocationIssue && !debtChecking && !oldDebtInputError &&
       (draft.paymentMode !== "split" || (splitEnabled && splitLegsPreview)) &&
@@ -952,7 +957,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const walkInBlocked = walkIn && !saveUncertain && (reviewTotal === undefined || reviewTotal <= 0 ||
     Number(draft.paid) !== reviewTotal || Number(draft.oldDebtPaid) !== 0 || draft.paymentMode !== "single" ||
     Boolean(emptiesReview?.hasShortage || emptiesReview?.decisions.length));
-  const reviewSaveBlocked = runtime.readOnly || reviewSaveBlocker !== null || walkInBlocked || (!saveUncertain && (pricingIssue !== null || bareCrateIssue !== null)) ||
+  const reviewSaveBlocked = runtime.readOnly || reviewSaveBlocker !== null || walkInBlocked || (!saveUncertain && (pricingIssue !== null || bareCrateIssue !== null || extraEmptiesCombinationIssue !== null)) ||
     (!saveUncertain && scope.kind==="depot" && (oneOffPaymentBlocked || collectTotal===null || depotDeposit.state==="blocked" ||
       (depotDeposit.state==="ready"&&!confirmedDeposit)));
   const reviewSaveGuidance = {
@@ -2212,6 +2217,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
             carryCrateStock={showCarryOnEmpties?bareCrateStock:undefined}
             {...(scope.kind==="depot" ? {
               businessId:scope.businessId,
+              extraEmptiesEnabled:runtime.extraEmptiesEnabled,
+              previewOlderEmpties:runtime.previewOlderEmpties,
               allowDepositCheckout:(match:ReturnType<typeof matchSaleEmpties>)=>checkoutDeposit(
                 Boolean(customer?.empties_deposit_required),match,depositRates,
               ).state==="ready",
@@ -2539,6 +2546,11 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 </dl>
                 </div>
               </section>
+              {(showBareCratePicker || showLegacyIssuedCrate) && (draft.extraEmpties?.length ?? 0) > 0 && (
+                <p role="alert" className="mt-3 rounded-lg bg-amber-50 p-3 text-sm font-medium text-amber-950">
+                  Outgoing carry crates and extra or earlier empty returns can’t be saved together yet. Leave carry crates blank, or go back to Empties to remove the extra return.
+                </p>
+              )}
               {showBareCratePicker && bareCrateStock && <CheckoutBareCratePicker stock={bareCrateStock}
                 selected={selectedBareCrates} onChange={bareCrates=>update({bareCrates})} />}
               {showLegacyIssuedCrate && runtime.issuedCrates && <section id="sale-issued-extra-crate" tabIndex={-1}
@@ -2571,7 +2583,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
             </fieldset>
             <div className="sale-sticky-actions sticky z-10 -mx-4 space-y-2 border-t border-stone-200 bg-background px-4 py-2 sm:mx-0 sm:px-0">
             {paymentIssue && (
-              <SaleFeedback id="payment-review-help" title="Check payment before continuing" tone="warning"><p>{paymentIssue.message}</p></SaleFeedback>
+              <SaleFeedback id="payment-review-help" title="Check payment before continuing" tone="warning"><p>{paymentIssue.message}</p>{extraEmptiesCombinationIssue && <button type="button" className="quiet-link mt-2" onClick={()=>update({step:"empties"})}>Edit empty returns</button>}</SaleFeedback>
             )}
             {!paymentIssue && oldDebtAmount === null && (
               <p role="status" className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-sm text-stone-700">
@@ -2762,6 +2774,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
             >
               {reviewBusy
                 ? "Checking sale…"
+                : extraEmptiesCombinationIssue ? "Check crate and return choices"
                 : paymentIssue ? (paymentIssue.target === "sale-method" ? "Choose payment method" : "Fix payment details to continue")
                 : scope.kind==="depot" ? collectTotal===null ? "Review sale"
                     : `Review · Collect ${formatNaira(collectTotal)}`
@@ -2878,7 +2891,25 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
               </section>
             )}
             {emptiesNeedConfirmation && <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"><p className="font-semibold text-amber-950">Empty crates and empty bottles need confirmation.</p><p className="mt-1 text-amber-950">Check the empty crates and empty bottles expected before saving.</p><button type="button" className="quiet-link mt-2" onClick={() => update({ step: "empties" })}>Confirm empty returns</button></div>}
-            {emptiesReview && hasUnmatchedSaleEmpties(emptiesReview) && <div role="alert" className="rounded-lg bg-amber-50 p-3"><p>Some different empty crates or empty bottles still need a decision.</p><button type="button" className="quiet-link" onClick={() => update({ step: "empties" })}>Check different empty returns</button></div>}
+            {emptiesReview && hasUnresolvedExtraEmpties(emptiesReview, draft.extraEmpties) && <div role="alert" className="rounded-lg bg-amber-50 p-3"><p>Some different empty crates or empty bottles still need a decision.</p><button type="button" className="quiet-link" onClick={() => update({ step: "empties" })}>Check different empty returns</button></div>}
+            {!saveUncertain && extraEmptiesCombinationIssue && (
+              <div id="sale-extra-empties-combination-issue" role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+                <p className="font-semibold">{extraEmptiesCombinationIssue.message}</p>
+                <p className="mt-1">Keep the actual choices. If both happened, pause the sale and record the extra return separately from the customer’s page.</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button type="button" className="secondary min-h-11 px-3" onClick={()=>update({step:"empties"})}>Edit empty returns</button>
+                  <button type="button" className="secondary min-h-11 px-3" onClick={()=>update({step:draft.issuedCrate!==undefined?"payment":cratePickerStep})}>Edit outgoing crate</button>
+                </div>
+              </div>
+            )}
+            {draft.extraEmpties && draft.extraEmpties.length > 0 && (
+              <section aria-label="Extra empties on this sale" className="space-y-1.5 rounded-lg border border-stone-200 bg-stone-50 p-3 text-sm text-stone-800">
+                <h3 className="font-bold text-stone-950">Extra empties returned</h3>
+                {draft.extraEmpties.map((entry, index) => (
+                  <p key={`extra-review-${index}`}>{formatExtraEmptyDecision(entry, new Map(catalog.crateTypes.map(crate => [crate.id, crate.name])))}</p>
+                ))}
+              </section>
+            )}
             {emptiesReview?.decisions.map((choice, index) => <p key={`empty-choice-${index}`} className="rounded-lg bg-amber-50 p-3 text-sm">{catalog.products.find(product => product.id === choice.productId)?.name} · {choice.quantity} {choice.kind === "crate" ? catalog.crateTypes.find(crate => crate.id === choice.returnedType)?.name : choice.returnedType} {choice.kind === "crate" ? "empty crates" : "empty bottles"}: {choice.decision === "hold" ? "held for customer; correct type is still owed" : "accepted for this sale"}.</p>)}
             {emptiesReview?.swaps.map((swap) => {
               const from = catalog.crateTypes.find(
@@ -3012,7 +3043,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                     type="button"
                     className={finalSaveConfirmed ? "secondary mt-2 w-full" : "primary w-full"}
                     disabled={reviewSaveBlocked}
-                    aria-describedby={reviewSaveBlocker && reviewSaveBlocker !== "pending" ? "sale-save-blocker" : undefined}
+                    aria-describedby={extraEmptiesCombinationIssue ? "sale-extra-empties-combination-issue" : reviewSaveBlocker && reviewSaveBlocker !== "pending" ? "sale-save-blocker" : undefined}
                     onClick={() => setConfirmedSaveKey(finalSaveConfirmed ? null : saveConfirmationKey)}
                   >
                     {finalSaveConfirmed ? "Check again" : "Continue to save"}

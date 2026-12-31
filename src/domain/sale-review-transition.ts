@@ -1,4 +1,5 @@
 import { updateActiveSale, type SaleDrafts } from "./sale-drafts.ts";
+import { checkoutExtraEmptiesCombinationIssue } from "./checkout-extra-empties-draft.ts";
 import { returnedCashChange } from "./sale-payment.ts";
 import type { SaleDraft } from "./sale-builder.ts";
 
@@ -36,7 +37,9 @@ export function transitionSaleToReview(
       JSON.stringify(stored.multiOldDebt) !== JSON.stringify(original.multiOldDebt) ||
       stored.optionalDepositKey !== original.optionalDepositKey ||
       stored.oweEmptiesKey !== original.oweEmptiesKey ||
+      JSON.stringify(stored.issuedCrate) !== JSON.stringify(original.issuedCrate) ||
       JSON.stringify(stored.bareCrates) !== JSON.stringify(original.bareCrates) ||
+      JSON.stringify(stored.extraEmpties) !== JSON.stringify(original.extraEmpties) ||
       stored.businessDate !== original.businessDate ||
       JSON.stringify(stored.lines) !== JSON.stringify(original.lines) ||
       JSON.stringify(stored.emptiesV2) !== JSON.stringify(original.emptiesV2)) {
@@ -44,6 +47,8 @@ export function transitionSaleToReview(
       "This sale changed while Review was checking. Your unfinished sale is safe. Check the payment and tap Review again.",
     );
   }
+  const combinationIssue = checkoutExtraEmptiesCombinationIssue(stored);
+  if (combinationIssue) throw new Error(combinationIssue.message);
   if (stored.bareCrates===null || (stored.bareCrates!==undefined && reviewed.returnedCashSaleTotal!==undefined))
     throw new Error("Check the extra empty crates before reviewing the payment.");
   const cashChange = reviewed.returnedCashSaleTotal === undefined ? null : returnedCashChange({

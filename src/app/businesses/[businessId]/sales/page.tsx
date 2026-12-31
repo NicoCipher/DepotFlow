@@ -1,5 +1,5 @@
 import { EXACT_CHECKOUT_PRICE_VERSION } from "@/domain/exact-checkout-review";
-import { readDepotCheckoutPriceVersion,readDepotIssuedCrateCapability,readDepotIssuedCrateExactAvailability,readEmptiesSettlementAvailability,readSplitOwedEmptiesAvailability,readBareCrateCheckoutAvailability,readOrdinaryBareCrateCheckoutAvailability } from "@/lib/businesses/sales-availability";
+import { readDepotCheckoutPriceVersion,readDepotIssuedCrateCapability,readDepotIssuedCrateExactAvailability,readEmptiesSettlementAvailability,readSplitOwedEmptiesAvailability,readBareCrateCheckoutAvailability,readExtraEmptiesCheckoutAvailability,readOrdinaryBareCrateCheckoutAvailability } from "@/lib/businesses/sales-availability";
 import { getDepotPageSession, readDepotPageMemberships, readPageOriginalPilotAccess, readPageSalesReadiness } from "@/lib/businesses/depot-page-session";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -69,13 +69,14 @@ export default async function BusinessSalesPage({params,searchParams}:{
     </section>;
   }
 
-  const [checkout,liveExact,optionalDepositEnabled,issuedRelease,splitOwedEmptiesEnabled,bareCratesEnabled,ordinaryBareCratesEnabled]=await Promise.all([
+  const [checkout,liveExact,optionalDepositEnabled,issuedRelease,splitOwedEmptiesEnabled,bareCratesEnabled,extraEmptiesEnabled,ordinaryBareCratesEnabled]=await Promise.all([
     loadDepotCheckoutCatalogue(supabase,businessId),
     pilot==="ready" ? readDepotCheckoutPriceVersion(supabase,businessId) : null,
     readEmptiesSettlementAvailability(supabase,businessId),
     pilot==="ready" && !rehearse ? readDepotIssuedCrateCapability(supabase,businessId) : null,
     pilot==="ready" && !rehearse ? readSplitOwedEmptiesAvailability(supabase,businessId) : false,
     pilot==="ready" && !rehearse ? readBareCrateCheckoutAvailability(supabase,businessId) : false,
+    pilot==="ready" && !rehearse ? readExtraEmptiesCheckoutAvailability(supabase,businessId) : false,
     pilot==="ready" && !rehearse ? readOrdinaryBareCrateCheckoutAvailability(supabase,businessId) : false,
   ]);
   if(checkout.kind==="unavailable") return checkoutUnavailable(checkout.message);
@@ -97,7 +98,7 @@ export default async function BusinessSalesPage({params,searchParams}:{
   });
   if(rehearse||pilot==="ready") return <OriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId}
     businessName={business.business_name} catalog={catalog} depositRates={depositRates}
-    allowSyntheticWrite={allowSyntheticWrite} issuedCrates={releaseCrates&&!issuedStock?.error&&issuedCrates?.length?issuedCrates:undefined} bareCrates={(bareCratesEnabled||ordinaryBareCratesEnabled)&&!issuedStock?.error?issuedCrates:undefined} ordinaryBareCratesEnabled={ordinaryBareCratesEnabled} optionalDepositEnabled={optionalDepositEnabled} splitOwedEmptiesEnabled={splitOwedEmptiesEnabled} exactPriceVersion={liveExact ?? (allowSyntheticWrite&&search.exactPricing==="1"&&process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true" ? EXACT_CHECKOUT_PRICE_VERSION : undefined)} pilot={pilot==="ready"} initiallyShowPaused={pilot==="ready" && search.paused==="1"}/>;
+    allowSyntheticWrite={allowSyntheticWrite} issuedCrates={releaseCrates&&!issuedStock?.error&&issuedCrates?.length?issuedCrates:undefined} bareCrates={(bareCratesEnabled||ordinaryBareCratesEnabled)&&!issuedStock?.error?issuedCrates:undefined} ordinaryBareCratesEnabled={ordinaryBareCratesEnabled} optionalDepositEnabled={optionalDepositEnabled} splitOwedEmptiesEnabled={splitOwedEmptiesEnabled} extraEmptiesEnabled={extraEmptiesEnabled} exactPriceVersion={liveExact ?? (allowSyntheticWrite&&search.exactPricing==="1"&&process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true" ? EXACT_CHECKOUT_PRICE_VERSION : undefined)} pilot={pilot==="ready"} initiallyShowPaused={pilot==="ready" && search.paused==="1"}/>;
 
   return <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
     <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
