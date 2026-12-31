@@ -1,5 +1,6 @@
 import { readSaleDepositAgreement, type SaleDepositAgreement } from "./sale-deposit-quote.ts";
 import type { BareCrateReceiptLine } from "./depot-bare-crate-recovery.ts";
+import { readCarryDepositProof, type CarryDepositProof } from "./checkout-deposit.ts";
 import { readDraftExtraEmpties, type CheckoutExtraEmptyDecision } from "./checkout-extra-empties-draft.ts";
 import { isUuid } from "./ids.ts";
 import { formatQuantity, toBottles, validateStock } from "./quantity.ts";
@@ -299,6 +300,7 @@ export type SaleDraft = {
   oweEmptiesKey?: string | null;
   issuedCrate?: ConfirmedIssuedCrate | null;
   bareCrates?: BareCrateReceiptLine[] | null;
+  confirmedCarryDeposit?: CarryDepositProof | null;
   extraEmpties?: CheckoutExtraEmptyDecision[] | null;
   lines: DraftLine[];
   step:
@@ -376,6 +378,7 @@ export function changeSaleCustomer(draft: SaleDraft, customerId: string): Partia
   return {
     customerId,
     depositAgreement: undefined,
+    confirmedCarryDeposit: undefined,
     optionalDepositKey: undefined,
     oweEmptiesKey: undefined,
     issuedCrate: undefined,
@@ -556,7 +559,7 @@ export function readSaleDraft(raw: string | null): SaleDraft {
     const unconfirmedExact = !legacyNeedsReentry && rawEmpties.mode !== "actual" &&
       (typeof rawEmpties.confirmedAllReturned !== "string" || !rawEmpties.confirmedAllReturned);
     const {salePricingChoice: rawSalePricing, editingPricingChoice: rawEditingPricing,
-      depositAgreement: rawDepositAgreement, optionalDepositKey: rawOptionalDeposit, oweEmptiesKey: rawOweEmpties, issuedCrate: rawIssuedCrate, bareCrates: rawBareCrates, extraEmpties: rawExtraEmpties, ...storedDraft} = d;
+      depositAgreement: rawDepositAgreement, optionalDepositKey: rawOptionalDeposit, oweEmptiesKey: rawOweEmpties, issuedCrate: rawIssuedCrate, bareCrates: rawBareCrates, confirmedCarryDeposit: rawCarryDeposit, extraEmpties: rawExtraEmpties, ...storedDraft} = d;
     // If a held deposit choice is damaged, preserve the need to recheck it.
     const readChoiceKey=(raw:unknown)=>raw===undefined ? undefined :
       typeof raw==="string" && raw.length>0 && raw.length<=20000 ? raw : null;
@@ -573,6 +576,7 @@ export function readSaleDraft(raw: string | null): SaleDraft {
       ...(oweEmptiesKey !== undefined ? { oweEmptiesKey } : {}),
       ...(rawIssuedCrate !== undefined ? { issuedCrate:readConfirmedIssuedCrate(rawIssuedCrate) } : {}),
       ...(rawBareCrates !== undefined ? { bareCrates:readDraftBareCrates(rawBareCrates) } : {}),
+      ...(rawCarryDeposit !== undefined ? {confirmedCarryDeposit:readCarryDepositProof(rawCarryDeposit)} : {}),
       ...(extraEmpties !== undefined ? { extraEmpties } : {}),
       ...(salePricingChoice ? {salePricingChoice} : {}),
       ...(editingPricingChoice ? {editingPricingChoice} : {}),

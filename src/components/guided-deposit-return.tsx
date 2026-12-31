@@ -107,7 +107,8 @@ export function GuidedDepositReturn({ rows, moreReceipts, recording, refundsAvai
     const { plan } = choice;
     void record({
       businessId:recording.businessId, customerId:recording.customerId, saleId:plan.row.saleId,
-      productId:plan.row.productId, requestId:crypto.randomUUID(),
+      ...(plan.row.origin==="carry-crate"?{productId:null,componentKey:plan.row.componentKey}:{productId:plan.row.productId}),
+      requestId:crypto.randomUUID(),
       parts:plan.parts.map(({row,input}) => ({
         kind:row.kind, crates:input.crates, bottles:input.bottles,
         expectedCrates:row.cratesStillOwed, expectedBottles:row.bottlesStillOwed,
@@ -121,7 +122,7 @@ export function GuidedDepositReturn({ rows, moreReceipts, recording, refundsAvai
         <h2 className="text-lg font-extrabold">{saved ? "Return recorded" : changed ? "Counts have changed" : sending ? "Recording return…" : "Return not confirmed"}</h2>
         {saved && <>
           <p className="font-bold">{saved.cratesStillOwed || saved.bottlesStillOwed
-            ? `${pieces(saved.cratesStillOwed, saved.bottlesStillOwed)} still owed` : "Nothing left to return"}</p>
+            ? `${pieces(saved.cratesStillOwed, saved.bottlesStillOwed)} still owed` : "This return is complete"}</p>
           <p className="text-sm">{saved.refundDue ? `Refund due: ${money(saved.refundDue)}. Not paid yet.` : "No refund yet."}</p>
         </>}
         {changed && <p className="text-sm">Nothing new was recorded. Reload to check what’s still owed.</p>}
@@ -163,7 +164,9 @@ export function GuidedDepositReturn({ rows, moreReceipts, recording, refundsAvai
           </div>
           {error && <p role="alert" className="text-sm font-semibold text-[var(--text-danger,#b91c1c)]">{error}</p>}
           {unmatched && <p role="status" className="text-sm font-semibold">
-            {moreReceipts ? "No sale on this page matches. Check the counts or try another page." : "No sale matches those counts. Check what came back."}
+            {counts.crates>0 && counts.bottles>0 && rows.some(row=>row.origin==="carry-crate")
+              ? "If the customer returned a separate carry crate, record that crate separately from the drink bottles."
+              : moreReceipts ? "No sale on this page matches. Check the counts or try another page." : "No sale matches those counts. Check what came back."}
           </p>}
           <button className="primary flex min-h-12 w-full items-center justify-center gap-2" type="submit">
             Review return <CustomerIcon name="arrow" className="size-4" />
@@ -203,12 +206,14 @@ export function GuidedDepositReturn({ rows, moreReceipts, recording, refundsAvai
               <p className="text-xl font-extrabold tracking-tight">
                 {preview.cratesStillOwed || preview.bottlesStillOwed
                   ? `${pieces(preview.cratesStillOwed, preview.bottlesStillOwed)} still owed`
-                  : "Nothing left to return"}
+                  : row.origin==="carry-crate" ? "Carry crate fully returned" : "Selected deposit pieces fully returned"}
               </p>
               <p className="text-sm">
                 {preview.additionalCredit > 0
                   ? `Refund due once recorded: ${money(preview.additionalCredit)}`
                   : "No refund yet."}
+                {row.origin==="carry-crate" && rows.some(other=>other.saleId===row.saleId && other.kind==="loose-bottle" && other.bottlesStillOwed>0)
+                  && <span className="block text-xs text-[var(--review-muted)]">Any drink bottles still owed remain on their separate deposit line.</span>}
               </p>
               {choices.length > 1 && <button type="button" className="depot-flow-control -ml-3 justify-self-start text-sm" onClick={() => setSelected(null)}>Change sale</button>}
             </div>

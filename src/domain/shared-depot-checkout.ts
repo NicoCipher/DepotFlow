@@ -8,7 +8,7 @@ import { reviewedTotal, type SaleDraft, type SaleQuantity } from "./sale-builder
 import { isDrinkMethod, readSplitDrinkPayment, type DrinkMethod, type DrinkTender } from "./tenant-split-payment.ts";
 import { exactDraftQuote } from "./exact-checkout-draft.ts";
 import type { ExactCheckoutPriceVersion } from "./exact-checkout-review.ts";
-import type { ReviewedDeposit } from "./checkout-deposit.ts";
+import { readCarryDepositProof, type ReviewedDeposit } from "./checkout-deposit.ts";
 import { readSaleDepositAgreement, sameSaleDepositAgreement } from "./sale-deposit-quote.ts";
 import { readBareCrateLines, ordinaryBareCrateTenders, type ExpectedBareCrateReceipt } from "./depot-bare-crate-recovery.ts";
 
@@ -62,6 +62,7 @@ export function prepareSharedDepotSale(
   allowSplitOwedEmpties=false,
   allowBareCrates=false,
   allowOrdinaryBareCrates=false,
+  allowCombinedCarryDeposit=false,
 ) {
   if (draft.issuedCrate !== undefined) throw new Error("Use the exact reviewed crate and change flow for this sale.");
   const bareCrates=readBareCrateLines(draft.bareCrates);
@@ -142,7 +143,9 @@ export function prepareSharedDepotSale(
   const agreement=draft.depositAgreement===undefined?undefined:readSaleDepositAgreement(draft.depositAgreement);
   if (agreement===null || !sameSaleDepositAgreement(agreement,deposit?.agreement))
     throw new Error("Confirm the original deposit agreement before recording.");
-  if (agreement && (bareCrates || draft.extraEmpties!==undefined || oweEmpties))
+  const combined=Boolean(bareCrates && deposit && allowCombinedCarryDeposit && agreement?.refundPolicy==="per-piece" &&
+    !tenders && draft.paymentMode==="single" && !paidOld && !oweEmpties && draft.extraEmpties===undefined);
+  if (agreement && ((bareCrates && !combined) || draft.extraEmpties!==undefined || oweEmpties))
     throw new Error("This deposit agreement cannot be combined with separate empties choices.");
 
   if(deposit!==undefined&&(!deposit||!validMoney(deposit.amount)||deposit.amount===0||
@@ -152,7 +155,7 @@ export function prepareSharedDepotSale(
     throw new Error(walkInPaymentMessage);
   if (bareCrates && !tenders && !lines.some(line=>line.bottles>0||line.fraction>0||Boolean(line.eighths)))
     throw new Error("Review extra carry crates after changing the drinks to whole crates.");
-  if (bareCrates && (paidOld!==0 || deposit || draft.customerId===WALK_IN || (tenders ? !allowBareCrates || paid!==total : !allowOrdinaryBareCrates || draft.paymentMode!=="single")))
+  if (bareCrates && (paidOld!==0 || (deposit && !combined) || draft.customerId===WALK_IN || (tenders ? !allowBareCrates || paid!==total : !allowOrdinaryBareCrates || draft.paymentMode!=="single")))
     throw new Error("This separate-crate checkout needs the full drinks amount for split payments, or supported ordinary payment, without old-debt or deposit collection.");
   if(!validMoney(paid+paidOld+(deposit?.amount??0)))
     throw new Error("Total payment is too large.");
@@ -170,8 +173,13 @@ export function prepareSharedDepotSale(
  * A corrupt or partially restored draft cannot use the generic recovery path. */
 export function expectedBareCrateReceipt(draft:SaleDraft):ExpectedBareCrateReceipt|null {
   const extraEmptyCrates=readBareCrateLines(draft.bareCrates);
-  if(!extraEmptyCrates || draft.issuedCrate!==undefined || draft.optionalDepositKey!==undefined
-    || draft.oldDebtPaid!=="0" || !isUuid(draft.customerId)) return null;
+  const carryProof=readCarryDepositProof(draft.confirmedCarryDeposit);
+  if(!extraEmptyCrates || draft.issuedCrate!==undefined ||
+    (draft.optionalDepositKey!==undefined && (!carryProof || carryProof.intent!=="one-off")) ||
+    ((draft.confirmedCarryDeposit!==undefined || draft.depositAgreement!==undefined) && !carryProof) ||
+    (carryProof && (!sameSaleDepositAgreement(draft.depositAgreement,carryProof.agreement) ||
+      (carryProof.intent==="one-off")!==(typeof draft.optionalDepositKey==="string"))) ||
+    draft.oldDebtPaid!=="0" || !isUuid(draft.customerId)) return null;
   try {
     const paid=checkedMoney(draft.paid,"drinks payment");
     if(draft.paymentMode==="single") {

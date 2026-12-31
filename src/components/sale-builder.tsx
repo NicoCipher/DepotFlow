@@ -16,7 +16,7 @@ import { LEGACY_BASKET_PRICE_VERSION } from "@/domain/exact-checkout-review";
 import { exactDraftQuote, exactQuantityPreview } from "@/domain/exact-checkout-draft";
 import { WholesaleBottleCounter } from "@/components/wholesale-bottle-counter";
 import { acceptedSaleSellingMode, checkoutPricingIssue, confirmedSaleLineMode, chooseSalePricingMessage, legacyWholesaleLooseMessage, saleLinePricingIssue } from "@/domain/sale-pricing-choice";
-import { checkoutDeposit, depositCheckoutIssueText, type CheckoutDepositRates } from "@/domain/checkout-deposit";
+import { checkoutDeposit, depositCheckoutIssueText, STANDARD_CARRY_DEPOSIT, readCarryDepositProof, type CheckoutDepositRates } from "@/domain/checkout-deposit";
 import { confirmOptionalSaleDeposit, optionalSaleDepositOffer, oweEmptiesForSaleOffer } from "@/domain/optional-sale-deposit";
 import { isDrinkMethod, type DrinkMethod } from "@/domain/tenant-split-payment";
 import { sharedCheckoutCollectTotal } from "@/domain/shared-depot-recovery";
@@ -779,14 +779,18 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const emptiesChoiceDate = draft.businessDate || businessDateInLagos();
   const allowOptionalDeposit = runtime.optionalDepositEnabled === true &&
     !runtime.readOnly && !walkIn && scope.kind === "depot" && Boolean(customer && saleRequestId);
+  const combinedReady = runtime.combinedCarryDepositEnabled===true && runtime.depositAgreementEnabled===true &&
+    scope.kind==="depot" && Boolean(customer && !walkIn) && !runtime.readOnly;
+  const carryForDeposit=combinedReady && draft.bareCrates!==undefined ? draft.bareCrates : undefined;
+  const combinedSelection=carryForDeposit!==undefined && carryForDeposit!==null && carryForDeposit.length>0;
   const optionalOffer = (match: ReturnType<typeof matchSaleEmpties>) =>
     scope.kind === "depot" && customer && saleRequestId ? optionalSaleDepositOffer({
       enabled: allowOptionalDeposit, businessId:scope.businessId, draftId:saleRequestId,
       customerId:customer.id, businessDate:emptiesChoiceDate,
-      depositRequired:customer.empties_deposit_required === true, empties:match, rates:depositRates,
+      depositRequired:customer.empties_deposit_required === true, empties:match, rates:depositRates,carry:carryForDeposit,
     }) : null;
   const oweOffer = (match: ReturnType<typeof matchSaleEmpties>) =>
-    scope.kind === "depot" && customer && saleRequestId ? oweEmptiesForSaleOffer({
+    scope.kind === "depot" && customer && saleRequestId && !(combinedSelection&&customer.empties_deposit_required) ? oweEmptiesForSaleOffer({
       enabled: allowOptionalDeposit,businessId:scope.businessId,draftId:saleRequestId,customerId:customer.id,
       businessDate:emptiesChoiceDate,empties:match,
     }) : null;
@@ -797,22 +801,26 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     emptiesReview ? optionalOffer(emptiesReview) : null, draft.optionalDepositKey,
   );
   const agreementCanUse = runtime.depositAgreementEnabled===true && scope.kind==="depot" &&
-    !runtime.readOnly && !walkIn && Boolean(emptiesReview?.hasShortage) &&
+    !runtime.readOnly && !walkIn && Boolean(emptiesReview?.hasShortage || combinedSelection) &&
     (Boolean(customer?.empties_deposit_required) && draft.optionalDepositKey===undefined ||
       optionalDeposit.status==="optional" && draft.paymentMode==="single" && Number(draft.oldDebtPaid)===0) &&
     draft.oweEmptiesKey===undefined &&
-    draft.bareCrates===undefined && draft.issuedCrate===undefined && draft.extraEmpties===undefined;
+    (draft.bareCrates===undefined || (combinedSelection && draft.paymentMode==="single" && Number(draft.oldDebtPaid)===0)) &&
+    draft.issuedCrate===undefined && draft.extraEmpties===undefined;
   const agreementHeld = draft.depositAgreement!==undefined && (!agreementCanUse || draft.depositAgreement===null);
-  const expectedAgreement = agreementCanUse ? draft.depositAgreement??undefined : undefined;
+  const expectedAgreement = agreementCanUse ? draft.depositAgreement??(combinedSelection?STANDARD_CARRY_DEPOSIT:undefined) : undefined;
+  // Older restored carry drafts must explicitly accept their agreement before
+  // any confirmation is possible; the default is a preview, not saved consent.
+  const combinedAgreementMissing=agreementCanUse && combinedSelection && draft.depositAgreement===undefined;
   const depotDeposit=agreementHeld || oweChoiceStale ? {state:"blocked"} as const
     : owesThisSale ? {state:"none"} as const
     : optionalDeposit.status==="optional"
-    ? expectedAgreement && emptiesReview ? checkoutDeposit(true,emptiesReview,depositRates,expectedAgreement)
+    ? expectedAgreement && emptiesReview ? checkoutDeposit(true,emptiesReview,depositRates,expectedAgreement,carryForDeposit)
       : {state:"ready",amount:optionalDeposit.amount,revision:optionalDeposit.revision} as const
     : optionalDeposit.status==="recheck" ? {state:"blocked"} as const
     : scope.kind!=="depot"||!customer?.empties_deposit_required
       ? {state:"none"} as const
-      : emptiesReview ? checkoutDeposit(true,emptiesReview,depositRates,expectedAgreement)
+      : emptiesReview ? checkoutDeposit(true,emptiesReview,depositRates,expectedAgreement,carryForDeposit)
         : {state:"blocked"} as const;
   const oneOffPaymentBlocked = (owesThisSale || optionalDeposit.status==="optional") &&
     (Number(draft.oldDebtPaid)!==0 || (draft.paymentMode!=="single" &&
@@ -865,7 +873,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const namedCrateCustomer=scope.kind==="depot" && Boolean(customer && !walkIn);
   const hasLooseDrinks=draft.lines.some(line=>line.quantity.bottles>0||line.quantity.fraction>0||Boolean(line.quantity.eighths));
   const ordinaryCarry=runtime.ordinaryBareCratesEnabled===true && namedCrateCustomer &&
-    !customer?.empties_deposit_required && draft.issuedCrate===undefined && !runtime.readOnly;
+    (!customer?.empties_deposit_required || combinedReady) && draft.issuedCrate===undefined && !runtime.readOnly;
   const cratePickerStep=carryCratePickerStep(ordinaryCarry,hasLooseDrinks);
   const showCarryOnEmpties=cratePickerStep==="empties";
   const selectedBareCrates=draft.bareCrates;
@@ -887,8 +895,10 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     : selectedBareCrates===null ? "The saved extra crates couldn’t be verified. Review the crate list again."
     : draft.issuedCrate!==undefined ? "Keep only one extra crate option for this sale."
     : !checkedBareCrateStock ? "Extra crate stock or type has changed. Review the crate list again."
-    : depotDeposit.state!=="none" || Number(draft.oldDebtPaid)!==0
-      ? "Extra empty crates need a sale with no deposit or previous-debt payment."
+    : Number(draft.oldDebtPaid)!==0
+      ? "Record the previous-debt payment separately from this carry crate."
+    : depotDeposit.state!=="none" && !(combinedSelection && draft.paymentMode==="single" && expectedAgreement?.refundPolicy==="per-piece")
+      ? "Review the refundable deposit for this carry crate or remove it."
     : draft.paymentMode==="single"
       ? !ordinaryCarry ? "Carry crates on single-payment sales are not available for this customer yet."
         : !hasLooseDrinks ? "The drinks are now whole crates. Review and remove the extra carry crates before saving." : null
@@ -932,7 +942,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     : basePaymentIssue);
   const navigationBusy = pending || reviewBusy;
   const reviewKey = saleSaveConfirmationKey(draft, oldDebtAmount, reviewTotal);
-  const depositConfirmationKey=depotDeposit.state==="ready"&&depotDepositMethod
+  const depositConfirmationKey=depotDeposit.state==="ready"&&depotDepositMethod&&!combinedAgreementMissing
     ? JSON.stringify([reviewKey,activeId,depotDeposit.amount,depotDeposit.revision,depotDepositMethod,expectedAgreement]):null;
   const confirmedDeposit=depotDeposit.state==="ready"&&depotDepositMethod&&depositConfirmationKey!==null&&checkedDepotDeposit===depositConfirmationKey
     ? {amount:depotDeposit.amount,revision:depotDeposit.revision,method:depotDepositMethod,
@@ -968,7 +978,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const walkInBlocked = walkIn && !saveUncertain && (reviewTotal === undefined || reviewTotal <= 0 ||
     Number(draft.paid) !== reviewTotal || Number(draft.oldDebtPaid) !== 0 || draft.paymentMode !== "single" ||
     Boolean(emptiesReview?.hasShortage || emptiesReview?.decisions.length));
-  const reviewSaveBlocked = runtime.readOnly || reviewSaveBlocker !== null || walkInBlocked || (!saveUncertain && (pricingIssue !== null || bareCrateIssue !== null || extraEmptiesCombinationIssue !== null)) ||
+  const reviewSaveBlocked = runtime.readOnly || reviewSaveBlocker !== null || walkInBlocked || (!saveUncertain && (pricingIssue !== null || bareCrateIssue !== null || extraEmptiesCombinationIssue !== null || combinedAgreementMissing)) ||
     (!saveUncertain && scope.kind==="depot" && (oneOffPaymentBlocked || collectTotal===null || depotDeposit.state==="blocked" ||
       (depotDeposit.state==="ready"&&!confirmedDeposit)));
   const reviewSaveGuidance = {
@@ -1199,7 +1209,9 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                   // Persist uncertainty before the request leaves the device.
                   // If the tab closes or the response is lost, reopening the
                   // draft stays locked to this same request ID.
-                  if (!(await sales.setSaveUncertain(requestId, true))) {
+                  const carryProof=!saveUncertain && draft.bareCrates!==undefined && confirmedDeposit
+                    ? readCarryDepositProof(confirmedDeposit):undefined;
+                  if ((carryProof===null) || !(await sales.setSaveUncertain(requestId, true,carryProof))) {
                     setMessage(
                       "Could not prepare this sale for safe saving. Your sale is still here.",
                     );
@@ -2226,27 +2238,28 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
               : patch)}
             onBack={() => update({ step: "drinks" })}
             carryCrateStock={showCarryOnEmpties?bareCrateStock:undefined}
+            combinedCarryDepositEnabled={combinedReady}
             {...(scope.kind==="depot" ? {
               businessId:scope.businessId,
               extraEmptiesEnabled:runtime.extraEmptiesEnabled,
               previewOlderEmpties:runtime.previewOlderEmpties,
               allowDepositCheckout:(match:ReturnType<typeof matchSaleEmpties>)=>checkoutDeposit(
-                Boolean(customer?.empties_deposit_required),match,depositRates,
+                Boolean(customer?.empties_deposit_required),match,depositRates,undefined,carryForDeposit,
               ).state==="ready",
               ...(allowOptionalDeposit ? {
                 optionalDepositOffer: optionalOffer,
                 oweEmptiesOffer: oweOffer,
                 quoteDepositAmount: (match: ReturnType<typeof matchSaleEmpties>) => {
-                  const quote = checkoutDeposit(Boolean(customer?.empties_deposit_required), match, depositRates);
+                  const quote = checkoutDeposit(Boolean(customer?.empties_deposit_required), match, depositRates,undefined,carryForDeposit);
                   return quote.state === "ready" ? quote.amount : null;
                 },
               } : {}),
               describeDepositIssue: (match: ReturnType<typeof matchSaleEmpties>) => {
-                const issue = checkoutDeposit(Boolean(customer?.empties_deposit_required) || allowOptionalDeposit, match, depositRates);
+                const issue = checkoutDeposit(Boolean(customer?.empties_deposit_required) || allowOptionalDeposit, match, depositRates,undefined,carryForDeposit);
                 if (issue.state !== "blocked" || issue.reason === "review-empties") return null;
                 const crateName = "crateTypeId" in issue
                   ? catalog.crateTypes.find(crate => crate.id === issue.crateTypeId)?.name : undefined;
-                return { message: depositCheckoutIssueText(issue, crateName), canOpenPrices: issue.reason !== "invalid" };
+                return { message: depositCheckoutIssueText(issue, crateName), canOpenPrices: issue.reason !== "invalid" && issue.reason !== "combined-agreement" };
               },
               refreshDepositPrices: runtime.refreshDepositPrices ? () => {
                 if (refreshingDepositPrices.current) return;
@@ -3004,10 +3017,14 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 <p>Change we still owe: <strong>{formatNaira(issuedChange.changeOwed)}</strong></p>
                 <p>No deposit or old-debt payment.</p>
               </div>}
-              {agreementCanUse && emptiesReview?.hasShortage && !saveUncertain && <DepositAgreementChoice
-                key={activeId} value={draft.depositAgreement} onChange={agreement=>{update({depositAgreement:agreement});setCheckedDepotDeposit(null);}}
-                standardAmount={(()=>{const quote=checkoutDeposit(true,emptiesReview,depositRates);return quote.state==="ready"?quote.amount:null;})()}
+              {agreementCanUse && emptiesReview && (emptiesReview.hasShortage||combinedSelection) && !saveUncertain && <DepositAgreementChoice
+                key={activeId+(combinedSelection?":carry":"")} value={draft.depositAgreement===undefined&&combinedSelection?STANDARD_CARRY_DEPOSIT:draft.depositAgreement} perPieceOnly={combinedSelection} onChange={agreement=>{update({depositAgreement:agreement});setCheckedDepotDeposit(null);}}
+                standardAmount={(()=>{const quote=checkoutDeposit(true,emptiesReview,depositRates,undefined,carryForDeposit);return quote.state==="ready"?quote.amount:null;})()}
                 />}
+              {combinedAgreementMissing && <div role="status" className="space-y-2 text-sm">
+                <p>Confirm the standard per-piece deposit for this separate carry crate, or choose a custom amount above.</p>
+                <button type="button" className="secondary min-h-11" onClick={()=>{update({depositAgreement:STANDARD_CARRY_DEPOSIT});setCheckedDepotDeposit(null);}}>Use standard deposit</button>
+              </div>}
               {agreementHeld && !agreementCanUse && <div role="alert" className="space-y-2 text-sm text-amber-900">
                 <p>This saved deposit agreement is not supported by the current checkout configuration. Review the empties and payment or pause the sale.</p>
                 {!saveUncertain && <button type="button" className="quiet-link" onClick={()=>{update({depositAgreement:undefined});setCheckedDepotDeposit(null);}}>Discard agreement and review standard deposit</button>}

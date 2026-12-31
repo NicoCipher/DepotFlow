@@ -59,3 +59,13 @@ test("the choice to owe empties does not require or collect a deposit", async()=
   assert.equal(oweEmptiesForSaleOffer({...sample,empties:{...empties,hasShortage:false}}),null);
   assert.equal(oweEmptiesForSaleOffer({...sample,empties:{...empties,unmatchedBottles:{Other:1}}}),null);
 });
+
+test("one-off carrier deposit binds exact physical selection and permits carrier-only shortage",()=>{
+ const selected=[{crateTypeId:crate,pocketCount:12,family:"NB",quantity:1,observedAvailable:4}];
+ const carried=optionalSaleDepositOffer({...sample,carry:selected});
+ assert.ok(carried);
+ assert.equal(carried.amount,1200);
+ assert.equal(confirmOptionalSaleDeposit(optionalSaleDepositOffer({...sample,carry:[{...selected[0],quantity:2}]}),carried.selectionKey).status,"recheck");
+ const allReturned={...empties,hasShortage:false,lines:[{...empties.lines[0],bottlesSettled:12,bottlesOwed:0}]};
+ assert.equal(optionalSaleDepositOffer({...sample,empties:allReturned,carry:selected})?.amount,1000);
+});

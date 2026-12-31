@@ -15,8 +15,8 @@ import { closeMissingIssuedCrateSale, recoverIssuedCrateSale, saveIssuedCrateSal
 import { previewCheckoutOlderEmpties, recoverExtraEmptiesDepotSale, saveExtraEmptiesDepotSale } from "./extra-empties-actions";
 import { saveOriginalCheckoutRehearsal,recoverOriginalCheckoutRehearsal,saveOriginalDepotPilotSale,recoverOriginalDepotPilotSale,closeMissingOriginalDepotPilotSale,recoverBareCrateDepotSale,closeMissingBareCrateDepotSale } from "./shared-checkout-actions";
 
-export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite,pilot=false,exactPriceVersion,initiallyShowPaused=false,optionalDepositEnabled=false,depositAgreementEnabled=false,splitOwedEmptiesEnabled=false,extraEmptiesEnabled=false,issuedCrates,bareCrates,ordinaryBareCratesEnabled=false}:{
-  businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;depositRates:CheckoutDepositRates|null;allowSyntheticWrite:boolean;optionalDepositEnabled?:boolean;depositAgreementEnabled?:boolean;splitOwedEmptiesEnabled?:boolean;extraEmptiesEnabled?:boolean;pilot?:boolean;exactPriceVersion?:ExactCheckoutPriceVersion|null;initiallyShowPaused?:boolean;issuedCrates?:CheckoutRuntime["issuedCrates"];bareCrates?:CheckoutRuntime["bareCrates"];ordinaryBareCratesEnabled?:boolean;
+export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite,pilot=false,exactPriceVersion,initiallyShowPaused=false,optionalDepositEnabled=false,depositAgreementEnabled=false,splitOwedEmptiesEnabled=false,extraEmptiesEnabled=false,issuedCrates,bareCrates,ordinaryBareCratesEnabled=false,combinedCarryDepositEnabled=false}:{
+  businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;depositRates:CheckoutDepositRates|null;allowSyntheticWrite:boolean;optionalDepositEnabled?:boolean;depositAgreementEnabled?:boolean;splitOwedEmptiesEnabled?:boolean;extraEmptiesEnabled?:boolean;pilot?:boolean;exactPriceVersion?:ExactCheckoutPriceVersion|null;initiallyShowPaused?:boolean;issuedCrates?:CheckoutRuntime["issuedCrates"];bareCrates?:CheckoutRuntime["bareCrates"];ordinaryBareCratesEnabled?:boolean;combinedCarryDepositEnabled?:boolean;
 }) {
   const runtime=useMemo<CheckoutRuntime>(()=>{
     const scope={businessId,sessionOwnerId};
@@ -41,6 +41,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
       issuedCrates:pilot?issuedCrates:undefined,
       bareCrates:pilot?bareCrates:undefined,
       ordinaryBareCratesEnabled:pilot&&ordinaryBareCratesEnabled,
+      combinedCarryDepositEnabled:pilot&&combinedCarryDepositEnabled,
       rememberBlockedRetailPrice:pilot ? (productId)=>rememberBlockedRetailPrice(businessId,productId,sessionOwnerId) : undefined,
       refreshDepositPrices: async () => (await requestSharedDepotReview(scope,null)).depositRates,
       refreshSaleCatalog:async()=>({catalog:(await requestSharedDepotReview(scope,null)).catalog}),
@@ -90,7 +91,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
         customers:`${root}/customers`,
       },
     };
-  },[businessId,sessionOwnerId,depositRates,allowSyntheticWrite,pilot,exactPriceVersion,optionalDepositEnabled,depositAgreementEnabled,splitOwedEmptiesEnabled,extraEmptiesEnabled,issuedCrates,bareCrates,ordinaryBareCratesEnabled]);
+  },[businessId,sessionOwnerId,depositRates,allowSyntheticWrite,pilot,exactPriceVersion,optionalDepositEnabled,depositAgreementEnabled,splitOwedEmptiesEnabled,extraEmptiesEnabled,issuedCrates,bareCrates,ordinaryBareCratesEnabled,combinedCarryDepositEnabled]);
   return <section aria-label={pilot?"Original depot checkout":"Original checkout rehearsal"}>
     {pilot ? <>
       <nav aria-label="Depot shortcuts" className="mb-2 hidden flex-wrap gap-x-2 gap-y-1 sm:flex">

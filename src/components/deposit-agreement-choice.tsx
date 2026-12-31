@@ -4,17 +4,19 @@ import { useId, useState } from "react";
 import { formatNaira } from "@/domain/products";
 import { readSaleDepositAgreement, type SaleDepositAgreement } from "@/domain/sale-deposit-quote";
 
-export function DepositAgreementChoice({value,onChange,standardAmount,disabled=false}:{
+export function DepositAgreementChoice({value,onChange,standardAmount,disabled=false,perPieceOnly=false}:{
   value:SaleDepositAgreement|null|undefined;
   onChange:(value:SaleDepositAgreement|null)=>void;
   standardAmount:number|null;
   disabled?:boolean;
+  perPieceOnly?:boolean;
 }) {
   const id=useId();
   const [pricing,setPricing]=useState<"fixed"|"custom">(value?.pricing??(value===null?"custom":"fixed"));
   const [refund,setRefund]=useState<"complete-set"|"per-piece">(value?.refundPolicy??"complete-set");
   const [custom,setCustom]=useState(String(value===null?"":value?.customAmount??standardAmount??""));
   function change(p:"fixed"|"custom",r:"complete-set"|"per-piece",amount:string) {
+    if(perPieceOnly){r="per-piece";setRefund("per-piece");}
     const valid=/^[1-9]\d{0,9}$/.test(amount)&&Number(amount)<=2147483647;
     onChange(p==="fixed"?{pricing:p,refundPolicy:r}:
       (valid?readSaleDepositAgreement({pricing:p,refundPolicy:r,customAmount:Number(amount)}):null));
@@ -36,7 +38,8 @@ export function DepositAgreementChoice({value,onChange,standardAmount,disabled=f
       </div>}
     <div className="space-y-2" role="group" aria-label="How to refund">
       <p className="text-sm font-bold">When should we refund?</p>
-      <label className={option}><input type="radio" name={id+"refund"} checked={refund==="complete-set"} onChange={()=>{setRefund("complete-set");change(pricing,"complete-set",custom)}}/> When the full set returns</label>
+      {!perPieceOnly&&<label className={option}><input type="radio" name={id+"refund"} checked={refund==="complete-set"} onChange={()=>{setRefund("complete-set");change(pricing,"complete-set",custom)}}/> When the full set returns</label>}
+      {perPieceOnly&&<p className="text-xs text-[var(--review-muted)]">For a separate carry crate, refund as each piece returns.</p>}
       <label className={option}><input type="radio" name={id+"refund"} checked={refund==="per-piece"} onChange={()=>{setRefund("per-piece");change(pricing,"per-piece",custom)}}/> As each piece returns</label>
     </div>
     {value===null&&<p role="alert" className="text-sm text-amber-800">Enter a positive deposit amount before saving.</p>}

@@ -58,6 +58,7 @@ type Props = {
   describeDepositIssue?: (result: EmptiesMatchResult) => { message: string; canOpenPrices: boolean } | null;
   refreshDepositPrices?: () => void;
   carryCrateStock?: CheckoutRuntime["bareCrates"];
+  combinedCarryDepositEnabled?: boolean;
 };
 
 function add(map: Record<string, string>, key: string, amount: number) {
@@ -69,7 +70,7 @@ function selectDefaultZero(event: { currentTarget: HTMLInputElement }) {
   if (event.currentTarget.value === "0") event.currentTarget.select();
 }
 
-export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, extraEmptiesEnabled, previewOlderEmpties, allowDepositCheckout, oweEmptiesOffer, optionalDepositOffer, quoteDepositAmount, describeDepositIssue, refreshDepositPrices, carryCrateStock }: Props) {
+export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, extraEmptiesEnabled, previewOlderEmpties, allowDepositCheckout, oweEmptiesOffer, optionalDepositOffer, quoteDepositAmount, describeDepositIssue, refreshDepositPrices, carryCrateStock, combinedCarryDepositEnabled }: Props) {
   const state = draft.emptiesV2;
   const [choice, setChoice] = useState({
     productId: "",
@@ -268,8 +269,9 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, ex
   const shortages =
     result?.lines.filter((line) => line.cratesOwed || line.bottlesOwed) ?? [];
   const crateIssues = result ? crateReturnIssues(result, catalog) : [];
+  const combinedShortage=combinedCarryDepositEnabled===true && Boolean(draft.bareCrates?.length);
   const depositBlocked =
-    Boolean(customer?.empties_deposit_required) && shortages.length > 0 && !(result && allowDepositCheckout?.(result));
+    Boolean(customer?.empties_deposit_required) && (shortages.length > 0 || combinedShortage) && !(result && allowDepositCheckout?.(result));
   const missingDepositSetup =
     depositBlocked && !describeDepositIssue && result ? depositSetupIssues(result, catalog) : [];
 
@@ -382,7 +384,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, ex
   const oweOffer = returnVerified && result ? oweEmptiesOffer?.(result) ?? null : null;
   const canEnterPayment = returnVerified && !depositBlocked;
   const requiredDeposit = Boolean(customer?.empties_deposit_required);
-  const showDepositHere = Boolean(returnVerified && result?.hasShortage &&
+  const showDepositHere = Boolean(returnVerified && (result?.hasShortage || combinedShortage) &&
     (quoteDepositAmount && requiredDeposit || (optionalDepositOffer || oweEmptiesOffer) && customer));
   const oneOffOffer = showDepositHere && !requiredDeposit && result && canEnterPayment
     ? optionalDepositOffer?.(result) ?? null : null;
@@ -392,7 +394,10 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, ex
     ? requiredDeposit ? quoteDepositAmount?.(result) ?? null : oneOffOffer?.amount ?? null : null;
   const startPayment = (choice?: string, oweKey?: string) => {
     if (result && (oweKey ? oweKey === oweOffer : canEnterPayment))
-      update({ ...paymentStepAfterEmpties(draft, result), optionalDepositKey: choice, oweEmptiesKey: oweKey });
+      update({ ...paymentStepAfterEmpties(draft, result), optionalDepositKey: choice, oweEmptiesKey: oweKey,
+        ...(combinedShortage?{depositAgreement:!oweKey&&(requiredDeposit||choice)
+          ? (draft.depositAgreement ? {...draft.depositAgreement,refundPolicy:"per-piece"} : {pricing:"fixed",refundPolicy:"per-piece"})
+          : undefined}:{}) });
   };
 
   const depositPanel = showDepositHere ? (
@@ -403,7 +408,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, ex
             </div>
             {depositAmount !== null ? (
               <>
-                <p className="mt-1 text-xs">Separate from the drinks bill. Return the deposit when the missing empties come back.</p>
+                <p className="mt-1 text-xs">Separate from the drinks bill. {combinedShortage?"Refund the separate carry crate and missing bottles as each piece returns.":"Return the deposit when the missing empties come back."}</p>
                 <button type="button" onClick={() => startPayment(oneOffOffer?.selectionKey)} className="primary mt-2 min-h-11 w-full">
                   Continue with deposit
                 </button>

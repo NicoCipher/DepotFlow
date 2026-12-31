@@ -1,6 +1,7 @@
 import { isUuid } from "./ids.ts";
 import { quoteSaleDeposit, readSaleDepositAgreement, type DepositComponent, type SaleDepositTerms, type SaleDepositAgreement } from "./sale-deposit-quote.ts";
 import type { EmptiesMatchResult } from "./sale-empties.ts";
+import { quoteCombinedCarryDeposit } from "./combined-carry-deposit-quote.ts";
 
 export type CheckoutDepositRates = { revision: number; terms: SaleDepositTerms; staleCrateIds?: string[] };
 export type ReviewedDeposit = { amount: number; revision: number; agreement?: SaleDepositAgreement };
@@ -35,14 +36,28 @@ export function readCheckoutDepositRates(value: unknown): CheckoutDepositRates |
 }
 
 export type CheckoutDepositIssue =
-  | { state: "blocked"; reason: "unavailable" | "review-empties" | "invalid" }
+  | { state: "blocked"; reason: "unavailable" | "review-empties" | "invalid" | "combined-agreement" }
+  | { state: "blocked"; reason: "carrier-price"; crateTypeId: string }
   | { state: "blocked"; reason: "crate-changed" | "crate-not-set"; crateTypeId: string; productId: string }
   | { state: "blocked"; reason: "price-not-set"; kind: DepositComponent["kind"]; productId: string; crateTypeId?: string };
 type CheckoutDeposit = { state: "none" } | CheckoutDepositIssue | ({ state: "ready" } & ReviewedDeposit);
 
-export function checkoutDeposit(required: boolean, empties: EmptiesMatchResult, rates: CheckoutDepositRates | null, agreement?: SaleDepositAgreement): CheckoutDeposit {
-  if (!required || !empties.hasShortage) return {state:"none"};
+export const STANDARD_CARRY_DEPOSIT = {pricing:"fixed",refundPolicy:"per-piece"} as const;
+export function checkoutDeposit(required: boolean, empties: EmptiesMatchResult, rates: CheckoutDepositRates | null, agreement?: SaleDepositAgreement, carry?: unknown): CheckoutDeposit {
+  if (!required || (!empties.hasShortage && carry===undefined)) return {state:"none"};
   if (!rates) return {state:"blocked",reason:"unavailable"};
+  if (carry!==undefined) {
+    const combinedAgreement=agreement??STANDARD_CARRY_DEPOSIT;
+    const combined=quoteCombinedCarryDeposit(empties,rates.terms,carry,combinedAgreement);
+    if (combined.state==="ready") return amount(combined.amount)&&rates.revision>0
+      ? {state:"ready",amount:combined.amount,revision:rates.revision,agreement:combinedAgreement}
+      : {state:"blocked",reason:"invalid"};
+    if (combined.reason==="unsupported-agreement") return {state:"blocked",reason:"combined-agreement"};
+    if (combined.reason==="unknown-carrier"||combined.reason==="invalid-carrier-rate")
+      return {state:"blocked",reason:"carrier-price",crateTypeId:combined.crateTypeId};
+    if (combined.reason==="unresolved-returns") return {state:"blocked",reason:"review-empties"};
+    return {state:"blocked",reason:"invalid"};
+  }
   const quote=quoteSaleDeposit(empties,rates.terms,agreement);
   if (quote.state==="ready") return amount(quote.amount) && rates.revision>0
     ? {state:"ready",amount:quote.amount,revision:rates.revision,...(agreement?{agreement}: {})} : {state:"blocked",reason:"invalid"};
@@ -61,6 +76,8 @@ export function depositCheckoutIssueText(issue: CheckoutDepositIssue, crateName?
   switch (issue.reason) {
     case "crate-changed": return `Review the deposit price for ${crate}. Its crate setup changed.`;
     case "crate-not-set": return `Set a deposit price for ${crate}.`;
+    case "carrier-price": return `Review the saved deposit price for the separate carry crate (${crate}).`;
+    case "combined-agreement": return "For a separate carry crate, choose refund as each piece returns.";
     case "price-not-set":
       if(issue.kind==="loose-bottle")return "Set the deposit price for one missing bottle.";
       return `${crate} needs a price for ${issue.kind==="bare-crate"?"the crate only":"the crate and all its bottles"}.`;
@@ -77,4 +94,22 @@ export function readSavedDeposit(value: unknown): SavedDeposit | null {
   if (agreement===null || (agreement?.pricing==="custom" && agreement.customAmount!==v.amount)) return null;
   return amount(v.amount) && (v.method==="cash" || v.method==="transfer" || v.method==="pos")
     ? {amount:v.amount,method:v.method,...(agreement?{agreement}: {})} : null;
+}
+
+/** The exact confirmed carry/deposit terms retained with an uncertain request.
+ * Recovery never re-quotes from changed customer or depot rates. */
+export type CarryDepositProof = ReviewedDeposit & {
+  method: SavedDeposit["method"];
+  agreement: SaleDepositAgreement;
+  intent?: "one-off";
+};
+export function readCarryDepositProof(value: unknown): CarryDepositProof|null {
+  const saved=readSavedDeposit(value);
+  if (!saved || saved.agreement?.refundPolicy!=="per-piece" || !value ||
+      typeof value!=="object" || Array.isArray(value)) return null;
+  const row=value as Record<string,unknown>;
+  if (!Number.isSafeInteger(row.revision) || Number(row.revision)<=0 ||
+      (row.intent!==undefined && row.intent!=="one-off")) return null;
+  return {...saved,agreement:saved.agreement,revision:Number(row.revision),
+    ...(row.intent==="one-off"?{intent:"one-off" as const}:{})};
 }

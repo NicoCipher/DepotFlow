@@ -1,6 +1,7 @@
 import type { ReceiptRow } from "./deposit-return-receipts.ts";
 
-export const receiptRowKey = (row: ReceiptRow) => `${row.saleId}:${row.productId}:${row.kind}`;
+export const receiptRowKey = (row: ReceiptRow) => row.origin==="carry-crate" ?
+  `${row.saleId}:${row.componentKey}` : `${row.saleId}:${row.productId}:${row.kind}`;
 
 const whole = (s: string) => {
   const v=s.trim();
@@ -53,7 +54,7 @@ export function planReturnReceiptMatches(rows: ReceiptRow[],input: ReturnCounts)
     // Combine only separately charged bare crates and loose bottles on the
     // same original sale and exact product. Never borrow across receipts.
     for(const crateRow of rows){
-      if(crateRow.kind!=="bare-crate"||crateRow.cratesStillOwed<input.crates) continue;
+      if(crateRow.origin==="carry-crate"||crateRow.kind!=="bare-crate"||crateRow.cratesStillOwed<input.crates) continue;
       const bottleRow=rows.find(x=>x.saleId===crateRow.saleId && x.productId===crateRow.productId &&
         x.kind==="loose-bottle" && x.bottlesStillOwed>=input.bottles);
       if(bottleRow) combined.push({key:receiptRowKey(crateRow)+"+"+receiptRowKey(bottleRow),row:crateRow,
