@@ -128,6 +128,10 @@ export async function checkCustomDepositPhone({env,sql,app,depot,ownerClient,for
     const receipt=phone.getByRole("region",{name:"Payment breakdown",exact:true});
     await receipt.getByText("Custom amount",{exact:true}).waitFor();
     await receipt.getByText("As each piece returns",{exact:true}).waitFor();
+    // Sale receipts deliberately use ungrouped whole-naira numbers, unlike checkout.
+    // Match the actual deposit row instead of an unrelated matching total.
+    await receipt.locator("dl > div").filter({has:phone.getByText("Refundable deposit",{exact:true})})
+      .getByText("₦"+String(amount),{exact:true}).waitFor();
     await phone.getByRole("region",{name:"Receipt sharing",exact:true}).waitFor();
     assert.deepEqual(state(),after,"Recovered sale must not post again");
     const saved=JSON.parse(sql(`select json_build_object('sale',s.id,'token',s.verification_token,'total',s.total_amount,'paid',s.paid_amount,
@@ -145,7 +149,8 @@ export async function checkCustomDepositPhone({env,sql,app,depot,ownerClient,for
       const breakdown=copy.getByRole("region",{name:"Payment breakdown",exact:true});
       await breakdown.getByText("Custom amount",{exact:true}).waitFor();
       await breakdown.getByText("As each piece returns",{exact:true}).waitFor();
-      await breakdown.getByText(format(amount),{exact:true}).waitFor();
+      await breakdown.locator("dl > div").filter({has:copy.getByText("Refundable deposit",{exact:true})})
+        .getByText("₦"+String(amount),{exact:true}).waitFor();
     } finally { await publicContext.close(); }
 
     const crate=saved.components.find(row=>row.kind==="bare-crate");
