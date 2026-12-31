@@ -408,7 +408,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, ex
             </div>
             {depositAmount !== null ? (
               <>
-                <p className="mt-1 text-xs">Separate from the drinks bill. {combinedShortage?"Refund the separate carry crate and missing bottles as each piece returns.":"Return the deposit when the missing empties come back."}</p>
+                <p className="mt-1 text-xs">Not part of the drinks bill. {combinedShortage?"Refund bottles and crates as they come back.":"Return the deposit when the missing empties come back."}</p>
                 <button type="button" onClick={() => startPayment(oneOffOffer?.selectionKey)} className="primary mt-2 min-h-11 w-full">
                   Continue with deposit
                 </button>
@@ -549,12 +549,12 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, ex
         <CheckoutBareCratePicker purpose="carry" stock={carryCrateStock}
           selected={draft.bareCrates} onChange={bareCrates=>update({bareCrates})}/>
         {!!draft.bareCrates?.length && <p role="status" className="text-sm font-semibold">
-          Carry crates owed: {draft.bareCrates.reduce((sum,row)=>sum+row.quantity,0)}.
+          Crates the customer owes: {draft.bareCrates.reduce((sum,row)=>sum+row.quantity,0)}.
         </p>}
         {(draft.bareCrates !== undefined || draft.issuedCrate !== undefined) &&
           (rawUnmatchedCrateTypes.length > 0 || rawUnmatchedBottleTypes.length > 0 || (draft.extraEmpties?.length ?? 0) > 0) && (
           <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm font-medium text-amber-950">
-            Outgoing carry crates and extra or earlier empty returns can’t be saved on the same sale yet. Remove the carry crate to handle the extra return here, or leave the extra return out and record it on the customer page.
+            You can’t record a crate taken and an old empty returned in one sale yet. Record the old return on the customer page.
           </p>
         )}
       </div>}

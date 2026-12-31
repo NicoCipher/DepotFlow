@@ -23,11 +23,11 @@ export function CheckoutBareCratePicker({ stock, selected, onChange, purpose = "
   }
   return <section id="sale-bare-crates" tabIndex={-1} aria-labelledby="sale-bare-crates-label"
     className="space-y-3 rounded-xl border border-stone-200 p-3">
-    <h3 id="sale-bare-crates-label" className="font-semibold">{purpose === "carry" ? "Crates taken with loose drinks" : "Extra empty crates going out"}</h3>
-    <p className="text-sm text-stone-600">{purpose === "carry" ? "Did the customer take one of your crates? Choose the actual crate. Leave it blank if they brought their own or took no crate." : "Only add bare crates handed over separately. Don’t add crates already holding drinks in this sale."}</p>
+    <h3 id="sale-bare-crates-label" className="font-semibold">{purpose === "carry" ? "Did the customer take a crate?" : "Extra empty crates going out"}</h3>
+    <p className="text-sm text-stone-600">{purpose === "carry" ? "Choose the crate they took from your shop. Leave blank if they used their own or took none." : "Only add bare crates handed over separately. Don’t add crates already holding drinks in this sale."}</p>
     {selected===null
       ? <div role="alert" className="space-y-2 text-sm text-amber-950">
-        <p>The saved extra crates couldn’t be verified. Start the list again before saving.</p>
+        <p>Check the crates the customer took before saving.</p>
         <button type="button" className="secondary min-h-11 w-full" onClick={()=>onChange(undefined)}>Start the extra crate list again</button>
       </div>
       : <>
@@ -68,7 +68,7 @@ export function CheckoutBareCratePicker({ stock, selected, onChange, purpose = "
             </li>;
           })}
         </ul>}
-        <label htmlFor="add-bare-crate" className="block text-sm font-medium">Add a crate type</label>
+        <label htmlFor="add-bare-crate" className="block text-sm font-medium">Choose a crate type</label>
         <select id="add-bare-crate" className="min-h-11 w-full" value="" disabled={!choices.length || rows.length>=30}
           onChange={event=>{
             const crate=choices.find(item=>item.crateTypeId===event.target.value);

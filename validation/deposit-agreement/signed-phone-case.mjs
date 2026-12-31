@@ -79,11 +79,11 @@ export async function checkCustomDepositPhone({env,sql,app,depot,ownerClient,for
     await form.getByRole("group",{name:"How the customer paid"}).getByRole("button",{name:"Cash",exact:true}).click();
     await form.getByRole("button",{name:"Full",exact:true}).click();
     await form.getByRole("button",{name:/^Review · Collect /}).click();
-    const choice=form.getByRole("group",{name:"Deposit agreement",exact:true});
+    const choice=form.getByRole("group",{name:"Deposit",exact:true});
     await choice.waitFor();
-    const custom=choice.getByRole("radio",{name:"Custom",exact:true});
+    const custom=choice.getByRole("radio",{name:"Enter amount",exact:true});
     await custom.check();
-    const input=choice.getByRole("textbox",{name:"Custom deposit amount",exact:true});
+    const input=choice.getByRole("textbox",{name:"Deposit amount",exact:true});
     assert.equal(await input.count(),1,"Custom must require just one amount");
     assert.equal(await choice.getByRole("textbox").count(),1);
     await input.fill("0");
@@ -92,10 +92,10 @@ export async function checkCustomDepositPhone({env,sql,app,depot,ownerClient,for
     assert.equal(await proceed.isDisabled(),true);
     const amount=5001;
     await input.fill(String(amount));
-    await choice.getByRole("radio",{name:"As each piece returns",exact:true}).check();
-    await choice.getByRole("radio",{name:"When the full set returns",exact:true}).check();
+    await choice.getByRole("radio",{name:"As bottles or crates come back",exact:true}).check();
+    await choice.getByRole("radio",{name:"When a full set comes back (crate + bottles)",exact:true}).check();
     assert.equal(await input.inputValue(),String(amount));
-    await choice.getByRole("radio",{name:"As each piece returns",exact:true}).check();
+    await choice.getByRole("radio",{name:"As bottles or crates come back",exact:true}).check();
     const collected=form.getByRole("region",{name:"Collection breakdown",exact:true});
     await collected.getByLabel("How was the deposit paid?").selectOption("transfer");
     await collected.getByRole("checkbox",{name:"I collected the "+format(amount)+" deposit",exact:true}).check();

@@ -71,6 +71,26 @@ export function checkoutDeposit(required: boolean, empties: EmptiesMatchResult, 
   return {state:"blocked",reason:"invalid"};
 }
 
+/** A carry-deposit sale may open Review only after its fresh quote agrees
+ * with the quote that the seller used in Payment. No legacy carry exception. */
+export function combinedCarryReviewMatches(input: {
+  enabled: boolean;
+  requiredBefore: boolean;
+  requiredAfter: boolean;
+  previous: { state: "none" | "blocked" } | ({state:"ready"} & ReviewedDeposit);
+  empties: EmptiesMatchResult;
+  rates: CheckoutDepositRates | null;
+  carry: unknown;
+  agreement: SaleDepositAgreement | null | undefined;
+}): boolean {
+  const {enabled,requiredBefore,requiredAfter,previous,empties,rates,carry,agreement}=input;
+  if (!enabled || requiredBefore!==requiredAfter || previous.state!=="ready" ||
+      agreement?.refundPolicy!=="per-piece" || !Array.isArray(carry) || !carry.length) return false;
+  const fresh=checkoutDeposit(true,empties,rates,agreement,carry);
+  return fresh.state==="ready" && fresh.amount===previous.amount &&
+    fresh.revision===previous.revision;
+}
+
 export function depositCheckoutIssueText(issue: CheckoutDepositIssue, crateName?: string): string {
   const crate=crateName||"This crate";
   switch (issue.reason) {

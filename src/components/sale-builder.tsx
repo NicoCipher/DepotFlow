@@ -16,7 +16,7 @@ import { LEGACY_BASKET_PRICE_VERSION } from "@/domain/exact-checkout-review";
 import { exactDraftQuote, exactQuantityPreview } from "@/domain/exact-checkout-draft";
 import { WholesaleBottleCounter } from "@/components/wholesale-bottle-counter";
 import { acceptedSaleSellingMode, checkoutPricingIssue, confirmedSaleLineMode, chooseSalePricingMessage, legacyWholesaleLooseMessage, saleLinePricingIssue } from "@/domain/sale-pricing-choice";
-import { checkoutDeposit, depositCheckoutIssueText, STANDARD_CARRY_DEPOSIT, readCarryDepositProof, type CheckoutDepositRates } from "@/domain/checkout-deposit";
+import { checkoutDeposit, combinedCarryReviewMatches, depositCheckoutIssueText, STANDARD_CARRY_DEPOSIT, readCarryDepositProof, type CheckoutDepositRates } from "@/domain/checkout-deposit";
 import { confirmOptionalSaleDeposit, optionalSaleDepositOffer, oweEmptiesForSaleOffer } from "@/domain/optional-sale-deposit";
 import { isDrinkMethod, type DrinkMethod } from "@/domain/tenant-split-payment";
 import { sharedCheckoutCollectTotal } from "@/domain/shared-depot-recovery";
@@ -2607,7 +2607,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
             </fieldset>
             <div className="sale-sticky-actions sticky z-10 -mx-4 space-y-2 border-t border-stone-200 bg-background px-4 py-2 sm:mx-0 sm:px-0">
             {paymentIssue && (
-              <SaleFeedback id="payment-review-help" title="Check payment before continuing" tone="warning"><p>{paymentIssue.message}</p>{extraEmptiesCombinationIssue && <button type="button" className="quiet-link mt-2" onClick={()=>update({step:"empties"})}>Edit empty returns</button>}{extraEmptiesCombinationIssue && draft.depositAgreement!==undefined && <button type="button" className="quiet-link mt-2" onClick={()=>{update({depositAgreement:undefined});setCheckedDepotDeposit(null);}}>Discard agreement and review standard deposit</button>}</SaleFeedback>
+              <SaleFeedback id="payment-review-help" title="Check payment before continuing" tone="warning"><p>{paymentIssue.message}</p>{extraEmptiesCombinationIssue && <button type="button" className="quiet-link mt-2" onClick={()=>update({step:"empties"})}>Edit empty returns</button>}{extraEmptiesCombinationIssue && draft.depositAgreement!==undefined && <button type="button" className="quiet-link mt-2" onClick={()=>{update({depositAgreement:undefined});setCheckedDepotDeposit(null);}}>Use normal deposit instead</button>}</SaleFeedback>
             )}
             {!paymentIssue && oldDebtAmount === null && (
               <p role="status" className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-sm text-stone-700">
@@ -2676,6 +2676,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                       reviewFeedbackAttempt.current === requestId;
                     let fresh: SaleCatalog;
                     let latestDebt: number;
+                    let freshDepositRates: CheckoutDepositRates | null = null;
                     try {
                       // A stalled background Server Function must not block
                       // payment Review. This independent HTTP read is abortable.
@@ -2709,7 +2710,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                         return;
                       }
                       fresh = response.catalog;
-                      if(scope.kind==="depot") setDepositRates(response.depositRates??null);
+                      if(scope.kind==="depot") {freshDepositRates=response.depositRates??null;setDepositRates(freshDepositRates);}
                       latestDebt = response.amount;
                       setMessage(saleReviewOpeningMessage);
                       if (activeId) setVerifiedId(activeId);
@@ -2753,8 +2754,14 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                         const freshTotal=exactPricing
                           ? Number(exactDraftQuote(lines,fresh.products,exactPriceVersion).totalKobo)/100
                           : saleTotal(lines,fresh.products);
+                        const freshCarryDeposit=Boolean(freshCustomer && combinedSelection && combinedCarryReviewMatches({
+                          enabled:agreementCanUse && !owesThisSale, requiredBefore:customer?.empties_deposit_required===true,
+                          requiredAfter:freshCustomer.empties_deposit_required===true, previous:depotDeposit,
+                          empties:freshEmpties,rates:freshDepositRates,carry:carryForDeposit,agreement:draft.depositAgreement,
+                        }));
                         if (!freshCustomer || freshTotal!==total ||
-                            (freshCustomer.empties_deposit_required && freshEmpties.hasShortage && !owesThisSale) ||
+                            (combinedSelection && depotDeposit.state==="ready" && !freshCarryDeposit) ||
+                            (freshCustomer.empties_deposit_required && freshEmpties.hasShortage && !owesThisSale && !freshCarryDeposit) ||
                             (owesThisSale && oweOffer(freshEmpties)!==draft.oweEmptiesKey))
                           throw new Error("The price or empty returns changed. Review the extra crate sale again.");
                       }
@@ -3022,15 +3029,15 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 standardAmount={(()=>{const quote=checkoutDeposit(true,emptiesReview,depositRates,undefined,carryForDeposit);return quote.state==="ready"?quote.amount:null;})()}
                 />}
               {combinedAgreementMissing && <div role="status" className="space-y-2 text-sm">
-                <p>Confirm the standard per-piece deposit for this separate carry crate, or choose a custom amount above.</p>
-                <button type="button" className="secondary min-h-11" onClick={()=>{update({depositAgreement:STANDARD_CARRY_DEPOSIT});setCheckedDepotDeposit(null);}}>Use standard deposit</button>
+                <p>Choose the normal deposit or enter your own amount above.</p>
+                <button type="button" className="secondary min-h-11" onClick={()=>{update({depositAgreement:STANDARD_CARRY_DEPOSIT});setCheckedDepotDeposit(null);}}>Use normal deposit</button>
               </div>}
               {agreementHeld && !agreementCanUse && <div role="alert" className="space-y-2 text-sm text-amber-900">
-                <p>This saved deposit agreement is not supported by the current checkout configuration. Review the empties and payment or pause the sale.</p>
-                {!saveUncertain && <button type="button" className="quiet-link" onClick={()=>{update({depositAgreement:undefined});setCheckedDepotDeposit(null);}}>Discard agreement and review standard deposit</button>}
+                <p>This deposit can’t be used for this sale. Check the empties and payment, or pause the sale.</p>
+                {!saveUncertain && <button type="button" className="quiet-link" onClick={()=>{update({depositAgreement:undefined});setCheckedDepotDeposit(null);}}>Use normal deposit instead</button>}
               </div>}
               {depotDeposit.state==="ready"&&<p>Refundable deposit: <strong>{formatNaira(depotDeposit.amount)}</strong></p>}
-              {depotDeposit.state==="blocked"&&<p className="mt-1 text-sm text-amber-900">The deposit must be verified before this sale can be recorded.</p>}
+              {depotDeposit.state==="blocked"&&<p className="mt-1 text-sm text-amber-900">Check the deposit before saving the sale.</p>}
               {depotDeposit.state==="ready"&&!oneOffPaymentBlocked&&!runtime.readOnly&&!saveUncertain&&<div className="mt-3 space-y-2">
                 <label>How was the deposit paid?
                   <select value={depotDepositMethod} onChange={event=>{

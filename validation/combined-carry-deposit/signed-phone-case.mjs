@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
 export async function checkCombinedCarryDepositPhone({env,sql,app,depot,ownerClient,foreignClient,signIn,pickPrice}) {
@@ -94,19 +93,20 @@ export async function checkCombinedCarryDepositPhone({env,sql,app,depot,ownerCli
       await form.getByRole("button",{name:"Add to sale",exact:true}).click();
       await form.getByRole("button",{name:"Next: Empty returns",exact:true}).click();
       await form.getByRole("button",{name:"Nothing returned",exact:true}).click();
-      const carry=form.getByRole("region",{name:"Crates taken with loose drinks",exact:true});
-      await carry.getByLabel("Add a crate type",{exact:true}).selectOption(carrier);
-      await form.getByText("Carry crates owed: 1.",{exact:true}).waitFor();
+      const carry=form.getByRole("region",{name:"Did the customer take a crate?",exact:true});
+      await carry.getByLabel("Choose a crate type",{exact:true}).selectOption(carrier);
+      await form.getByText("Crates the customer owes: 1.",{exact:true}).waitFor();
       await form.getByRole("button",{name:"Continue with deposit",exact:true}).click();
       await form.getByRole("group",{name:"How the customer paid"}).getByRole("button",{name:"Cash",exact:true}).click();
       await form.getByRole("button",{name:"Full",exact:true}).click();
       await form.getByRole("button",{name:/^Review · Collect /}).click();
-      const agreement=form.getByRole("group",{name:"Deposit agreement",exact:true});
+      const agreement=form.getByRole("group",{name:"Deposit",exact:true});
       await agreement.waitFor();
-      assert.equal(await agreement.getByRole("radio",{name:"As each piece returns",exact:true}).isChecked(),true);
+      await agreement.getByText("Refund bottles and crates as they come back.",{exact:true}).waitFor();
+      assert.equal(await agreement.getByRole("group",{name:"How to refund",exact:true}).count(),0);
       if(index===1){
-        await agreement.getByRole("radio",{name:"Custom",exact:true}).check();
-        await agreement.getByRole("textbox",{name:"Custom deposit amount",exact:true}).fill(String(amount));
+        await agreement.getByRole("radio",{name:"Enter amount",exact:true}).check();
+        await agreement.getByRole("textbox",{name:"Deposit amount",exact:true}).fill(String(amount));
       }
       const collected=form.getByRole("region",{name:"Collection breakdown",exact:true});
       await collected.getByLabel("How was the deposit paid?").selectOption("cash");
@@ -154,16 +154,35 @@ export async function checkCombinedCarryDepositPhone({env,sql,app,depot,ownerCli
       assert.equal((await phone.goto(app+"/businesses/"+depot+"/customers/"+buyer+"/returns")).status(),200);
       await phone.getByLabel("Empty crates").fill("1");
       await phone.getByRole("button",{name:"Review return",exact:true}).click();
-      await phone.getByText("Refund due once recorded: "+format(due),{exact:false}).waitFor();
+      await phone.getByText("Refund after saving: "+format(due),{exact:false}).waitFor();
       await phone.getByRole("button",{name:"Record return",exact:true}).click();
       await phone.getByRole("heading",{name:"Return recorded",exact:true}).waitFor();
       assert.equal(Number(sql(`select quantity from public.empty_crate_stock where business_id='${depot}' and crate_type_id='${carrier}'`)),5);
       const refunds=await ownerClient.rpc("owner_customer_refunds_due",{p_business_id:depot,p_customer_id:buyer});
       assert.ifError(refunds.error);assert.equal(refunds.data.filter(x=>x.amount===due).length,1);
       const refund=refunds.data.find(x=>x.amount===due).refundKey;
-      const payout=await ownerClient.rpc("record_customer_refund_paid",{p_business_id:depot,p_customer_id:buyer,p_refund_key:refund,
-        p_request_id:randomUUID(),p_amount:due,p_method:"cash"});
-      assert.ifError(payout.error);assert.equal(payout.data.state,"recorded");
+      assert.match(refund,/^[0-9a-f-]{36}$/);
+      await phone.getByText("Refund due: "+format(due)+". Not paid yet.",{exact:true}).waitFor();
+      await phone.getByRole("button",{name:"View refunds due",exact:true}).click();
+      const panel=phone.getByRole("region",{name:"Refunds",exact:true});
+      await panel.getByRole("button").filter({hasText:format(due)}).click();
+      const dialog=phone.getByRole("dialog",{name:"Record refund",exact:true});
+      await dialog.getByText("Refund due",{exact:true}).waitFor();
+      await dialog.getByText(format(due),{exact:true}).waitFor();
+      await dialog.getByText("Cash",{exact:true}).click();
+      assert.equal(await dialog.getByRole("radio",{name:"Cash",exact:true}).isChecked(),true);
+      await dialog.getByRole("button",{name:"Mark as paid",exact:true}).click();
+      await phone.getByRole("dialog").getByText("Refund paid",{exact:true}).waitFor();
+      await phone.getByRole("dialog").getByRole("button",{name:"Done",exact:true}).click();
+      await phone.reload();
+      assert.equal(await phone.getByRole("region",{name:"Refunds",exact:true}).count(),0);
+      await phone.getByText("Return history",{exact:true}).click();
+      await phone.getByText("Refund paid: "+format(due),{exact:true}).waitFor();
+      const remaining=await ownerClient.rpc("owner_customer_refunds_due",{p_business_id:depot,p_customer_id:buyer});
+      assert.ifError(remaining.error);assert.equal(remaining.data.length,0);
+      assert.equal(Number(sql(`select count(*) from private.deposit_refund_payout_receipts where business_id='${depot}' and credit_request_id='${refund}'`)),1);
+      assert.equal(Number(sql(`select quantity from public.empty_crate_stock where business_id='${depot}' and crate_type_id='${carrier}'`)),5);
+      assert.equal(Number(sql(`select total_bottles from public.stock where business_id='${depot}' and product_id='${drink}'`)),stockBefore-8);
       assert.equal(Number(sql(`select quantity from public.bottle_obligations where business_id='${depot}' and customer_id='${buyer}' and bottle_type='${product.bottle}'`)),8);
       assert.equal(Number(sql(`select count(*) from public.sales where business_id='${depot}' and customer_id='${buyer}'`)),1);
     }finally{await phone.context().close();}
