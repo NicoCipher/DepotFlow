@@ -147,9 +147,9 @@ export function useSaleDrafts(owner: string | CheckoutDraftScope) {
       const newId = crypto.randomUUID();
       return mutate((current) => recoverConfirmedUnsavedSplit(current, expectedId, newId));
     },
-    setSaveUncertain: (expectedId: string, value: boolean) =>
+    setSaveUncertain: (expectedId: string, value: boolean, carryDeposit?: import("@/domain/checkout-deposit").CarryDepositProof) =>
       mutate((current) =>
-        setActiveSaleSaveUncertain(current, expectedId, value),
+        setActiveSaleSaveUncertain(current, expectedId, value,carryDeposit),
       ),
   };
 }

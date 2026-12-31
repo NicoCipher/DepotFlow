@@ -90,7 +90,7 @@ export async function checkMultiBareCratePhone({
   }
   const picker=form.getByRole("region",{name:"Extra empty crates going out",exact:true});
   for(const [id,name] of types){
-    await picker.getByLabel("Add a crate type",{exact:true}).selectOption(id);
+    await picker.getByLabel("Choose a crate type",{exact:true}).selectOption(id);
     assert.equal(await picker.getByRole("spinbutton",{name:"Quantity · "+name,exact:true}).inputValue(),"1");
   }
   assert.equal(await picker.getByRole("spinbutton").count(),4);
@@ -217,10 +217,10 @@ export async function checkOrdinaryCarryCratePhone({env,sql,app,second,secondOwn
   await form.getByRole("button",{name:"Add to sale",exact:true}).click();
   await form.getByRole("button",{name:"Next: Empty returns",exact:true}).click();
   await form.getByRole("button",{name:"Nothing returned",exact:true}).click();
-  const carry=form.getByRole("region",{name:"Crates taken with loose drinks",exact:true});
-  await carry.getByLabel("Add a crate type",{exact:true}).selectOption(crate);
+  const carry=form.getByRole("region",{name:"Did the customer take a crate?",exact:true});
+  await carry.getByLabel("Choose a crate type",{exact:true}).selectOption(crate);
   assert.equal(await carry.getByRole("spinbutton").inputValue(),"1");
-  await form.getByText("Carry crates owed: 1.",{exact:true}).waitFor();
+  await form.getByText("Crates the customer owes: 1.",{exact:true}).waitFor();
   const owe=form.getByRole("button",{name:"Let customer owe the empties",exact:true});
   if(await owe.isVisible()) await owe.click();
   else {

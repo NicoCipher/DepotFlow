@@ -1,4 +1,6 @@
 import { isUuid } from "./ids.ts";
+import { readCarryDepositProof, type CarryDepositProof } from "./checkout-deposit.ts";
+import { sameSaleDepositAgreement } from "./sale-deposit-quote.ts";
 import { multiPaymentFromReceived, paymentMethods, type MultiMethodAmounts } from "./multi-tenders.ts";
 import type { SaleTenderMethod } from "./sale-tenders.ts";
 import {
@@ -66,7 +68,8 @@ export function recoverConfirmedUnsavedSplit(
       ...state.active,
       id: newId,
       saveUncertain: false,
-      draft: { ...state.active.draft, step: "payment" },
+      draft: { ...state.active.draft, step: "payment",
+        ...(state.active.draft.confirmedCarryDeposit!==undefined?{confirmedCarryDeposit:undefined}:{}) },
     },
   };
 }
@@ -75,12 +78,20 @@ export function setActiveSaleSaveUncertain(
   state: SaleDrafts,
   expectedId: string,
   saveUncertain: boolean,
+  carryDeposit?: CarryDepositProof,
 ): SaleDrafts {
   if (state.active?.id !== expectedId)
     throw new Error("The active sale changed. Open it again before saving.");
+  const proof=carryDeposit===undefined?undefined:readCarryDepositProof(carryDeposit);
+  if (carryDeposit!==undefined && (!saveUncertain || !proof || state.active.draft.bareCrates===undefined ||
+      !sameSaleDepositAgreement(state.active.draft.depositAgreement,proof.agreement) ||
+      (proof.intent==="one-off")!==(typeof state.active.draft.optionalDepositKey==="string")))
+    throw new Error("Check the exact carry deposit before saving.");
   return {
     ...state,
-    active: { ...state.active, saveUncertain },
+    active: { ...state.active, saveUncertain,
+      draft:{...state.active.draft,...(proof?{confirmedCarryDeposit:proof}:
+        !saveUncertain && state.active.draft.confirmedCarryDeposit!==undefined?{confirmedCarryDeposit:undefined}:{})} },
   };
 }
 

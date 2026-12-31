@@ -8,6 +8,7 @@ on:
       - "validation/empties-settlement/**"
       - "validation/checkout_extra_empties/**"
       - "validation/multi_bare_crate_checkout/**"
+      - "validation/combined-carry-deposit/**"
       - "src/app/**/sales/extra-empties-actions.ts"
       - "src/app/**/sales/[saleId]/receipt/page.tsx"
       - "src/domain/checkout-extra-empties*.ts"

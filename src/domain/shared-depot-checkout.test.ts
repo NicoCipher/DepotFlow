@@ -304,3 +304,23 @@ test("the one-sale deposit agreement survives translation only when explicitly c
   assert.throws(()=>prepareSharedDepotSale(scope,request,{...d,depositAgreement:null},{deposit:reviewed}),/Confirm the original deposit agreement/);
   assert.equal(prepareSharedDepotSale(scope,request,{...d,oldDebtPaid:"1000"},{previousBalance:1900,deposit:reviewed}).deposit?.agreement?.refundPolicy,"per-piece");
 });
+
+test("combined carry deposit requires exact capability, per-piece agreement and original ordinary payment",()=>{
+  const extraEmptyCrates=[{crateTypeId:id(11),family:"NB",pocketCount:20,quantity:1,observedAvailable:5}];
+  const loose=[{...recipe,quantity:{crates:0,fraction:0 as const,bottles:16}}];
+  const agreement={pricing:"fixed",refundPolicy:"per-piece"} as const;
+  const deposit={amount:6500,revision:4,method:"cash" as const,agreement};
+  const d=draft({lines:loose,bareCrates:extraEmptyCrates,paymentMode:"single",depositAgreement:agreement});
+  assert.throws(()=>prepareSharedDepotSale(scope,request,d,{deposit},false,true,true,true,true),/cannot be combined/);
+  const input=prepareSharedDepotSale(scope,request,d,{deposit},false,true,true,true,true,true);
+  assert.deepEqual(input.deposit,deposit);
+  assert.deepEqual(input.bareCrates,extraEmptyCrates);
+  const proof={...d,confirmedCarryDeposit:deposit};
+  assert.ok(expectedBareCrateReceipt(proof));
+  assert.equal(expectedBareCrateReceipt(d),null);
+  assert.equal(expectedBareCrateReceipt({...proof,confirmedCarryDeposit:null}),null);
+  assert.equal(expectedBareCrateReceipt({...proof,depositAgreement:undefined}),null);
+  const wholeAgreement={pricing:"fixed",refundPolicy:"complete-set"} as const;
+  assert.throws(()=>prepareSharedDepotSale(scope,request,{...d,depositAgreement:wholeAgreement},
+    {deposit:{...deposit,agreement:wholeAgreement}},false,true,true,true,true,true),/cannot be combined/);
+});

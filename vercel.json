@@ -31,7 +31,8 @@
       "feat/checkout-extra-empties-integration": false,
       "cipher/carry-crate-ordinary-payments": false,
       "cipher/carry-crate-upgrade-rehearsal": false,
-      "cipher/custom-sale-deposit": false
+      "cipher/custom-sale-deposit": false,
+      "cipher/combined-carry-deposit": false
     }
   }
 }

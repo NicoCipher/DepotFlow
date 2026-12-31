@@ -58,6 +58,8 @@ type Props = {
   describeDepositIssue?: (result: EmptiesMatchResult) => { message: string; canOpenPrices: boolean } | null;
   refreshDepositPrices?: () => void;
   carryCrateStock?: CheckoutRuntime["bareCrates"];
+  combinedCarryDepositEnabled?: boolean;
+  newDepositTerms?: boolean;
 };
 
 function add(map: Record<string, string>, key: string, amount: number) {
@@ -69,7 +71,7 @@ function selectDefaultZero(event: { currentTarget: HTMLInputElement }) {
   if (event.currentTarget.value === "0") event.currentTarget.select();
 }
 
-export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, extraEmptiesEnabled, previewOlderEmpties, allowDepositCheckout, oweEmptiesOffer, optionalDepositOffer, quoteDepositAmount, describeDepositIssue, refreshDepositPrices, carryCrateStock }: Props) {
+export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, extraEmptiesEnabled, previewOlderEmpties, allowDepositCheckout, oweEmptiesOffer, optionalDepositOffer, quoteDepositAmount, describeDepositIssue, refreshDepositPrices, carryCrateStock, combinedCarryDepositEnabled, newDepositTerms }: Props) {
   const state = draft.emptiesV2;
   const [choice, setChoice] = useState({
     productId: "",
@@ -268,8 +270,9 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, ex
   const shortages =
     result?.lines.filter((line) => line.cratesOwed || line.bottlesOwed) ?? [];
   const crateIssues = result ? crateReturnIssues(result, catalog) : [];
+  const combinedShortage=combinedCarryDepositEnabled===true && Boolean(draft.bareCrates?.length);
   const depositBlocked =
-    Boolean(customer?.empties_deposit_required) && shortages.length > 0 && !(result && allowDepositCheckout?.(result));
+    Boolean(customer?.empties_deposit_required) && (shortages.length > 0 || combinedShortage) && !(result && allowDepositCheckout?.(result));
   const missingDepositSetup =
     depositBlocked && !describeDepositIssue && result ? depositSetupIssues(result, catalog) : [];
 
@@ -382,7 +385,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, ex
   const oweOffer = returnVerified && result ? oweEmptiesOffer?.(result) ?? null : null;
   const canEnterPayment = returnVerified && !depositBlocked;
   const requiredDeposit = Boolean(customer?.empties_deposit_required);
-  const showDepositHere = Boolean(returnVerified && result?.hasShortage &&
+  const showDepositHere = Boolean(returnVerified && (result?.hasShortage || combinedShortage) &&
     (quoteDepositAmount && requiredDeposit || (optionalDepositOffer || oweEmptiesOffer) && customer));
   const oneOffOffer = showDepositHere && !requiredDeposit && result && canEnterPayment
     ? optionalDepositOffer?.(result) ?? null : null;
@@ -392,7 +395,11 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, ex
     ? requiredDeposit ? quoteDepositAmount?.(result) ?? null : oneOffOffer?.amount ?? null : null;
   const startPayment = (choice?: string, oweKey?: string) => {
     if (result && (oweKey ? oweKey === oweOffer : canEnterPayment))
-      update({ ...paymentStepAfterEmpties(draft, result), optionalDepositKey: choice, oweEmptiesKey: oweKey });
+      update({ ...paymentStepAfterEmpties(draft, result), optionalDepositKey: choice, oweEmptiesKey: oweKey,
+        ...(combinedShortage||newDepositTerms?{depositAgreement:!oweKey&&(requiredDeposit||choice)&&(result.hasShortage||combinedShortage)
+          ? (combinedShortage && draft.depositAgreement ? {...draft.depositAgreement,refundPolicy:"per-piece"} :
+             draft.depositAgreement===undefined ? {pricing:"fixed",refundPolicy:"per-piece"} : draft.depositAgreement)
+          : undefined}:{}) });
   };
 
   const depositPanel = showDepositHere ? (
@@ -403,7 +410,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, ex
             </div>
             {depositAmount !== null ? (
               <>
-                <p className="mt-1 text-xs">Separate from the drinks bill. Return the deposit when the missing empties come back.</p>
+                <p className="mt-1 text-xs">Not part of the drinks bill.</p>
                 <button type="button" onClick={() => startPayment(oneOffOffer?.selectionKey)} className="primary mt-2 min-h-11 w-full">
                   Continue with deposit
                 </button>
@@ -544,12 +551,12 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, ex
         <CheckoutBareCratePicker purpose="carry" stock={carryCrateStock}
           selected={draft.bareCrates} onChange={bareCrates=>update({bareCrates})}/>
         {!!draft.bareCrates?.length && <p role="status" className="text-sm font-semibold">
-          Carry crates owed: {draft.bareCrates.reduce((sum,row)=>sum+row.quantity,0)}.
+          Crates the customer owes: {draft.bareCrates.reduce((sum,row)=>sum+row.quantity,0)}.
         </p>}
         {(draft.bareCrates !== undefined || draft.issuedCrate !== undefined) &&
           (rawUnmatchedCrateTypes.length > 0 || rawUnmatchedBottleTypes.length > 0 || (draft.extraEmpties?.length ?? 0) > 0) && (
           <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm font-medium text-amber-950">
-            Outgoing carry crates and extra or earlier empty returns can’t be saved on the same sale yet. Remove the carry crate to handle the extra return here, or leave the extra return out and record it on the customer page.
+            You can’t record a crate taken and an old empty returned in one sale yet. Record the old return on the customer page.
           </p>
         )}
       </div>}

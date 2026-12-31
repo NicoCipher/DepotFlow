@@ -158,3 +158,10 @@ export async function readDepotDepositAgreementAvailability(client:SupabaseClien
     return !error&&data===true;
   } catch { return false; }
 }
+
+/** Computed from the existing owner checkout and deposit availability.
+ * An older schema returns false; no new owner setting is required. */
+export async function readCombinedCarryDepositAvailability(supabase:SupabaseClient,businessId:string) {
+  const {data,error}=await supabase.rpc("owner_combined_carry_deposit_checkout_available",{p_business_id:businessId});
+  return !error && data===true;
+}

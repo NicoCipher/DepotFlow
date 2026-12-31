@@ -37,6 +37,7 @@ export type CheckoutRuntime = {
   issuedCrates?: (IssuedCrateSelection & {name:string})[];
   bareCrates?: (IssuedCrateSelection & {name:string})[];
   ordinaryBareCratesEnabled?: boolean;
+  combinedCarryDepositEnabled?: boolean;
   requireIssuedCrateForRehearsal?: boolean;
   /** Current exact checkout is available only in the isolated rehearsal. */
   exactPricing?: boolean;
