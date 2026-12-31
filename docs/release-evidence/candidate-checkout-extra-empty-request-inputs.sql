@@ -18,7 +18,7 @@ before update or delete on private.checkout_extra_empty_request_inputs for each 
 execute function private.reject_checkout_extra_empty_receipt_edit();
 
 create function private.require_checkout_extra_empty_input_sale()
-returns trigger language plpgsql set search_path=''
+returns trigger language plpgsql security definer set search_path=''
 as $require$
 begin
   if not exists(select 1 from public.sales s where s.business_id=new.business_id

@@ -143,15 +143,12 @@ export async function checkExtraEmptiesPhone({
 
     // Intercept & drop the save response AFTER the server commits HTTP 200.
     let dropped = false;
-    let saveResponseBody = "";
     const atSale = url => url.pathname === route;
     await phone.route(atSale, async intercepted => {
       const req = intercepted.request();
       if (dropped || req.method() !== "POST" || !req.headers()["next-action"]) return intercepted.continue();
       dropped = true;
-      const resp = await intercepted.fetch();
-      assert.equal(resp.status(), 200);
-      saveResponseBody = await resp.text();
+      assert.equal((await intercepted.fetch()).status(), 200);
       await intercepted.abort();
     });
     const failed = phone.waitForEvent("requestfailed", {
@@ -164,64 +161,7 @@ export async function checkExtraEmptiesPhone({
     // Recover strictly via Check Sale and open the saved receipt.
     await form.getByRole("region", { name: "Check interrupted sale", exact: true })
       .getByRole("button", { name: "Check Sale", exact: true }).click();
-    try {
-      await form.getByRole("heading", { name: "Sale already recorded", exact: true }).waitFor({ timeout: 10000 });
-    } catch (cause) {
-      const ui = await phone.evaluate(() => {
-        const region = document.querySelector('[aria-label="Original depot checkout"]');
-        return { text: region?.textContent?.slice(0, 1200) };
-      });
-      const dbState = sql(`select json_build_object(
-        'sales', (select count(*) from public.sales where business_id='${second}' and customer_id='${buyer}'),
-        'inputs', (select coalesce(json_agg(json_build_object('requestId', request_id, 'terms', terms)), '[]'::json) from private.checkout_extra_empty_request_inputs where business_id='${second}'),
-        'lines', (select coalesce(json_agg(row_to_json(r)), '[]'::json) from private.checkout_extra_empty_receipt_lines r where r.business_id='${second}'),
-        'crateOwed', (select quantity from public.crate_obligations where business_id='${second}' and customer_id='${buyer}' and crate_type_id='${nbCrate}')
-      )`);
-      const gates = sql(`select json_build_object(
-        'legacy', (select enabled from private.legacy_write_scope_gate limit 1),
-        'salesGate', (select enabled from private.business_sales_gate where singleton),
-        'payGate', (select enabled from private.business_customer_payment_gate where singleton),
-        'fullPilot', (select row_to_json(p) from private.full_checkout_pilot p where singleton),
-        'extraPilot', (select row_to_json(p) from private.checkout_extra_empty_pilot p where singleton),
-        'additional', (select coalesce(json_agg(row_to_json(a)), '[]'::json) from private.additional_depot_checkout a),
-        'buyer', (select row_to_json(c) from public.customers c where id='${buyer}')
-      )`);
-      const probeLine = {
-        productId: castleDrink,
-        quantity: { crates: 0, fraction: 0, bottles: 2 },
-        cratesTaken: 0,
-        returnedCrates: 0,
-        returnedBottles: 0,
-        expected: {
-          full: 12000,
-          half: null,
-          quarter: null,
-          bottle: 1000,
-          size: 12,
-          crate: castleCrate,
-          returnable: true,
-          bottleType: "Castle Lite bottle",
-          stock: 12,
-        },
-      };
-      const probe = await secondOwner.rpc("save_business_sale_with_extra_empties", {
-        p_business_id: second,
-        p_customer_id: buyer,
-        p_request_id: "a7300000-0000-4000-9000-00000000e199",
-        p_business_date: "2026-12-31",
-        p_paid: 2000,
-        p_payment_method: "mixed",
-        p_lines: [probeLine],
-        p_reviewed: {
-          currentReturns: { crates: [], bottles: [] },
-          held: [{ kind: "bottle", type: "Goldberg 60cl", disposition: "hold", quantity: 2 }],
-          credits: [{ kind: "crate", type: nbCrate, quantity: 1, expectedOutstanding: 1 }],
-        },
-        p_tenders: [{ method: "cash", amount: 700 }, { method: "transfer", amount: 1300 }],
-      });
-      console.error("SAVE_RECOVERY_DIAG:", JSON.stringify({ saveResponseBody: saveResponseBody.slice(0, 2000), ui, dbState, gates, probe }, null, 2));
-      throw cause;
-    }
+    await form.getByRole("heading", { name: "Sale already recorded", exact: true }).waitFor();
     await form.getByRole("link", { name: "View original receipt", exact: true }).click();
 
     const receiptRegion = phone.getByRole("region", { name: "Extra empties returned", exact: true });

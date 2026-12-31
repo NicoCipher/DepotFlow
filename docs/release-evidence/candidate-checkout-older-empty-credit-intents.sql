@@ -19,7 +19,7 @@ alter table private.checkout_older_empty_credit_intents enable row level securit
 revoke all on private.checkout_older_empty_credit_intents from public,anon,authenticated,service_role;
 
 create function private.require_checkout_older_empty_credit_receipt()
-returns trigger language plpgsql set search_path=''
+returns trigger language plpgsql security definer set search_path=''
 as $guard$
 declare
   v_sale uuid;

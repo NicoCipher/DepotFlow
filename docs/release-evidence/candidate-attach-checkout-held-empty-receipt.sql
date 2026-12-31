@@ -115,7 +115,7 @@ revoke all on function private.assert_checkout_extra_empty_receipt(
   private.checkout_extra_empty_request_inputs,uuid) from public,anon,authenticated,service_role;
 
 create or replace function private.require_checkout_extra_empty_input_sale()
-returns trigger language plpgsql set search_path=''
+returns trigger language plpgsql security definer set search_path=''
 as $require$
 declare
   v_sale uuid;
