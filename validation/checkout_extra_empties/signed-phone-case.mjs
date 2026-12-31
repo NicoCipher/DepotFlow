@@ -177,7 +177,31 @@ export async function checkExtraEmptiesPhone({
         'lines', (select coalesce(json_agg(row_to_json(r)), '[]'::json) from private.checkout_extra_empty_receipt_lines r where r.business_id='${second}'),
         'crateOwed', (select quantity from public.crate_obligations where business_id='${second}' and customer_id='${buyer}' and crate_type_id='${nbCrate}')
       )`);
-      console.error("SAVE_RECOVERY_DIAG:", JSON.stringify({ saveResponseBody: saveResponseBody.slice(0, 2000), ui, dbState }, null, 2));
+      const gates = sql(`select json_build_object(
+        'legacy', (select enabled from private.legacy_write_scope_gate limit 1),
+        'salesGate', (select enabled from private.business_sales_gate where singleton),
+        'payGate', (select enabled from private.business_customer_payment_gate where singleton),
+        'fullPilot', (select row_to_json(p) from private.full_checkout_pilot p where singleton),
+        'extraPilot', (select row_to_json(p) from private.checkout_extra_empty_pilot p where singleton),
+        'additional', (select coalesce(json_agg(row_to_json(a)), '[]'::json) from private.additional_depot_checkout a),
+        'buyer', (select row_to_json(c) from public.customers c where id='${buyer}')
+      )`);
+      const probe = await secondOwner.rpc("save_business_sale_with_extra_empties", {
+        p_business_id: second,
+        p_customer_id: buyer,
+        p_request_id: "a7300000-0000-4000-9000-00000000e199",
+        p_business_date: "2026-12-31",
+        p_paid: 2000,
+        p_payment_method: "mixed",
+        p_lines: [],
+        p_reviewed: {
+          currentReturns: { crates: [], bottles: [] },
+          held: [{ kind: "bottle", type: "Goldberg 60cl", disposition: "hold", quantity: 2 }],
+          credits: [{ kind: "crate", type: nbCrate, quantity: 1, expectedOutstanding: 1 }],
+        },
+        p_tenders: [{ method: "cash", amount: 700 }, { method: "transfer", amount: 1300 }],
+      });
+      console.error("SAVE_RECOVERY_DIAG:", JSON.stringify({ saveResponseBody: saveResponseBody.slice(0, 2000), ui, dbState, gates, probe }, null, 2));
       throw cause;
     }
     await form.getByRole("link", { name: "View original receipt", exact: true }).click();
