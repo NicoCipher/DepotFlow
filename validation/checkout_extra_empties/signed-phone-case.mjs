@@ -135,11 +135,67 @@ export async function checkExtraEmptiesPhone({
       await form.getByLabel(method + " received (₦)", { exact: true }).fill(String(amount));
     }
 
-    await form.getByRole("button", { name: /^Review · Collect ₦2,000$/ }).click();
+    const reviewButton = form.getByRole("button", { name: /^Review · Collect ₦2,000$/ });
+    await reviewButton.waitFor();
+    // Reopen two incompatible drafts in the disposable browser. These model
+    // a resumed/older draft after independent outgoing and incoming choices;
+    // not a second writer or a real sale. Neither path may discard a choice.
+    const readStored = () => phone.evaluate(depot => {
+      const key = Object.keys(localStorage).find(value => value.startsWith("depotflow:depot-sale-drafts:v1:") && value.endsWith(":" + depot));
+      if (!key) throw new Error("Expected a stored synthetic checkout draft");
+      return { key, raw: localStorage.getItem(key) };
+    }, second);
+    const restoreStored = async (snapshot, patch) => {
+      await phone.evaluate(({ snapshot, patch }) => {
+        const state = JSON.parse(snapshot.raw);
+        if (patch) Object.assign(state.active.draft, patch);
+        localStorage.setItem(snapshot.key, JSON.stringify(state));
+      }, { snapshot, patch });
+      await phone.reload();
+    };
+    const originalPayment = await readStored();
+    const originalState = JSON.parse(originalPayment.raw);
+    assert.equal(originalState.active.draft.step, "payment");
+    const incoming = originalState.active.draft.extraEmpties;
+    assert.equal(incoming.length, 1);
+    const incompatibleChoices = [
+      { issuedCrate: { crateTypeId: castleCrate, pocketCount: 12, family: "International Breweries", observedStock: 2,
+        cashReceived: "900", transferReceived: "1300", changeStillOwed: true, emptiesKey: '["owe-empties-this-sale-v1","synthetic"]' } },
+      { bareCrates: [{ crateTypeId: castleCrate, pocketCount: 12, family: "International Breweries", observedAvailable: 2, quantity: 1 }] },
+    ];
+    for (const patch of incompatibleChoices) {
+      await restoreStored(originalPayment, patch);
+      const checkChoices = form.getByRole("button", { name: "Check crate and return choices", exact: true });
+      await checkChoices.waitFor();
+      await checkChoices.click();
+      await checkChoices.waitFor();
+      const blocked = JSON.parse((await readStored()).raw);
+      assert.equal(blocked.active.draft.step, "payment");
+      assert.deepEqual(blocked.active.draft.extraEmpties, incoming);
+      for (const [key, value] of Object.entries(patch)) assert.deepEqual(blocked.active.draft[key], value);
+      assert.equal(Number(sql(`select count(*) from public.sales where business_id='${second}'`)), beforeSales);
+    }
+    await restoreStored(originalPayment, null);
+    await reviewButton.click();
     const extraReview = form.getByRole("region", { name: "Extra empties on this sale", exact: true });
     await extraReview.getByText("1 Walnik NB 12 empty crate → applied to earlier debt", { exact: true }).waitFor();
     await form.getByText(/Castle Lite · 2 Goldberg 60cl empty bottles: held for customer/).waitFor();
+    const originalReview = await readStored();
+    assert.equal(JSON.parse(originalReview.raw).active.draft.step, "review");
+    for (const patch of incompatibleChoices) {
+      await restoreStored(originalReview, patch);
+      const conflict = form.locator("#sale-extra-empties-combination-issue");
+      await conflict.waitFor();
+      await conflict.getByRole("button", { name: "Edit outgoing crate", exact: true }).waitFor();
+      assert.equal(await form.getByRole("button", { name: "Continue to save", exact: true }).isDisabled(), true);
+      const blocked = JSON.parse((await readStored()).raw);
+      assert.deepEqual(blocked.active.draft.extraEmpties, incoming);
+      for (const [key, value] of Object.entries(patch)) assert.deepEqual(blocked.active.draft[key], value);
+      assert.equal(Number(sql(`select count(*) from public.sales where business_id='${second}'`)), beforeSales);
+    }
+    await restoreStored(originalReview, null);
     await form.getByRole("button", { name: "Continue to save", exact: true }).click();
+    console.log("PASS: conflicting outgoing and incoming choices remain intact and cannot advance or save from a restored phone draft.");
 
     // Intercept & drop the save response AFTER the server commits HTTP 200.
     let dropped = false;

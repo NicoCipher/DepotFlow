@@ -14,6 +14,19 @@ export type CheckoutExtraEmptyDecision = {
   expectedOutstanding?: number;
 };
 
+/** Match the existing extra-returns writer boundary before Review or Save.
+ * An explicit outgoing choice (including a damaged restored marker) must not
+ * be silently discarded. This does not change or authorize either writer. */
+export function checkoutExtraEmptiesCombinationIssue(
+  draft: Pick<SaleDraft, "extraEmpties" | "bareCrates" | "issuedCrate">,
+): { message: string; target: "sale-bare-crates" | "sale-issued-extra-crate" } | null {
+  if (!(draft.extraEmpties?.length) || (draft.bareCrates === undefined && draft.issuedCrate === undefined)) return null;
+  return {
+    message: "Outgoing carry crates and extra or earlier empty returns can’t be saved together yet. Check both choices before continuing.",
+    target: draft.issuedCrate !== undefined ? "sale-issued-extra-crate" : "sale-bare-crates",
+  };
+}
+
 export type CheckoutExtraEmptyBalance = {
   depotId: string;
   customerId: string;

@@ -129,3 +129,28 @@ test("returned cash is reduced only inside the exact Payment-to-Review transitio
       state.active!.id, incompatible, ready, crypto.randomUUID()), /check the cash received/i);
   }
 });
+
+
+test("Review refuses changed older-return and legacy outgoing-crate intent, including exact incompatible choices", () => {
+  const extraEmpties = [{ kind: "crate" as const, type: "44444444-4444-4444-8444-444444444444", quantity: 1,
+    disposition: "older_debt" as const, expectedOutstanding: 1 }];
+  const issuedCrate = { crateTypeId: "44444444-4444-4444-8444-444444444444", pocketCount: 12, family: "NB",
+    observedStock: 2, cashReceived: "1800", transferReceived: "100", changeStillOwed: true as const,
+    emptiesKey: '["owe-empties-this-sale-v1","test"]' };
+  const id = state.active!.id;
+  for (const patch of [{ extraEmpties }, { issuedCrate }, { issuedCrate: null }]) {
+    const changed = { ...state, active: { ...state.active!, draft: { ...draft, ...patch } } };
+    assert.throws(() => transitionSaleToReview(changed, id, draft, reviewed, crypto.randomUUID()), /sale changed/i);
+    assert.equal(changed.active.draft.step, "payment");
+  }
+  for (const incoming of [extraEmpties, [{ ...extraEmpties[0], disposition: "hold" as const, expectedOutstanding: undefined }]]) {
+    const incompatible = { ...draft, extraEmpties: incoming, issuedCrate };
+    const current = { ...state, active: { ...state.active!, draft: incompatible } };
+    assert.throws(() => transitionSaleToReview(current, id, incompatible, reviewed, crypto.randomUUID()), /can’t be saved together/i);
+    assert.deepEqual(current.active.draft.extraEmpties, incoming);
+  }
+  const incomingOnly = { ...draft, extraEmpties };
+  const allowed = transitionSaleToReview({ ...state, active: { ...state.active!, draft: incomingOnly } }, id, incomingOnly, reviewed, crypto.randomUUID());
+  assert.deepEqual(allowed.active?.draft.extraEmpties, extraEmpties);
+  assert.equal(allowed.active?.draft.step, "review");
+});

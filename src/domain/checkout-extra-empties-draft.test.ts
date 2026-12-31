@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  checkoutExtraEmptiesCombinationIssue,
   eligibleOlderCreditUnits,
   extraEmptiesReceiptMatchesExpected,
   formatExtraEmptyDecision,
@@ -20,6 +21,25 @@ const depotId = id("11");
 const customerId = id("12");
 const nb = id("21");
 const ib = id("22");
+
+test("outgoing crate and incoming extra-return conflicts block either writer without dropping choices", () => {
+  const incoming = [{ kind: "crate" as const, type: nb, quantity: 1,
+    disposition: "older_debt" as const, expectedOutstanding: 1 }];
+  const outgoing = [{ crateTypeId: ib, quantity: 1, pocketCount: 12, family: "IB", observedAvailable: 2 }];
+  const issued = { crateTypeId: ib, pocketCount: 12, family: "IB", observedStock: 2,
+    cashReceived: "1200", transferReceived: "1000", changeStillOwed: true as const,
+    emptiesKey: '["owe-empties-this-sale-v1","test"]' };
+  const draft = { extraEmpties: incoming, issuedCrate: issued };
+  const before = JSON.stringify(draft);
+  assert.equal(checkoutExtraEmptiesCombinationIssue(draft)?.target, "sale-issued-extra-crate");
+  assert.equal(JSON.stringify(draft), before);
+  assert.equal(checkoutExtraEmptiesCombinationIssue({ extraEmpties: incoming, bareCrates: outgoing })?.target, "sale-bare-crates");
+  assert.equal(checkoutExtraEmptiesCombinationIssue({ extraEmpties: incoming, issuedCrate: null })?.target, "sale-issued-extra-crate");
+  assert.equal(checkoutExtraEmptiesCombinationIssue({ extraEmpties: incoming, bareCrates: null })?.target, "sale-bare-crates");
+  assert.equal(checkoutExtraEmptiesCombinationIssue({ extraEmpties: incoming }), null);
+  assert.equal(checkoutExtraEmptiesCombinationIssue({ extraEmpties: [], bareCrates: outgoing }), null);
+  assert.equal(checkoutExtraEmptiesCombinationIssue({ issuedCrate: issued }), null);
+});
 
 test("readDraftExtraEmpties distinguishes absent, empty, valid, and damaged entries", () => {
   assert.equal(readDraftExtraEmpties(undefined), undefined);
