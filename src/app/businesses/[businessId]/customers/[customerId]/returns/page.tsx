@@ -8,6 +8,7 @@ import { parseCustomerRefundsDue } from "@/domain/customer-refunds-due";
 import { CustomerIcon } from "@/components/customer-icon";
 import { isUuid } from "@/domain/ids";
 import { parseDepositReturnReceipts } from "@/domain/deposit-return-receipts";
+import { receiptRowKey } from "@/domain/guided-deposit-return";
 import { createClient } from "@/lib/supabase/server";
 
 const kind = { "complete-set": "Full crate", "bare-crate": "Crate only", "loose-bottle": "Loose bottle" } as const;
@@ -75,11 +76,11 @@ export default async function CustomerReturnsPage({params,searchParams}:{
       {receipts.items.map(row=>{
         const refundDue=row.creditEarned-row.payoutRecorded;
         const stillOwed=row.cratesStillOwed>0||row.bottlesStillOwed>0;
-        return <li key={`${row.saleId}:${row.productId}:${row.kind}`}
+        return <li key={receiptRowKey(row)}
           className="min-w-0 rounded-2xl border border-[var(--rule)] bg-[var(--surface)] p-4 sm:p-5">
           <p className="text-xs font-semibold text-[var(--review-muted)]">{date(row.saleDate)}</p>
           <h2 className="mt-1 break-words font-extrabold">{row.productName}</h2>
-          <p className="text-sm text-[var(--review-muted)]">{kind[row.kind]} · {naira(row.unitAmount)} original deposit per {row.kind==="complete-set"?"set":row.kind==="bare-crate"?"crate":"bottle"}</p>
+          <p className="text-sm text-[var(--review-muted)]">{row.origin==="carry-crate"?"Carry crate":kind[row.kind]} · {row.customAmount!==undefined ? `${naira(row.customAmount)} original deposit total` : `${naira(row.unitAmount)} original deposit per ${row.kind==="complete-set"?"set":row.kind==="bare-crate"?"crate":"bottle"}`}</p>
           <dl className="mt-3 grid grid-cols-2 gap-3 rounded-xl bg-[var(--surface-soft)] p-3">
             <div><dt className="text-xs font-semibold">Crates still owed</dt><dd className="font-extrabold tabular-nums">{row.cratesStillOwed}</dd></div>
             <div><dt className="text-xs font-semibold">Bottles still owed</dt><dd className="font-extrabold tabular-nums">{row.bottlesStillOwed}</dd></div>

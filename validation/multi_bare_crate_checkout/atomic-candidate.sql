@@ -67,6 +67,20 @@ begin
   return normalized;
 end $$;
 
+-- Disposable candidate: ordinary payments use the actual saved payment method
+-- and paid total, never synthetic split tenders. The original split evidence
+-- remains exact. No new payment, stock, or authorization is produced here.
+create function private.checkout_bare_crate_paid_terms(p_payload jsonb,p_paid integer)
+returns jsonb language sql immutable set search_path='' as $$
+  select case
+    when p_payload ? 'splitTenders' then p_payload->'splitTenders'
+    when p_paid=0 and p_payload->>'paymentMethod'='not_recorded' then '[]'::jsonb
+    when p_paid>0 and p_payload->>'paymentMethod' in ('cash','transfer','pos')
+      then jsonb_build_array(jsonb_build_object('method',p_payload->>'paymentMethod','amount',p_paid))
+    else null end;
+$$;
+revoke all on function private.checkout_bare_crate_paid_terms(jsonb,integer) from public,anon,authenticated,service_role;
+
 -- The future exact guard may call this predicate only for permitted unchanged
 -- identities. No global inventory write privilege or session switch.
 create function private.is_exact_checkout_bare_crate_delta(
@@ -81,7 +95,7 @@ create function private.is_exact_checkout_bare_crate_delta(
     join public.crate_types c on c.id=l.crate_type_id and c.business_id=b.business_id and not c.is_legacy
     where a.tx=pg_catalog.txid_current() and b.business_id=p_depot and a.crate_type_id=p_crate_type
       and b.actor_id=auth.uid() and private.business_sale_write_allowed(p_depot,auth.uid())
-      and s.request_payload->'splitTenders'=b.tenders
+      and private.checkout_bare_crate_paid_terms(s.request_payload,s.paid_amount)=b.tenders
       and coalesce(s.request_payload->>'emptySettlement'='owe-this-sale',false)=b.owes_empties
       and b.selection @> jsonb_build_array(jsonb_build_object('crateTypeId',c.id,'family',c.empty_family,
           'pocketCount',c.pocket_count,'observedAvailable',l.stock_reviewed,'quantity',l.quantity))
@@ -100,10 +114,10 @@ returns boolean language sql stable set search_path = '' as $$
   from private.checkout_bare_crate_lines where sale_id=p_sale_id;
 $$;
 
-create function private.save_checkout_split_with_bare_crates(
+create function private.save_checkout_with_bare_crates_test_only(
   p_business_id uuid,p_request_id uuid,p_customer_id uuid,p_business_date date,
   p_paid numeric,p_lines jsonb,p_returned_crates jsonb,p_returned_bottles jsonb,
-  p_tenders jsonb,p_selection jsonb,p_owes_empties boolean
+  p_tenders jsonb,p_selection jsonb,p_owes_empties boolean,p_ordinary_method text
 ) returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 declare
   actor uuid:=auth.uid(); selection jsonb; existing private.checkout_bare_crate_receipts%rowtype;
@@ -128,27 +142,56 @@ begin
   elsif exists(select from public.sales where business_id=p_business_id and request_id=p_request_id)
   then raise exception 'A saved sale cannot have crates added later.' using errcode='40001'; end if;
 
-  if p_owes_empties then
-    result:=public.save_business_split_sale_with_empties_owed(
-      p_business_id,p_request_id,p_customer_id,p_business_date,p_paid,p_lines,p_returned_crates,p_returned_bottles,p_tenders);
+  if p_ordinary_method is null then
+    if p_owes_empties then
+      result:=public.save_business_split_sale_with_empties_owed(
+        p_business_id,p_request_id,p_customer_id,p_business_date,p_paid,p_lines,p_returned_crates,p_returned_bottles,p_tenders);
+    else
+      result:=public.save_business_split_sale(
+        p_business_id,p_request_id,p_customer_id,p_business_date,p_paid,p_lines,p_returned_crates,p_returned_bottles,p_tenders,null,null,null);
+    end if;
   else
-    result:=public.save_business_split_sale(
-      p_business_id,p_request_id,p_customer_id,p_business_date,p_paid,p_lines,p_returned_crates,p_returned_bottles,p_tenders,null,null,null);
+    -- Initial ordinary carry-crate scope is named customers without a required
+    -- deposit. This does not override deposit rules or combine old-debt payments.
+    perform 1 from public.customers c where c.id=p_customer_id and c.business_id=p_business_id
+      and c.empties_deposit_required is false for share;
+    if not found then raise exception 'Carry crates with a required deposit need separate review.' using errcode='22023'; end if;
+    if jsonb_typeof(p_lines) is distinct from 'array' or not exists (
+      select from jsonb_array_elements(p_lines) line
+      where coalesce(line#>>'{quantity,bottles}','0') ~ '^[1-9][0-9]*$'
+        or coalesce(line#>>'{quantity,fraction}','0') ~ '^[123]$'
+        or coalesce(line#>>'{quantity,eighths}','0') ~ '^[1357]$'
+    ) then raise exception 'Review extra carry crates after changing the drinks to whole crates.' using errcode='22023'; end if;
+    if p_tenders is not null or p_paid is null or p_paid<0
+      or (p_paid=0 and p_ordinary_method<>'not_recorded')
+      or (p_paid>0 and p_ordinary_method not in ('cash','transfer','pos'))
+    then raise exception 'Review the actual payment.' using errcode='22023'; end if;
+    if p_owes_empties then
+      result:=public.save_business_sale_with_empties_owed(
+        p_business_id,p_request_id,p_customer_id,p_business_date,p_paid,p_ordinary_method,p_lines,p_returned_crates,p_returned_bottles);
+    else
+      result:=public.save_business_sale_v2(
+        p_business_id,p_request_id,p_customer_id,p_business_date,p_paid,p_ordinary_method,p_lines,p_returned_crates,p_returned_bottles);
+    end if;
   end if;
   saved_id:=(result->>'id')::uuid;
-  normalized_tenders:=result->'tenders';
-  if saved_id is null or jsonb_typeof(normalized_tenders) is distinct from 'array' or not exists(
-    select from public.sales s where s.id=saved_id and s.business_id=p_business_id
+  select private.checkout_bare_crate_paid_terms(s.request_payload,s.paid_amount)
+    into normalized_tenders from public.sales s
+    where s.id=saved_id and s.business_id=p_business_id
       and s.request_id=p_request_id and s.customer_id=p_customer_id and s.receipt_status='valid'
-      and s.total_amount=p_paid and s.paid_amount=p_paid
-      and s.request_payload->'splitTenders'=normalized_tenders
-      and coalesce(s.request_payload->>'emptySettlement'='owe-this-sale',false)=p_owes_empties)
+      and s.paid_amount=p_paid
+      and coalesce(s.request_payload->>'emptySettlement'='owe-this-sale',false)=p_owes_empties
+      and ((p_ordinary_method is null and s.total_amount=p_paid
+        and s.request_payload->'splitTenders'=result->'tenders')
+        or (p_ordinary_method is not null and not (s.request_payload ? 'splitTenders')
+          and s.request_payload->>'paymentMethod'=p_ordinary_method));
+  if saved_id is null or jsonb_typeof(normalized_tenders) is distinct from 'array'
   then raise exception 'The sale receipt could not be verified.' using errcode='40001'; end if;
   if existing.sale_id is not null then
     if existing.sale_id<>saved_id or existing.tenders is distinct from normalized_tenders
       or private.checkout_bare_crate_receipt_complete(saved_id,selection) is not true
     then raise exception 'The crate receipt could not be verified.' using errcode='40001'; end if;
-    return result||jsonb_build_object('extraEmptyCrates',selection);
+    return result||jsonb_build_object('extraEmptyCrates',selection,'tenders',normalized_tenders);
   end if;
 
   insert into private.checkout_bare_crate_receipts
@@ -197,18 +240,34 @@ begin
     end if;
     delete from private.checkout_bare_crate_attempts where tx=pg_catalog.txid_current() and crate_type_id=crate_id;
   end loop;
-  return result||jsonb_build_object('extraEmptyCrates',selection);
+  return result||jsonb_build_object('extraEmptyCrates',selection,'tenders',normalized_tenders);
 end $$;
+-- Original split signature remains unchanged. The ordinary writer is a private
+-- disposable-only seam and has no added public grant or deployment path.
+create function private.save_checkout_split_with_bare_crates(
+  p_business_id uuid,p_request_id uuid,p_customer_id uuid,p_business_date date,
+  p_paid numeric,p_lines jsonb,p_returned_crates jsonb,p_returned_bottles jsonb,
+  p_tenders jsonb,p_selection jsonb,p_owes_empties boolean
+) returns jsonb language sql volatile security definer set search_path='' as $$
+  select private.save_checkout_with_bare_crates_test_only(p_business_id,p_request_id,p_customer_id,p_business_date,
+    p_paid,p_lines,p_returned_crates,p_returned_bottles,p_tenders,p_selection,p_owes_empties,null)
+$$;
+revoke all on function private.save_checkout_with_bare_crates_test_only(uuid,uuid,uuid,date,numeric,jsonb,jsonb,jsonb,jsonb,jsonb,boolean,text)
+  from public,anon,authenticated,service_role;
 -- Read-only recovery delegates authorization and lost-reply lookup to the
 -- normal sale reader, then requires the complete matching bare-crate receipt.
 create function private.check_checkout_split_with_bare_crates(p_business_id uuid,p_request_id uuid)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 declare state jsonb; receipt private.checkout_bare_crate_receipts%rowtype;
 begin
-  if private.business_sale_write_allowed(p_business_id,auth.uid()) is not true then
+  -- Recovery is read-only. Reuse the ordinary authorized receipt reader,
+  -- which locks active owner membership and supports retrieval while paused.
+  -- An unauthorized request still has no receipt or details.
+  begin
+    state:=public.check_business_sale_request(p_business_id,p_request_id,false);
+  exception when insufficient_privilege then
     return jsonb_build_object('status','unknown');
-  end if;
-  state:=public.check_business_sale_request(p_business_id,p_request_id,false);
+  end;
   if state->>'status' is distinct from 'saved' then
     return jsonb_build_object('status','unknown');
   end if;
@@ -217,9 +276,14 @@ begin
     and s.customer_id=b.customer_id and s.request_id=b.request_id and s.receipt_status='valid'
   where b.business_id=p_business_id and b.request_id=p_request_id
     and b.sale_id=(state->>'saleId')::uuid
-    and s.request_payload->'splitTenders'=b.tenders
+    and private.checkout_bare_crate_paid_terms(s.request_payload,s.paid_amount)=b.tenders
     and coalesce(s.request_payload->>'emptySettlement'='owe-this-sale',false)=b.owes_empties;
   if not found or private.checkout_bare_crate_receipt_complete(receipt.sale_id,receipt.selection) is not true then
+    if exists(select from private.checkout_bare_crate_receipts b
+      where b.business_id=p_business_id and b.request_id=p_request_id
+       and b.sale_id=(state->>'saleId')::uuid) then
+      return jsonb_build_object('status','unavailable','saleId',state->>'saleId');
+    end if;
     return jsonb_build_object('status','unknown');
   end if;
   return jsonb_build_object('status','saved','saleId',receipt.sale_id,

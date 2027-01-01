@@ -4,6 +4,10 @@ on:
     paths:
       - ".github/workflows/rehearse-signed-crate-count.yml"
       - "validation/empty-crate-count/**"
+      - "docs/release-evidence/candidate-close-business-empty-crate-count.sql"
+      - "docs/release-evidence/candidate-customer-empty-intake.sql"
+      - "docs/release-evidence/candidate-fix-empty-intake-grouping.sql"
+      - "docs/release-evidence/candidate-customer-return-v2.sql"
 permissions:
   contents: read
 
@@ -25,6 +29,8 @@ jobs:
           node-version: 22
       - name: Install application dependencies
         run: npm ci
+      - name: Verify exact pending and physical count contracts
+        run: node --experimental-strip-types --test validation/empty-crate-count/*.test.ts
       - name: Prepare isolated Supabase project with repository migrations
         shell: bash
         run: |

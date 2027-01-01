@@ -32,7 +32,7 @@ begin
 
  saved:=private.owner_depot_deposit_terms(p_business_id);
  if p_expected_revision is distinct from (saved->>'revision')::bigint then
-   raise exception 'Deposit prices changed' using errcode='40001';
+   raise exception 'Deposit prices changed' using errcode='PT409';
  end if;
  if ((p_full_crate_amount is not null and p_full_crate_amount<=0) or
      (p_crate_only_amount is not null and p_crate_only_amount<=0) or

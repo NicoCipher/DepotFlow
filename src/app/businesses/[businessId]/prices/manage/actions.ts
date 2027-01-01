@@ -53,7 +53,7 @@ async function saveScopedSellingPrice(unit: "crate" | "bottle", businessId: stri
     p_expected_revision: revision || null, p_price: nextPrice,
   });
   if (error?.code === "42501") notFound();
-  if (error?.code === "40001") return finish("stale");
+  if (error?.code === "40001" || error?.code === "PT409") return finish("stale");
   if (error?.code === "22023") return finish("invalid");
   if (error) return finish("unknown");
   const base = "/businesses/" + businessId;

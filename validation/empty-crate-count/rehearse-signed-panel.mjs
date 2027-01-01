@@ -14,7 +14,7 @@ assert.equal(env.DB_URL,db);assert.equal(env.API_URL,api);assert.equal(env.NEXT_
 const sql=str=>execFileSync("psql",[db,"-X","-At","-v","ON_ERROR_STOP=1","-c",str],{encoding:"utf8",timeout:30000}).trim();
 assert.match(sql("show server_version"),/^17\./);
 const depot="89c00000-0000-4000-9000-000000000021",other="89c00000-0000-4000-9000-000000000022";
-const crate="89c00000-0000-4000-9000-000000000031";
+const crate="89c00000-0000-4000-9000-000000000031",customer="89c00000-0000-4000-9000-000000000051";
 const key=env.SECRET_KEY??env.SERVICE_ROLE_KEY;
 assert.ok(key);assert.match(env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,/^sb_publishable_/);
 assert.equal(sql(`select count(*) from private.businesses where id='${depot}'`),"0");
@@ -30,10 +30,16 @@ try{
   assert.ifError(x.error);assert.match(x.data.user.id,/^[a-f0-9-]{36}$/);owners.push(x.data.user.id);
  }
 }finally{sql("update private.business_auth_signup_gate set enabled="+(signup==="t"?"true":"false")+" where singleton");}
-const candidates=["candidate-owner-count-receipt.sql","candidate-count-screen-gate.sql"].map(name=>{
+const candidates=[
+  "../../docs/release-evidence/candidate-customer-empty-intake.sql",
+  "../../docs/release-evidence/candidate-fix-empty-intake-grouping.sql",
+  "../../docs/release-evidence/candidate-customer-return-v2.sql",
+  "../../docs/release-evidence/candidate-close-business-empty-crate-count.sql",
+  "candidate-owner-count-receipt.sql","candidate-count-screen-gate.sql",
+].map(name=>{
   const s=readFileSync(new URL(name,import.meta.url),"utf8");
-  assert.match(s,/^begin;$/m);assert.match(s,/^rollback;\s*$/m);
-  return s.replace(/^begin;$/m,"").replace(/^rollback;$/m,"");
+  assert.match(s,/^begin;$/m);assert.match(s,/^(rollback|commit);\s*$/m);
+  return s.replace(/^begin;$/m,"").replace(/^(rollback|commit);$/m,"");
 });
 sql(`begin;
 ${candidates.join("\n")}
@@ -46,6 +52,12 @@ alter table public.crate_types disable trigger legacy_scope_business_write;
 insert into public.crate_types(id,name,empty_family,pocket_count,business_id)
  values('${crate}','Fixture NBL crate','NBL',12,'${depot}');
 alter table public.crate_types enable trigger legacy_scope_business_write;
+alter table public.customers disable trigger legacy_scope_business_write;
+insert into public.customers(id,business_id,name,phone,empties_deposit_required)
+ values('${customer}','${depot}','Count fixture return customer','08000000011',false);
+alter table public.customers enable trigger legacy_scope_business_write;
+insert into private.customer_return_v2_gate(business_id,enabled) values('${depot}',true);
+update private.business_bottle_count_gate set enabled=true where singleton;
 update private.business_selection_gate set enabled=true where singleton;
 update private.legacy_write_scope_gate set enabled=true where singleton;
 update private.business_crate_count_gate set enabled=true where singleton;
@@ -61,6 +73,11 @@ const attemptClosed=()=>ownerAPI.rpc("owner_count_empty_crates_from_screen",{
  p_quantity:3,p_expected_quantity:0,p_business_date:"2026-12-18",
 });
 assert.equal((await attemptClosed()).error?.code,"42501");
+const direct=await ownerAPI.rpc("count_business_empty_crates",{
+ p_business_id:depot,p_request_id:randomUUID(),p_crate_type_id:crate,
+ p_quantity:3,p_expected_quantity:0,p_business_date:"2026-12-18",
+});
+assert.equal(direct.error?.code,"42501");
 assert.equal(count(),"0");
 sql(`insert into private.empty_crate_count_screen_gate(business_id,enabled) values('${depot}',true)`);
 
@@ -96,7 +113,9 @@ try{
     dropped=true;return r.abort("failed");
   };
   await page.route(match,intercept);
-  await page.getByRole("button",{name:"Submit test count",exact:true}).click();
+  await page.getByLabel("Crates counted",{"exact":true}).fill("3");
+  await page.getByRole("button",{name:"Review count",exact:true}).click();
+  await page.getByRole("button",{name:"Save count",exact:true}).click();
   await page.getByText("Check the original count before entering another count.",{exact:true}).waitFor();
   await page.unroute(match,intercept);
   assert.equal(dropped,true);assert.equal(count(),"1");assert.equal(stock(),"3");
@@ -121,6 +140,50 @@ try{
   await receipt.getByText("This is the original receipt, not the current stock count.",{exact:true}).waitFor();
   assert.equal(count(),"2");assert.equal(stock(),"8");
   console.log("PASS: signed phone-width crate recovery after a lost reply and reauthentication; newest count untouched.");
+  sql(`update private.empty_crate_count_screen_gate set enabled=true where business_id='${depot}'`);
+  const countFromTab=(quantity,previous)=>otherTab.rpc("owner_count_empty_crates_from_screen",{
+    p_business_id:depot,p_request_id:randomUUID(),p_crate_type_id:crate,
+    p_quantity:quantity,p_expected_quantity:previous,p_business_date:businessDate,
+  });
+  assert.ifError((await countFromTab(20,8)).error);
+  const returns=()=>Number(sql(`select count(*) from private.customer_return_v2_stock_receipts where business_id='${depot}'`));
+  const returnFromTab=()=>otherTab.rpc("record_customer_return_v2",{
+    p_business_id:depot,p_customer_id:customer,p_request_id:randomUUID(),p_business_date:businessDate,
+    p_complete:[],p_bare:[{crateId:crate,quantity:1}],p_loose:[],p_bottle_credits:[],p_crate_credit:null,
+  });
+  const beforeReturns=returns();
+  await page.goto(app+route);
+  await page.getByText("Recorded count: 20",{exact:true}).waitFor();
+  await page.getByLabel("Crates counted",{exact:true}).fill("17");
+  await page.getByRole("button",{name:"Review count",exact:true}).click();
+  await page.getByText("Change 20 to 17 crates.",{exact:true}).waitFor();
+  assert.ifError((await returnFromTab()).error);
+  assert.equal(stock(),"21");assert.equal(returns(),beforeReturns+1);
+  const beforeStale=count();
+  await page.getByRole("button",{name:"Save count",exact:true}).click();
+  await page.getByText("Stock changed. This count was not saved. Refresh and count again.",{exact:true}).waitFor();
+  assert.equal(count(),beforeStale);assert.equal(stock(),"21");
+  assert.equal(sql(`select count(*) from private.business_empty_crate_count_fences where business_id='${depot}'`),"1");
+  assert.equal(await page.getByRole("button",{name:"Check count",exact:true}).count(),0);
+  await page.getByRole("button",{name:"Refresh recorded stock",exact:true}).click();
+  await page.getByText("Recorded count: 21",{exact:true}).waitFor();
+  await page.getByLabel("Crates counted",{exact:true}).fill("18");
+  await page.getByRole("button",{name:"Review count",exact:true}).click();
+  assert.ifError((await returnFromTab()).error);
+  assert.equal(stock(),"22");assert.equal(returns(),beforeReturns+2);
+  const beforeLost=count();
+  dropped=false;
+  await page.route(match,intercept);
+  await page.getByRole("button",{name:"Save count",exact:true}).click();
+  await page.getByText("Check the original count before entering another count.",{exact:true}).waitFor();
+  await page.unroute(match,intercept);
+  assert.equal(dropped,true);assert.equal(count(),beforeLost);assert.equal(stock(),"22");
+  await page.getByRole("button",{name:"Check count",exact:true}).click();
+  await page.getByRole("heading",{name:"Count not saved",exact:true}).waitFor();
+  assert.equal(count(),beforeLost);assert.equal(stock(),"22");
+  assert.equal(sql(`select count(*) from private.business_empty_crate_count_fences where business_id='${depot}'`),"2");
+  console.log("PASS: actual customer return makes reviewed physical count stale; lost stale reply recovers exact closed fence.");
+
 }finally{
   try{await browser?.close();}finally{if(child.exitCode===null) child.kill("SIGTERM");}
 }

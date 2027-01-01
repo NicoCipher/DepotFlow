@@ -679,7 +679,10 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
       async select(properties, options) {
         if (properties.join(",") !== "name,tel" || options.multiple !== false) throw Error("Overbroad contact request");
         if (!navigator.userActivation.isActive) throw Error("Missing user activation");
-        if (calls++ === 0) return [];
+        if (calls === 0) { calls++; return []; }
+        if (calls === 1) { calls++; return [{ name: [], tel: [] }]; }
+        if (calls === 2) { calls++; throw new DOMException("Blocked", "NotAllowedError"); }
+        calls++;
         return [{ name: ["E2E opening customer"], tel: ["08000000005", "08000000006"] }];
       },
     } });
@@ -687,10 +690,21 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await page.reload();
   const contactName = customerForm.getByLabel("Customer name", { exact: true });
   const contactPhone = customerForm.getByLabel(/^Phone number(?:\s*\(optional\))?$/);
+  await customerForm.getByRole("button", { name: "Save customer", exact: true }).click();
+  const nameError = customerForm.locator("#setup-customer-name-error");
+  await nameError.waitFor({ state: "visible" });
+  await page.waitForFunction(() => document.activeElement?.id === "setup-customer-name");
+  assert.equal(await contactName.getAttribute("aria-describedby"), "setup-customer-name-error");
   await contactName.fill("Unsaved manual name");
   await contactPhone.fill("08000000009");
   await contactButton.click();
   assert.equal(await contactName.inputValue(), "Unsaved manual name", "Cancel must leave existing input alone");
+  assert.equal(await contactPhone.inputValue(), "08000000009");
+  await contactButton.click();
+  await customerForm.getByRole("status").filter({ hasText: "No contact details shared" }).waitFor();
+  assert.equal(await contactName.inputValue(), "Unsaved manual name");
+  await contactButton.click();
+  await customerForm.getByRole("status").filter({ hasText: "Couldn’t open contacts" }).waitFor();
   assert.equal(await contactPhone.inputValue(), "08000000009");
   await contactButton.click();
   const numberChoice = customerForm.getByRole("group", { name: "Choose a phone number" });
@@ -700,7 +714,27 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   assert.equal(sql("select count(*) from public.customers where name='E2E opening customer'"), "0");
   await page.getByRole("button", { name: "Save customer" }).click();
   console.log("PASS: one contact fills editable customer fields, cancellation leaves input intact, and Save creates the record.");
-  await page.getByRole("link", { name: /Record old balances for E2E opening customer/ }).click();
+  const openingLink = page.getByRole("link", { name: /Record old balances for E2E opening customer/ });
+  await openingLink.waitFor();
+  const duplicatePage = await page.context().newPage();
+  try {
+    await duplicatePage.addInitScript(() => Object.defineProperty(navigator, "contacts", { configurable: true, value: {
+      async select() { return [{ name: ["Same phone, different contact name"], tel: ["08000000006"] }]; },
+    } }));
+    await duplicatePage.goto(APP + depot + "/customers");
+    const duplicateForm = duplicatePage.locator("#add-customer");
+    await duplicateForm.getByRole("button", { name: "Add from contacts" }).click();
+    const matches = duplicateForm.getByRole("region", { name: "Possible matches" });
+    await matches.getByText("Use the existing account if this is the same customer.").waitFor();
+    await matches.getByRole("link", { name: /E2E opening customer/ }).waitFor();
+    assert.equal(await duplicateForm.getByRole("button", { name: "Save as a different customer" }).isDisabled(), true);
+    assert.equal(sql("select count(*) from public.customers where phone='+2348000000006'"), "1");
+    assert.equal(sql("select count(*) from public.customers where name='Same phone, different contact name'"), "0");
+  } finally {
+    await duplicatePage.close();
+  }
+  console.log("PASS: contact picker errors leave inputs editable; a repeat contact offers the existing customer.");
+  await openingLink.click();
   assert.equal(await page.getByLabel("Customer owes depot").inputValue(), "");
   assert.equal(await page.getByLabel("Refundable deposit held").inputValue(), "");
   assert.equal(await page.getByRole("button", { name: "Confirm opening balances" }).isDisabled(), true);
@@ -712,7 +746,40 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await page.getByRole("button", { name: "+ Add empty bottles", exact: true }).click();
   await page.getByLabel("Choose empty bottles type", { exact: true }).selectOption({ index: 1 });
   await page.locator("#owed-bottle-quantity-0").fill("7");
+  await page.getByLabel(/Source or note/).fill("Previous notebook balance");
   await page.getByLabel(/I checked these previous balances/).check();
+  const openingForm=page.locator("form").filter({has:page.getByRole("button",{name:"Confirm opening balances",exact:true})});
+  const originalRequest=await openingForm.getAttribute("data-opening-request-id");
+  const originalDate=await openingForm.getAttribute("data-opening-business-date");
+  assert.match(originalRequest,/^[a-f0-9-]{36}$/);
+  assert.match(originalDate,/^\d{4}-\d{2}-\d{2}$/);
+  const crateChoice=await page.getByLabel("Choose empty crates type",{exact:true}).inputValue();
+  const bottleChoice=await page.getByLabel("Choose empty bottles type",{exact:true}).inputValue();
+  // Above the integer limit: browser permits entering it, server rejects it
+  // before the RPC. Neither the other money field nor the review should vanish.
+  await page.getByLabel("Customer owes depot").fill("2147483648");
+  await page.getByRole("button",{name:"Confirm opening balances",exact:true}).click();
+  await openingForm.getByRole("alert").filter({hasText:"Enter valid whole-naira amounts, including zero."}).waitFor();
+  assert.equal(await page.getByLabel("Customer owes depot").inputValue(),"2147483648");
+  assert.equal(await page.getByLabel("Refundable deposit held").inputValue(),"300");
+  assert.equal(await page.getByLabel(/Source or note/).inputValue(),"Previous notebook balance");
+  assert.equal(await page.getByLabel("Choose empty crates type",{exact:true}).inputValue(),crateChoice);
+  assert.equal(await page.locator("#owed-crate-quantity-0").inputValue(),"2");
+  assert.equal(await page.getByLabel("Choose empty bottles type",{exact:true}).inputValue(),bottleChoice);
+  assert.equal(await page.locator("#owed-bottle-quantity-0").inputValue(),"7");
+  assert.equal(await page.getByLabel(/I checked these previous balances/).isChecked(),true);
+  assert.equal(await openingForm.getAttribute("data-opening-request-id"),originalRequest);
+  assert.equal(await openingForm.getAttribute("data-opening-business-date"),originalDate);
+  assert.equal(sql(`select count(*) from public.customer_opening_balances o join public.customers c on c.id=o.customer_id where o.business_id='${businessId}' and c.name='E2E opening customer'`),"0");
+  await page.getByLabel("Customer owes depot").fill("1200");
+  // Race two genuine tabs on the same synthetic customer without changing
+  // the writer or faking a response. The second must check the saved record.
+  const staleOpening=await page.context().newPage();
+  await staleOpening.goto(page.url());
+  await staleOpening.getByLabel("Customer owes depot").fill("999");
+  await staleOpening.getByLabel("Refundable deposit held").fill("10");
+  await staleOpening.getByLabel(/Source or note/).fill("Stale tab");
+  await staleOpening.getByLabel(/I checked these previous balances/).check();
   await page.getByRole("button", { name: "Confirm opening balances" }).click();
   await page.waitForURL(url=>url.pathname===depot+"/customers" && url.searchParams.get("opened")==="1");
   await page.getByRole("status").filter({hasText:"Opening balances saved."}).waitFor();
@@ -720,14 +787,40 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   const savedCustomerOpeningUrl = await reviewSavedOpening.getAttribute("href");
   assert.match(savedCustomerOpeningUrl, /\/customers\/[a-f0-9-]{36}\/opening$/);
   const readExactCustomerOpening = () => sql(`select json_build_object(
-    'day', o.business_date, 'crates', o.crates, 'bottles', o.bottles
+    'day', o.business_date, 'request', o.request_id, 'crates', o.crates, 'bottles', o.bottles
   ) from public.customer_opening_balances o
   join public.customers c on c.id=o.customer_id and c.business_id=o.business_id
   where o.business_id='${businessId}' and c.name='E2E opening customer'`);
   const beforeReview = readExactCustomerOpening();
   const openingRecord = JSON.parse(beforeReview);
+  assert.equal(openingRecord.request,originalRequest);
+  assert.equal(openingRecord.day,originalDate);
   assert.equal(openingRecord.crates[0]?.quantity, 2);
   assert.equal(openingRecord.bottles[0]?.quantity, 7);
+  try {
+    await staleOpening.getByRole("button",{name:"Confirm opening balances",exact:true}).click();
+    await staleOpening.getByText("The opening was not confirmed. Check the customer's saved balances before retrying.",{exact:true}).waitFor();
+    assert.equal(await staleOpening.getByLabel("Customer owes depot").inputValue(),"999");
+    assert.equal(await staleOpening.getByLabel("Refundable deposit held").inputValue(),"10");
+    assert.equal(await staleOpening.getByLabel(/Source or note/).inputValue(),"Stale tab");
+    const check=staleOpening.getByRole("link",{name:"Check saved opening",exact:true});
+    assert.equal(await check.getAttribute("href"),savedCustomerOpeningUrl);
+    const popup=staleOpening.waitForEvent("popup");
+    await check.click();
+    const savedTab=await popup;
+    try {
+      const card=savedTab.getByRole("region",{name:"Saved customer opening",exact:true});
+      await card.getByText("Opening balances already recorded",{exact:true}).waitFor();
+      await card.getByText("₦1,200",{exact:true}).waitFor();
+      await card.getByText("₦300",{exact:true}).waitFor();
+      assert.equal(await card.locator("time").getAttribute("datetime"),openingRecord.day);
+      assert.equal(await savedTab.getByRole("button",{name:"Confirm opening balances",exact:true}).count(),0);
+      assert.equal(readExactCustomerOpening(),beforeReview);
+      assert.equal(sql(`select count(*) from public.customer_opening_balances o join public.customers c on c.id=o.customer_id where o.business_id='${businessId}' and c.name='E2E opening customer'`),"1");
+      assert.equal(await staleOpening.getByLabel("Customer owes depot").inputValue(),"999","Checking must not erase the stale draft.");
+    } finally {await savedTab.close();}
+  } finally {await staleOpening.close();}
+  console.log("PASS: invalid opening retains all entered financial and empty balances; a second stale tab opens the existing saved read-only opening without another write.");
   await reviewSavedOpening.click();
   for (const pass of [0, 1]) {
     if (pass) await page.reload();
@@ -862,7 +955,23 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     await priceRow.getByText(displayed,{exact:true}).waitFor();
     await page.getByRole("status").filter({hasText:"Selling price saved."}).waitFor();
   }
-  await saveGoldbergPrice("8100","₦8,100");
+  // Two signed tabs hold the same revision. The first save wins; the
+  // second receives one ordinary conflict and must not overwrite it.
+  const staleCratePage = await page.context().newPage();
+  try {
+    await staleCratePage.goto(APP+depot+"/prices/manage");
+    const staleRow = staleCratePage.getByRole("list",{name:"Crate selling prices"}).locator("details").filter({hasText:"Goldberg"});
+    await staleRow.getByText("₦8,000",{exact:true}).waitFor();
+    const staleInput = staleRow.getByRole("textbox",{name:/^New crate price \(₦\).*Goldberg/});
+    if (!(await staleInput.isVisible())) await staleRow.locator("summary").click();
+    await staleInput.fill("8200");
+    await saveGoldbergPrice("8100","₦8,100");
+    await staleRow.getByRole("button",{name:"Save price",exact:true}).click();
+    await staleCratePage.getByRole("alert").filter({hasText:"This price changed while you were editing. Review the latest price before saving."}).waitFor();
+    assert.equal(sql(`select full_crate_price from public.products where business_id='${businessId}' and is_active and name='Goldberg'`),"8100");
+  } finally {
+    await staleCratePage.close();
+  }
   assert.equal(sql(`select sum(total_bottles) from public.stock where business_id='${businessId}'`),"43");
   assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`),"0");
   await saveGoldbergPrice("8000","₦8,000");
@@ -883,7 +992,20 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     await retailList.getByText(rendered,{exact:true}).waitFor();
     assert.equal(new URL(page.url()).searchParams.get("product"),retailGoldberg);
   }
-  await saveRetailFixturePrice("650","₦650");
+  const staleBottlePage=await page.context().newPage();
+  try {
+    await staleBottlePage.goto(focusedRetailUrl);
+    const staleRetail=staleBottlePage.getByRole("list",{name:"Retail bottle selling prices"});
+    const staleRetailInput=staleRetail.getByRole("textbox",{name:/^New retail bottle price .*Goldberg/});
+    await staleRetailInput.waitFor();
+    await staleRetailInput.fill("700");
+    await saveRetailFixturePrice("650","₦650");
+    await staleRetail.getByRole("button",{name:"Save price",exact:true}).click();
+    await staleBottlePage.getByRole("alert").filter({hasText:"This price changed while you were editing. Review the latest price before saving."}).waitFor();
+    assert.equal(sql(`select bottle_price from public.products where id='${retailGoldberg}'`),"650");
+  } finally {
+    await staleBottlePage.close();
+  }
   assert.equal(sql(`select bottle_price||':'||full_crate_price from public.products where id='${retailGoldberg}'`),"650:8000");
   assert.equal(sql(`select sum(total_bottles) from public.stock where business_id='${businessId}'`),"43");
   assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`),"0");
@@ -1552,6 +1674,50 @@ try {
   await waitForApp(app);
   browser = await chromium.launch({ headless: true });
 
+  // Exercise the empty legacy dashboard without borrowing a tenant session,
+  // touching production, or creating a product just to test a link.
+  const legacyContext = await browser.newContext();
+  const dashboardPage = await legacyContext.newPage();
+  // In production self-service depot registration is off. Restore that
+  // state for the legacy sign-in; the tenant fixtures below need it on.
+  sql("update private.business_registration_gate set enabled=false where singleton");
+  try {
+    await dashboardPage.goto(APP + "/sign-in");
+    await dashboardPage.getByLabel("Email").fill(legacyEmail);
+    await dashboardPage.getByLabel("Password").fill(password);
+    await dashboardPage.getByRole("button", { name: "Sign in" }).click();
+    await dashboardPage.getByRole("heading", { name: "Your shop today" }).waitFor();
+  } finally {
+    sql("update private.business_registration_gate set enabled=true where singleton");
+  }
+  const startSetup = dashboardPage.getByRole("region", { name: "Start setup" });
+  const chooseDrink = startSetup.getByRole("link", { name: /Choose a drink/ });
+  const removedDrinks = startSetup.getByRole("link", { name: "View removed drinks" });
+  for (const width of [320, 768, 1280]) {
+    await dashboardPage.setViewportSize({ width, height: 850 });
+    await chooseDrink.waitFor();
+    await removedDrinks.waitFor();
+    assert.equal(await dashboardPage.getByText("No active drinks to monitor", { exact: true }).count(), 1);
+    assert.equal(await dashboardPage.getByText("All caught up", { exact: true }).count(), 0);
+    assert.equal(await dashboardPage.evaluate(() =>
+      document.documentElement.scrollWidth <= document.documentElement.clientWidth), true,
+      "Dashboard must not scroll horizontally at " + width + "px");
+  }
+  await dashboardPage.setViewportSize({ width: 390, height: 850 });
+  await chooseDrink.click();
+  await dashboardPage.waitForURL("**/products/catalogue");
+  await dashboardPage.getByRole("heading", { name: "Choose a drink", exact: true }).waitFor();
+  await dashboardPage.getByRole("link", { name: /Drink not listed\? Add your own/ }).waitFor();
+  await dashboardPage.goBack();
+  await removedDrinks.click();
+  await dashboardPage.waitForURL(url => url.pathname === "/products" && url.searchParams.get("show") === "removed");
+  await dashboardPage.getByRole("link", { name: "Removed drinks", exact: true }).waitFor();
+  await dashboardPage.goBack();
+  await chooseDrink.waitFor();
+  await legacyContext.close();
+  console.log("PASS: empty shop dashboard points to catalogue and removed drinks at phone, tablet and desktop widths; both mobile links and Back work.");
+
+
   // Verify the new invitation callback and first-password setup end to end
   // using a disposable GoTrue invite token (never a hosted account).
   sql("update private.business_auth_signup_gate set enabled=false where singleton");
@@ -1990,8 +2156,10 @@ try {
   await page.locator("details").filter({ hasText: "Add a different type" }).locator("summary").click();
   await page.getByLabel("Different empty crate type").selectOption(swapCrateId);
   await page.getByRole("textbox", { name: "E2E swap crate empty crates" }).fill("1");
-  await page.getByRole("button", { name: /Accepted as replacement/ }).click();
+  await page.getByText("Kept aside stays out of empty stock. Accepted instead adds the returned type to empty stock when you save.",{exact:true}).waitFor();
+  await page.getByRole("button", { name: "Accepted as replacement · Reduces empties owed",exact:true }).click();
   await page.getByRole("button", { name: "Record what happened" }).click();
+  await page.getByText(/accepted instead · returned type will go into empty stock when saved; reduces empties owed today/).waitFor();
   await page.getByRole("button", { name: "Next: Enter payment" }).click();
   await page.getByLabel("Paying now for drinks (₦)").fill("3000");
   await page.getByRole("button", { name: "One method", exact: true }).click();

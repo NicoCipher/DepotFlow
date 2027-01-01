@@ -142,7 +142,7 @@ begin
   select a.revision into v_revision from private.depot_bottle_selling_price_audit a
     where a.business_id=p_business_id and a.product_id=p_product_id order by a.change_no desc limit 1;
   if v_old is distinct from p_expected_price or v_revision is distinct from p_expected_revision then
-    raise exception 'Selling price changed; review the current price' using errcode='40001';
+    raise exception 'Selling price changed; review the current price' using errcode='PT409';
   end if;
   if v_old is not distinct from p_price then
     return jsonb_build_object('price',v_old,'revision',v_revision);
@@ -152,7 +152,7 @@ begin
     values(pg_catalog.txid_current(),p_business_id,p_product_id,v_actor,v_old,p_price);
   update public.products set bottle_price=p_price
     where business_id=p_business_id and id=p_product_id;
-  if not found then raise exception 'Could not save the selected drink' using errcode='40001'; end if;
+  if not found then raise exception 'Could not save the selected drink' using errcode='PT409'; end if;
   delete from private.depot_bottle_selling_price_context
     where tx=pg_catalog.txid_current() and business_id=p_business_id and product_id=p_product_id;
   insert into private.depot_bottle_selling_price_audit(business_id,product_id,actor_id,old_price,new_price)

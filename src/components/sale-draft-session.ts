@@ -22,6 +22,7 @@ import {
   setActiveSaleSaveUncertain,
   recoverConfirmedUnsavedSplit,
   type SaleDrafts,
+  type SaleDraftPatch,
 } from "@/domain/sale-drafts";
 const eventName = "depotflow-sale-drafts";
 function subscribe(callback: () => void) {
@@ -112,7 +113,7 @@ export function useSaleDrafts(owner: string | CheckoutDraftScope) {
     state: state ?? emptySaleDrafts,
     draft: state.active?.draft ?? emptySaleDraft,
     error,
-    update: (patch: Partial<SaleDraft>) =>
+    update: (patch: SaleDraftPatch) =>
       mutate((current) =>
         updateActiveSale(current, activeId, patch, crypto.randomUUID()),
       ),
@@ -146,9 +147,9 @@ export function useSaleDrafts(owner: string | CheckoutDraftScope) {
       const newId = crypto.randomUUID();
       return mutate((current) => recoverConfirmedUnsavedSplit(current, expectedId, newId));
     },
-    setSaveUncertain: (expectedId: string, value: boolean) =>
+    setSaveUncertain: (expectedId: string, value: boolean, carryDeposit?: import("@/domain/checkout-deposit").CarryDepositProof) =>
       mutate((current) =>
-        setActiveSaleSaveUncertain(current, expectedId, value),
+        setActiveSaleSaveUncertain(current, expectedId, value,carryDeposit),
       ),
   };
 }

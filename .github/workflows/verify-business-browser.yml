@@ -117,6 +117,7 @@ jobs:
           # Install this additionally only in the already-guarded disposable CI database.
           sed '$s/^rollback;$/commit;/' docs/release-evidence/candidate-owner-depot-bottle-selling-prices.sql \
             | psql "$DB_URL" -X -v ON_ERROR_STOP=1
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f supabase/tests/business-browser/verify_owner_bottle_selling_prices.sql
           sed '$s/^rollback;$/commit;/' docs/release-evidence/candidate-owner-retail-price-reminders.sql \
             | psql "$DB_URL" -X -v ON_ERROR_STOP=1
           echo "All repository migrations applied to disposable Supabase PostgreSQL 17."

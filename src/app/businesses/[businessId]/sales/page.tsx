@@ -1,11 +1,13 @@
+import { readDepotDepositAgreementAvailability,readCombinedCarryDepositAvailability } from "@/lib/businesses/sales-availability";
 import { EXACT_CHECKOUT_PRICE_VERSION } from "@/domain/exact-checkout-review";
-import { readDepotCheckoutPriceVersion,readDepotIssuedCrateCapability,readDepotIssuedCrateExactAvailability,readEmptiesSettlementAvailability,readSplitOwedEmptiesAvailability,readBareCrateCheckoutAvailability } from "@/lib/businesses/sales-availability";
+import { readDepotCheckoutPriceVersion,readDepotIssuedCrateCapability,readDepotIssuedCrateExactAvailability,readEmptiesSettlementAvailability,readSplitOwedEmptiesAvailability,readBareCrateCheckoutAvailability,readExtraEmptiesCheckoutAvailability,readOrdinaryBareCrateCheckoutAvailability } from "@/lib/businesses/sales-availability";
 import { getDepotPageSession, readDepotPageMemberships, readPageOriginalPilotAccess, readPageSalesReadiness } from "@/lib/businesses/depot-page-session";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { isUuid } from "@/domain/ids";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import { loadDepotCheckoutCatalogue } from "@/lib/businesses/checkout-catalogue";
+import { SaleFeedback } from "@/components/sale-feedback";
 import { BusinessCheckout } from "./business-checkout";
 import { OriginalCheckoutRehearsal,PausedOriginalCheckoutRehearsal } from "./original-checkout-rehearsal";
 import { canRehearseOriginalCheckout,canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
@@ -59,22 +61,26 @@ export default async function BusinessSalesPage({params,searchParams}:{
   }
 
   function checkoutUnavailable(message: string) {
-    if(pilot==="ready") return <><p role="alert">{message}</p><PausedOriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId} pilot/></>;
+    if(pilot==="ready") return <><SaleFeedback title="Can’t open checkout" tone="warning"><p>{message}</p></SaleFeedback><PausedOriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId} pilot/></>;
     return <section className="mx-auto max-w-2xl space-y-5 pb-8">
       <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>
       <h1 className="text-2xl font-extrabold">Record a sale</h1>
-      <p role="alert">{message}</p>
+      <SaleFeedback title="Can’t open checkout" tone="warning"><p>{message}</p></SaleFeedback>
       <BusinessCheckout key={accountDepotKey} businessId={businessId} sessionOwnerId={sessionOwnerId} />
     </section>;
   }
 
-  const [checkout,liveExact,optionalDepositEnabled,issuedRelease,splitOwedEmptiesEnabled,bareCratesEnabled]=await Promise.all([
+  const [checkout,liveExact,optionalDepositEnabled,issuedRelease,splitOwedEmptiesEnabled,bareCratesEnabled,extraEmptiesEnabled,ordinaryBareCratesEnabled,depositAgreementEnabled,combinedCarryDepositEnabled]=await Promise.all([
     loadDepotCheckoutCatalogue(supabase,businessId),
     pilot==="ready" ? readDepotCheckoutPriceVersion(supabase,businessId) : null,
     readEmptiesSettlementAvailability(supabase,businessId),
     pilot==="ready" && !rehearse ? readDepotIssuedCrateCapability(supabase,businessId) : null,
     pilot==="ready" && !rehearse ? readSplitOwedEmptiesAvailability(supabase,businessId) : false,
     pilot==="ready" && !rehearse ? readBareCrateCheckoutAvailability(supabase,businessId) : false,
+    pilot==="ready" && !rehearse ? readExtraEmptiesCheckoutAvailability(supabase,businessId) : false,
+    pilot==="ready" && !rehearse ? readOrdinaryBareCrateCheckoutAvailability(supabase,businessId) : false,
+    pilot==="ready" && !rehearse ? readDepotDepositAgreementAvailability(supabase,businessId) : false,
+    pilot==="ready" && !rehearse ? readCombinedCarryDepositAvailability(supabase,businessId) : false,
   ]);
   if(checkout.kind==="unavailable") return checkoutUnavailable(checkout.message);
   const {catalog,depositRates}=checkout;
@@ -84,7 +90,7 @@ export default async function BusinessSalesPage({params,searchParams}:{
   const releaseCrates=pilot==="ready" && !rehearse && optionalDepositEnabled &&
     (liveExact===null ? issuedRelease?.canRecord===true
       : await readDepotIssuedCrateExactAvailability(supabase,businessId,liveExact));
-  const issuedStock=(releaseCrates||bareCratesEnabled) ? await supabase.from("empty_crate_stock")
+  const issuedStock=(releaseCrates||bareCratesEnabled||ordinaryBareCratesEnabled) ? await supabase.from("empty_crate_stock")
     .select("crate_type_id,quantity,crate_types!empty_crate_stock_crate_type_id_fkey(name,pocket_count,empty_family,business_id,is_legacy)")
     .eq("business_id",businessId).gt("quantity",0) : undefined;
   const issuedCrates=issuedStock?.data?.flatMap(row=>{
@@ -95,7 +101,7 @@ export default async function BusinessSalesPage({params,searchParams}:{
   });
   if(rehearse||pilot==="ready") return <OriginalCheckoutRehearsal businessId={businessId} sessionOwnerId={sessionOwnerId}
     businessName={business.business_name} catalog={catalog} depositRates={depositRates}
-    allowSyntheticWrite={allowSyntheticWrite} issuedCrates={releaseCrates&&!issuedStock?.error&&issuedCrates?.length?issuedCrates:undefined} bareCrates={bareCratesEnabled&&!issuedStock?.error?issuedCrates:undefined} optionalDepositEnabled={optionalDepositEnabled} splitOwedEmptiesEnabled={splitOwedEmptiesEnabled} exactPriceVersion={liveExact ?? (allowSyntheticWrite&&search.exactPricing==="1"&&process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true" ? EXACT_CHECKOUT_PRICE_VERSION : undefined)} pilot={pilot==="ready"} initiallyShowPaused={pilot==="ready" && search.paused==="1"}/>;
+    allowSyntheticWrite={allowSyntheticWrite} issuedCrates={releaseCrates&&!issuedStock?.error&&issuedCrates?.length?issuedCrates:undefined} bareCrates={(bareCratesEnabled||ordinaryBareCratesEnabled)&&!issuedStock?.error?issuedCrates:undefined} ordinaryBareCratesEnabled={ordinaryBareCratesEnabled} combinedCarryDepositEnabled={combinedCarryDepositEnabled} optionalDepositEnabled={optionalDepositEnabled} depositAgreementEnabled={depositAgreementEnabled} splitOwedEmptiesEnabled={splitOwedEmptiesEnabled} extraEmptiesEnabled={extraEmptiesEnabled} exactPriceVersion={liveExact ?? (allowSyntheticWrite&&search.exactPricing==="1"&&process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true" ? EXACT_CHECKOUT_PRICE_VERSION : undefined)} pilot={pilot==="ready"} initiallyShowPaused={pilot==="ready" && search.paused==="1"}/>;
 
   return <section className="mx-auto w-full max-w-2xl space-y-5 pb-8">
     <Link href={`/businesses/${businessId}`} className="quiet-link">← Depot Home</Link>

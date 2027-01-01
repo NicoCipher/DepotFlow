@@ -1,6 +1,8 @@
 "use server";
+import { readSaleDepositAgreement, sameSaleDepositAgreement, type SaleDepositAgreement } from "@/domain/sale-deposit-quote";
+import { readDepotDepositAgreementAvailability,readCombinedCarryDepositAvailability } from "@/lib/businesses/sales-availability";
 import { knownDepotCheckoutRejection } from "@/domain/depot-checkout-failure";
-import { readDepotCheckoutPriceVersion, readDepotIssuedCrateCapability, readDepotIssuedCrateExactAvailability, readEmptiesSettlementAvailability, readSplitOwedEmptiesAvailability, readBareCrateCheckoutAvailability } from "@/lib/businesses/sales-availability";
+import { readDepotCheckoutPriceVersion, readDepotIssuedCrateCapability, readDepotIssuedCrateExactAvailability, readEmptiesSettlementAvailability, readSplitOwedEmptiesAvailability, readBareCrateCheckoutAvailability, readOrdinaryBareCrateCheckoutAvailability } from "@/lib/businesses/sales-availability";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { checkoutDeposit, depositCheckoutIssueText, readCheckoutDepositRates, readSavedDeposit, type ReviewedDeposit, type SavedDeposit } from "@/domain/checkout-deposit";
@@ -14,7 +16,7 @@ import { actualSaleEmpties, assertSaleEmptiesResolved, cratesTakenFor, hasConfir
 import { EXACT_CHECKOUT_PRICE_VERSION, reviewExactCheckout } from "@/domain/exact-checkout-review";
 import { canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
 import { readIssuedCrateSaleRecovery } from "@/domain/depot-issued-crate-recovery";
-import { readBareCrateLines, readBareCrateSaleRecovery, type BareCrateReceiptLine } from "@/domain/depot-bare-crate-recovery";
+import { readBareCrateLines, readBareCrateSaleRecovery, ordinaryBareCrateTenders, type BareCrateReceiptLine } from "@/domain/depot-bare-crate-recovery";
 import { reviewIssuedCrateSale } from "@/domain/depot-issued-crate-checkout";
 import { oweEmptiesForSaleOffer } from "@/domain/optional-sale-deposit";
 import { readConfirmedIssuedCrate, type ConfirmedIssuedCrate } from "@/domain/depot-issued-crate-checkout";
@@ -78,8 +80,10 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
   if ((input.paymentMethod === "mixed" && !split) || (input.paymentMethod !== "mixed" && input.tenders !== undefined))
     return unresolved("Check that the split payments add up to the amount paid for drinks.");
   const bareCrates=readBareCrateLines(input.bareCrates);
-  if (input.bareCrates!==undefined && (!bareCrates || !split || walkIn || issued || input.previous || input.deposit))
-    return unresolved("Review the separate empty crates and actual split payments before saving.");
+  const combinedCarry=Boolean(bareCrates && input.deposit?.agreement?.refundPolicy==="per-piece" &&
+    !split && !issued && !walkIn && !input.previous && input.emptiesSettlement===undefined);
+  if (input.bareCrates!==undefined && (!bareCrates || walkIn || issued || input.previous || (input.deposit && !combinedCarry)))
+    return unresolved("Review the separate empty crates and actual payment before saving.");
 
   const supabase = await createClient();
   const { data: { user }, error: authError } = await supabase.auth.getUser();
@@ -100,8 +104,10 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
     if (!available) return unresolved("Crate and change checkout is unavailable. Keep the original sale to check its status.");
   }
 
-  if(bareCrates && !await readBareCrateCheckoutAvailability(supabase,input.businessId))
+  if(bareCrates && !await (split ? readBareCrateCheckoutAvailability : readOrdinaryBareCrateCheckoutAvailability)(supabase,input.businessId))
     return unresolved("Recording several separate crates is not available for this checkout.");
+  if(combinedCarry && !await readCombinedCarryDepositAvailability(supabase,input.businessId))
+    return unresolved("Carry-crate deposit checkout is not available yet. Keep this sale to check its status.");
 
   // The recovery RPC and its write fence are installed by one migration.
   // Never reach the old writer if the app deploys ahead of that migration.
@@ -135,6 +141,7 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
   const customer = walkIn ? walkInChoice :
     !customerResult?.error && customerResult?.data?.business_id === input.businessId ? customerResult.data : null;
   if (!customer) return rejectBeforeWrite("Choose an active customer from this depot.");
+  if (bareCrates && !split && customer.empties_deposit_required && !combinedCarry) return rejectBeforeWrite("Carry crates with a required deposit need separate review.");
   if (productResult.error || !productResult.data || productResult.data.length !== input.lines.length ||
       productResult.data.some((p) => p.business_id !== input.businessId ||
         !p.crate_type || p.crate_type.business_id !== input.businessId))
@@ -272,12 +279,17 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
   const required=customer.empties_deposit_required && !oweEmpties;
   if (input.deposit?.intent!==undefined&&!oneOff)
     return rejectBeforeWrite("Choose how to record this deposit again.");
-  if (oneOff && (required || walkIn || input.previous || split || !empties.hasShortage ||
+  if (oneOff && (required || walkIn || input.previous || split || (!empties.hasShortage && !combinedCarry) ||
       !settlementReady))
     return rejectBeforeWrite("Review the one-off deposit on the Empties screen before saving.");
-  const latest=(required||oneOff)&&empties.hasShortage
+  const latest=(required||oneOff)&&(empties.hasShortage||combinedCarry)
     ? await supabase.rpc("owner_checkout_deposit_rates",{p_business_id:input.businessId}) : null;
-  const quote=checkoutDeposit(required||oneOff,empties,latest&&!latest.error?readCheckoutDepositRates(latest.data):null);
+  const agreement=input.deposit?.agreement===undefined?undefined:readSaleDepositAgreement(input.deposit.agreement);
+  if (agreement===null || (agreement && (!(required||oneOff) || walkIn || issued || (bareCrates&&!combinedCarry) ||
+    !await readDepotDepositAgreementAvailability(supabase,input.businessId)))) {
+    return rejectBeforeWrite("This deposit agreement is unavailable for this checkout. Review the sale before saving.");
+  }
+  const quote=checkoutDeposit(required||oneOff,empties,latest&&!latest.error?readCheckoutDepositRates(latest.data):null,agreement,combinedCarry?bareCrates:undefined);
   if (quote.state==="blocked") return rejectBeforeWrite(depositCheckoutIssueText(quote,
     "crateTypeId" in quote ? fresh.crateTypes.find(crate=>crate.id===quote.crateTypeId)?.name : undefined));
   if ((quote.state==="ready" && (input.deposit?.amount!==quote.amount || input.deposit.revision!==quote.revision)) ||
@@ -317,6 +329,11 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
       expected:line.reviewExpected,
     };
   });
+
+  if (combinedCarry && (quote.state!=="ready" || !input.deposit || agreement?.refundPolicy!=="per-piece"))
+    return rejectBeforeWrite("Review the separate carry-crate deposit before recording.");
+  if (bareCrates && !split && !rpcLines.some(line=>line.quantity.bottles>0||line.quantity.fraction>0||Boolean(line.quantity.eighths)))
+    return rejectBeforeWrite("Review extra carry crates after changing the drinks to whole crates.");
 
   const saleArgs = {
     p_business_id: input.businessId, p_request_id: input.requestId,
@@ -366,9 +383,19 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
         Array.isArray(status.data) || status.data.status!=="unknown")
       return unresolved("Check the original crate and change receipt before starting another sale.");
   }
-  const {data,error}=bareCrates && split
+  const {data,error}=combinedCarry && bareCrates && quote.state==="ready" && input.deposit && agreement
+    ? await supabase.rpc("owner_save_checkout_ordinary_with_bare_crates_and_deposit",{
+      ...commonSaleArgs,p_payment_method:paymentMethodForRpc,p_selection:bareCrates,
+      p_deposit_revision:quote.revision,p_deposit_received:quote.amount,p_deposit_method:input.deposit.method,
+      p_deposit_agreement:agreement,
+    })
+    : bareCrates && split
     ? await supabase.rpc("owner_save_checkout_split_with_bare_crates",{
       ...commonSaleArgs,p_tenders:split,p_selection:bareCrates,p_owes_empties:oweEmpties,
+    })
+    : bareCrates
+    ? await supabase.rpc("owner_save_checkout_ordinary_with_bare_crates",{
+      ...commonSaleArgs,p_payment_method:paymentMethodForRpc,p_selection:bareCrates,p_owes_empties:oweEmpties,
     })
     : issuedArgs
     ? issued?.exactPriceVersion
@@ -388,16 +415,16 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
     ? await supabase.rpc("save_business_sale_with_previous_balance",{...commonSaleArgs,p_payment_method:paymentMethodForRpc,
       p_opening:input.previous.opening,p_old_amount:input.previous.amount,p_old_method:input.previous.method,
       p_tenders:split,p_deposit_revision:quote.state==="ready"?quote.revision:null,
-      p_deposit_received:quote.state==="ready"?quote.amount:null,p_deposit_method:input.deposit?.method??null})
+      p_deposit_received:quote.state==="ready"?quote.amount:null,p_deposit_method:input.deposit?.method??null,...(agreement?{p_deposit_agreement:agreement}:{})})
     : split && splitOwedEmpties
     ? await supabase.rpc("save_business_split_sale_with_empties_owed",{...commonSaleArgs,p_tenders:split})
     : split
     ? await supabase.rpc("save_business_split_sale",{...commonSaleArgs,p_tenders:split,
       p_deposit_revision:quote.state==="ready"?quote.revision:null,
-      p_deposit_received:quote.state==="ready"?quote.amount:null,p_deposit_method:input.deposit?.method??null})
+      p_deposit_received:quote.state==="ready"?quote.amount:null,p_deposit_method:input.deposit?.method??null,...(agreement?{p_deposit_agreement:agreement}:{})})
     : quote.state==="ready" && input.deposit
       ? await supabase.rpc(oneOff?"save_business_sale_with_optional_deposit":"save_business_sale_with_deposit",{...commonSaleArgs,p_payment_method:paymentMethodForRpc,
-        p_deposit_revision:quote.revision,p_deposit_received:quote.amount,p_deposit_method:input.deposit.method})
+        p_deposit_revision:quote.revision,p_deposit_received:quote.amount,p_deposit_method:input.deposit.method,...(agreement?{p_deposit_agreement:agreement}:{})})
       : await supabase.rpc(oweEmpties?"save_business_sale_with_empties_owed":"save_business_sale_v2",saleArgs);
   if (error) {
     const rejection = knownDepotCheckoutRejection(error.code, error.message, Boolean(issuedArgs));
@@ -424,17 +451,23 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
   if (!data || typeof data !== "object" || Array.isArray(data) ||
       typeof data.id !== "string" || !isUuid(data.id) || data.businessId !== input.businessId || data.requestId !== input.requestId)
     return { kind: "unknown", message: "The save response could not be verified." };
-  if (bareCrates && split && readBareCrateSaleRecovery({
-    status:"saved",saleId:data.id,extraEmptyCrates:data.extraEmptyCrates,tenders:data.tenders,
-  },{extraEmptyCrates:bareCrates,tenders:split}).kind!=="saved")
-    return unresolved("The outgoing crates and payment receipt could not be verified. Check the original sale.");
+  if (bareCrates) {
+    const ordinaryMethod=input.paid===0 ? "not_recorded" : input.paymentMethod;
+    const ordinary=ordinaryMethod==="cash"||ordinaryMethod==="transfer"||ordinaryMethod==="pos"||ordinaryMethod==="not_recorded"
+      ? {method:ordinaryMethod,paid:input.paid} as const : null;
+    const expected=split ? {extraEmptyCrates:bareCrates,tenders:split}
+      : ordinary && {extraEmptyCrates:bareCrates,tenders:ordinaryBareCrateTenders(ordinary.method,ordinary.paid) ?? [],ordinaryPayment:ordinary};
+    if (!expected || readBareCrateSaleRecovery({
+      status:"saved",saleId:data.id,extraEmptyCrates:data.extraEmptyCrates,tenders:data.tenders,
+    },expected).kind!=="saved") return unresolved("The outgoing crates and payment receipt could not be verified. Check the original sale.");
+  }
   if (issuedArgs && !readIssuedCrateSaleRecovery({ ...data, status:"saved", saleId:data.id }, {
       receivedCash:issuedArgs.p_received_cash,receivedTransfer:issuedArgs.p_received_transfer,
       amount:issuedArgs.p_change_owed,crateTypeId:issuedArgs.p_crate_type_id,
       pocketCount:issuedArgs.p_crate_pockets,family:issuedArgs.p_crate_family,
   })) return unresolved("The crate and change receipt could not be verified. Check the original sale.");
   const deposit=readSavedDeposit(data.deposit);
-  if (quote.state==="ready" && (!deposit || deposit.amount!==quote.amount || deposit.method!==input.deposit?.method))
+  if (quote.state==="ready" && (!deposit || deposit.amount!==quote.amount || deposit.method!==input.deposit?.method || !sameSaleDepositAgreement(deposit.agreement,agreement)))
     return unresolved("The deposit receipt could not be verified. Check the last sale before recording another.");
   if (split) {
     const savedSplit=readSplitDrinkPayment(data.tenders,input.paid);
@@ -451,7 +484,7 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
 }
 
 export async function checkBusinessSale(input: {
-  businessId: string; requestId: string; sessionOwnerId: string; close: boolean; requireDeposit?: boolean;
+  businessId: string; requestId: string; sessionOwnerId: string; close: boolean; requireDeposit?: boolean; expectedDepositAgreement?: SaleDepositAgreement|null;
 }): Promise<
   | { kind: "saved"; saleId: string; amounts?: SavedAmounts }
   | { kind: "closed" }
@@ -467,12 +500,13 @@ export async function checkBusinessSale(input: {
   if (authError || !user || user.id !== input.sessionOwnerId) return { kind: "unavailable" };
   const args={p_business_id:input.businessId,p_request_id:input.requestId,p_close:input.close};
   const rich=await supabase.rpc("check_business_deposit_sale_request",args);
-  const {data,error}=!input.requireDeposit&&rich.error&&["PGRST202","42883"].includes(rich.error.code)
+  const {data,error}=!input.requireDeposit&&input.expectedDepositAgreement===undefined&&rich.error&&["PGRST202","42883"].includes(rich.error.code)
     ? await supabase.rpc("check_business_sale_request",args) : rich;
   if (error || !data || typeof data !== "object" || Array.isArray(data)) return { kind: "unavailable" };
   if (data.status === "saved" && typeof data.saleId === "string" && isUuid(data.saleId)) {
     const deposit=readSavedDeposit(data.deposit);
-    if ((input.requireDeposit||data.deposit!=null)&&!deposit) return {kind:"unavailable"};
+    if ((input.requireDeposit||data.deposit!=null||input.expectedDepositAgreement!==undefined)&&!deposit) return {kind:"unavailable"};
+    if(input.expectedDepositAgreement!==undefined && !sameSaleDepositAgreement(input.expectedDepositAgreement,deposit?.agreement)) return {kind:"unavailable"};
     const account=readAccountReceipt(data.account);
     if (data.account!=null && (!account || account.paidSale!==data.paid || account.saleTotal!==data.total)) return {kind:"unavailable"};
     const {total,paid,owing}=data;

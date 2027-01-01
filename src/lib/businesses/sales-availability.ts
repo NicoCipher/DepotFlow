@@ -131,3 +131,37 @@ export async function readBareCrateCheckoutAvailability(client:SupabaseClient,bu
     return !error&&data===true;
   } catch { return false; }
 }
+
+/** Fail-closed probe for #130 extra-empties checkout integration.
+ * Returns false on current schemas until the candidate SQL and gate are enabled. */
+export async function readExtraEmptiesCheckoutAvailability(client:SupabaseClient,businessId:string) {
+  if(!isUuid(businessId)) return false;
+  try {
+    const {data,error}=await client.rpc("can_use_checkout_extra_empties",{p_business_id:businessId});
+    return !error&&data===true;
+  } catch { return false; }
+}
+
+/** Ordinary carry crates appear only when their exact scoped RPC is installed. */
+export async function readOrdinaryBareCrateCheckoutAvailability(client:SupabaseClient,businessId:string) {
+  if(!isUuid(businessId)) return false;
+  try {
+    const {data,error}=await client.rpc("owner_ordinary_bare_crate_checkout_available",{p_business_id:businessId});
+    return !error&&data===true;
+  } catch { return false; }
+}
+
+export async function readDepotDepositAgreementAvailability(client:SupabaseClient,businessId:string):Promise<boolean> {
+  if(!isUuid(businessId)) return false;
+  try {
+    const {data,error}=await client.rpc("owner_deposit_agreement_available",{p_business_id:businessId});
+    return !error&&data===true;
+  } catch { return false; }
+}
+
+/** Computed from the existing owner checkout and deposit availability.
+ * An older schema returns false; no new owner setting is required. */
+export async function readCombinedCarryDepositAvailability(supabase:SupabaseClient,businessId:string) {
+  const {data,error}=await supabase.rpc("owner_combined_carry_deposit_checkout_available",{p_business_id:businessId});
+  return !error && data===true;
+}

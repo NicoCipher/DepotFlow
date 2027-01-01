@@ -27,7 +27,12 @@ begin
   -- second owner and no automatic save if the original request is in flight.
   select * into receipt from private.business_empty_crate_counts r
     where r.business_id=p_business_id and r.request_id=p_request_id and r.actor_id=actor;
-  if not found then return jsonb_build_object('status','unknown'); end if;
+  if not found then
+    if exists(select 1 from private.business_empty_crate_count_fences f
+      where f.business_id=p_business_id and f.request_id=p_request_id and f.actor_id=actor)
+    then return jsonb_build_object('status','closed','businessId',p_business_id,'requestId',p_request_id); end if;
+    return jsonb_build_object('status','unknown');
+  end if;
   return jsonb_build_object('status','saved','requestId',receipt.request_id,
     'crateTypeId',receipt.crate_type_id,'businessDate',receipt.business_date,
     'previous',receipt.previous_quantity,'quantity',receipt.new_quantity);

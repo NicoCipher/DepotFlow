@@ -25,10 +25,19 @@ export type CheckoutRuntime = {
   /** Rehearsal must never claim a request ID or show a save control. */
   readOnly?: boolean;
   optionalDepositEnabled?: boolean;
+  depositAgreementEnabled?: boolean;
   splitOwedEmptiesEnabled?: boolean;
+  extraEmptiesEnabled?: boolean;
+  previewOlderEmpties?(
+    customerId: string,
+    crateIds: string[],
+    bottleTypes: string[],
+  ): Promise<{ ok: true; balances: import("@/domain/checkout-extra-empties-draft").CheckoutExtraEmptyBalance[] } | { ok: false; message: string }>;
   /** Exact depot crate stock allowed for the issued-crate checkout option. */
   issuedCrates?: (IssuedCrateSelection & {name:string})[];
   bareCrates?: (IssuedCrateSelection & {name:string})[];
+  ordinaryBareCratesEnabled?: boolean;
+  combinedCarryDepositEnabled?: boolean;
   requireIssuedCrateForRehearsal?: boolean;
   /** Current exact checkout is available only in the isolated rehearsal. */
   exactPricing?: boolean;

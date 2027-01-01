@@ -1,4 +1,7 @@
+import { readSaleDepositAgreement, type SaleDepositAgreement } from "./sale-deposit-quote.ts";
 import type { BareCrateReceiptLine } from "./depot-bare-crate-recovery.ts";
+import { readCarryDepositProof, type CarryDepositProof } from "./checkout-deposit.ts";
+import { readDraftExtraEmpties, type CheckoutExtraEmptyDecision } from "./checkout-extra-empties-draft.ts";
 import { isUuid } from "./ids.ts";
 import { formatQuantity, toBottles, validateStock } from "./quantity.ts";
 import { normalizePhone } from "./customers.ts";
@@ -276,6 +279,16 @@ export function saleQuantityLabel(q: SaleQuantity) {
     parts.push(`${q.bottles} ${q.bottles === 1 ? "bottle" : "bottles"}`);
   return parts.join(" + ");
 }
+/** Unfinished-sale display only: show the units selected for pricing, not
+ * just their equivalent loose count. The saved receipt label is unchanged. */
+export function salePriceUnitLabel(q: SaleQuantity) {
+  const eighth = q.eighths;
+  if (!eighth) return saleQuantityLabel(q);
+  if (q.fraction || ![1, 3, 5, 7].includes(eighth)) return "Check quantity";
+  const mark = {1:"⅛",3:"⅜",5:"⅝",7:"⅞"}[eighth];
+  return [`${q.crates || ""}${mark} ${q.crates ? "crates" : "crate"}`,
+    q.bottles ? `${q.bottles} ${q.bottles === 1 ? "bottle" : "bottles"}` : ""].filter(Boolean).join(" + ");
+}
 /** Stale customer-required feedback must not contradict a currently selected customer.
  * Other checkout errors remain visible until the operator corrects them.
  */
@@ -292,10 +305,13 @@ export function matchesSaleCustomer(customer: SaleCustomer, query: string) {
 }
 export type SaleDraft = {
   customerId: string;
+  depositAgreement?: SaleDepositAgreement | null;
   optionalDepositKey?: string | null;
   oweEmptiesKey?: string | null;
   issuedCrate?: ConfirmedIssuedCrate | null;
   bareCrates?: BareCrateReceiptLine[] | null;
+  confirmedCarryDeposit?: CarryDepositProof | null;
+  extraEmpties?: CheckoutExtraEmptyDecision[] | null;
   lines: DraftLine[];
   step:
     | "customer"
@@ -342,10 +358,15 @@ export type SaleDraft = {
   customerQuery: string;
   productQuery: string;
 };
+/** The location depends on drink quantities, not whether a crate was selected.
+ * Adding the first separate crate to a whole-crate sale must not hide its picker. */
+export function carryCratePickerStep(ordinaryAvailable: boolean, hasLooseDrinks: boolean): "empties" | "payment" {
+  return ordinaryAvailable && hasLooseDrinks ? "empties" : "payment";
+}
 /** Only customer-bound decisions require an extra confirmation when switching accounts. */
 export function hasCustomerBoundSaleWork(draft: SaleDraft): boolean {
   const empties = draft.emptiesV2;
-  return draft.optionalDepositKey !== undefined || draft.oweEmptiesKey !== undefined || draft.issuedCrate !== undefined || draft.bareCrates !== undefined || draft.lines.length > 0 ||
+  return draft.depositAgreement !== undefined || draft.optionalDepositKey !== undefined || draft.oweEmptiesKey !== undefined || draft.issuedCrate !== undefined || draft.bareCrates !== undefined || draft.extraEmpties !== undefined || draft.lines.length > 0 ||
     Number(draft.paid) > 0 || Number(draft.oldDebtPaid) > 0 ||
     Boolean(draft.paymentMethod) ||
     (draft.paymentMode !== "single") ||
@@ -366,9 +387,12 @@ export function changeSaleCustomer(draft: SaleDraft, customerId: string): Partia
   if (draft.customerId === customerId) return { customerId, step: "drinks" };
   return {
     customerId,
+    depositAgreement: undefined,
+    confirmedCarryDeposit: undefined,
     optionalDepositKey: undefined,
     oweEmptiesKey: undefined,
     issuedCrate: undefined,
+    extraEmpties: undefined,
     step: "drinks",
     paid: "0",
     oldDebtPaid: "0",
@@ -405,7 +429,7 @@ export function modeForSaleDrink(
 /** A review confirmation is valid only for the exact contents and checked debt. */
 export function saleSaveConfirmationKey(draft: SaleDraft, currentOldDebt: number | null, reviewedAmount: number | undefined): string {
   return JSON.stringify([
-    draft.customerId, draft.lines, draft.emptiesV2, draft.optionalDepositKey, draft.oweEmptiesKey, draft.issuedCrate, draft.bareCrates,
+    draft.customerId, draft.lines, draft.emptiesV2, draft.depositAgreement, draft.optionalDepositKey, draft.oweEmptiesKey, draft.issuedCrate, draft.bareCrates, draft.extraEmpties,
     draft.paid, draft.oldDebtPaid, draft.paymentMethod,
     draft.paymentMode, draft.splitCash, draft.splitTransfer, draft.splitCashToSale,
     draft.multiMethods, draft.multiReceived, draft.multiOldDebt,
@@ -545,21 +569,25 @@ export function readSaleDraft(raw: string | null): SaleDraft {
     const unconfirmedExact = !legacyNeedsReentry && rawEmpties.mode !== "actual" &&
       (typeof rawEmpties.confirmedAllReturned !== "string" || !rawEmpties.confirmedAllReturned);
     const {salePricingChoice: rawSalePricing, editingPricingChoice: rawEditingPricing,
-      optionalDepositKey: rawOptionalDeposit, oweEmptiesKey: rawOweEmpties, issuedCrate: rawIssuedCrate, bareCrates: rawBareCrates, ...storedDraft} = d;
+      depositAgreement: rawDepositAgreement, optionalDepositKey: rawOptionalDeposit, oweEmptiesKey: rawOweEmpties, issuedCrate: rawIssuedCrate, bareCrates: rawBareCrates, confirmedCarryDeposit: rawCarryDeposit, extraEmpties: rawExtraEmpties, ...storedDraft} = d;
     // If a held deposit choice is damaged, preserve the need to recheck it.
     const readChoiceKey=(raw:unknown)=>raw===undefined ? undefined :
       typeof raw==="string" && raw.length>0 && raw.length<=20000 ? raw : null;
     const optionalDepositKey=readChoiceKey(rawOptionalDeposit);
     const oweEmptiesKey=readChoiceKey(rawOweEmpties);
+    const extraEmpties=readDraftExtraEmpties(rawExtraEmpties);
     const salePricingChoice = acceptedSaleSellingMode(rawSalePricing);
     const editingPricingChoice = acceptedSaleSellingMode(rawEditingPricing);
     return {
       ...emptySaleDraft,
       ...storedDraft,
+      ...(rawDepositAgreement !== undefined ? {depositAgreement:readSaleDepositAgreement(rawDepositAgreement)} : {}),
       ...(optionalDepositKey !== undefined ? { optionalDepositKey } : {}),
       ...(oweEmptiesKey !== undefined ? { oweEmptiesKey } : {}),
       ...(rawIssuedCrate !== undefined ? { issuedCrate:readConfirmedIssuedCrate(rawIssuedCrate) } : {}),
       ...(rawBareCrates !== undefined ? { bareCrates:readDraftBareCrates(rawBareCrates) } : {}),
+      ...(rawCarryDeposit !== undefined ? {confirmedCarryDeposit:readCarryDepositProof(rawCarryDeposit)} : {}),
+      ...(extraEmpties !== undefined ? { extraEmpties } : {}),
       ...(salePricingChoice ? {salePricingChoice} : {}),
       ...(editingPricingChoice ? {editingPricingChoice} : {}),
       step:

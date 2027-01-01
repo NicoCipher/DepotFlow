@@ -4,8 +4,14 @@ on:
     paths:
       - ".github/workflows/verify-owner-agreed-empty-settlement.yml"
       - "scripts/check-paused-package.mjs"
+      - "scripts/verify-ordinary-return-conflict.mjs"
+      - "docs/release-evidence/candidate-ordinary-return-conflict-fix.sql"
       - "docs/release-evidence/candidate-*empty*.sql"
+      - "docs/release-evidence/candidate-*empties*.sql"
+      - "validation/empties-settlement/candidate-protect-deposit-backed-empties.sql"
       - "supabase/tests/business-browser/verify_owner_agreed_empty_settlement.sql"
+      - "supabase/tests/business-browser/verify_checkout_older_empty_balances.sql"
+      - "supabase/tests/business-browser/verify_checkout_extra_empties_e2e.sql"
       - "supabase/migrations/**"
   workflow_dispatch: {}
 

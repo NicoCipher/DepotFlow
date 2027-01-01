@@ -273,3 +273,54 @@ test("bare crates require the dedicated capability and exact payment, including 
   assert.throws(()=>prepareSharedDepotSale(scope,request,{...full,paid:"7000",
     multiReceived:{cash:"2000",transfer:"5000",pos:"0"}},{},false,true,true,true),/full drinks amount/);
 });
+
+test("ordinary carry-crate checkout requires its exact capability and preserves actual single or unpaid amount", () => {
+ const extraEmptyCrates=[{crateTypeId:id(11),family:"IB",pocketCount:12,quantity:1,observedAvailable:5}];
+ const loose=[{...recipe,quantity:{crates:0,fraction:0 as const,bottles:16}}];
+ assert.throws(()=>prepareSharedDepotSale(scope,request,draft({bareCrates:extraEmptyCrates,paymentMode:"single"}),{},false,true,true,true,true),/whole crates/);
+ for(const [method,paid] of [["cash","8000"],["transfer","3000"],["pos","8000"],["","0"]] as const) {
+  const value=draft({lines:loose,bareCrates:extraEmptyCrates,paymentMode:"single",paymentMethod:method,paid});
+  assert.throws(()=>prepareSharedDepotSale(scope,request,value,{},false,true,true,true),/separate-crate checkout/);
+  const result=prepareSharedDepotSale(scope,request,value,{},false,true,true,true,true);
+  assert.equal(result.paid,Number(paid));
+  assert.deepEqual(result.bareCrates,extraEmptyCrates);
+  assert.equal(result.tenders,undefined);
+  const verified=expectedBareCrateReceipt(value);
+  assert.deepEqual(verified?.tenders,paid==="0"?[]:[{method,amount:Number(paid)}]);
+  assert.deepEqual(verified?.ordinaryPayment,{method:paid==="0"?"not_recorded":method,paid:Number(paid)});
+ }
+ const value=draft({lines:loose,bareCrates:extraEmptyCrates,paymentMode:"single",paymentMethod:"cash",oldDebtPaid:"500"});
+ assert.throws(()=>prepareSharedDepotSale(scope,request,value,{previousBalance:500},false,true,true,true,true),/old-debt/);
+ assert.throws(()=>prepareSharedDepotSale(scope,request,{...value,oldDebtPaid:"0"},{deposit:{amount:500,revision:1,method:"cash"}},false,true,true,true,true),/deposit/);
+});
+
+test("the one-sale deposit agreement survives translation only when explicitly confirmed",()=>{
+  const agreement={pricing:"custom",refundPolicy:"per-piece",customAmount:12500} as const;
+  const reviewed={amount:12500,revision:4,method:"cash" as const,agreement};
+  const d=draft({depositAgreement:agreement});
+  assert.deepEqual(prepareSharedDepotSale(scope,request,d,{deposit:reviewed}).deposit,reviewed);
+  assert.throws(()=>prepareSharedDepotSale(scope,request,d,{}),/Confirm the original deposit agreement/);
+  assert.throws(()=>prepareSharedDepotSale(scope,request,d,{deposit:{...reviewed,agreement:{...agreement,refundPolicy:"complete-set"}}}),/Confirm the original deposit agreement/);
+  assert.throws(()=>prepareSharedDepotSale(scope,request,{...d,depositAgreement:null},{deposit:reviewed}),/Confirm the original deposit agreement/);
+  assert.equal(prepareSharedDepotSale(scope,request,{...d,oldDebtPaid:"1000"},{previousBalance:1900,deposit:reviewed}).deposit?.agreement?.refundPolicy,"per-piece");
+});
+
+test("combined carry deposit requires exact capability, per-piece agreement and original ordinary payment",()=>{
+  const extraEmptyCrates=[{crateTypeId:id(11),family:"NB",pocketCount:20,quantity:1,observedAvailable:5}];
+  const loose=[{...recipe,quantity:{crates:0,fraction:0 as const,bottles:16}}];
+  const agreement={pricing:"fixed",refundPolicy:"per-piece"} as const;
+  const deposit={amount:6500,revision:4,method:"cash" as const,agreement};
+  const d=draft({lines:loose,bareCrates:extraEmptyCrates,paymentMode:"single",depositAgreement:agreement});
+  assert.throws(()=>prepareSharedDepotSale(scope,request,d,{deposit},false,true,true,true,true),/cannot be combined/);
+  const input=prepareSharedDepotSale(scope,request,d,{deposit},false,true,true,true,true,true);
+  assert.deepEqual(input.deposit,deposit);
+  assert.deepEqual(input.bareCrates,extraEmptyCrates);
+  const proof={...d,confirmedCarryDeposit:deposit};
+  assert.ok(expectedBareCrateReceipt(proof));
+  assert.equal(expectedBareCrateReceipt(d),null);
+  assert.equal(expectedBareCrateReceipt({...proof,confirmedCarryDeposit:null}),null);
+  assert.equal(expectedBareCrateReceipt({...proof,depositAgreement:undefined}),null);
+  const wholeAgreement={pricing:"fixed",refundPolicy:"complete-set"} as const;
+  assert.throws(()=>prepareSharedDepotSale(scope,request,{...d,depositAgreement:wholeAgreement},
+    {deposit:{...deposit,agreement:wholeAgreement}},false,true,true,true,true,true),/cannot be combined/);
+});

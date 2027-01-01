@@ -1,6 +1,8 @@
+import { ReceiptUnavailable } from "./receipt-unavailable";
 import { readDepotIssuedCrateCapability } from "@/lib/businesses/sales-availability";
 import { readIssuedCrateOwnerReceipt } from "@/domain/depot-issued-crate-recovery";
-import { readBareCrateOwnerReceipt } from "@/domain/depot-bare-crate-recovery";
+import { bareCrateOwnerReceiptState } from "@/domain/depot-bare-crate-recovery";
+import { parseCheckoutExtraEmptyReceipt, type CheckoutExtraEmptyReceiptLine } from "@/domain/checkout-extra-empties-draft";
 import { randomUUID } from "node:crypto";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import { readSalePayments } from "@/lib/depot/sale-payments";
@@ -17,7 +19,8 @@ import { methodLabel, receiptUrl } from "@/lib/receipts";
 import { AccountReceiptSummary } from "@/components/account-receipt-summary";
 import { readCheckoutAccountReceipt } from "@/domain/account-receipt";
 import { DepositReceiptSummary } from "@/components/deposit-receipt-summary";
-import { readDepositReceiptPayment, readReceiptEmpties, receiptEmptyPieces } from "@/domain/deposit-receipt-payment";
+import { depositAgreementReceiptTerms, readDepositReceiptPayment, readReceiptEmpties, receiptEmptyPieces } from "@/domain/deposit-receipt-payment";
+import { sameSaleDepositAgreement } from "@/domain/sale-deposit-quote";
 import { readDepositDrinkTenders, receiptItemsMatchTotal } from "@/domain/deposit-receipt-tenders";
 import { ReceiptDrinksTable } from "@/components/receipt-drinks-table";
 import { readReceiptRounding } from "@/domain/receipt-rounding";
@@ -41,7 +44,8 @@ export default async function BusinessSaleReceiptPage({
   }
 
   const { data: businesses, error: listError } = await supabase.rpc("list_my_businesses_for_setup");
-  if (listError || !businesses?.some((b) =>
+  if (listError) return <ReceiptUnavailable />;
+  if (!businesses?.some((b) =>
     b.business_id === businessId && b.business_status === "active" && b.member_kind === "owner")) {
     notFound();
   }
@@ -85,17 +89,53 @@ export default async function BusinessSaleReceiptPage({
       return null;
     }
   };
-  const [issuedFacts,bareFacts] = receiptRequestId ? await Promise.all([
+  const readExtraEmptiesFacts = async (): Promise<
+    | { kind: "verified"; lines: CheckoutExtraEmptyReceiptLine[]; crateNames: Map<string, string> }
+    | { kind: "unavailable" }
+    | null
+  > => {
+    try {
+      const { data, error } = await supabase.rpc("owner_read_checkout_extra_empties_receipt", {
+        p_business_id: businessId,
+        p_sale_id: sale.id,
+      });
+      if (error && ["PGRST202", "42883"].includes(error.code)) return null;
+      if (error) return { kind: "unavailable" };
+      if (data === null) return null;
+      if (typeof data !== "object" || Array.isArray(data)) return { kind: "unavailable" };
+      const record = data as Record<string, unknown>;
+      if (record.saleId !== sale.id) return { kind: "unavailable" };
+      const lines = parseCheckoutExtraEmptyReceipt(record.extraEmptyDisposition);
+      if (!lines) return { kind: "unavailable" };
+      const crateIds = lines.filter(row => row.kind === "crate").map(row => row.type);
+      const crateNames = new Map<string, string>();
+      if (crateIds.length > 0) {
+        const { data: crateRows } = await supabase.from("crate_types")
+          .select("id,name")
+          .eq("business_id", businessId)
+          .in("id", crateIds);
+        for (const crate of crateRows ?? []) {
+          crateNames.set(crate.id.toLowerCase(), crate.name);
+        }
+      }
+      return { kind: "verified", lines, crateNames };
+    } catch {
+      return { kind: "unavailable" };
+    }
+  };
+  const [issuedFacts,bareFacts,extraEmptiesFacts] = receiptRequestId ? await Promise.all([
     readIssuedFacts(receiptRequestId),
-    sale.payment_method==="mixed" ? (async()=>{
+    (async()=>{
       try {
         const {data,error}=await supabase.rpc("owner_check_checkout_split_with_bare_crates",{
           p_business_id:businessId,p_request_id:receiptRequestId,
         });
-        return readBareCrateOwnerReceipt(error?null:data,sale.id,sale.paid_amount);
-      } catch { return null; }
-    })() : null,
-  ]) : [null,null];
+        if (error && ["PGRST202","42883"].includes(error.code)) return null;
+        return bareCrateOwnerReceiptState(error?null:data,sale.id,sale.paid_amount,sale.payment_method);
+      } catch { return {kind:"unavailable"} as const; }
+    })(),
+    readExtraEmptiesFacts(),
+  ]) : [null,null,null];
   const deposit=readDepositReceiptPayment({
     total:sale.total_amount,paid:sale.paid_amount,balance:sale.total_amount-sale.paid_amount,deposit:savedDeposit,priorBalancePaid:account?.paidOld,
   });
@@ -127,7 +167,8 @@ export default async function BusinessSaleReceiptPage({
     verified.total===sale.total_amount && verified.amount===sale.paid_amount && verified.balance===sale.total_amount-sale.paid_amount &&
     (!mixed||shareTenders) &&
     matchingAmounts &&
-    (deposit ? publicDeposit?.deposit.amount===deposit.deposit.amount && publicDeposit.deposit.method===deposit.deposit.method
+    (deposit ? publicDeposit?.deposit.amount===deposit.deposit.amount && publicDeposit.deposit.method===deposit.deposit.method &&
+      sameSaleDepositAgreement(publicDeposit.deposit.agreement,deposit.deposit.agreement)
       : verified.refundable_deposit==null));
 
   const empties=shareAllowed&&verified&&typeof verified==="object"&&!Array.isArray(verified)
@@ -215,12 +256,32 @@ export default async function BusinessSaleReceiptPage({
         </dl>
       </section>}
       {deposit && <DepositReceiptSummary formatAmount={formatSaleTicketNaira} payment={deposit} voided={sale.receipt_status==="voided"} empties={empties} />}
-      {bareFacts && <section aria-label="Saved extra empty crates" className="rounded-2xl border border-[var(--rule)] p-4 text-sm">
+      {bareFacts?.kind==="verified" && <section aria-label="Saved extra empty crates" className="rounded-2xl border border-[var(--rule)] p-4 text-sm">
         <h2 className="font-bold">Extra empty crates taken</h2>
         <ul className="mt-2 space-y-1">
-          {bareFacts.map(row=><li key={row.crateTypeId}>{row.quantity} × {row.family} · {row.pocketCount} pockets</li>)}
+          {bareFacts.rows.map(row=><li key={row.crateTypeId}>{row.quantity} × {row.family} · {row.pocketCount} pockets</li>)}
         </ul>
       </section>}
+      {bareFacts?.kind==="unavailable" && <p role="status" className="text-sm">Could not verify extra empty crate details. Check the original sale before relying on this receipt.</p>}
+      {extraEmptiesFacts?.kind==="verified" && <section aria-label="Extra empties returned" className="rounded-2xl border border-[var(--rule)] p-4 text-sm">
+        <h2 className="font-bold">Extra empties returned</h2>
+        <ul className="mt-2 space-y-1.5">
+          {extraEmptiesFacts.lines.map((row, index) => {
+            const label = row.kind === "crate" ? (extraEmptiesFacts.crateNames.get(row.type) ?? row.type) : row.type;
+            const unit = row.kind === "crate"
+              ? (row.quantity === 1 ? "empty crate" : "empty crates")
+              : (row.quantity === 1 ? "empty bottle" : "empty bottles");
+            const detail = row.disposition === "older_debt"
+              ? `applied to earlier debt (was ${row.previousOwed} owed, ${row.remainingBeforeSale} left before today’s sale)`
+              : row.disposition === "unallocated"
+              ? "kept separately (not added to stock)"
+              : "held separately (not added to stock)";
+            return <li key={`${row.kind}-${row.type}-${row.disposition}-${index}`}>{row.quantity} {label} {unit} → {detail}</li>;
+          })}
+        </ul>
+        <p className="mt-2 text-xs text-[var(--review-muted)]">Held or kept empties are tracked separately from available stock.</p>
+      </section>}
+      {extraEmptiesFacts?.kind==="unavailable" && <p role="status" className="text-sm">Could not verify extra empty return details. Check the original sale before relying on this receipt.</p>}
       {issuedFacts?.kind === "verified" && <section aria-label="Crate and change at checkout" className="rounded-2xl border border-[var(--rule)] p-4 text-sm">
         <h2 className="font-extrabold">Crate and change at checkout</h2>
         <dl className="mt-2 space-y-2">
@@ -258,7 +319,7 @@ export default async function BusinessSaleReceiptPage({
           tenders: shareTenders?.map(tender=>({method:methodLabel(tender.method),amount:formatSaleTicketNaira(tender.amount)}))??[],
           amount: formatSaleTicketNaira(collected),
           ...(deposit?{deposit:{amount:formatSaleTicketNaira(deposit.deposit.amount),method:methodLabel(deposit.deposit.method),
-            totalReceived:formatSaleTicketNaira(deposit.totalReceived),empties:details}}:{}),
+            totalReceived:formatSaleTicketNaira(deposit.totalReceived),empties:details,agreement:depositAgreementReceiptTerms(deposit.deposit.agreement)}}:{}),
           ...(account?{account:{bd:formatSaleTicketNaira(account.bd),saleTotal:formatSaleTicketNaira(account.saleTotal),
             collected:formatSaleTicketNaira(account.collected),cd:formatSaleTicketNaira(account.cd),priorPaid:formatSaleTicketNaira(account.paidOld),
             priorMethod:methodLabel(account.oldDebtMethod ?? "not_recorded")}}:{}),

@@ -3,7 +3,7 @@ import {notFound,redirect} from "next/navigation";
 import {getDepotPageSession,readDepotPageMemberships} from "@/lib/businesses/depot-page-session";
 import {businessDateInLagos} from "@/domain/opening-business-date";
 import {CountClient} from "../../../../../validation/empty-crate-count/fixture/count-client";
-import {fixtureDepot,rehearsalEnabled} from "../../../../../validation/empty-crate-count/fixture/fixture-scope";
+import {fixtureDepot,fixtureCrate,rehearsalEnabled} from "../../../../../validation/empty-crate-count/fixture/fixture-scope";
 
 export default async function CountRecoveryTestPage({params}:{params:Promise<{businessId:string}>}){
   if(!rehearsalEnabled()) notFound();
@@ -13,5 +13,8 @@ export default async function CountRecoveryTestPage({params}:{params:Promise<{bu
   if(authError||!user) redirect("/sign-in?next=%2Fbusinesses");
   const memberships=await readDepotPageMemberships(supabase);
   if(memberships.error||!memberships.data?.some(m=>m.business_id===businessId&&m.member_kind==="owner"&&m.business_status==="active")) notFound();
-  return <CountClient ownerId={user.id} businessDate={businessDateInLagos()}/>;
+  const stock=await supabase.from("empty_crate_stock").select("quantity")
+    .eq("business_id",businessId).eq("crate_type_id",fixtureCrate).maybeSingle();
+  if(stock.error)notFound();
+  return <CountClient ownerId={user.id} businessDate={businessDateInLagos()} previous={stock.data?.quantity??null}/>;
 }

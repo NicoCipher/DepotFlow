@@ -11,7 +11,8 @@ type Storage = Pick<globalThis.Storage, "getItem" | "setItem" | "removeItem">;
 type Locks = Pick<LockManager,"request">;
 type Pending = { kind: "none" } | { kind: "held" } | { kind: "pending"; count: Count };
 type Recovery = { kind: "none" | "held" | "uncertain" } |
-  { kind: "saved"; count: Count; deviceCleared: boolean };
+  { kind: "saved"; count: Count; deviceCleared: boolean } |
+  { kind: "closed"; deviceCleared: boolean };
 
 function validBusinessDate(value: unknown): boolean {
   if (typeof value !== "string" || !/^[2-9]\d{3}-\d{2}-\d{2}$/.test(value)) return false;
@@ -66,6 +67,42 @@ function sameCount(a:Count,b:Count) {
     a.previous===b.previous&&a.quantity===b.quantity;
 }
 
+async function clearExactPending(s:Scope, storage:Storage, locks:Locks|null, count:Count) {
+  let deviceCleared=false;
+  try{
+    if(locks) await withBoundedSaleDraftLock(locks,key(s),()=>{
+      const current=readPendingCount(s,storage);
+      if(current.kind!=="pending"||!sameCount(current.count,count)) return;
+      storage.removeItem(key(s));
+      deviceCleared=storage.getItem(key(s))===null;
+    });
+  }catch{/* Keep the original pending count if device cleanup fails. */}
+  return deviceCleared;
+}
+
+/** Only a positively acknowledged, exact database fence may release a known
+ * stale request. This is never invoked on a lost reply or a receipt read
+ * that merely returned unknown. If save won the race, recover its receipt. */
+export async function reconcileRejectedCount(s:Scope, storage:Storage, locks:Locks|null,
+  expected:Count, close:(requestId:string)=>Promise<unknown>):
+  Promise<Recovery> {
+  const pending=readPendingCount(s,storage);
+  if(pending.kind!=="pending") return {kind:pending.kind};
+  if(!sameCount(pending.count,expected)) return {kind:"uncertain"};
+  try{
+    const response=await close(expected.requestId);
+    if(!response||typeof response!=="object"||Array.isArray(response)) return {kind:"uncertain"};
+    const result=response as Record<string,unknown>;
+    if(result.businessId!==s.businessId.toLowerCase() || result.requestId!==expected.requestId.toLowerCase())
+      return {kind:"uncertain"};
+    if(result.status==="closed")
+      return {kind:"closed",deviceCleared:await clearExactPending(s,storage,locks,expected)};
+    if(result.status==="recorded"&&isCount(result)&&sameCount(expected,result))
+      return {kind:"saved",count:expected,deviceCleared:await clearExactPending(s,storage,locks,expected)};
+    return {kind:"uncertain"};
+  }catch{return {kind:"uncertain"};}
+}
+
 /** The callback is a receipt read by exact request ID, never a writer.
  * An unknown or mismatched receipt cannot authorize removing or retrying it. */
 export async function recoverCount(s: Scope, storage: Storage, locks: Locks | null,
@@ -74,17 +111,15 @@ export async function recoverCount(s: Scope, storage: Storage, locks: Locks | nu
   if(pending.kind!=="pending") return {kind:pending.kind};
   try{
     const result=await readReceipt(pending.count.requestId);
+    if(result&&typeof result==="object"&&!Array.isArray(result)){
+      const response=result as Record<string,unknown>;
+      if(response.status==="closed"&&response.businessId===s.businessId.toLowerCase()&&
+        response.requestId===pending.count.requestId.toLowerCase())
+        return {kind:"closed",deviceCleared:await clearExactPending(s,storage,locks,pending.count)};
+    }
     if(!isCount(result)||(result as {status?:string}).status!=="saved"||!sameCount(pending.count,result))
       return {kind:"uncertain"};
-    let deviceCleared=false;
-    try{
-      if(locks) await withBoundedSaleDraftLock(locks,key(s),()=>{
-        const current=readPendingCount(s,storage);
-        if(current.kind!=="pending"||!sameCount(current.count,pending.count)) return;
-        storage.removeItem(key(s));
-        deviceCleared=storage.getItem(key(s))===null;
-      });
-    } catch {/* Receipt remains confirmed, even if local cleanup failed. */}
+    const deviceCleared=await clearExactPending(s,storage,locks,pending.count);
     return {kind:"saved",count:pending.count,deviceCleared};
   }catch{return {kind:"uncertain"};}
 }

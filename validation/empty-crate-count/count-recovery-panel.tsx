@@ -8,6 +8,7 @@ type Props = {
   businessId: string;
   ownerId: string;
   getReceipt: (requestId: string)=>Promise<unknown>;
+  onRecovered?:()=>void;
 };
 
 // Requiring an explicit route opt-in keeps existing Stock unchanged.
@@ -15,7 +16,7 @@ export function CountRecoveryPanel(props: Props) {
   return props.enabled ? <RecoveryContent key={props.ownerId+":"+props.businessId} {...props}/> : null;
 }
 
-function RecoveryContent({businessId,ownerId,getReceipt}:Props) {
+function RecoveryContent({businessId,ownerId,getReceipt,onRecovered}:Props) {
   const [visible,setVisible]=useState<ReturnType<typeof readPendingCount>>({kind:"none"});
   const [result,setResult]=useState<Awaited<ReturnType<typeof recoverCount>>|null>(null);
   const [busy,start]=useTransition();
@@ -34,6 +35,11 @@ function RecoveryContent({businessId,ownerId,getReceipt}:Props) {
     <p className="text-sm">This is the original receipt, not the current stock count.</p>
     {!result.deviceCleared&&<p role="status">The device could not clear the pending check. No count was sent again.</p>}
   </section>;
+  if(result?.kind==="closed")return <section aria-label="Empty crate activity" className="space-y-2 rounded-xl border p-4">
+    <h2 className="font-bold">Count not saved</h2>
+    <p>The original count is closed. Stock was not changed by this request.</p>
+    {!result.deviceCleared&&<p role="status">The device could not clear the pending check. No new count was sent.</p>}
+  </section>;
   if(visible.kind==="none") return null;
   return <section aria-label="Empty crate activity" className="space-y-2 rounded-xl border p-4">
     <h2 className="font-bold">Check a pending crate count</h2>
@@ -41,8 +47,11 @@ function RecoveryContent({businessId,ownerId,getReceipt}:Props) {
       <p>If the count already saved, this will show the original receipt. It won’t save a new count.</p>
       <button type="button" className="secondary min-h-11" disabled={busy}
         onClick={()=>start(async()=>{
-          try { setResult(await recoverCount({businessId,ownerId},window.localStorage,navigator.locks??null,getReceipt)); }
-          catch { setVisible({kind:"held"}); }
+          try {
+            const verified=await recoverCount({businessId,ownerId},window.localStorage,navigator.locks??null,getReceipt);
+            setResult(verified);
+            if((verified.kind==="saved"||verified.kind==="closed")&&verified.deviceCleared)onRecovered?.();
+          }catch { setVisible({kind:"held"}); }
         })}>
         {busy?"Checking…":"Check count"}
       </button>

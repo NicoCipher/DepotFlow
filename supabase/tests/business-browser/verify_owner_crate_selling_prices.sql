@@ -95,14 +95,14 @@ begin
   begin
     perform public.save_depot_crate_selling_price(depot_a,drink_a,9200,null,9400);
     raise exception 'Accepted a stale original form';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   saved:=public.save_depot_crate_selling_price(depot_a,drink_a,9300,revision_first,9200);
   revision_second:=(saved->>'revision')::uuid;
   if revision_second is null or revision_second=revision_first then raise exception 'Missing new revision'; end if;
   begin
     perform public.save_depot_crate_selling_price(depot_a,drink_a,9200,null,9400);
     raise exception 'Accepted a stale form after the old price returned';
-  exception when serialization_failure then null; end;
+  exception when sqlstate 'PT409' then null; end;
   saved:=public.save_depot_crate_selling_price(depot_a,drink_a,9200,revision_second,9300);
   if not public.owner_depot_crate_selling_prices(depot_a) @> jsonb_build_array(
     jsonb_build_object('id',drink_a,'price',9300,'revision',saved->'revision')

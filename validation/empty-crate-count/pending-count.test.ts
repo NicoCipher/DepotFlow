@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {readPendingCount,recoverCount,stageCount} from "./pending-count.ts";
+import {readPendingCount,reconcileRejectedCount,recoverCount,stageCount} from "./pending-count.ts";
 
 const uuid=(n:number)=>`89c00000-0000-4000-9000-${String(n).padStart(12,"0")}`;
 const scope={businessId:uuid(21),ownerId:uuid(1)};
@@ -94,4 +94,54 @@ test("owner and depot UUID letter case cannot create a second reservation",async
     assert.deepEqual(readPendingCount(alternate,storage),{kind:"pending",count});
   }
   assert.equal(storage.values.size,1);
+});
+
+test("acknowledged stale count only clears after the exact committed closure",async()=>{
+  const storage=memory(), reviewed={...count,previous:20,quantity:17};
+  assert.equal(await stageCount(scope,storage,locks,reviewed),true);
+  const closed={status:"closed",requestId:reviewed.requestId,businessId:scope.businessId};
+  for(const invalid of [async()=>({status:"unknown"}),async()=>{throw Error("lost");},
+    async()=>({...closed,requestId:uuid(999)}),async()=>({...closed,businessId:uuid(22)})]){
+    assert.deepEqual(await reconcileRejectedCount(scope,storage,locks,reviewed,invalid),{kind:"uncertain"});
+    assert.deepEqual(readPendingCount(scope,storage),{kind:"pending",count:reviewed});
+  }
+  assert.deepEqual(await reconcileRejectedCount(scope,storage,locks,reviewed,async id=>{
+    assert.equal(id,reviewed.requestId);return closed;
+  }),{kind:"closed",deviceCleared:true});
+  assert.deepEqual(readPendingCount(scope,storage),{kind:"none"});
+});
+
+test("a committed save that won the closure race recovers exact receipt instead",async()=>{
+  const storage=memory();await stageCount(scope,storage,locks,count);
+  const recorded={...count,businessId:scope.businessId,status:"recorded"};
+  assert.deepEqual(await reconcileRejectedCount(scope,storage,locks,count,async()=>({...recorded,quantity:9})),{kind:"uncertain"});
+  assert.deepEqual(await reconcileRejectedCount(scope,storage,locks,count,async()=>recorded),
+    {kind:"saved",count,deviceCleared:true});
+  assert.deepEqual(readPendingCount(scope,storage),{kind:"none"});
+});
+
+test("stale acknowledgement never closes or clears a newer local request",async()=>{
+  const storage=memory();await stageCount(scope,storage,locks,count);
+  const newer={...count,requestId:uuid(110),previous:3,quantity:8};
+  const result=await reconcileRejectedCount(scope,storage,locks,count,async()=>{
+    await recoverCount(scope,storage,locks,async()=>receipt);
+    await stageCount(scope,storage,locks,newer);
+    return {status:"closed",businessId:scope.businessId,requestId:count.requestId};
+  });
+  assert.deepEqual(result,{kind:"closed",deviceCleared:false});
+  assert.deepEqual(readPendingCount(scope,storage),{kind:"pending",count:newer});
+  assert.deepEqual(await reconcileRejectedCount(scope,storage,locks,count,async()=>{
+    assert.fail("A newer active draft cannot receive an old close");}),{kind:"uncertain"});
+  assert.deepEqual(readPendingCount(scope,storage),{kind:"pending",count:newer});
+});
+
+
+test("lost closure acknowledgement retains pending until read proves the exact persisted fence",async()=>{
+  const storage=memory();await stageCount(scope,storage,locks,count);
+  assert.deepEqual(await reconcileRejectedCount(scope,storage,locks,count,async()=>{throw Error("lost");}),{kind:"uncertain"});
+  assert.equal(readPendingCount(scope,storage).kind,"pending");
+  const closed={status:"closed",businessId:scope.businessId,requestId:count.requestId};
+  assert.deepEqual(await recoverCount(scope,storage,locks,async()=>({...closed,businessId:uuid(22)})),{kind:"uncertain"});
+  assert.deepEqual(await recoverCount(scope,storage,locks,async()=>closed),{kind:"closed",deviceCleared:true});
+  assert.equal(readPendingCount(scope,storage).kind,"none");
 });

@@ -163,18 +163,18 @@ select pg_temp.check_true(
     array['10000000-0000-4000-8000-000000000751'::uuid])),
   'Inline collection failed to resolve open held counts');
 select pg_temp.check_true(
-  (public.store_activity('2026-01-01','2026-12-31',
+  (public.store_activity('2026-01-01',greatest(date '2026-12-31',(now() at time zone 'Africa/Lagos')::date),
     '10000000-0000-4000-8000-000000000751','empties',30,0)->>'count')::int=4,
   'Inline events missing, replay duplicated, or mixed return double-counted');
 select pg_temp.check_true(
   exists(select 1 from jsonb_array_elements(public.store_activity(
-     '2026-01-01','2026-12-31','10000000-0000-4000-8000-000000000751',
+     '2026-01-01',greatest(date '2026-12-31',(now() at time zone 'Africa/Lagos')::date),'10000000-0000-4000-8000-000000000751',
      'empties',30,0)->'items') item
      where item->>'title'='Customer collected 2 held crates'),
   'Inline held crate collection quantity missing from full history');
 select pg_temp.check_true(
   exists(select 1 from jsonb_array_elements(public.store_activity(
-     '2026-01-01','2026-12-31','10000000-0000-4000-8000-000000000751',
+     '2026-01-01',greatest(date '2026-12-31',(now() at time zone 'Africa/Lagos')::date),'10000000-0000-4000-8000-000000000751',
      'empties',30,0)->'items') item
      where item->>'title'='Customer collected 7 held bottles'),
   'Inline held bottle collection quantity missing from full history');
@@ -216,7 +216,7 @@ select pg_temp.check_true(
 set local role authenticated;
 select pg_temp.check_true(
   exists(select 1 from jsonb_array_elements(public.store_activity(
-    '2026-01-01','2026-12-31',
+    '2026-01-01',greatest(date '2026-12-31',(now() at time zone 'Africa/Lagos')::date),
     '10000000-0000-4000-8000-000000000751','empties',30,0)->'items') item
     where item->>'title'='Customer collected 11 held crates'),
   'Old-body held release is missing from customer activity');
@@ -248,7 +248,7 @@ select pg_temp.check_true(
 set local role authenticated;
 select pg_temp.check_true(
   exists(select 1 from jsonb_array_elements(public.store_activity(
-    '2026-01-01','2026-12-31',
+    '2026-01-01',greatest(date '2026-12-31',(now() at time zone 'Africa/Lagos')::date),
     '10000000-0000-4000-8000-000000000751','empties',30,0)->'items') item
     where item->>'title'='Customer collected 0 held crates, 13 held bottles'),
   'Form-based released bottles missing from one combined record');
