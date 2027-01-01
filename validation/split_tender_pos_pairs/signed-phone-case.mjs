@@ -29,19 +29,21 @@ export async function checkSignedPosPairs({env,sql,app,second,phone,form,drink,c
   };
   const balance = () => Number(sql(`select coalesce((select amount from public.money_owed
     where business_id='${second}' and customer_id='${customer}'),0)`));
-  const assertPartialAccount = async (page, paid, unpaid, before) => {
-    const account = page.getByRole("region",{name:"Customer account at this sale",exact:true});
-    await account.waitFor();
-    for (const [label,value] of [
-      ["Previous balance (B/D)","₦"+before],
-      ["This sale","₦6000"],
-      ["Payment received","−₦"+paid],
-    ]) {
-      assert.equal(await account.getByText(label,{exact:true})
+  // Ordinary receipts show the balance on this sale, not the customer's
+  // unrelated historical account. The immutable ledger and balance delta
+  // below independently establish that no older debt was repaid.
+  const assertPartialTotals = async (page, paid, unpaid, publicReceipt=false) => {
+    const totals = page.getByRole("region",{name:publicReceipt ? "Payment breakdown" : "Sale totals",exact:true});
+    await totals.waitFor();
+    const rows = publicReceipt
+      ? [["Drinks total","₦6000"],["Still owed for drinks","₦"+unpaid]]
+      : [["Sale total","₦6000"],["Amount paid","₦"+paid],["Unpaid on this sale","₦"+unpaid]];
+    for (const [label,value] of rows) {
+      assert.equal(await totals.getByText(label,{exact:true})
         .locator("xpath=following-sibling::dd[1]").innerText(),value);
     }
-    assert.equal(await account.getByText("Balance after this sale (C/D)",{exact:true})
-      .locator("xpath=following-sibling::strong[1]").innerText(),"₦"+(before+unpaid));
+    if (publicReceipt) assert.equal(await totals.getByText("Total received",{exact:true})
+      .locator("xpath=following-sibling::p[1]").innerText(),"₦"+paid);
   };
   for (const legs of caseMatrix) {
     const paid = legs.reduce((sum,[,,,amount]) => sum+amount,0);
@@ -115,7 +117,7 @@ export async function checkSignedPosPairs({env,sql,app,second,phone,form,drink,c
     assert.deepEqual(storedRows,expectedRows);
     await link.click();
     await assertReceipt(phone,legs);
-    if (unpaid>0) await assertPartialAccount(phone,paid,unpaid,balanceBefore);
+    if (unpaid>0) await assertPartialTotals(phone,paid,unpaid);
     await phone.evaluate(()=>{
       window.posPairPng=[];
       const original=CanvasRenderingContext2D.prototype.fillText;
@@ -132,18 +134,18 @@ export async function checkSignedPosPairs({env,sql,app,second,phone,form,drink,c
       assert.ok(drawing.some(l=>l.value===label&&drawing.some(a=>a.y===l.y&&a.value==="₦"+amount)));
     }
     if (unpaid>0) {
-      for (const [label,value] of [["This sale","₦6000"],["Payment received","−₦"+paid]]) {
+      for (const [label,value] of [["Drinks total","₦6000"],["Still owed for drinks","₦"+unpaid]]) {
         assert.ok(drawing.some(l=>l.value===label&&drawing.some(a=>a.y===l.y&&a.value===value)));
       }
-      assert.ok(drawing.some(l=>l.value==="Balance after this sale (C/D)"
-        &&drawing.some(a=>a.y===l.y+95&&a.value==="₦"+(balanceBefore+unpaid))));
+      assert.ok(drawing.some(l=>l.value==="Total received"
+        &&drawing.some(a=>a.y===l.y+95&&a.value==="₦"+paid)));
     }
     const otherContext=await phone.context().browser().newContext();
     try {
       const customerReceipt=await otherContext.newPage();
       assert.equal((await customerReceipt.goto(app+"/verify/"+recorded.verification_token)).status(),200);
       await assertReceipt(customerReceipt,legs);
-      if (unpaid>0) await assertPartialAccount(customerReceipt,paid,unpaid,balanceBefore);
+      if (unpaid>0) await assertPartialTotals(customerReceipt,paid,unpaid,true);
     } finally { await otherContext.close(); }
     assert.equal(saleCount(),before+1);
     assert.equal(balance(),balanceBefore+unpaid);
