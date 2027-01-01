@@ -22,6 +22,10 @@ on:
       - "supabase/tests/business-browser/verify-owner-purchase-receipt.sql"
       - "scripts/seed-full-checkout-ci.mjs"
       - "scripts/test-repeat-medium-purchase-browser.mjs"
+      - "scripts/fixtures/verify-tiger-shared-cart-browser.mjs"
+      - "docs/release-evidence/candidate-tiger-purchase-identity.sql"
+      - "supabase/tests/business-browser/seed_tiger_shared_cart_browser.sql"
+      - "supabase/tests/business-browser/verify_tiger_shared_cart_purchase.sql"
       - "supabase/tests/business-browser/seed_repeat_medium_purchase_browser.sql"
       - "docs/release-evidence/candidate-repeat-medium-nb-purchases.sql"
       - "docs/release-evidence/candidate-depotflow-sealed-pack-purchases.sql"
@@ -81,6 +85,8 @@ jobs:
           anchor='-- Deliberately leave Desperado'
           test "$(grep -Fc -- "$anchor" "$catalogue")" = 1
           sed -i "/^$anchor/i update public.product_catalogue set id='8c0fed6f-0241-4f32-b8fa-a35b16da2e69' where name='Medium Heineken';" "$catalogue"
+          sed -i "/^$anchor/i update public.product_catalogue set id='2293e9e3-f9a3-4216-940d-07a644710868' where name='Tiger';" "$catalogue"
+          sed -i "/^$anchor/i update public.product_catalogue set id='d750a597-8323-4af7-b9dc-7067bdd8c346' where name='Radler';" "$catalogue"
           # Production Supabase projects have this platform-owned event-trigger
           # function before project migrations run. This test-only stub exists
           # solely in the disposable project copy.

@@ -34,7 +34,8 @@
       "cipher/carry-crate-ordinary-payments": false,
       "cipher/carry-crate-upgrade-rehearsal": false,
       "cipher/custom-sale-deposit": false,
-      "cipher/combined-carry-deposit": false
+      "cipher/combined-carry-deposit": false,
+      "fix/tiger-nb20-purchase-only": false
     }
   }
 }
