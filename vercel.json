@@ -5,6 +5,7 @@
   ],
   "git": {
     "deploymentEnabled": {
+      "fix/deposit-price-retry-loop": false,
       "fix/checkout-crate-change": false,
       "sage/parallel-browser-ci-bootstrap-20261211": false,
       "fix/checkout-existing-crate-balance": false,
