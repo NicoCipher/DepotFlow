@@ -128,6 +128,8 @@ if (process.env.DEPOTFLOW_VERIFY_EMPTY_AGREEMENT === "1") {
   console.log("PASS: complete Castle Lite checkout via public RPC wrapper (2 Goldberg held, 1 NB crate credited, lost response recovered, retry idempotent, paused recovery works).");
   await go("supabase/tests/business-browser/verify_brewery_surplus_empty_stock.sql");
   console.log("PASS: agreed settlement and surplus stock compose without cross-depot or duplicate writes.");
+  const {verifyOrdinaryReturnConflict} = await import("./verify-ordinary-return-conflict.mjs");
+  await verifyOrdinaryReturnConflict(db,go,protection);
 }
 if (process.env.DEPOTFLOW_VERIFY_CARRY_ORDINARY === "1") {
   for (const file of ["atomic-candidate.sql","signed-guard-fixture.sql","owner-entry.sql","ordinary-payment-real-writer.sql"])

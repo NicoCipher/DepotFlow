@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
+import {readFileSync} from "node:fs";
 import {setTimeout as delay} from "node:timers/promises";
 
 // Only invoked at the end of the existing signed disposable purchase suite.
@@ -23,8 +24,23 @@ export async function verifyTigerSharedCartBrowser({page,sql,ownerClient,foreign
   assert.equal(sql(`select count(*) from private.depot_crate_reference_links where business_id='${depot}' and crate_code='nb-radler20'`),"0");
   assert.equal(sql(`select count(*) from public.products p join public.product_catalogue c on c.id=p.catalogue_product_id where p.business_id='${depot}' and c.name in ('Tiger','Radler','Desperados')`),"0");
   execFileSync("psql",[dbUrl,"-X","-q","-v","ON_ERROR_STOP=1","-f","docs/release-evidence/candidate-tiger-purchase-identity.sql"],{stdio:"inherit"});
-  // Exercise the exact writer and rejection paths in a rollback-only fixture first.
-  execFileSync("psql",[dbUrl,"-X","-q","-v","ON_ERROR_STOP=1","-f","supabase/tests/business-browser/verify_tiger_shared_cart_purchase.sql"],{stdio:"inherit"});
+  // The signed CI setup replaces the fixture owners with genuine local
+  // GoTrue accounts. Bind the rollback-only SQL to those exact identities;
+  // never restore a membership or skip the foreign-owner denial.
+  const [ownerIdentity,foreignIdentity]=await Promise.all([ownerClient.auth.getUser(),foreignClient.auth.getUser()]);
+  assert.ifError(ownerIdentity.error);assert.ifError(foreignIdentity.error);
+  const ownerId=ownerIdentity.data.user?.id,foreignId=foreignIdentity.data.user?.id;
+  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  assert.ok(uuid.test(ownerId??"")&&uuid.test(foreignId??"")&&ownerId!==foreignId);
+  assert.equal(sql(`select count(*) from private.business_memberships where business_id='${depot}' and user_id='${ownerId}' and status='active' and member_kind='owner'`),"1");
+  assert.equal(sql(`select count(*) from private.business_memberships where business_id='${depot}' and user_id='${foreignId}' and status='active'`),"0");
+  let nativeFixture=readFileSync("supabase/tests/business-browser/verify_tiger_shared_cart_purchase.sql","utf8");
+  for(const [original,replacement] of [["a7300000-0000-4000-8000-000000000002",ownerId],["a7300000-0000-4000-8000-000000000003",foreignId]]){
+    assert.equal(nativeFixture.split(original).length,2);
+    nativeFixture=nativeFixture.replace(original,replacement);
+  }
+  assert.match(nativeFixture,/\nrollback;\s*$/);
+  execFileSync("psql",[dbUrl,"-X","-q","-v","ON_ERROR_STOP=1","-f","-"],{input:nativeFixture,stdio:["pipe","inherit","inherit"]});
   execFileSync("psql",[dbUrl,"-X","-q","-v","ON_ERROR_STOP=1","-f","supabase/tests/business-browser/seed_tiger_shared_cart_browser.sql"],{stdio:"inherit"});
   sql("notify pgrst, 'reload schema'");
   const snapshot=async()=>{const r=await ownerClient.rpc("stock_delivery_overview",{p_business_id:depot});assert.ifError(r.error);return r.data;};
