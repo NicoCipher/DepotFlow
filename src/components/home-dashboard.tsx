@@ -1,9 +1,9 @@
 import { CustomerIcon } from "@/components/customer-icon";
-import { depotHomeActionTargets, depotStockLinks } from "@/domain/depot-stock-links";
+import { depotHomeActionTargets } from "@/domain/depot-stock-links";
 import { DepotMasthead } from "@/components/depot-masthead";
 import Link from "next/link";
 import { Suspense, type ReactNode } from "react";
-import { HomeAttention, type HomeAttentionTask } from "@/components/home-attention";
+import { DepotStockAttention, HomeAttention, type HomeAttentionTask } from "@/components/home-attention";
 import { formatNaira } from "@/domain/products";
 import { SalePriceCheck } from "@/components/sale-price-check";
 import { loadHomeSellingPrices } from "@/lib/actions/home-selling-prices";
@@ -217,31 +217,20 @@ async function DepotTodayMoney({ today, ...props }: Omit<Parameters<typeof Money
   return <MoneyHighlights {...props} snapshot={await today}/>;
 }
 
-export function DepotDashboard({ businessId, businessName, ownerId, canResume, dayLabel, canSell, canSwitch, today, canReceive, canPay, canIntake, firstPriceCount = 0, retailPriceCount = 0, lowStockCount = null, attentionStatus = null }: {
+export function DepotDashboard({ businessId, businessName, ownerId, canResume, dayLabel, canSell, canSwitch, today, canReceive, canPay, canIntake, firstPriceCount, retailPriceCount, lowStockCount }: {
   businessId: string; businessName: string; ownerId: string; canResume: boolean; dayLabel: string; canSell: boolean; canSwitch: boolean; today: Promise<TodaySales | null>;
-  canReceive: boolean; canPay: boolean; canIntake: boolean; firstPriceCount?: number; retailPriceCount?: number; lowStockCount?: number | null; attentionStatus?: string | null;
+  canReceive: boolean; canPay: boolean; canIntake: boolean; firstPriceCount: number | null; retailPriceCount: number | null; lowStockCount: Promise<number | null>;
 }) {
   const base = `/businesses/${businessId}`;
-  const targets: HomeTargets = depotHomeActionTargets(base,{ canReceive, canPay, canIntake, firstPriceCount });
+  const targets: HomeTargets = depotHomeActionTargets(base,{ canReceive, canPay, canIntake, firstPriceCount: firstPriceCount ?? 0 });
   const money = { recordsHref: `${base}/records?range=today`, recordsLabel: "View sales",
     title: "Today’s sales", paidLabel: "Paid for drinks", compact: true,
     paidDescription: "Drink payments only. Excludes deposits and old debt." };
   return <ShopHomeLayout dayLabel={dayLabel} shopName={businessName}
     headerAction={canSwitch && <Link href="/businesses" className="depot-flow-control">Switch depot <HomeIcon name="arrow" size={17}/></Link>}
     sale={<><SaleHero href={canSell ? `${base}/sales` : null} priceBusinessId={businessId}/>
-      <HomeAttention ownerId={ownerId} businessId={businessId} canResume={canResume}
-        tasks={[
-          ...(firstPriceCount>0 ? [{ id:"prices", icon:"tag" as const, title:"Set selling prices", action:"Set prices", amount:firstPriceCount,
-            note:`${firstPriceCount} ${firstPriceCount===1?"drink":"drinks"} to price`, href:depotStockLinks(base).pendingPrices }] : []),
-          ...(retailPriceCount>0 ? [{ id:"retail-prices", icon:"tag" as const, title:"Missing retail bottle prices", action:"Set bottle prices", amount:retailPriceCount,
-            note:`${retailPriceCount} ${retailPriceCount===1?"drink needs":"drinks need"} a bottle price`,
-            href:`${base}/prices/manage?unit=bottle&retailPending=1` }] : []),
-          ...(lowStockCount !== null && lowStockCount > 0 ? [{id:"low-stock", icon:"box" as const, title:"Low stock", action:"Check low stock", amount:lowStockCount,
-            note:`${lowStockCount} ${lowStockCount===1?"drink":"drinks"} at one crate or less`, href:`${base}/stock?filter=low#stock-drinks`}] : []),
-        ]}/>
-      {attentionStatus && <p role="status" className="rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-700">
-        {attentionStatus}
-      </p>}
+      <DepotStockAttention ownerId={ownerId} businessId={businessId} canResume={canResume}
+        firstPriceCount={firstPriceCount} retailPriceCount={retailPriceCount} lowStock={lowStockCount}/>
     </>}
     money={<Suspense fallback={<MoneyHighlights {...money} snapshot={null} loading/>}>
       <DepotTodayMoney {...money} today={today}/>

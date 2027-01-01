@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 export async function verifySignedHomeAttentionFailure(signedPage,depotHome,control) {
   assert.equal(new URL(depotHome).origin,"http://127.0.0.1:3000");
@@ -25,11 +26,82 @@ export async function verifySignedHomeAttentionFailure(signedPage,depotHome,cont
     rmSync(armed,{force:true});
     await page.reload();
     await quick.waitFor();
+    await page.getByText(/^Checking low stock/).waitFor({state:"hidden"});
     assert.equal(await warning.count(),0,"Verified responses must clear the stock warning");
     console.log("PASS: signed Depot Home keeps confirmed alerts and four shortcuts during a stock read failure; clears the warning on recovery at 320/768/1280 px.");
   } finally {
     rmSync(armed,{force:true});
     rmSync(observed,{force:true});
+    await page.close();
+  }
+}
+
+// Use the existing signed context and actual local PostgREST response. The
+// released marker catches a false pass if the bounded hold times out.
+export async function verifySignedHomeLowStockHold(signedPage,depotHome,control,paused) {
+  assert.equal(new URL(depotHome).origin,"http://127.0.0.1:3000");
+  const page=await signedPage.context().newPage();
+  const armed=join(control,"hold-low-stock"), held=join(control,"held-low-stock"),
+    released=join(control,"released-low-stock");
+  const checking=page.getByText(/^Checking low stock\./);
+  const quick=page.getByRole("region",{name:"Quick actions",exact:true});
+  const attention=page.getByRole("region",{name:"Needs attention",exact:true});
+  const assertHeld=()=>assert.ok(existsSync(armed)&&existsSync(held)&&!existsSync(released),
+    "The actual low-stock response was released before checkout was usable");
+  try {
+    for(const marker of [held,released])rmSync(marker,{force:true});
+    writeFileSync(armed,"hold one signed read\n",{mode:0o600});
+    const start=performance.now();
+    const navigation=page.goto(depotHome,{waitUntil:"commit",timeout:25_000});
+    navigation.catch(()=>{});
+    const until=Date.now()+15_000;
+    while(!existsSync(held)&&Date.now()<until)await delay(50);
+    assertHeld();
+    await checking.waitFor({timeout:4_000});
+    await quick.waitFor({timeout:4_000});
+    assert.equal(await quick.locator("a,button").count(),4);
+    assert.equal(await attention.getByRole("link",{name:/check low stock/i}).count(),0,
+      "Unverified low stock must not become a task");
+    const sale=page.getByRole("link",{name:"Record a sale",exact:true});
+    await sale.waitFor({timeout:4_000});
+    const readyMs=Math.round(performance.now()-start);
+    // Existing seeded paused drafts are real disposable UI drafts; no need
+    // to create or save a sale for this check.
+    const href=new URL(depotHome).pathname+(paused?"/sales?paused=1":"/sales");
+    const task=paused?attention.locator(`a[href="${href}"]`).first():sale;
+    if(paused){
+      await task.waitFor({state:"attached",timeout:4_000});
+      if(!await task.isVisible())await attention.locator("details:not([open]) > summary").click();
+    }
+    await task.waitFor({timeout:4_000});
+    assert.equal(await task.getAttribute("href"),href);
+    assertHeld();
+    // Both images are of the signed synthetic Home; never capture customer data.
+    const screenshotDir=join(process.env.RUNNER_TEMP,"depotflow-home-stock-proof");
+    mkdirSync(screenshotDir,{recursive:true});
+    await page.screenshot({path:join(screenshotDir,paused?"paused-loading.png":"sale-loading.png"),timeout:2_000});
+    assertHeld();
+    assert.equal((await navigation)?.status(),200);
+    await task.click({timeout:4_000});
+    await page.waitForURL(new URL(href,depotHome).href,{timeout:4_000});
+    await page.getByRole("heading",{name:paused?"Paused sales":"Who is buying?",exact:true}).waitFor({timeout:4_000});
+    if(paused)assert.equal(await page.getByRole("button",{name:"Resume sale",exact:true}).count(),3);
+    assertHeld();
+    console.log(`PASS: signed Home ${paused?"Resume sales":"Record a sale"} usable before held stock response; Home ready in ${readyMs}ms, checkout in ${Math.round(performance.now()-start)}ms.`);
+    rmSync(armed,{force:true});
+    const reloadStart=performance.now();
+    await page.goto(depotHome);
+    await quick.waitFor();
+    const normalReadyMs=Math.round(performance.now()-reloadStart);
+    await checking.waitFor({state:"hidden"});
+    await quick.waitFor();
+    assert.equal(await quick.locator("a,button").count(),4);
+    assert.equal(await page.getByText(/Low stock couldn't be checked/).count(),0);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+    await page.screenshot({path:join(screenshotDir,paused?"paused-loaded.png":"sale-loaded.png")});
+    console.log(`INFO: signed Home without injected delay visible in ${normalReadyMs}ms (disposable CI, not production).`);
+  } finally {
+    for(const marker of [armed,held,released])rmSync(marker,{force:true});
     await page.close();
   }
 }

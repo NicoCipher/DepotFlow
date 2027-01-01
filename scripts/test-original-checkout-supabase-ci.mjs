@@ -13,6 +13,7 @@ import { checkCustomDepositPhone } from "../validation/deposit-agreement/signed-
 import { checkCombinedCarryDepositPhone } from "../validation/combined-carry-deposit/signed-phone-case.mjs";
 import { checkSignedPosPairs } from "../validation/split_tender_pos_pairs/signed-phone-case.mjs";
 import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
+import { verifySignedHomeLowStockHold } from "./fixtures/verify-home-attention-failure.mjs";
 import { verifySavedPurchaseReceiptBrowser } from "./test-saved-purchase-receipt-browser.mjs";
 import { installPausedReturnUiOverlay } from "../docs/release-evidence/paused-return-recovery/phone-overlay.mjs";
 const api="http://127.0.0.1:54321",app="http://127.0.0.1:3000",db="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
@@ -494,6 +495,7 @@ try{
  await revealHomeTask(p,`/businesses/${depot}/sales?paused=1`);
  const homePaused=p.getByRole("region",{name:"Needs attention",exact:true}).getByRole("link",{name:/Paused sales.*3 sales to finish/i});
  await homePaused.waitFor();
+ await verifySignedHomeLowStockHold(p,homePath,homeTotalsControl,true);
  assert.equal((await bPage.goto(homePath)).status(),404);
  assert.equal(await bPage.getByRole("link",{name:/Paused sales/i}).count(),0);
  await homePaused.click();
@@ -517,6 +519,8 @@ try{
  await p.goto(homePath);
  await p.getByRole("link",{name:/Record a sale/i}).waitFor();
  assert.equal(await p.getByRole("link",{name:/Paused sales/i}).count(),0);
+ await verifySignedHomeLowStockHold(p,homePath,homeTotalsControl,false);
+ assert.equal(sql("select count(*) from public.sales where business_id='"+depot+"'"),salesBeforeDiscard);
  await p.goto(homePath+"/sales");
  console.log("PASS: three depot drafts survive reload, appear on the owner’s Home, and resume without posting a sale.");
 

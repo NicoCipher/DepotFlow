@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { depotHomeAttentionStatus } from "@/domain/depot-home-attention-status";
+import { depotStockLinks } from "@/domain/depot-stock-links";
 import { useSaleDrafts } from "./sale-draft-session";
 
 type Icon = "bell" | "tag" | "pause" | "people" | "empties" | "warning" | "box" | "count" | "settings" | "arrow" | "chevron";
@@ -81,4 +83,42 @@ export function HomeAttention({ ownerId, businessId, canResume, tasks }: {
       {first.action} <IconMark name="arrow" size={15}/>
     </Link>
   </section>;
+}
+
+// Keep the price tasks and locally stored paused sales mounted during this
+// independent advisory read. Never turn an unresolved count into a zero.
+export function DepotStockAttention({ ownerId, businessId, canResume, firstPriceCount, retailPriceCount, lowStock }: {
+  ownerId: string; businessId: string; canResume: boolean;
+  firstPriceCount: number | null; retailPriceCount: number | null;
+  lowStock: Promise<number | null>;
+}) {
+  const [settled, setSettled] = useState<{ read: Promise<number | null>; value: number | null } | null>(null);
+  useEffect(() => {
+    let active = true;
+    void lowStock.then(
+      value => { if (active) setSettled({ read: lowStock, value }); },
+      () => { if (active) setSettled({ read: lowStock, value: null }); },
+    );
+    return () => { active = false; };
+  }, [lowStock]);
+  const checking = settled?.read !== lowStock;
+  const lowStockCount = settled?.read === lowStock ? settled.value : null;
+  const pricesUnavailable = firstPriceCount === null || retailPriceCount === null;
+  const attentionStatus = checking
+    ? (pricesUnavailable
+      ? "Checking low stock. Some price alerts couldn't be checked. Open Selling price to review."
+      : "Checking low stock.")
+    : depotHomeAttentionStatus({ firstPriceCount, retailPriceCount, lowStockCount });
+  const base = `/businesses/${businessId}`;
+  const tasks: HomeAttentionTask[] = [
+    ...(firstPriceCount !== null && firstPriceCount > 0 ? [{ id:"prices", icon:"tag" as const, title:"Set selling prices", action:"Set prices", amount:firstPriceCount,
+      note:`${firstPriceCount} ${firstPriceCount===1?"drink":"drinks"} to price`, href:depotStockLinks(base).pendingPrices }] : []),
+    ...(retailPriceCount !== null && retailPriceCount > 0 ? [{ id:"retail-prices", icon:"tag" as const, title:"Missing retail bottle prices", action:"Set bottle prices", amount:retailPriceCount,
+      note:`${retailPriceCount} ${retailPriceCount===1?"drink needs":"drinks need"} a bottle price`, href:`${base}/prices/manage?unit=bottle&retailPending=1` }] : []),
+    ...(lowStockCount !== null && lowStockCount > 0 ? [{id:"low-stock", icon:"box" as const, title:"Low stock", action:"Check low stock", amount:lowStockCount,
+      note:`${lowStockCount} ${lowStockCount===1?"drink":"drinks"} at one crate or less`, href:`${base}/stock?filter=low#stock-drinks`}] : []),
+  ];
+  return <><HomeAttention ownerId={ownerId} businessId={businessId} canResume={canResume} tasks={tasks}/>
+    {attentionStatus && <p role="status" className="rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-700">{attentionStatus}</p>}
+  </>;
 }
