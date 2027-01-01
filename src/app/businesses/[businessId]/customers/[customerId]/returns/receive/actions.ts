@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import type { ActualReturn, EmptyAgreement, CrateReturnCredit } from "@/domain/customer-return-intake";
+import { customerReturnFailure, type ActualReturn, type EmptyAgreement, type CrateReturnCredit } from "@/domain/customer-return-intake";
 import { isUuid } from "@/domain/ids";
 import { createClient } from "@/lib/supabase/server";
 
@@ -36,14 +36,7 @@ export async function saveCustomerActualReturn(input: {
     : agreement
     ? await rpc("record_customer_empty_intake_by_agreement",{...args,p_expected:agreement.expected,p_reason:agreement.reason})
     : await rpc("record_customer_empty_intake",{...args,p_credits:plan.credits});
-  if(result.error){
-    if(result.error.code==="40001" && (result.error.message==="Check the original deposit receipt for these bottles" ||
-      result.error.message==="Check the original deposit receipt for these crates"))
-      return {ok:false,retry:false,message:"These empties are tied to a refundable deposit. Use that sale’s deposit receipt."};
-    if(result.error.code==="40001") return {ok:false,retry:false,message:"The balance changed. Reload the customer before recording."};
-    if(result.error.code==="22023") return {ok:false,retry:false,message:"These counts or bottle matches could not be verified. Review the return."};
-    return {ok:false,retry:true,message:"Return not confirmed. Check the same return before entering it again."};
-  }
+  if(result.error) return customerReturnFailure(result.error);
   if(!result.data||typeof result.data!=="object"||!("requestId" in result.data)||result.data.requestId!==requestId){
     return {ok:false,retry:true,message:"Return not confirmed. Check the same return before entering it again."};
   }
