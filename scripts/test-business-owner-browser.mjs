@@ -896,7 +896,23 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     await priceRow.getByText(displayed,{exact:true}).waitFor();
     await page.getByRole("status").filter({hasText:"Selling price saved."}).waitFor();
   }
-  await saveGoldbergPrice("8100","₦8,100");
+  // Two signed tabs hold the same revision. The first save wins; the
+  // second receives one ordinary conflict and must not overwrite it.
+  const staleCratePage = await page.context().newPage();
+  try {
+    await staleCratePage.goto(APP+depot+"/prices/manage");
+    const staleRow = staleCratePage.getByRole("list",{name:"Crate selling prices"}).locator("details").filter({hasText:"Goldberg"});
+    await staleRow.getByText("₦8,000",{exact:true}).waitFor();
+    const staleInput = staleRow.getByRole("textbox",{name:/^New crate price \(₦\).*Goldberg/});
+    if (!(await staleInput.isVisible())) await staleRow.locator("summary").click();
+    await staleInput.fill("8200");
+    await saveGoldbergPrice("8100","₦8,100");
+    await staleRow.getByRole("button",{name:"Save price",exact:true}).click();
+    await staleCratePage.getByRole("alert").filter({hasText:"This price changed while you were editing. Review the latest price before saving."}).waitFor();
+    assert.equal(sql(`select full_crate_price from public.products where business_id='${businessId}' and is_active and name='Goldberg'`),"8100");
+  } finally {
+    await staleCratePage.close();
+  }
   assert.equal(sql(`select sum(total_bottles) from public.stock where business_id='${businessId}'`),"43");
   assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`),"0");
   await saveGoldbergPrice("8000","₦8,000");
@@ -917,7 +933,20 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     await retailList.getByText(rendered,{exact:true}).waitFor();
     assert.equal(new URL(page.url()).searchParams.get("product"),retailGoldberg);
   }
-  await saveRetailFixturePrice("650","₦650");
+  const staleBottlePage=await page.context().newPage();
+  try {
+    await staleBottlePage.goto(focusedRetailUrl);
+    const staleRetail=staleBottlePage.getByRole("list",{name:"Retail bottle selling prices"});
+    const staleRetailInput=staleRetail.getByRole("textbox",{name:/^New retail bottle price .*Goldberg/});
+    await staleRetailInput.waitFor();
+    await staleRetailInput.fill("700");
+    await saveRetailFixturePrice("650","₦650");
+    await staleRetail.getByRole("button",{name:"Save price",exact:true}).click();
+    await staleBottlePage.getByRole("alert").filter({hasText:"This price changed while you were editing. Review the latest price before saving."}).waitFor();
+    assert.equal(sql(`select bottle_price from public.products where id='${retailGoldberg}'`),"650");
+  } finally {
+    await staleBottlePage.close();
+  }
   assert.equal(sql(`select bottle_price||':'||full_crate_price from public.products where id='${retailGoldberg}'`),"650:8000");
   assert.equal(sql(`select sum(total_bottles) from public.stock where business_id='${businessId}'`),"43");
   assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`),"0");
