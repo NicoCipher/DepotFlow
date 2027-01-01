@@ -19,6 +19,7 @@
       "chore/remove-unused-starter-icons": false,
       "sage/owner-auth-delivery-runbook-2026-12-03": false,
       "fix/customer-money-position": false,
+      "fix/checkout-credit-intent": false,
       "fix/customer-error-ui": false,
       "fix/checkout-multiple-outgoing-crates": false,
       "rehearsal/home-attention-unavailable": false,
