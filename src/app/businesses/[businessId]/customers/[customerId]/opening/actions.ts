@@ -7,7 +7,7 @@ import { validCapturedOpeningDate } from "@/domain/opening-business-date";
 import { loadOwnerAssortment } from "@/lib/businesses/setup";
 import { createClient } from "@/lib/supabase/server";
 
-export type CustomerOpeningState = { message: string };
+export type CustomerOpeningState = { message: string; unconfirmed?: true };
 
 type OwedLine = { type: string; quantity: number };
 
@@ -118,6 +118,7 @@ export async function saveCustomerOpening(
     data.customerId !== customerId || typeof data.openingId !== "string") {
     return {
       message: "The opening was not confirmed. Check the customer's saved balances before retrying.",
+      unconfirmed: true,
     };
   }
   redirect(`/businesses/${businessId}/customers?opened=1&customer=${customerId}`);
