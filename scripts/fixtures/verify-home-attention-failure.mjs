@@ -83,7 +83,10 @@ export async function verifySignedHomeLowStockHold(signedPage,depotHome,control,
     assertHeld();
     assert.equal((await navigation)?.status(),200);
     await task.click({timeout:4_000});
-    await page.waitForURL(new URL(href,depotHome).href,{timeout:4_000});
+    // Navigation reached the destination in CI, but the browser's document
+    // load event waits for the deliberately held previous response. Check
+    // the URL commit AND usable destination controls instead of that event.
+    await page.waitForURL(new URL(href,depotHome).href,{waitUntil:"commit",timeout:4_000});
     await page.getByRole("heading",{name:paused?"Paused sales":"Who is buying?",exact:true}).waitFor({timeout:4_000});
     if(paused)assert.equal(await page.getByRole("button",{name:"Resume sale",exact:true}).count(),3);
     assertHeld();
