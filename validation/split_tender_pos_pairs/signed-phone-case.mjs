@@ -15,6 +15,7 @@ export async function checkSignedPosPairs({env,sql,app,second,phone,form,drink,c
   const caseMatrix = [
     [["POS","pos","POS",2500],["Cash","cash","Cash",3500]],
     [["Transfer","transfer","Bank transfer",3600],["POS","pos","POS",2400]],
+    [["Cash","cash","Cash",3000],["POS","pos","POS",1000],["Transfer","transfer","Bank transfer",1750]],
   ];
   const saleCount = () => Number(sql(`select count(*) from public.sales where business_id='${second}'`));
   const assertReceipt = async (page, legs) => {
@@ -26,7 +27,26 @@ export async function checkSignedPosPairs({env,sql,app,second,phone,form,drink,c
         .locator("xpath=following-sibling::dd[1]").innerText(), "₦"+amount);
     }
   };
+  const balance = () => Number(sql(`select coalesce((select amount from public.money_owed
+    where business_id='${second}' and customer_id='${customer}'),0)`));
+  const assertPartialAccount = async (page, paid, unpaid, before) => {
+    const account = page.getByRole("region",{name:"Customer account at this sale",exact:true});
+    await account.waitFor();
+    for (const [label,value] of [
+      ["Previous balance (B/D)","₦"+before],
+      ["This sale","₦6000"],
+      ["Payment received","−₦"+paid],
+    ]) {
+      assert.equal(await account.getByText(label,{exact:true})
+        .locator("xpath=following-sibling::dd[1]").innerText(),value);
+    }
+    assert.equal(await account.getByText("Balance after this sale (C/D)",{exact:true})
+      .locator("xpath=following-sibling::strong[1]").innerText(),"₦"+(before+unpaid));
+  };
   for (const legs of caseMatrix) {
+    const paid = legs.reduce((sum,[,,,amount]) => sum+amount,0);
+    const unpaid = 6000-paid;
+    const balanceBefore = balance();
     assert.equal(sql(`select total_bottles from public.stock where business_id='${second}' and product_id='${drink}'`),"0");
     sql(`begin;
       alter table public.stock disable trigger legacy_scope_business_write;
@@ -86,7 +106,8 @@ export async function checkSignedPosPairs({env,sql,app,second,phone,form,drink,c
       from public.sales where business_id='${second}' and customer_id='${customer}' order by created_at desc,id desc limit 1) s`));
     assert.match(recorded.id,/^[0-9a-f-]{36}$/);
     assert.match(recorded.verification_token,/^[a-zA-Z0-9_-]+$/);
-    assert.deepEqual([Number(recorded.total_amount),Number(recorded.paid_amount)],[6000,6000]);
+    assert.deepEqual([Number(recorded.total_amount),Number(recorded.paid_amount)],[6000,paid]);
+    assert.equal(balance(),balanceBefore+unpaid);
     assert.equal(await link.getAttribute("href"),checkout+"/"+recorded.id+"/receipt");
     const expectedRows=legs.map(([,method,,amount])=>[method,amount,0]).sort(([a],[b])=>a.localeCompare(b));
     const storedRows=JSON.parse(sql(`select json_agg(json_build_array(method,sale_amount,old_debt_amount) order by method)
@@ -94,6 +115,7 @@ export async function checkSignedPosPairs({env,sql,app,second,phone,form,drink,c
     assert.deepEqual(storedRows,expectedRows);
     await link.click();
     await assertReceipt(phone,legs);
+    if (unpaid>0) await assertPartialAccount(phone,paid,unpaid,balanceBefore);
     await phone.evaluate(()=>{
       window.posPairPng=[];
       const original=CanvasRenderingContext2D.prototype.fillText;
@@ -109,14 +131,23 @@ export async function checkSignedPosPairs({env,sql,app,second,phone,form,drink,c
     for (const [,,label,amount] of legs) {
       assert.ok(drawing.some(l=>l.value===label&&drawing.some(a=>a.y===l.y&&a.value==="₦"+amount)));
     }
+    if (unpaid>0) {
+      for (const [label,value] of [["This sale","₦6000"],["Payment received","−₦"+paid]]) {
+        assert.ok(drawing.some(l=>l.value===label&&drawing.some(a=>a.y===l.y&&a.value===value)));
+      }
+      assert.ok(drawing.some(l=>l.value==="Balance after this sale (C/D)"
+        &&drawing.some(a=>a.y===l.y+95&&a.value==="₦"+(balanceBefore+unpaid))));
+    }
     const otherContext=await phone.context().browser().newContext();
     try {
       const customerReceipt=await otherContext.newPage();
       assert.equal((await customerReceipt.goto(app+"/verify/"+recorded.verification_token)).status(),200);
       await assertReceipt(customerReceipt,legs);
+      if (unpaid>0) await assertPartialAccount(customerReceipt,paid,unpaid,balanceBefore);
     } finally { await otherContext.close(); }
     assert.equal(saleCount(),before+1);
+    assert.equal(balance(),balanceBefore+unpaid);
     assert.equal(sql(`select total_bottles from public.stock where business_id='${second}' and product_id='${drink}'`),"0");
   }
-  console.log("PASS: Cash+POS and Transfer+POS exact tender amounts agree in ledger, recovered owner receipt, public receipt, and PNG.");
+  console.log("PASS: Cash+POS, Transfer+POS and three-method partial payment (₦250 unpaid) agree in ledger, recovered owner receipt, public receipt, and PNG.");
 }
