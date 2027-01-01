@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { startTransition, useActionState, useState } from "react";
 import {
   saveCustomerOpening, type CustomerOpeningState,
 } from "@/app/businesses/[businessId]/customers/[customerId]/opening/actions";
@@ -109,7 +109,15 @@ export function SetupCustomerOpeningForm({
   const missingTypes=crates.length===0||bottleTypes.length===0;
   const card="space-y-3 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4 sm:p-5";
   return (
-    <form action={action} className="space-y-4"
+    <form method="post" className="space-y-4"
+      onSubmit={event=>{
+        event.preventDefault();
+        if (pending) return;
+        // React's function-form submission automatically resets native selects
+        // even after an unsuccessful action. Keep this financial draft intact.
+        const submitted = new FormData(event.currentTarget);
+        startTransition(()=>action(submitted));
+      }}
       data-opening-request-id={originalRequestId}
       data-opening-business-date={originalBusinessDate}>
       <section aria-label="Money balances" className={card}>
