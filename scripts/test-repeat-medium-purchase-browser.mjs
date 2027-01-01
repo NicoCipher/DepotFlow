@@ -5,6 +5,7 @@ import { verifyPausedReturnReceiptPostgrest } from "../docs/release-evidence/pau
 import { verifyPausedReturnPhone } from "../docs/release-evidence/paused-return-recovery/verify-phone.mjs";
 import { verifySignedHomeTotalsStates } from "./fixtures/verify-home-totals-loading.mjs";
 import { verifySignedHomeAttentionFailure } from "./fixtures/verify-home-attention-failure.mjs";
+import { verifyTigerSharedCartBrowser } from "./fixtures/verify-tiger-shared-cart-browser.mjs";
 
 const base = "http://127.0.0.1:3000";
 const api = "http://127.0.0.1:54321";
@@ -733,6 +734,7 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient, foreig
   const newNone=noOut.data.recent.find(r=>!afterGroups.data.recent.some(old=>old.id===r.id));
   assert.ok(newNone&&newNone.lines.length===1&&newNone.lines[0].fullCratesOut===0);
   console.log("PASS: None sent saves a full-crate purchase without deducting any empties.");
+  await verifyTigerSharedCartBrowser({page,sql,ownerClient,foreignClient,receiptDate});
 
 
 }
