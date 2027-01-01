@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
@@ -82,6 +82,13 @@ const route="/businesses/"+depot+"/sales";
 const restorePausedReturnUi=await installPausedReturnUiOverlay();
 assert.match(process.env.RUNNER_TEMP,/^\/home\/runner\/.+/);
 const homeTotalsControl=mkdtempSync(join(process.env.RUNNER_TEMP,"depotflow-home-"));
+const pricingClarityProof=join(process.env.RUNNER_TEMP,"depotflow-pricing-clarity-proof");
+mkdirSync(pricingClarityProof,{recursive:true});
+async function capturePricingClarity(page, locator, name){
+  await locator.scrollIntoViewIfNeeded();
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"Pricing labels must fit the phone.");
+  await page.screenshot({path:join(pricingClarityProof,name+".png")});
+}
 const child=spawn(process.execPath,["--import","./scripts/fixtures/home-totals-delay.mjs","node_modules/next/dist/bin/next","dev","--hostname","127.0.0.1","--port","3000"],
  {stdio:"inherit",env:{...process.env,DEPOTFLOW_HOME_TOTALS_BROWSER_CONTROL:homeTotalsControl}});
 let b;
@@ -1644,6 +1651,9 @@ try{
  await halfScreen.getByRole("group",{name:"How the customer paid"}).getByRole("button",{name:"Transfer",exact:true}).click();
  await halfScreen.getByRole("button",{name:"Full",exact:true}).click();
  await halfScreen.getByRole("button",{name:"Review · Collect "+halfAmount,exact:true}).click();
+ const halfReviewLine=halfScreen.getByText("½ crate · Wholesale",{exact:true});
+ await halfReviewLine.waitFor();
+ await capturePricingClarity(half,halfReviewLine,"review-half-crate");
  await halfScreen.getByRole("button",{name:"Continue to save",exact:true}).click();
  await halfScreen.getByRole("button",{name:"Confirm & save sale",exact:true}).click();
  await half.getByRole("heading",{name:"Sale recorded",exact:true}).waitFor();
@@ -1933,6 +1943,41 @@ try{
    const quantitySummary=form.getByRole("status",{name:"Selected quantity"});
    await quantitySummary.getByText("1 crate + 4 bottles",{exact:true}).waitFor();
    await quantitySummary.getByText("₦13740",{exact:true}).waitFor();
+   // The same nineteen physical bottles have different prices when a half
+   // crate is selected. Preserve the pricing choice before the seller saves.
+   for(let i=5;i<=7;i++){
+     await plusBottle.click();
+     await bottleCount.filter({hasText:new RegExp("^"+i+"$")}).waitFor();
+   }
+   await quantitySummary.getByText("1 crate + 7 bottles",{exact:true}).waitFor();
+   await quantitySummary.getByText("₦16310",{exact:true}).waitFor();
+   await capturePricingClarity(exact,quantitySummary,"nineteen-loose");
+   for(let i=6;i>=1;i--){
+     await minusBottle.click();
+     await bottleCount.filter({hasText:new RegExp("^"+i+"$")}).waitFor();
+   }
+   const fractionChoices=form.getByRole("group",{name:"Part of a crate"});
+   await fractionChoices.getByRole("button",{name:/^1\/2 crate, 6 bottles,/}).click();
+   await quantitySummary.getByText("1 crate + 7 bottles",{exact:true}).waitFor();
+   await quantitySummary.getByText("Priced as 1½ crates + 1 bottle · 19 bottles total",{exact:true}).waitFor();
+   await quantitySummary.getByText("₦14160",{exact:true}).waitFor();
+   await capturePricingClarity(exact,quantitySummary,"nineteen-half-crate");
+   await form.getByRole("button",{name:"Save quantity",exact:true}).click();
+   const selectedGoldberg=drinks.getByRole("button",{name:/Goldberg 60 cl/});
+   await selectedGoldberg.getByText("1½ crates + 1 bottle in sale",{exact:true}).waitFor();
+   await selectedGoldberg.getByText("Wholesale total",{exact:true}).waitFor();
+   await selectedGoldberg.getByText("₦14160",{exact:true}).waitFor();
+   await capturePricingClarity(exact,selectedGoldberg,"basket-half-crate");
+   assert.equal(stats(),startingStock,"Changing the unsaved pricing units must not move stock.");
+   await selectedGoldberg.click();
+   await fractionChoices.getByRole("button",{name:"None",exact:true}).click();
+   for(let i=2;i<=4;i++){
+     await plusBottle.click();
+     await bottleCount.filter({hasText:new RegExp("^"+i+"$")}).waitFor();
+   }
+   await quantitySummary.getByText("1 crate + 4 bottles",{exact:true}).waitFor();
+   await quantitySummary.getByText("₦13740",{exact:true}).waitFor();
+   console.log("PASS: equal nineteen-bottle quantities keep distinct ₦16310 and ₦14160 wholesale selections; basket shows selected pricing before stock movement.");
    await form.getByRole("button",{name:"Save quantity",exact:true}).click();
    await form.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Goldberg 60 cl/}).getByText("₦13740",{exact:true}).waitFor();
    await form.getByRole("button",{name:"Next: Empty returns"}).click();

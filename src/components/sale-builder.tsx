@@ -74,7 +74,7 @@ import {
   priceQuantity,
   putSaleLine,
   removeSaleLine,
-  saleQuantityLabel,
+  salePriceUnitLabel,
   saleTotal,
   reviewedLine,
   reviewedLineTotal,
@@ -574,6 +574,9 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
         {pricingMode === "retail" ? `${preview.totalBottles} ${preview.totalBottles === 1 ? "bottle" : "bottles"} at retail price` : selectedQuantityText}
       </p>
       <p className="text-base font-bold tabular-nums">{(roundPerLine ? formatWholeNaira : formatNaira)(preview.lineTotal)}</p>
+      {pricingMode === "wholesale" && (draft.fraction > 0 || (draft.eighths ?? 0) > 0) && (
+        <p className="basis-full text-xs leading-tight">Priced as {salePriceUnitLabel(quantity())} · {preview.totalBottles} {preview.totalBottles === 1 ? "bottle" : "bottles"} total</p>
+      )}
     </div>
   );
   let total: number | undefined;
@@ -1741,7 +1744,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                       <span className="flex items-center gap-1 text-xs leading-tight text-stone-600">
                         <span className="min-w-0 truncate">{latestSaleDrink?.name ?? "Unavailable drink"}</span>
                         <span className="shrink-0">·</span>
-                        <span className="min-w-0 truncate">{saleQuantityLabel(latestSaleLine.quantity)}</span>
+                        <span className="min-w-0 truncate">{salePriceUnitLabel(latestSaleLine.quantity)}</span>
                       </span>
                     </span>
                     {draft.lines.length > 1 && <span className="shrink-0 rounded-full bg-[var(--surface-soft)] px-2 py-0.5 text-xs font-bold tabular-nums text-emerald-950">+{draft.lines.length - 1}<span className="sr-only"> more drinks</span></span>}
@@ -1753,6 +1756,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                   {draft.lines.map((line) => {
                     const item = catalog.products.find((p) => p.id === line.productId);
                     const removeOpen = removeLineId === line.productId;
+                    const mode = confirmedSaleLineMode(line);
+                    const modeLabel = mode === "wholesale" ? "Wholesale" : mode === "retail" ? "Retail" : "Confirm pricing";
                     const drinkDetails = (
                       <>
                         <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-md bg-[var(--surface-soft)]">
@@ -1762,7 +1767,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                           <strong className="block break-words text-sm leading-tight text-stone-950">
                             {item?.name ?? "Unavailable drink"} {item?.size}
                           </strong>
-                          <span className="mt-0.5 block text-xs leading-tight text-stone-600">{saleQuantityLabel(line.quantity)}</span>
+                          <span className="mt-0.5 block text-xs leading-tight text-stone-600">{salePriceUnitLabel(line.quantity)} · {modeLabel}</span>
                         </span>
                         <strong className="max-w-[38%] shrink-0 break-words text-right text-sm leading-tight tabular-nums text-stone-950">
                           {item ? linePriceLabel(item, line.quantity, confirmedSaleLineMode(line)) : "Check drink"}
@@ -1773,7 +1778,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                       <li key={line.productId} className="min-w-0 py-1">
                         <div className="flex min-w-0 items-center gap-1">
                           {item ? (
-                            <button type="button" aria-label={`Change quantity for ${[item.name, item.size].filter(Boolean).join(" ")}: ${saleQuantityLabel(line.quantity)}, ${linePriceLabel(item, line.quantity, confirmedSaleLineMode(line))}`}
+                            <button type="button" aria-label={`Change quantity for ${[item.name, item.size].filter(Boolean).join(" ")}: ${salePriceUnitLabel(line.quantity)}, ${modeLabel}, ${linePriceLabel(item, line.quantity, mode)}`}
                               className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-left hover:bg-[var(--surface-soft)]"
                               onClick={() => edit(item)}>
                               {drinkDetails}
@@ -1880,7 +1885,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                   const selectable = Boolean(p.available) && !setupIssue && (Boolean(line) || !missingRetail && shownPrice?.available === true);
                   const [unitPrice, unit] = shownPrice?.available && !missingRetail ? shownPrice.primary.split(" / ") : [];
                   const amount = line ? linePriceLabel(p, line.quantity, confirmedSaleLineMode(line)) : unitPrice;
-                  const qtyInSale = line ? saleQuantityLabel(line.quantity) : null;
+                  const qtyInSale = line ? salePriceUnitLabel(line.quantity) : null;
                   return (
                     <li key={p.id} className="min-w-0">
                       <div className={line
@@ -1903,9 +1908,9 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                             {canFlagBlockedRetail && <span className="mt-0.5 block text-xs text-amber-900">Bottle price missing</span>}
                             {qtyInSale && <span className="mt-0.5 block text-xs font-semibold text-emerald-900">{qtyInSale} in sale</span>}
                           </span>
-                          {amount && <span className="max-w-[42%] shrink-0 text-right" aria-label={line ? "Line total: " + amount : cardMode + " price: " + (shownPrice?.primary ?? "")}>
+                          {amount && <span className="max-w-[42%] shrink-0 text-right" aria-label={line ? (cardMode === "wholesale" ? "Wholesale total: " : cardMode === "retail" ? "Retail total: " : "Confirm pricing: ") + amount : cardMode + " price: " + (shownPrice?.primary ?? "")}>
                             <span className="block break-words text-sm font-bold leading-tight tabular-nums text-emerald-950">{amount}</span>
-                            <span className="block text-xs text-stone-600">{line ? "Line total" : `per ${unit}`}</span>
+                            <span className="block text-xs text-stone-600">{line ? cardMode === "wholesale" ? "Wholesale total" : cardMode === "retail" ? "Retail total" : "Confirm pricing" : `per ${unit}`}</span>
                           </span>}
                           {selectable && <span className="ml-2 grid size-8 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-900">
                             <SaleIcon name={line ? "edit" : "plus"} className="size-4"/>
@@ -1999,7 +2004,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                       setMessage("");
                       setCancelDraftId(null);
                       setNotice(keepSnapshot ? "Pricing confirmed. Your saved quantity is unchanged." :
-                        product.name + " " + saleQuantityLabel(selected) + (editing ? " updated" : " added to this sale") + " · " + amount);
+                        product.name + " " + salePriceUnitLabel(selected) + (editing ? " updated" : " added to this sale") + " · " + amount);
                     }
                   });
                 } catch (error) {
@@ -2871,7 +2876,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                         </div>
                         <div className="min-w-0 flex-1">
                           <p className="break-words font-semibold text-stone-950">{p ? p.name + " " + (p.size ?? "") : "Drink unavailable"}</p>
-                          <p className="mt-1 text-sm text-stone-600">{saleQuantityLabel(line.quantity)}</p>
+                          <p className="mt-1 text-sm text-stone-600">{salePriceUnitLabel(line.quantity)} · {confirmedSaleLineMode(line) === "wholesale" ? "Wholesale" : confirmedSaleLineMode(line) === "retail" ? "Retail" : "Confirm pricing"}</p>
                           {packaging && (packaging.cratesOwed > 0 || packaging.bottlesOwed > 0) && (
                             <p className="mt-2 text-sm font-medium text-amber-900">{missingEmptiesMessage(packaging, p?.name ?? "Drink")}</p>
                           )}
