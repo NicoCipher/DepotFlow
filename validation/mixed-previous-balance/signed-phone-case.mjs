@@ -54,6 +54,17 @@ export async function checkMixedPreviousBalancePhone({env,sql,app,depot,ownerCli
   const checkout="/businesses/"+depot+"/sales";
   try {
     const form=phone.getByRole("region",{name:"Original depot checkout"});
+    // Allow the same ordinary scroll a phone user makes on the longer
+    // payment form. Playwright's automatic center scroll can leave a
+    // sticky footer overlapping the preceding fieldset. Do not force the
+    // click or bypass the actual hit target.
+    const reviewPayment=async name=>{
+      const button=form.getByRole("button",{name});
+      await button.waitFor();
+      await phone.evaluate(()=>window.scrollTo({top:document.documentElement.scrollHeight,left:0,behavior:"instant"}));
+      await button.scrollIntoViewIfNeeded();
+      await button.click();
+    };
     const openSale=async(allReturned=true)=>{
       assert.equal((await phone.goto(app+checkout)).status(),200);
       await form.getByRole("button",{name:new RegExp("^"+name+"\\b")}).click();
@@ -67,7 +78,7 @@ export async function checkMixedPreviousBalancePhone({env,sql,app,depot,ownerCli
     };
     assert.deepEqual([balance(),saleCount(),paymentCount(),stock()],[0,0,0,2*product.units]);
     await openSale();
-    await form.getByRole("button",{name:/^Review · Pay later /}).click();
+    await reviewPayment(/^Review · Pay later /);
     await form.getByRole("button",{name:"Continue as credit sale",exact:true}).click();
     await form.getByRole("button",{name:"Confirm & save credit sale",exact:true}).click();
     await phone.getByRole("heading",{name:"Sale recorded",exact:true}).waitFor();
@@ -92,7 +103,7 @@ export async function checkMixedPreviousBalancePhone({env,sql,app,depot,ownerCli
       await form.getByLabel(label+" received (₦)",{exact:true}).fill(String(salePart+oldPart));
       await form.getByLabel(label+" for old debt (₦)",{exact:true}).fill(String(oldPart));
     }
-    await form.getByRole("button",{name:/^Review · Collect /}).click();
+    await reviewPayment(/^Review · Collect /);
     await form.getByRole("button",{name:"Continue to save",exact:true}).click();
     await captureProof(phone,form.getByRole("button",{name:"Confirm & save sale",exact:true}),"mixed-previous-balance-review");
     assert.deepEqual([balance(),saleCount(),paymentCount(),stock()],[total,1,0,product.units]);
@@ -211,7 +222,7 @@ export async function checkMixedPreviousBalancePhone({env,sql,app,depot,ownerCli
         await form.getByLabel(label+" received (₦)",{exact:true}).fill(String(amount));
         await form.getByLabel(label+" for old debt (₦)",{exact:true}).fill("150");
       }
-      await form.getByRole("button",{name:todayPaid? /^Review · Collect / : /^Review · Pay later /}).click();
+      await reviewPayment(todayPaid? /^Review · Collect / : /^Review · Pay later /);
       await form.getByRole("button",{name:todayPaid?"Continue to save":"Continue as credit sale",exact:true}).click();
       await form.getByRole("button",{name:todayPaid?"Confirm & save sale":"Confirm & save credit sale",exact:true}).click();
       await phone.getByRole("heading",{name:"Sale recorded",exact:true}).waitFor();
@@ -264,7 +275,7 @@ export async function checkMixedPreviousBalancePhone({env,sql,app,depot,ownerCli
       await form.getByLabel(label+" received (₦)",{exact:true}).fill(String(salePart+oldPart));
       await form.getByLabel(label+" for old debt (₦)",{exact:true}).fill(String(oldPart));
     }
-    await form.getByRole("button",{name:/^Review · Collect /}).click();
+    await reviewPayment(/^Review · Collect /);
     const choice=form.getByRole("group",{name:"Deposit",exact:true});
     await choice.getByRole("radio",{name:"Enter amount",exact:true}).check();
     const depositAmount=12500;
