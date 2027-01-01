@@ -28,3 +28,23 @@ test("tenant previous balance proves its payment purpose and agrees with origina
   assert.equal(readCheckoutAccountReceipt({...snapshot,oldDebtMethod:"mixed"},8000,7500),null);
   assert.equal(readCheckoutAccountReceipt({...snapshot,debtPaymentReference:null},8000,7500),null);
 });
+
+test("mixed previous debt needs the exact frozen positive methods, not today's sale methods",()=>{
+  const snapshot={bd:2000,saleTotal:8000,paidSale:7500,paidOld:1000,collected:8500,cd:1500,
+    debtPaymentReference:"DF-DEMO-OLD",oldDebtMethod:"mixed",
+    oldDebtTenders:[{method:"pos",amount:500},{method:"cash",amount:500}]};
+  assert.deepEqual(readCheckoutAccountReceipt(snapshot,8000,7500),{
+    ...snapshot,oldDebtTenders:[{method:"cash",amount:500},{method:"pos",amount:500}],
+  });
+  for(const invalid of [
+    undefined, [], [{method:"cash",amount:1000}],
+    [{method:"cash",amount:500},{method:"cash",amount:500}],
+    [{method:"cash",amount:800},{method:"pos",amount:500}],
+    [{method:"cash",amount:"500"},{method:"pos",amount:500}],
+    [{method:"cash",amount:500},{method:"unknown",amount:500}],
+    [{method:"cash",amount:1000},{method:"pos",amount:0}],
+  ]) assert.equal(readCheckoutAccountReceipt({...snapshot,oldDebtTenders:invalid},8000,7500),null);
+  assert.equal(readCheckoutAccountReceipt({...snapshot,oldDebtMethod:"cash"},8000,7500),null);
+  assert.equal(readCheckoutAccountReceipt({...snapshot,debtPaymentReference:null},8000,7500),null);
+  assert.equal(readCheckoutAccountReceipt(snapshot,8000,8500),null);
+});

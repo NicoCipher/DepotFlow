@@ -895,7 +895,10 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     crate.crateTypeId===row.crateTypeId && crate.pocketCount===row.pocketCount &&
     crate.family===row.family && crate.observedStock===row.observedAvailable));
   const tenderPreview = draft.paymentMode==="split" ? splitLegsPreview : draft.paymentMode==="multi" ? multiLegsPreview : null;
-  const debtAllocationIssue = previousDebtAllocationIssue(scope.kind, tenderPreview);
+  const debtAllocationIssue = previousDebtAllocationIssue(scope.kind, tenderPreview,
+    runtime.mixedPreviousBalanceEnabled===true && draft.bareCrates===undefined &&
+    draft.extraEmpties===undefined && draft.issuedCrate===undefined &&
+    draft.optionalDepositKey===undefined && draft.oweEmptiesKey===undefined);
   const extraEmptiesCombinationIssue = checkoutExtraEmptiesCombinationIssue(draft);
   const bareCrateIssue = !hasBareCrateIntent ? null
     : !bareCrateStock || scope.kind!=="depot" || runtime.readOnly

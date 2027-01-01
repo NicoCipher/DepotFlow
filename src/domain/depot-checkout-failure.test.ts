@@ -23,3 +23,11 @@ test("a missing receipt can be checked and closed but is not a confirmed non-sav
   assert.equal(issuedCheckoutMissingStatus({status:"saved"}),undefined);
   assert.equal(issuedCheckoutMissingStatus({status:"unknown",saleId:"unexpected"}),undefined);
 });
+
+test("known mixed previous balance conflict is explained without treating other failures as safe",()=>{
+  const stale="Previous balance changed. Review this sale again.";
+  assert.equal(knownDepotCheckoutRejection("PT409",stale,false,true)?.reason,"previous_balance_changed");
+  assert.equal(knownDepotCheckoutRejection("PT409",stale,false),undefined);
+  assert.equal(knownDepotCheckoutRejection("40001",stale,false,true),undefined);
+  assert.equal(knownDepotCheckoutRejection("PT409","Unknown conflict",false,true),undefined);
+});

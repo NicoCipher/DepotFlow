@@ -46,6 +46,8 @@ function RecordSummary({ item, note, view }: { item: CustomerRecord; note?: stri
           <span><b className="font-semibold text-stone-700">Paid on sale</b> {formatNaira(item.received)}</span>
         </>}
         <span><b className="font-semibold text-stone-700">Old debt paid</b> {formatNaira(item.old_debt_paid)}</span>
+        {item.old_debt_tenders&&<span className="basis-full text-xs">Old debt: {item.old_debt_tenders.map(
+          tender=>methodLabel(tender.method)+" "+formatNaira(tender.amount)).join(" · ")}</span>}
         {item.method && <span className="font-semibold text-emerald-800">{methodLabel(item.method)}</span>}
       </div>
     );
@@ -72,7 +74,9 @@ function RecordSummary({ item, note, view }: { item: CustomerRecord; note?: stri
   if (view.payment) {
     return (
       <p className="text-[13px] leading-5 text-stone-600 sm:text-sm">
-        {view.voided ? "Voided receipt" : methodLabel(item.method ?? "not_recorded")}
+        {view.voided ? "Voided receipt" : item.old_debt_tenders
+          ? item.old_debt_tenders.map(tender=>methodLabel(tender.method)+" "+formatNaira(tender.amount)).join(" · ")
+          : methodLabel(item.method ?? "not_recorded")}
         {" · "}Balance after: {formatNaira(item.remaining)}
         {view.paymentDuringSale ? " · During purchase" : ""}
       </p>
@@ -155,7 +159,7 @@ export function RecordHistoryRow({ item, navigable = true, combinedAmountLabel, 
             </div>}
             <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
               {view.compactDebtPayment ? <span className="min-w-0 text-xs leading-4 text-stone-600">
-                {compactMethod ?? "Method not recorded"} <span aria-hidden="true">·</span>{" "}
+                {item.old_debt_tenders?.map(tender => methodLabel(tender.method) + " " + formatNaira(tender.amount)).join(" · ") ?? compactMethod ?? "Method not recorded"} <span aria-hidden="true">·</span>{" "}
                 <span className="whitespace-nowrap font-semibold text-stone-700">{item.remaining === 0
                   ? "Balance cleared" : `Balance after ${formatNaira(item.remaining)}`}</span>
                 {view.paymentDuringSale && <> <span aria-hidden="true">·</span> During purchase</>}
