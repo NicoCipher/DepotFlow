@@ -2004,6 +2004,7 @@ try{
      for(const width of [320,393,768]) {
        await exact.setViewportSize({width,height:852});
        await assertDescriptionGroups(expectedList,[["Empty crates","1"],["Empty bottles","16"]]);
+       if(width===393) await capturePricingClarity(exact,expectedList,"empties-accessible-summary");
      }
    } finally {await exact.setViewportSize(originalPricingViewport);}
    await form.getByRole("button",{name:"Something different", exact:true}).click();
@@ -2048,13 +2049,14 @@ try{
      if(await button.getAttribute("aria-pressed")!=="true") await button.click();
      await form.getByLabel(method+" received (₦)",{exact:true}).fill(value);
    }
-   const paymentList=form.locator('dl[aria-live="polite"]').filter({has:form.getByText("Collect now",{exact:true})});
+   const paymentList=form.locator('dl[aria-live="polite"]').filter({has:exact.locator("dt").filter({hasText:/^Collect now$/})});
    await paymentList.getByText(currency(13740+deposit),{exact:true}).waitFor();
    await paymentList.getByText("Unpaid today",{exact:true}).locator("xpath=following-sibling::dd[1]").filter({hasText:/^₦0$/}).waitFor();
    try {
      for(const width of [320,393,768]) {
        await exact.setViewportSize({width,height:852});
        await assertDescriptionGroups(paymentList,[["Collect now",currency(13740+deposit)],["Unpaid today","₦0"]]);
+       if(width===393) await capturePricingClarity(exact,paymentList,"payment-accessible-summary");
        for(const term of ["Refundable deposit Separate from payment for the drinks.","Old debt left","Total customer will owe"]){
          assert.equal(await paymentList.locator(":scope > div > dt").filter({hasText:term}).count(),1);
        }
