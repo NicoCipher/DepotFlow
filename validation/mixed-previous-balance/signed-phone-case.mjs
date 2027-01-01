@@ -54,17 +54,26 @@ export async function checkMixedPreviousBalancePhone({env,sql,app,depot,ownerCli
   const checkout="/businesses/"+depot+"/sales";
   try {
     const form=phone.getByRole("region",{name:"Original depot checkout"});
-    // Allow the same ordinary scroll a phone user makes on the longer
-    // payment form. Playwright's automatic center scroll can leave a
-    // sticky footer overlapping the preceding fieldset. Do not force the
-    // click or bypass the actual hit target.
+    // Keep the ordinary sticky mobile action contract and exercise the
+    // actual hit target. Record geometry and a screenshot before tapping so
+    // a layout failure gives useful evidence, never force a click.
     let reviewProofIndex=0;
     const reviewPayment=async name=>{
       const button=form.getByRole("button",{name});
       await button.waitFor();
-      await phone.evaluate(()=>window.scrollTo({top:document.documentElement.scrollHeight,left:0,behavior:"instant"}));
-      await button.scrollIntoViewIfNeeded();
       await captureProof(phone,button,"mixed-previous-payment-action-"+(++reviewProofIndex));
+      const geometry=await button.evaluate(el=>{
+        const rect=el.getBoundingClientRect();
+        const nav=document.querySelector('nav[aria-label="Mobile shop"]')?.getBoundingClientRect();
+        const hit=document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2);
+        return {top:rect.top,bottom:rect.bottom,navTop:nav?.top,
+          hit:hit?.tagName,hitClass:typeof hit?.className==="string"?hit.className:null,
+          ownHit:hit!==null&&el.contains(hit)};
+      });
+      console.log("Mixed payment Review geometry:",JSON.stringify(geometry));
+      assert.ok(geometry.top>=0&&Number.isFinite(geometry.navTop)&&geometry.bottom<=geometry.navTop+1,
+        "Mixed payment Review must remain above the mobile tabs");
+      assert.ok(geometry.ownHit,"Mixed payment Review must receive a real tap");
       await button.click();
     };
     const openSale=async(allReturned=true)=>{
