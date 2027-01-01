@@ -452,12 +452,12 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, ex
                 {icon:"crate",count:totalExpectedCrates,label:"Empty crates"},
                 {icon:"bottle",count:totalExpectedBottles,label:"Empty bottles"},
               ] as const).map(({icon,count,label}) => (
-                <div key={icon} className="flex min-w-0 items-center gap-2 rounded-lg bg-[var(--surface-soft)] px-2 py-1.5">
-                  <CustomerIcon name={icon} className="size-5 shrink-0 text-emerald-800 dark:text-emerald-200"/>
-                  <div className="flex min-w-0 flex-1 items-center justify-between gap-1.5">
-                    <dt className="text-xs leading-tight text-stone-600">{label}</dt>
-                    <dd className="font-bold tabular-nums text-stone-950">{count}</dd>
-                  </div>
+                <div key={icon} className="flex min-w-0 items-center justify-between gap-1.5 rounded-lg bg-[var(--surface-soft)] px-2 py-1.5">
+                  <dt className="flex min-w-0 items-center gap-2 text-xs leading-tight text-stone-600">
+                    <CustomerIcon name={icon} className="size-5 shrink-0 text-emerald-800 dark:text-emerald-200"/>
+                    <span className="min-w-0">{label}</span>
+                  </dt>
+                  <dd className="shrink-0 font-bold tabular-nums text-stone-950">{count}</dd>
                 </div>
               ))}
             </dl>
@@ -785,6 +785,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, ex
                   Accepted instead · Reduces empty bottles still owed
                 </button>
               </div>
+              <p className="mt-2 text-xs leading-5 text-stone-600">Kept aside stays out of empty stock. Accepted instead adds the returned type to empty stock when you save.</p>
               {choiceError && <p role="alert" className="mt-2 text-sm text-red-800">{choiceError}</p>}
             </section>
           )}
@@ -858,10 +859,11 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, ex
                           onClick={() => setChoice({ ...choice, decision })}>
                           {decision === "hold"
                             ? "Kept aside · Customer still owes the correct type"
-                            : "Accepted as replacement · Reduces the amount owed"}
+                            : "Accepted as replacement · Reduces empties owed"}
                         </button>
                       ))}
                     </div>
+                    <p className="mt-2 text-xs leading-5 text-stone-600">Kept aside stays out of empty stock. Accepted instead adds the returned type to empty stock when you save.</p>
                   </fieldset>
                   {choiceError && <p role="alert" className="text-sm font-medium text-red-800">{choiceError}</p>}
                   <button type="button" className="primary w-full min-h-12" onClick={() => {
@@ -1027,7 +1029,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, ex
                   <li key={`line-${index}`} className="flex items-start justify-between gap-2 text-sm text-stone-700">
                     <span className="min-w-0">
                       {entry.quantity} {entry.kind === "crate" ? crateName.get(entry.returnedType) ?? entry.returnedType : entry.returnedType} {entry.kind === "crate" ? "empty crates" : "empty bottles"}
-                      {entry.decision === "hold" ? " kept separately · correct type still owed" : " accepted instead · reduces empty returns still owed"}
+                      {entry.decision === "hold" ? " kept separately · not added to stock; correct type still owed" : " accepted instead · returned type will go into empty stock when saved; reduces empties owed today"}
                     </span>
                     <button type="button" className="shrink-0 rounded-lg border border-stone-300 bg-white px-3 py-2 font-semibold text-emerald-900"
                       onClick={() => update({ emptiesV2: { ...state, decisions: state.decisions?.filter((_, i) => i !== index) } })}>

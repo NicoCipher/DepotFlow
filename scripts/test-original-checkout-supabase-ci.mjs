@@ -1981,6 +1981,31 @@ try{
    await form.getByRole("button",{name:"Save quantity",exact:true}).click();
    await form.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Goldberg 60 cl/}).getByText("₦13740",{exact:true}).waitFor();
    await form.getByRole("button",{name:"Next: Empty returns"}).click();
+   // The actual rendered summary must pair each label and value directly in
+   // a description-list group, including on the smallest phone and tablet.
+   const expectedList=form.getByText("Expected with this sale",{exact:true}).locator("xpath=following-sibling::dl[1]");
+   const originalPricingViewport=exact.viewportSize();
+   assert.ok(originalPricingViewport);
+   const assertDescriptionGroups=async (list,expectedPairs)=>{
+     await list.waitFor();
+     const pairs=await list.evaluate(dl=>Array.from(dl.children).map(group=>{
+       const children=Array.from(group.children);
+       if(group.tagName!=="DIV"||children.length!==2||children[0].tagName!=="DT"||children[1].tagName!=="DD") return null;
+       const textOf=node=>node.textContent.replace(/\s+/g," ").trim();
+       return [textOf(children[0]), textOf(children[1])];
+     }));
+     assert.ok(pairs.every(Boolean),"Each group must be a direct term and description pair.");
+     for(const [label,value] of expectedPairs) {
+       assert.ok(pairs.some(([term,description])=>term===label&&description===value),JSON.stringify({label,value,pairs}));
+     }
+     assert.ok(await exact.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"Checkout summary must fit screen width.");
+   };
+   try {
+     for(const width of [320,393,768]) {
+       await exact.setViewportSize({width,height:852});
+       await assertDescriptionGroups(expectedList,[["Empty crates","1"],["Empty bottles","16"]]);
+     }
+   } finally {await exact.setViewportSize(originalPricingViewport);}
    await form.getByRole("button",{name:"Something different", exact:true}).click();
    const returned=form.getByRole("region",{name:"Count what came back"});
    await returned.getByRole("heading",{name:"Empty crates",exact:true}).waitFor();
@@ -2023,6 +2048,19 @@ try{
      if(await button.getAttribute("aria-pressed")!=="true") await button.click();
      await form.getByLabel(method+" received (₦)",{exact:true}).fill(value);
    }
+   const paymentList=form.locator('dl[aria-live="polite"]').filter({has:form.getByText("Collect now",{exact:true})});
+   await paymentList.getByText(currency(13740+deposit),{exact:true}).waitFor();
+   await paymentList.getByText("Unpaid today",{exact:true}).locator("xpath=following-sibling::dd[1]").filter({hasText:/^₦0$/}).waitFor();
+   try {
+     for(const width of [320,393,768]) {
+       await exact.setViewportSize({width,height:852});
+       await assertDescriptionGroups(paymentList,[["Collect now",currency(13740+deposit)],["Unpaid today","₦0"]]);
+       for(const term of ["Refundable deposit Separate from payment for the drinks.","Old debt left","Total customer will owe"]){
+         assert.equal(await paymentList.locator(":scope > div > dt").filter({hasText:term}).count(),1);
+       }
+     }
+   } finally {await exact.setViewportSize(originalPricingViewport);}
+   console.log("PASS: signed phone and tablet Empties and Payment preserve direct accessible label/value pairs and exact counts without overflow.");
    await form.getByRole("button",{name:"Review · Collect "+currency(13740+deposit),exact:true}).click();
    assert.equal(await form.getByText("Rounding",{exact:true}).count(),0);
    const collect=form.getByRole("region",{name:"Collection breakdown"});
