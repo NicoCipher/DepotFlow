@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { debtPaymentInputError, salePaymentTotals, paymentReviewIssue, needsClearHiddenOldDebtPayment, splitTenderShortfallChoices, splitPaymentFromReceived, oneMethodAmountsFromReceived, showPaymentMethodControls, returnedCashChange, reviewedSaleRemaining } from "./sale-payment.ts";
+import { debtPaymentInputError, salePaymentTotals, paymentReviewIssue, needsClearHiddenOldDebtPayment, splitTenderShortfallChoices, splitPaymentFromReceived, oneMethodAmountsFromReceived, showPaymentMethodControls, returnedCashChange, reviewedSaleRemaining, creditSaleAmount } from "./sale-payment.ts";
 
 test("old debt is settled independently of today's sale", () => {
   assert.deepEqual(salePaymentTotals(12000, 8000, 5000, 3000), {
@@ -353,4 +353,17 @@ test("reviewed sale remainder is separate from old debt, deposits and return cha
   assert.equal(reviewedSaleRemaining(47750,String(change?.salePaid)),0);
   for(const invalid of ["", "-1", "4.5", "1e3", "Infinity", "99999999999999"]) assert.equal(reviewedSaleRemaining(47750,invalid),null);
   for(const invalid of [undefined,0,-1,NaN,1.5,2147483648]) assert.equal(reviewedSaleRemaining(invalid,"0"),null);
+});
+
+test("only a wholly unpaid valid drink total is presented as credit", () => {
+  assert.equal(creditSaleAmount(6000,"0"),6000);
+  assert.equal(creditSaleAmount(6000,"00"),6000);
+  for(const paid of [""," ","1","5750","6000","6001","-1","a","0.0"]) {
+    assert.equal(creditSaleAmount(6000,paid),null);
+  }
+  for(const total of [undefined,0,-1,0.5,Infinity,2147483648]) {
+    assert.equal(creditSaleAmount(total,"0"),null);
+  }
+  assert.equal(salePaymentTotals(6000,0,1500,1000).collectNow,1000);
+  assert.equal(creditSaleAmount(6000,"0"),6000);
 });

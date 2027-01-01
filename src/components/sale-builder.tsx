@@ -29,7 +29,7 @@ import { SaleAddCustomerToggle, SaleCustomerSearch, SaleWalkInButton } from "./s
 import { SaleFeedback } from "./sale-feedback";
 import { SaleIcon } from "@/components/sale-icon";
 import { SalePriceCheck } from "@/components/sale-price-check";
-import { salePaymentTotals, debtPaymentInputError, paymentReviewIssue, needsClearHiddenOldDebtPayment, splitPaymentFromReceived, oneMethodAmountsFromReceived, returnedCashChange, reviewedSaleRemaining } from "@/domain/sale-payment";
+import { salePaymentTotals, debtPaymentInputError, paymentReviewIssue, needsClearHiddenOldDebtPayment, splitPaymentFromReceived, oneMethodAmountsFromReceived, returnedCashChange, reviewedSaleRemaining, creditSaleAmount } from "@/domain/sale-payment";
 import { allocateSplitTender } from "@/domain/sale-tenders";
 import { allocateMultiTender, emptyMultiAmounts, multiPaymentFromReceived } from "@/domain/multi-tenders";
 import { MultiPaymentPanel } from "./multi-payment-panel";
@@ -851,6 +851,9 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     catch { return null; }
   })();
   const reviewRemaining = paymentBreakdown && !saveUncertain ? reviewedSaleRemaining(reviewTotal, draft.paid) : null;
+  const creditToday = scope.kind === "depot" && !walkIn && customer && paymentBreakdown && !saveUncertain
+    ? creditSaleAmount(step === "review" ? reviewTotal : total, step === "review" ? draft.paid : reviewSalePaid)
+    : null;
   const collectTotal=paymentBreakdown&&depotDeposit.state!=="blocked"
     ? scope.kind==="shop" ? paymentBreakdown.collectNow
       : sharedCheckoutCollectTotal(Number(reviewSalePaid),Number(draft.oldDebtPaid),depotDeposit.state==="ready"?depotDeposit.amount:0)
@@ -1345,7 +1348,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 : saveUncertain
                   ? "Check Sale"
                   : finalSaveConfirmed
-                    ? "Confirm & save sale"
+                    ? creditToday !== null ? "Confirm & save credit sale" : "Confirm & save sale"
                     : "Confirm sale details"}
               </button>
   );
@@ -2817,6 +2820,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 ? "Checking sale…"
                 : extraEmptiesCombinationIssue ? "Check crate and return choices"
                 : paymentIssue ? (paymentIssue.target === "sale-method" ? "Choose payment method" : "Fix payment details to continue")
+                : creditToday !== null ? `Review · Pay later ${formatNaira(creditToday)}`
                 : scope.kind==="depot" ? collectTotal===null ? "Review sale"
                     : `Review · Collect ${formatNaira(collectTotal)}`
                 : paymentBreakdown && paymentBreakdown.collectNow > 0
@@ -3082,11 +3086,18 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                   {reviewSaveGuidance[reviewSaveBlocker]}
                 </p>
               )}
+              {creditToday !== null && !finalSaveConfirmed && (
+                <p role="status" className="mb-2 rounded-lg bg-amber-50 p-3 text-sm font-semibold text-amber-950">
+                  No payment for today&apos;s drinks. Saving adds {formatNaira(creditToday)} to {customer?.name}&apos;s balance.
+                </p>
+              )}
               {!saveUncertain && finalSaveConfirmed && (
                 <div role="status" aria-live="polite" aria-label="Confirm saving sale" className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
-                  <p ref={savePromptRef} tabIndex={-1} className="font-bold text-emerald-950">Save this sale?</p>
+                  <p ref={savePromptRef} tabIndex={-1} className="font-bold text-emerald-950">{creditToday !== null ? "Save as credit?" : "Save this sale?"}</p>
                   <p className="mt-1 text-sm text-emerald-950">{customer?.name} · {reviewTotal === undefined ? "Check total" : formatNaira(reviewTotal)} sale · Collect {scope.kind==="shop"?formatNaira(Number(draft.paid)+Number(draft.oldDebtPaid)):collectTotal===null?"Check payment and deposit":formatNaira(collectTotal)}</p>
-                  <p className="mt-1 text-xs text-stone-700">Confirm to update stock, payment and customer balance.</p>
+                  <p className="mt-1 text-xs text-stone-700">{creditToday !== null
+                    ? `No payment for today's drinks. Add ${formatNaira(creditToday)} to the customer's balance and deduct the drinks from stock.`
+                    : "Confirm to update stock, payment and customer balance."}</p>
                 </div>
               )}
               {!saveUncertain && finalSaveConfirmed && saveOrCheckControl}
@@ -3099,7 +3110,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                     aria-describedby={extraEmptiesCombinationIssue ? "sale-extra-empties-combination-issue" : reviewSaveBlocker && reviewSaveBlocker !== "pending" ? "sale-save-blocker" : undefined}
                     onClick={() => setConfirmedSaveKey(finalSaveConfirmed ? null : saveConfirmationKey)}
                   >
-                    {finalSaveConfirmed ? "Check again" : "Continue to save"}
+                    {finalSaveConfirmed ? "Check again" : creditToday !== null ? "Continue as credit sale" : "Continue to save"}
                   </button>}
                   <button type="button" className="depot-flow-control mt-1 flex w-full justify-center" onClick={() => update({ step: "payment" })}>
                     ← Edit payment
