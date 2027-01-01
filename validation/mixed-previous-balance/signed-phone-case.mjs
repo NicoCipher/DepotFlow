@@ -65,16 +65,28 @@ export async function checkMixedPreviousBalancePhone({env,sql,app,depot,ownerCli
       const geometry=await button.evaluate(el=>{
         const rect=el.getBoundingClientRect();
         const nav=document.querySelector('nav[aria-label="Mobile shop"]')?.getBoundingClientRect();
-        const hit=document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2);
-        return {top:rect.top,bottom:rect.bottom,navTop:nav?.top,
+        const x=rect.x+rect.width/2,y=rect.y+rect.height/2;
+        const hit=document.elementFromPoint(x,y);
+        return {x,y,top:rect.top,bottom:rect.bottom,navTop:nav?.top,
+          viewportWidth:window.innerWidth,viewportHeight:window.innerHeight,
+          visualViewportWidth:window.visualViewport?.width,visualViewportHeight:window.visualViewport?.height,
+          visualScale:window.visualViewport?.scale,visualLeft:window.visualViewport?.offsetLeft,
+          visualTop:window.visualViewport?.offsetTop,
           hit:hit?.tagName,hitClass:typeof hit?.className==="string"?hit.className:null,
-          ownHit:hit!==null&&el.contains(hit)};
+          ownHit:hit!==null&&el.contains(hit),enabled:!el.matches(":disabled")};
       });
       console.log("Mixed payment Review geometry:",JSON.stringify(geometry));
       assert.ok(geometry.top>=0&&Number.isFinite(geometry.navTop)&&geometry.bottom<=geometry.navTop+1,
         "Mixed payment Review must remain above the mobile tabs");
-      assert.ok(geometry.ownHit,"Mixed payment Review must receive a real tap");
-      await button.click();
+      assert.ok(geometry.ownHit&&geometry.enabled&&geometry.x>=0&&geometry.x<geometry.viewportWidth&&
+        geometry.y>=0&&geometry.y<geometry.viewportHeight,"Mixed payment Review must be an enabled visible hit target");
+      assert.ok(Math.abs(geometry.visualLeft)<=1&&Math.abs(geometry.visualTop)<=1&&
+        geometry.x<geometry.visualViewportWidth&&geometry.y<geometry.visualViewportHeight,
+        "Review must be inside the currently visible phone viewport");
+      // A real phone taps the currently visible point. Playwright locator.click
+      // re-centres a sticky button after the hit test, changing the viewport and
+      // selecting content underneath. Use actual touch input at the tested point.
+      await phone.touchscreen.tap(geometry.x,geometry.y);
     };
     const openSale=async(allReturned=true)=>{
       assert.equal((await phone.goto(app+checkout)).status(),200);
