@@ -832,7 +832,7 @@ try{
  assert.equal(await screen.getByRole("region",{name:"Count what came back"}).count(),0);
  assert.equal(await screen.getByRole("region",{name:"Complete crate swap"}).count(),0);
  await screen.getByRole("button",{name:"Next: Enter payment"}).click();
- await assertActionInView(screen.getByRole("button",{name:/^Review · Collect/}));
+ await assertActionInView(screen.getByRole("button",{name:"Review · Pay later ₦"+ordinaryPrice.toLocaleString("en-NG"),exact:true}));
  await screen.getByRole("button",{name:"Multiple methods",exact:true}).click();
  const paymentChoices=screen.getByRole("group",{name:"Select methods received"});
  const firstLeg=Math.floor(ordinaryPrice/2), secondLeg=Math.floor(ordinaryPrice/3);
