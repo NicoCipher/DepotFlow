@@ -40,7 +40,8 @@
       "fix/ordinary-return-retry-loop": false,
       "fix/tiger-nb20-purchase-only": false,
       "fix/paused-sale-pricing-preview": false,
-      "fix/checkout-pricing-unit-clarity": false
+      "fix/checkout-pricing-unit-clarity": false,
+      "fix/customer-opening-recovery": false
     }
   }
 }
