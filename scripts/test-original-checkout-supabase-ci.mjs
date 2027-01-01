@@ -13,7 +13,7 @@ import { checkCustomDepositPhone } from "../validation/deposit-agreement/signed-
 import { checkCombinedCarryDepositPhone } from "../validation/combined-carry-deposit/signed-phone-case.mjs";
 import { checkSignedPosPairs } from "../validation/split_tender_pos_pairs/signed-phone-case.mjs";
 import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
-import { verifySignedHomeLowStockHold } from "./fixtures/verify-home-attention-failure.mjs";
+import { verifySignedHomeLowStockHold, verifyStablePriceAttentionDuringStockRead } from "./fixtures/verify-home-attention-failure.mjs";
 import { verifySavedPurchaseReceiptBrowser } from "./test-saved-purchase-receipt-browser.mjs";
 import { installPausedReturnUiOverlay } from "../docs/release-evidence/paused-return-recovery/phone-overlay.mjs";
 const api="http://127.0.0.1:54321",app="http://127.0.0.1:3000",db="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
@@ -675,9 +675,8 @@ try{
    commit;`);
  try {
    setFixtureRetailPrice("null");
-   await blockedRetail.goto(app+"/businesses/"+depot);
    const pendingHref="/businesses/"+depot+"/prices/manage?unit=bottle&retailPending=1";
-   await (await revealHomeTask(blockedRetail,pendingHref)).click();
+   await verifyStablePriceAttentionDuringStockRead(blockedRetail,app+"/businesses/"+depot,pendingHref,homeTotalsControl);
    await blockedRetail.waitForURL(app+pendingHref);
    await blockedRetail.getByRole("list",{name:"Retail bottle selling prices"})
      .getByText("Goldberg 60 cl",{exact:true}).waitFor();

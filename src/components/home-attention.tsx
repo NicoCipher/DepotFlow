@@ -29,16 +29,16 @@ function IconMark({ name, size = 18 }: { name: Icon; size?: number }) {
     fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{marks[name]}</svg>;
 }
 
-export function HomeAttention({ ownerId, businessId, canResume, tasks }: {
-  ownerId: string; businessId?: string; canResume: boolean; tasks: HomeAttentionTask[];
+export function HomeAttention({ ownerId, businessId, canResume, tasks, deferredTasks = [] }: {
+  ownerId: string; businessId?: string; canResume: boolean; tasks: HomeAttentionTask[]; deferredTasks?: HomeAttentionTask[];
 }) {
   const { state } = useSaleDrafts(businessId ? { kind:"depot", ownerId, businessId } : ownerId);
   const pausedCount = canResume ? state.paused.length : 0;
-  const actions = pausedCount ? [...tasks, {
+  const actions = [...(pausedCount ? [...tasks, {
     id:"paused", icon:"pause" as const, title:"Paused sales", action:"Resume sales",
     amount:pausedCount, note:`${pausedCount} ${pausedCount === 1 ? "sale" : "sales"} to finish`,
     href:businessId ? `/businesses/${businessId}/sales?paused=1` : "/record-sale/paused",
-  }] : tasks;
+  }] : tasks), ...deferredTasks];
   if (!actions.length) return null;
 
   const first = actions[0];
@@ -46,18 +46,26 @@ export function HomeAttention({ ownerId, businessId, canResume, tasks }: {
   const controls = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700";
   const badge = <span aria-hidden="true" className="grid min-w-5 shrink-0 place-items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-amber-950">{actions.length}</span>;
 
-  if (actions.length === 1) return (
-    <section aria-label="Needs attention"><Link href={first.href} aria-label={`Needs attention: ${first.title}. ${first.note}`}
-      className={`${surface} ${controls} flex min-h-12 min-w-0 items-center gap-2.5 px-3 text-sm font-semibold no-underline hover:bg-[var(--surface-soft)]`}>
-      <span className="text-amber-800"><IconMark name={first.icon}/></span>
-      <span className="min-w-0 font-bold">Needs attention</span>
-      {first.amount!=null && <span aria-hidden="true" className="grid min-w-5 shrink-0 place-items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-amber-950">{first.amount}</span>}
-      <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 text-xs font-bold text-emerald-800 sm:text-sm">{first.action} <IconMark name="arrow" size={15}/></span>
-    </Link></section>
-  );
-
-  return <section aria-label="Needs attention" className={`${surface} relative min-w-0`}>
-    <details className="group">
+  // Keep one primary Link in the same position in the React tree. When a
+  // late advisory alert adds a second task, the existing CTA must not be
+  // detached, hidden in a closed disclosure, or redirected to another task.
+  const single = actions.length === 1;
+  return <section aria-label="Needs attention" className={single ? undefined : `${surface} relative min-w-0`}>
+    <Link href={first.href}
+      aria-label={`Needs attention: ${first.title}. ${first.note}`}
+      className={single
+        ? `${surface} ${controls} flex min-h-12 min-w-0 items-center gap-2.5 px-3 text-sm font-semibold no-underline hover:bg-[var(--surface-soft)]`
+        : `${controls} absolute right-1 top-0 z-10 inline-flex min-h-12 items-center gap-1.5 rounded-lg px-2.5 text-xs font-bold text-emerald-800 no-underline hover:bg-[var(--surface-soft)] sm:text-sm`}>
+      {single && <>
+        <span className="text-amber-800"><IconMark name={first.icon}/></span>
+        <span className="min-w-0 font-bold">Needs attention</span>
+        {first.amount!=null && <span aria-hidden="true" className="grid min-w-5 shrink-0 place-items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-amber-950">{first.amount}</span>}
+      </>}
+      <span className={single ? "ml-auto inline-flex shrink-0 items-center gap-1.5 text-xs font-bold text-emerald-800 sm:text-sm" : "inline-flex shrink-0 items-center gap-1.5"}>
+        {first.action} <IconMark name="arrow" size={15}/>
+      </span>
+    </Link>
+    {!single && <details className="group">
       <summary className={`${controls} flex min-h-12 cursor-pointer list-none items-center gap-2 rounded-xl py-1 pl-3 pr-[7rem] text-sm [&::-webkit-details-marker]:hidden`}>
         <span className="text-amber-800"><IconMark name="bell"/></span>
         <span className="min-w-0 font-bold">Needs attention</span>{badge}
@@ -77,11 +85,7 @@ export function HomeAttention({ ownerId, businessId, canResume, tasks }: {
           </Link>
         </li>)}
       </ul>
-    </details>
-    <Link href={first.href} aria-label={`${first.action}: ${first.note}`}
-      className={`${controls} absolute right-1 top-0 inline-flex min-h-12 items-center gap-1.5 rounded-lg px-2.5 text-xs font-bold text-emerald-800 no-underline hover:bg-[var(--surface-soft)] sm:text-sm`}>
-      {first.action} <IconMark name="arrow" size={15}/>
-    </Link>
+    </details>}
   </section>;
 }
 
@@ -115,10 +119,12 @@ export function DepotStockAttention({ ownerId, businessId, canResume, firstPrice
       note:`${firstPriceCount} ${firstPriceCount===1?"drink":"drinks"} to price`, href:depotStockLinks(base).pendingPrices }] : []),
     ...(retailPriceCount !== null && retailPriceCount > 0 ? [{ id:"retail-prices", icon:"tag" as const, title:"Missing retail bottle prices", action:"Set bottle prices", amount:retailPriceCount,
       note:`${retailPriceCount} ${retailPriceCount===1?"drink needs":"drinks need"} a bottle price`, href:`${base}/prices/manage?unit=bottle&retailPending=1` }] : []),
-    ...(lowStockCount !== null && lowStockCount > 0 ? [{id:"low-stock", icon:"box" as const, title:"Low stock", action:"Check low stock", amount:lowStockCount,
-      note:`${lowStockCount} ${lowStockCount===1?"drink":"drinks"} at one crate or less`, href:`${base}/stock?filter=low#stock-drinks`}] : []),
   ];
-  return <><HomeAttention ownerId={ownerId} businessId={businessId} canResume={canResume} tasks={tasks}/>
+  const deferredTasks: HomeAttentionTask[] = lowStockCount !== null && lowStockCount > 0
+    ? [{id:"low-stock", icon:"box", title:"Low stock", action:"Check low stock", amount:lowStockCount,
+        note:`${lowStockCount} ${lowStockCount===1?"drink":"drinks"} at one crate or less`, href:`${base}/stock?filter=low#stock-drinks`}]
+    : [];
+  return <><HomeAttention ownerId={ownerId} businessId={businessId} canResume={canResume} tasks={tasks} deferredTasks={deferredTasks}/>
     {attentionStatus && <p role="status" className="rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-700">{attentionStatus}</p>}
   </>;
 }

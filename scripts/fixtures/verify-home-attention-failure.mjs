@@ -20,7 +20,7 @@ export async function verifySignedHomeAttentionFailure(signedPage,depotHome,cont
       assert.ok(existsSync(observed),"The actual authorized stock read must have been intercepted");
       assert.equal(await quick.locator("a,button").count(),4);
       assert.equal(await confirmed.count(),1,"Confirmed price alerts should remain visible independently");
-      assert.equal(await confirmed.getByRole("link",{name:/check low stock/i}).count(),0);
+      assert.equal(await confirmed.locator('a[href*="filter=low"]').count(),0);
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
     }
     rmSync(armed,{force:true});
@@ -60,7 +60,7 @@ export async function verifySignedHomeLowStockHold(signedPage,depotHome,control,
     await checking.waitFor({timeout:4_000});
     await quick.waitFor({timeout:4_000});
     assert.equal(await quick.locator("a,button").count(),4);
-    assert.equal(await attention.getByRole("link",{name:/check low stock/i}).count(),0,
+    assert.equal(await attention.locator('a[href*="filter=low"]').count(),0,
       "Unverified low stock must not become a task");
     const sale=page.getByRole("link",{name:"Record a sale",exact:true});
     await sale.waitFor({timeout:4_000});
@@ -106,5 +106,53 @@ export async function verifySignedHomeLowStockHold(signedPage,depotHome,control,
   } finally {
     for(const marker of [armed,held,released])rmSync(marker,{force:true});
     await page.close();
+  }
+}
+
+// Regression for the actual one-to-many transition seen by the signed
+// retail-price click: a later low-stock result must not replace or hide
+// the primary price link or change where it leads.
+export async function verifyStablePriceAttentionDuringStockRead(page,depotHome,pendingHref,control){
+  assert.equal(new URL(depotHome).origin,"http://127.0.0.1:3000");
+  assert.equal(pendingHref,new URL(depotHome).pathname+"/prices/manage?unit=bottle&retailPending=1");
+  const armed=join(control,"hold-low-stock"), held=join(control,"held-low-stock"),
+    released=join(control,"released-low-stock");
+  const checking=page.getByText(/^Checking low stock\./);
+  const attention=page.getByRole("region",{name:"Needs attention",exact:true});
+  const primary=attention.locator(`a[href="${pendingHref}"]`).first();
+  try {
+    for(const marker of [held,released])rmSync(marker,{force:true});
+    writeFileSync(armed,"hold one signed read\n",{mode:0o600});
+    const navigation=page.goto(depotHome,{waitUntil:"commit",timeout:25_000});
+    navigation.catch(()=>{});
+    const until=Date.now()+15_000;
+    while(!existsSync(held)&&Date.now()<until)await delay(50);
+    assert.ok(existsSync(held)&&!existsSync(released));
+    await checking.waitFor({timeout:4_000});
+    assert.equal((await navigation)?.status(),200);
+    await primary.waitFor({timeout:4_000});
+    assert.equal(await attention.locator("summary").count(),0,"The fixture must start with one price task");
+    const anchor=await primary.elementHandle();
+    assert.ok(anchor);
+    await anchor.focus();
+    const label=await primary.getAttribute("aria-label");
+    assert.equal(await primary.getAttribute("href"),pendingHref);
+    assert.ok(!existsSync(released),"The price shortcut must be usable before release");
+    rmSync(armed,{force:true});
+    await checking.waitFor({state:"hidden"});
+    await attention.locator("summary").waitFor();
+    assert.ok(await primary.evaluate((current,previous)=>current===previous,anchor),
+      "Adding a low-stock alert must preserve the existing primary Link");
+    assert.equal(await primary.getAttribute("href"),pendingHref);
+    assert.equal(await primary.getAttribute("aria-label"),label);
+    assert.ok(await primary.isVisible());
+    assert.ok(await primary.evaluate(node=>document.activeElement===node),"Focused price action lost focus");
+    await primary.click();
+    await page.waitForURL(new URL(pendingHref,depotHome).href,{waitUntil:"commit"});
+    await page.getByRole("heading",{name:"Selling prices",exact:true}).waitFor();
+    console.log("PASS: late verified low-stock alert keeps the same visible focused primary price link and opens Selling prices.");
+    await anchor.dispose();
+  } finally {
+    for(const marker of [armed,held,released])rmSync(marker,{force:true});
   }
 }
