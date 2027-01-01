@@ -14,6 +14,7 @@ import { previewCheckoutChangeOwed } from "@/domain/checkout-change-owed";
 import { originalCheckout, type CheckoutRuntime, type RecoveredCheckoutSale } from "./checkout-runtime";
 import { LEGACY_BASKET_PRICE_VERSION } from "@/domain/exact-checkout-review";
 import { exactDraftQuote, exactQuantityPreview } from "@/domain/exact-checkout-draft";
+import { reviewCheckoutDraft } from "@/domain/checkout-draft-review";
 import { WholesaleBottleCounter } from "@/components/wholesale-bottle-counter";
 import { acceptedSaleSellingMode, checkoutPricingIssue, confirmedSaleLineMode, chooseSalePricingMessage, legacyWholesaleLooseMessage, saleLinePricingIssue } from "@/domain/sale-pricing-choice";
 import { checkoutDeposit, combinedCarryReviewMatches, depositCheckoutIssueText, STANDARD_CARRY_DEPOSIT, readCarryDepositProof, type CheckoutDepositRates } from "@/domain/checkout-deposit";
@@ -69,7 +70,6 @@ import {
   changeSaleCustomer,
   hasCustomerBoundSaleWork,
   saleSaveConfirmationKey,
-  revalidateSaleDraft,
   saleProductSetupIssue,
   priceQuantity,
   putSaleLine,
@@ -612,14 +612,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     return "";
   })();
 
-  const draftReview = () => revalidateSaleDraft(draft,catalog,exactPricing ? {
-    validate(p,line) {
-      if(line.priceMode!=="wholesale"&&line.priceMode!=="retail")
-        throw new Error("Reopen this drink and select Wholesale or Retail.");
-      return exactQuantityPreview(p,line.quantity,line.priceMode,exactPriceVersion);
-    },
-    total:()=>Number(exactDraftQuote(draft.lines,catalog.products,exactPriceVersion).totalKobo)/100,
-  } : undefined);
+  const pricingVersion = exactPricing ? exactPriceVersion : null;
+  const draftReview = () => reviewCheckoutDraft(draft, catalog, pricingVersion);
 
   async function quickCheck() {
     if (pricingIssue) {
@@ -1182,6 +1176,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   if (scope.kind === "depot" && !runtime.readOnly && !saveUncertain && showPausedSales) {
     return <PausedSales ownerId={ownerId} initialCatalog={catalog} inline={{
       scope,
+      priceVersion: pricingVersion,
       refresh: refreshSaleCatalog,
       signInHref: links.signIn,
       onBack: closePausedSales,

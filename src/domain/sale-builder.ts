@@ -279,6 +279,16 @@ export function saleQuantityLabel(q: SaleQuantity) {
     parts.push(`${q.bottles} ${q.bottles === 1 ? "bottle" : "bottles"}`);
   return parts.join(" + ");
 }
+/** Unfinished-sale display only: show the units selected for pricing, not
+ * just their equivalent loose count. The saved receipt label is unchanged. */
+export function salePriceUnitLabel(q: SaleQuantity) {
+  const eighth = q.eighths;
+  if (!eighth) return saleQuantityLabel(q);
+  if (q.fraction || ![1, 3, 5, 7].includes(eighth)) return "Check quantity";
+  const mark = {1:"⅛",3:"⅜",5:"⅝",7:"⅞"}[eighth];
+  return [`${q.crates || ""}${mark} ${q.crates ? "crates" : "crate"}`,
+    q.bottles ? `${q.bottles} ${q.bottles === 1 ? "bottle" : "bottles"}` : ""].filter(Boolean).join(" + ");
+}
 /** Stale customer-required feedback must not contradict a currently selected customer.
  * Other checkout errors remain visible until the operator corrects them.
  */
