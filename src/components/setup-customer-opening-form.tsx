@@ -91,17 +91,29 @@ export function SetupCustomerOpeningForm({
   const [oldDebt, setOldDebt] = useState("");
   const [deposit, setDeposit] = useState("");
   const [note, setNote] = useState("");
-  const [state, action, pending] = useActionState(saveCustomerOpening, initial);
+  const [state, action, pending] = useActionState(
+    (previous: CustomerOpeningState, submitted: FormData) => {
+      // A form reset must not change the original request or its exact date.
+      // Restore these from this draft before calling the existing server action.
+      submitted.set("business_id", businessId);
+      submitted.set("customer_id", customerId);
+      submitted.set("request_id", originalRequestId);
+      submitted.set("business_date", originalBusinessDate);
+      submitted.set("crates", JSON.stringify(crateEntries.map(x => ({ type:x.type, quantity:Number(x.quantity) }))));
+      submitted.set("bottles", JSON.stringify(bottleEntries.map(x => ({ type:x.type, quantity:Number(x.quantity) }))));
+      return saveCustomerOpening(previous, submitted);
+    }, initial,
+  );
 
   const [confirmed,setConfirmed]=useState(false);
   const missingTypes=crates.length===0||bottleTypes.length===0;
   const card="space-y-3 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4 sm:p-5";
   return (
     <form action={action} className="space-y-4">
-      <input type="hidden" name="business_id" value={businessId} />
-      <input type="hidden" name="customer_id" value={customerId} />
-      <input type="hidden" name="request_id" value={originalRequestId} />
-      <input type="hidden" name="business_date" value={originalBusinessDate} />
+      <input type="hidden" name="business_id" defaultValue={businessId} />
+      <input type="hidden" name="customer_id" defaultValue={customerId} />
+      <input type="hidden" name="request_id" defaultValue={originalRequestId} />
+      <input type="hidden" name="business_date" defaultValue={originalBusinessDate} />
       <input type="hidden" name="crates"
         value={JSON.stringify(crateEntries.map((x) =>
           ({ type: x.type, quantity: Number(x.quantity) })))} />
@@ -161,7 +173,7 @@ export function SetupCustomerOpeningForm({
             <a className="quiet-link inline-flex min-h-11 items-center" href={`/businesses/${businessId}/customers/${customerId}/opening`} target="_blank" rel="noopener noreferrer">
               Check saved opening
             </a>
-            <p className="text-xs text-[var(--review-muted)]">Opens the customer's opening in a new tab. Your entered amounts stay here.</p>
+            <p className="text-xs text-[var(--review-muted)]">Opens the saved opening in a new tab. Your entered amounts stay here.</p>
           </>}
         </div>}
         <button type="submit" className="primary min-h-12 w-full gap-2" disabled={pending||!confirmed}>

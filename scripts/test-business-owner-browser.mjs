@@ -785,12 +785,14 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   const savedCustomerOpeningUrl = await reviewSavedOpening.getAttribute("href");
   assert.match(savedCustomerOpeningUrl, /\/customers\/[a-f0-9-]{36}\/opening$/);
   const readExactCustomerOpening = () => sql(`select json_build_object(
-    'day', o.business_date, 'crates', o.crates, 'bottles', o.bottles
+    'day', o.business_date, 'request', o.request_id, 'crates', o.crates, 'bottles', o.bottles
   ) from public.customer_opening_balances o
   join public.customers c on c.id=o.customer_id and c.business_id=o.business_id
   where o.business_id='${businessId}' and c.name='E2E opening customer'`);
   const beforeReview = readExactCustomerOpening();
   const openingRecord = JSON.parse(beforeReview);
+  assert.equal(openingRecord.request,originalRequest);
+  assert.equal(openingRecord.day,originalDate);
   assert.equal(openingRecord.crates[0]?.quantity, 2);
   assert.equal(openingRecord.bottles[0]?.quantity, 7);
   try {
@@ -2152,8 +2154,10 @@ try {
   await page.locator("details").filter({ hasText: "Add a different type" }).locator("summary").click();
   await page.getByLabel("Different empty crate type").selectOption(swapCrateId);
   await page.getByRole("textbox", { name: "E2E swap crate empty crates" }).fill("1");
-  await page.getByRole("button", { name: /Accepted as replacement/ }).click();
+  await page.getByText("Kept aside stays out of empty stock. Accepted instead adds the returned type to empty stock when you save.",{exact:true}).waitFor();
+  await page.getByRole("button", { name: "Accepted as replacement · Reduces empties owed",exact:true }).click();
   await page.getByRole("button", { name: "Record what happened" }).click();
+  await page.getByText(/accepted instead · returned type will go into empty stock when saved; reduces empties owed today/).waitFor();
   await page.getByRole("button", { name: "Next: Enter payment" }).click();
   await page.getByLabel("Paying now for drinks (₦)").fill("3000");
   await page.getByRole("button", { name: "One method", exact: true }).click();
