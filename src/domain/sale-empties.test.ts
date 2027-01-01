@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { bulkReturnGroups, bulkReturnParts, updateBulkReturnParts } from "./bulk-empties.ts";
 import { test } from "node:test";
+import { planCheckoutExtraEmpties, prepareCheckoutExtraEmptyInput } from "./checkout-extra-empties.ts";
 import {
   crateReturnIssues,
   assertSaleEmptiesResolved,
@@ -18,6 +19,7 @@ import {
   matchSaleEmpties,
   missingEmptiesMessage,
   noBottlesReturnedState,
+  nothingReturnedState,
   simpleBottleReturnChoice,
 } from "./sale-empties.ts";
 import {
@@ -111,6 +113,28 @@ function sale(productId: string, crates = 1): SaleDraft {
     },
   };
 }
+
+test("Nothing returned survives draft restore and clears actual returns without changing outgoing crates", () => {
+  const draft = sale("goldberg", 2);
+  draft.emptiesV2.cratesTaken = { goldberg: "1" };
+  draft.emptiesV2.returnedCrates = { "trophy-crate": "1" };
+  draft.emptiesV2.returnedBottles = { "Trophy bottle": "3" };
+  draft.emptiesV2.decisions = [{
+    productId: "goldberg", kind: "crate", returnedType: "trophy-crate",
+    quantity: "1", decision: "hold",
+  }];
+  draft.emptiesV2 = nothingReturnedState(draft.emptiesV2);
+  const restored = readSaleDraft(JSON.stringify(draft));
+  assert.equal(restored.emptiesV2.nothingReturned, true);
+  assert.deepEqual(restored.emptiesV2.cratesTaken, { goldberg: "1" });
+  assert.deepEqual(restored.emptiesV2.decisions, []);
+  const result = matchSaleEmpties(restored, catalog);
+  assert.equal(result.lines[0].cratesOwed, 1);
+  assert.equal(result.lines[0].bottlesOwed, 24);
+  const actual = actualSaleEmpties(restored, catalog);
+  assert.deepEqual(actual.crates, []);
+  assert.deepEqual(actual.bottles, []);
+});
 
 test("no bottles returned marks bottles owed without erasing separate crate returns", () => {
   const draft = sale("goldberg");
@@ -881,4 +905,91 @@ test("exact return confirmation survives reconstruction but not a different quan
     draft.lines[0].quantity.bottles++;
     assert.equal(hasConfirmedAllReturned(draft, matchSaleEmpties(draft, catalog)), false);
   }
+});
+
+test("baseline: a half-crate sale cannot record a separate 12-pocket crate going out", () => {
+  const draft = sale(trophy.id, 0);
+  draft.lines[0].quantity.fraction = 2;
+  const before = matchSaleEmpties(draft, catalog);
+  assert.equal(before.lines[0].bottlesOut, 6);
+  assert.equal(before.lines[0].cratesOut, 0);
+  draft.emptiesV2.cratesTaken = { [trophy.id]: "1" };
+  assert.throws(() => matchSaleEmpties(draft, catalog), /Physical crates taken cannot exceed whole crates sold/);
+});
+
+// Issue #130 reproduction through the ordinary matcher, not a mock.
+// This planning test changes neither save behavior nor live inventory.
+test("Castle Lite only owes today's bottles; extra Goldberg and NB stay separate", () => {
+  const depotId = "5b100000-0000-4000-9000-000000000011";
+  const customerId = "5b100000-0000-4000-9000-000000000012";
+  const nb = "5b100000-0000-4000-9000-000000000021";
+  const ib = "5b100000-0000-4000-9000-000000000022";
+  const scope = { depotId, customerId };
+  const localCatalog: SaleCatalog = {
+    ...catalog,
+    customers: [{ ...catalog.customers[0], id: customerId }],
+    products: [product("castle", "Castle Lite", ib, "Castle Lite bottle"),
+      product("goldberg", "Goldberg", nb, "Goldberg bottle")],
+    crateTypes: [crate(ib, "IB 12"), crate(nb, "NB 12")],
+    swapRules: [],
+  };
+  const draft = { ...sale("castle", 0), customerId };
+  draft.lines[0].quantity = { crates: 0, fraction: 0, bottles: 2 };
+  draft.emptiesV2.returnedBottles = { "Goldberg bottle": "2" };
+  draft.emptiesV2.returnedCrates = { [nb]: "1" };
+  const current = matchSaleEmpties(draft, localCatalog);
+  assert.equal(current.lines[0].cratesOwed, 0);
+  assert.equal(current.lines[0].bottlesOwed, 2);
+  assert.equal(current.unmatchedCrates[nb], 1);
+  assert.equal(current.unmatchedBottles["Goldberg bottle"], 2);
+  assert.throws(() => assertSaleEmptiesResolved(current));
+  const held = { kind: "bottle", type: "Goldberg bottle", quantity: 2, disposition: "hold" } as const;
+  const loose = { kind: "crate", type: nb, quantity: 1, disposition: "unallocated" } as const;
+  const olderNB = { ...scope, kind: "crate", type: nb, outstanding: 3, reserved: 0 } as const;
+  const credited = { ...loose, disposition: "older_debt", expectedOutstanding: 3 } as const;
+  assert.deepEqual(planCheckoutExtraEmpties(scope, current, [held, loose], [olderNB]), {
+    quarantined: [{ ...scope, ...held }, { ...scope, ...loose }], olderCredits: [],
+  });
+  assert.deepEqual(planCheckoutExtraEmpties(scope, current, [held, credited], [olderNB]), {
+    quarantined: [{ ...scope, ...held }], olderCredits: [{ ...scope, ...credited }],
+  });
+  assert.deepEqual(prepareCheckoutExtraEmptyInput(scope,draft,localCatalog,[credited,held],[olderNB]), {
+    currentReturns: { crates: [], bottles: [] },
+    held: [held],
+    credits: [{ kind: "crate", type: nb, quantity: 1, expectedOutstanding: 3 }],
+  });
+  assert.throws(() => prepareCheckoutExtraEmptyInput(scope,{ ...draft, customerId: "changed" },
+    localCatalog,[credited,held],[olderNB]), /customer changed/);
+  // A Hold already chosen in the ordinary matcher is no longer unmatched.
+  // Keep it out of current returns even when only the crate needs a new choice.
+  const withHold: SaleDraft = { ...draft, emptiesV2: { ...draft.emptiesV2, decisions: [{
+    productId: "castle", kind: "bottle", returnedType: "Goldberg bottle",
+    quantity: "2", decision: "hold",
+  }] } };
+  assert.deepEqual(prepareCheckoutExtraEmptyInput(scope,withHold,localCatalog,[credited],[olderNB]), {
+    currentReturns: { crates: [], bottles: [] },
+    held: [held],
+    credits: [{ kind: "crate", type: nb, quantity: 1, expectedOutstanding: 3 }],
+  });
+  assert.throws(() => prepareCheckoutExtraEmptyInput(scope,withHold,localCatalog,
+    [credited,held],[olderNB]), /twice or is missing/);
+  const additional = { ...withHold, emptiesV2: { ...withHold.emptiesV2,
+    returnedBottles: { "Goldberg bottle": "3" } } };
+  const combined = prepareCheckoutExtraEmptyInput(scope,additional,localCatalog,
+    [credited,{...held,quantity:1}],[olderNB]);
+  assert.deepEqual(combined.held, [{...held,quantity:3}]);
+  assert.deepEqual(combined.currentReturns, {crates:[],bottles:[]});
+  const accepted: SaleDraft = { ...withHold, emptiesV2: { ...withHold.emptiesV2, decisions: [{
+    productId: "castle", kind: "bottle", returnedType: "Goldberg bottle",
+    quantity: "2", decision: "accept",
+  }] } };
+  const replacements = prepareCheckoutExtraEmptyInput(scope,accepted,localCatalog,[credited],[olderNB]);
+  assert.deepEqual(replacements.held, []);
+  assert.deepEqual(replacements.currentReturns.bottles,[{bottleType:"Goldberg bottle",quantity:2}]);
+  // If a matching Goldberg sale line now consumes the returned bottles,
+  // stale decisions cannot record those same physical bottles a second time.
+  draft.lines.push({ productId: "goldberg", quantity: { crates: 0, fraction: 0, bottles: 2 } });
+  const rematched = matchSaleEmpties(draft, localCatalog);
+  assert.throws(() => planCheckoutExtraEmpties(scope, rematched, [held, credited], [olderNB]), /twice or is missing/);
+  assert.throws(() => prepareCheckoutExtraEmptyInput(scope,draft,localCatalog,[credited,held],[olderNB]), /twice or is missing/);
 });

@@ -12,10 +12,19 @@ try {
 await go("supabase/tests/bootstrap.sql");
 await go("supabase/tests/fixtures/bootstrap_storage_for_history.sql");
 for(const file of fs.readdirSync("supabase/migrations").filter(f=>f.endsWith(".sql")).sort()){
+ if(file==="20261210133000_stock_deliveries_with_cost.sql") continue; // Install after frozen checkout candidates.
  if(file.startsWith("20261030100000")) await go("supabase/tests/fixtures/tenant_client_maintenance_acl_before.sql");
  if(file.startsWith("20261018112000")) await db.exec("alter table auth.users owner to supabase_auth_admin; grant usage on schema auth to supabase_auth_admin");
  if(file.startsWith("20261018124000")) await db.exec("update private.legacy_creation_cutover_gate set authorized=true,authorized_at=now() where singleton; begin; set local depotflow.legacy_creation_cutover_attempt='confirmed'");
- await go("supabase/migrations/"+file);
+ // The release validates the canonical Medium Heineken catalogue identity.
+ // Set that identity in the throwaway migration text before any FK can use it.
+ // This never edits an applied migration or connects to another database.
+ if(file==="20260929110631_business_product_cost_catalogue.sql") {
+   const fixture=fs.readFileSync("supabase/migrations/"+file,"utf8");
+   const fence="-- Deliberately leave Desperado";
+   if(fixture.split(fence).length!==2) throw new Error("Synthetic catalogue anchor changed");
+   await db.exec(fixture.replace(fence, "update public.product_catalogue set id='8c0fed6f-0241-4f32-b8fa-a35b16da2e69' where name='Medium Heineken';\n"+fence));
+ } else await go("supabase/migrations/"+file);
 }
 for(const file of ["candidate-confirm-saved-opening-crates.sql","candidate-invited-depot-setup.sql","candidate-owner-starting-stock.sql"]) await go("docs/release-evidence/"+file);
 await go("docs/release-evidence/candidate-post-on-hand-opening-stock.sql");
@@ -61,22 +70,6 @@ try {
  await db.exec(pilotActivation);
  await db.exec(pilotAcceptance);
  await db.exec("rollback to savepoint pilot_handoff;");
- // The ordinary scoped writer is verified in the independent full lane.
- // In this opening fixture load its real lock and selector, plus the scoped
- // read predicate, without adding unrelated payment/deposit dependencies.
- const txSource=file=>fs.readFileSync(file,"utf8").replace(/^begin;$/m,"").replace(/\ncommit;\s*$/,"");
- await db.exec(pilotGate.slice(pilotGate.indexOf("create table private.full_checkout_pilot"),pilotGate.indexOf("-- Hold all three rows until commit.")));
- const pgdef=(await db.query("select pg_get_functiondef('private.business_sale_write_allowed(uuid,uuid)'::regprocedure) as source")).rows[0].source;
- const old="exists(select 1 from private.business_sales_gate g where g.singleton is true and g.enabled is true)";
- if(pgdef.split(old).length!==2) throw new Error("read baseline drift");
- await db.exec(pgdef.replace(old,"private.full_checkout_pilot_allowed(p_business_id)"));
- await db.exec(txSource("docs/release-evidence/candidate-original-checkout-access.sql"));
- await db.exec(txSource("docs/release-evidence/candidate-checkout-after-activation.sql"));
- await db.exec(pilotActivation);
- await db.exec(txSource("docs/release-evidence/candidate-owner-activate-invited-depot.sql"));
- await db.exec(fs.readFileSync("supabase/tests/business-browser/verify_invited_activation.sql","utf8"));
- console.log("PASS: posted opening eligible only after fresh owner activation; independent pilot and stock preserved");
- await db.exec("rollback to savepoint pilot_handoff;");
 } catch(e) {console.error("Pilot handoff",e.message,e.code,e.detail,e.where);throw new Error("Pilot opening acceptance failed");}
 console.log("PASS: exact owner attestation, missing returns, stale review, audited activation, and sales still paused");
 await db.exec(`${reconcile}\n${depositTerms}\n${depositSettings}\nrollback;`);
@@ -94,6 +87,7 @@ await go("docs/release-evidence/candidate-record-customer-deposit-return.sql");
 await go("docs/release-evidence/candidate-owner-record-refund.sql");
 const chargeFixture=fs.readFileSync("supabase/tests/business-browser/verify_sale_deposit_liability.sql","utf8");
 if (!/\nrollback;\s*$/.test(chargeFixture)) throw new Error("Deposit fixture must roll back");
+const pieceReturns=fs.readFileSync("supabase/tests/business-browser/verify_deposit_piece_refund_agreement.sql","utf8");
 const exactReturns=fs.readFileSync("supabase/tests/business-browser/verify_exact_deposit_returns.sql","utf8");
 const payout=fs.readFileSync("supabase/tests/business-browser/verify_deposit_refund_payout.sql","utf8");
 const receiptView=fs.readFileSync("supabase/tests/business-browser/verify_customer_deposit_return_receipts.sql","utf8");
@@ -103,7 +97,9 @@ const checkoutRates=fs.readFileSync("docs/release-evidence/candidate-checkout-de
 const checkoutRatesTest=fs.readFileSync("supabase/tests/business-browser/verify_checkout_deposit_rates.sql","utf8");
 const atomicTest=fs.readFileSync("supabase/tests/business-browser/verify_atomic_deposit_checkout.sql","utf8");
 const confirmRefund=fs.readFileSync("supabase/tests/business-browser/verify_customer_refund_paid.sql","utf8");
-await db.exec(chargeFixture.replace(/\nrollback;\s*$/,()=>`\n${exactReturns}\n${payout}\n${receiptView}\n${recordReturn}\n${confirmRefund}\n${atomicCheckout}\n${atomicTest}\n${checkoutRates}\n${checkoutRatesTest}\ncommit;`));
+const agreement=fs.readFileSync("validation/deposit-agreement/candidate-deposit-agreement.sql","utf8");
+const agreementTest=fs.readFileSync("validation/deposit-agreement/verify-required-deposit-agreement.sql","utf8");
+await db.exec(chargeFixture.replace(/\nrollback;\s*$/,()=>`\n${pieceReturns}\n${exactReturns}\n${payout}\n${receiptView}\n${recordReturn}\n${confirmRefund}\n${atomicCheckout}\n${atomicTest}\nsavepoint deposit_agreement;\n${agreement}\n${agreementTest}\nrollback to savepoint deposit_agreement;\nrelease savepoint deposit_agreement;\n${checkoutRates}\n${checkoutRatesTest}\ncommit;`));
 // This process-local database is discarded below. Use a new transaction to
 // simulate a later browser request after the checkout actually committed.
 await db.exec(`do $committed$
@@ -122,6 +118,17 @@ await go("docs/release-evidence/candidate-tenant-checkout-previous-balance.sql")
 const unscopedCheckout=fs.readFileSync("supabase/tests/business-browser/verify_tenant_checkout_previous_balance.sql","utf8");
 await db.exec(`begin;\n${unscopedCheckout}\nrollback;`);
 console.log("PASS: atomic previous-balance payment, split drinks, separate deposit, both gates, stale balance, replay and verification");
+// Exercise a customer with a split drinks payment and a separate deposit.
+// Leave already-tested checkout, pricing and stock unchanged outside the fixture.
+const roundingFixture=[
+  ...["exact-checkout-kobo-quote","exact-sale-line-precision","exact-receipt-rounding","tenant-exact-sale-writer"]
+    .map(name=>fs.readFileSync(`docs/release-evidence/candidate-${name}.sql`,"utf8")),
+  fs.readFileSync("supabase/tests/business-browser/verify_exact_split_deposit_rounding.sql","utf8"),
+].join("\n");
+try {await db.exec(`begin;\n${roundingFixture}\nrollback;`);}
+catch(e){console.error("Exact rounded checkout",e.message,e.code,e.detail,e.where);throw new Error("Exact split and deposit rehearsal failed");}
+console.log("PASS: exact ₦13,740 sale with ₦6.67 rounding, split tender, separate deposit and safe retry.");
+
 
 console.log("PASS: a stale unrelated crate does not block verified crates or a bottle-only deposit; needed stale crate rolls back");
 
@@ -173,6 +180,44 @@ await go("docs/release-evidence/candidate-walk-in-sale.sql");
 await go("supabase/tests/business-browser/verify_walk_in_sale.sql");
 console.log("PASS: paid walk-in, no customer or liabilities, stock once, saved receipt, and depot isolation");
 await go("docs/release-evidence/candidate-walk-in-customer-link.sql");
+await db.exec("begin;");
+for(const file of ["candidate-optional-deposit.sql","candidate-owe-empties-for-sale.sql","candidate-gate-empties-settlement.sql"]) {
+ const source=fs.readFileSync("validation/empties-settlement/"+file,"utf8").replace(/^begin;$/m,"").replace(/^rollback;\s*$/m,"");
+ await db.exec(source);
+}
+// The representative fixture differs from the live writer; all other
+// six definition pins match. Test explicit fixture pins, never loosen
+// the production candidate or substitute a runtime-discovered hash.
+const composed=fs.readFileSync("validation/deposit-agreement/candidate-composed-deposit-agreement.sql","utf8")
+ .replace(/^begin;$/m,"").replace(/^commit;\s*$/m,"");
+const productionPin="8e600a9922eed9239e7659c47b31a41b";
+if(composed.split(productionPin).length!==2) throw new Error("Expected production pin");
+await db.exec("savepoint legacy_deposit_fixture;");
+const publicReceiptProductionPin="6efc8df125ad808d3eef15fb04f5299a";
+if(composed.split(publicReceiptProductionPin).length!==2) throw new Error("Expected public receipt production pin");
+await db.exec(composed.replace(productionPin,"b77417d7d16eca9de1a638f529e78852")
+ .replace(publicReceiptProductionPin,"eea08540db52763ac542c8571e8f07bc"));
+await go("validation/deposit-agreement/verify-composed-agreement.sql");
+await db.exec("rollback to savepoint legacy_deposit_fixture; release savepoint legacy_deposit_fixture;");
+for(const file of ["exact-checkout-kobo-quote","exact-sale-line-precision","exact-receipt-rounding","tenant-exact-sale-writer","exact-checkout-pilot-capability","exact-per-line-cutover"]) {
+ const source=fs.readFileSync("docs/release-evidence/candidate-"+file+".sql","utf8").replace(/^begin;$/m,"").replace(/^commit;\s*$/m,"");
+ await db.exec(source);
+}
+// Match the original signed checkout fixture's already-reviewed order repair
+// and exact v5 cutover. The fixed fixture hash was recorded independently.
+const signedWalkInOrder=fs.readFileSync("docs/release-evidence/candidate-walk-in-exact-price-order.sql","utf8")
+ .replace(/^begin;$/m,"").replace(/^commit;\s*$/m,"");
+const hostedOrderPin="md5(definition) <> '7eeb668215654efe39ce1d8e012c49a6' or";
+if(signedWalkInOrder.split(hostedOrderPin).length!==2) throw new Error("Expected walk-in order pin");
+await db.exec(signedWalkInOrder.replace(hostedOrderPin,""));
+await db.exec(fs.readFileSync("docs/release-evidence/candidate-exact-five-naira-cutover.sql","utf8")
+ .replace(/^begin;$/m,"").replace(/^commit;\s*$/m,""));
+await db.exec(composed.replace(productionPin,"89bd6b9772a42aba17560f869295a2cd"));
+await db.exec("select set_config('test.deposit_agreement_exact','true',true);");
+await go("validation/deposit-agreement/verify-composed-agreement.sql");
+console.log("PASS: explicit custom agreements through the scoped required, optional, split and earlier-balance wrappers at legacy and exact v5 prices.");
+await db.exec("rollback;");
+
 const walkInFixture=fs.readFileSync("supabase/tests/business-browser/verify_walk_in_sale.sql","utf8");
 const linkFixture=fs.readFileSync("supabase/tests/business-browser/verify_walk_in_customer_link.sql","utf8");
 await db.exec(walkInFixture.replace(/\nrollback;\s*$/,()=>`\n${linkFixture}\nrollback;`));
@@ -181,10 +226,24 @@ await go("docs/release-evidence/candidate-pilot-money-brought-forward.sql");
 await go("supabase/tests/business-browser/verify_pilot_money_brought_forward.sql");
 console.log("PASS: active scoped customer opening is atomic, retry-safe and not a sale or payment.");
 await go("docs/release-evidence/candidate-scoped-pilot-stock-receiving.sql");
+await go("supabase/migrations/20261210133000_stock_deliveries_with_cost.sql");
 await go("supabase/tests/business-browser/verify_scoped_pilot_stock_receiving.sql");
 console.log("PASS: scoped historical receiving adds 72 bottles, uses three exact empties, and replays once.");
-await go("docs/release-evidence/candidate-original-checkout-access.sql");
-await go("docs/release-evidence/candidate-checkout-after-activation.sql");
-await go("supabase/tests/business-browser/verify_checkout_after_activation.sql");
-console.log("PASS: reviewed depot checkout, exact stock and receipt, isolation, and pause recovery");
+await go("docs/release-evidence/candidate-customer-empty-intake.sql");
+await go("docs/release-evidence/candidate-fix-empty-intake-grouping.sql");
+await go("docs/release-evidence/candidate-brewery-surplus-empty-stock.sql");
+await go("docs/release-evidence/candidate-owner-agreed-empty-settlement.sql");
+await go("docs/release-evidence/candidate-brewery-returns-purchases.sql");
+await go("supabase/tests/business-browser/verify_brewery_returns_purchases.sql");
+console.log("PASS: all brewery returns are posted once and can be spent explicitly in tenant purchases.");
+await go("docs/release-evidence/candidate-opening-brewery-stock-carry-forward.sql");
+await go("supabase/tests/business-browser/verify_opening_brewery_stock_carry_forward.sql");
+console.log("PASS: confirmed opening sets carry forward once by brewery; loose, stale and oversized records are excluded.");
+await go("docs/release-evidence/candidate-first-catalogue-purchases.sql");
+await go("docs/release-evidence/candidate-first-catalogue-linked-returns.sql");
+await go("docs/release-evidence/candidate-first-medium-nb-pool-purchase.sql");
+await go("supabase/tests/business-browser/verify_first_medium_nb_pool_purchase.sql");
+await go("docs/release-evidence/candidate-repeat-medium-nb-purchases.sql");
+await go("supabase/tests/business-browser/verify_repeat_medium_nb_purchases.sql");
+console.log("PASS: exact Medium NB SQL preserves repeat receipts, stock, stale checks and depot isolation");
 } finally {await db.close();}

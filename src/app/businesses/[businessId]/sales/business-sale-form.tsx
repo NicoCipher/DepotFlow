@@ -2,7 +2,8 @@
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { checkoutDeposit, depositCheckoutIssueText, type CheckoutDepositRates, type CheckoutDepositIssue } from "@/domain/checkout-deposit";
-import { matchSaleEmpties } from "@/domain/sale-empties";
+import { matchSaleEmpties, type EmptiesMatchResult } from "@/domain/sale-empties";
+import { confirmOptionalSaleDeposit, optionalSaleDepositOffer, oweEmptiesForSaleOffer } from "@/domain/optional-sale-deposit";
 import { drinkMethods, splitDrinkInputs, type DrinkMethod } from "@/domain/tenant-split-payment";
 import { SaleIcon } from "@/components/sale-icon";
 import { CustomerIcon } from "@/components/customer-icon";
@@ -23,8 +24,8 @@ function emptyEmptiesState(): SaleDraft["emptiesV2"] {
   };
 }
 
-export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,onSubmit}:{
-  businessId:string; businessDate:string; catalog:SaleCatalog; depositRates:CheckoutDepositRates|null;
+export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,optionalEmptiesChoices=false,onSubmit}:{
+  businessId:string; businessDate:string; catalog:SaleCatalog; depositRates:CheckoutDepositRates|null; optionalEmptiesChoices?:boolean;
   onSubmit: (input: Omit<Parameters<typeof saveBusinessSale>[0], "requestId" | "sessionOwnerId">) => Promise<string | null>;
 }) {
   const products=catalog.products;
@@ -47,6 +48,8 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
   const [oldMethod,setOldMethod]=useState<DrinkMethod | "">("");
   const [step,setStep]=useState<SaleDraft["step"]>("drinks");
   const [emptiesV2,setEmptiesV2]=useState<SaleDraft["emptiesV2"]>(emptyEmptiesState);
+  const [choiceDraftId,setChoiceDraftId]=useState("");
+  const [choice,setChoice]=useState<{ optionalDepositKey?:string|null; oweEmptiesKey?:string|null }>({});
   const [message,setMessage]=useState("");
   const [busy,startTransition]=useTransition();
 
@@ -73,10 +76,27 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
   };
 
   const requiresDeposit=Boolean(customers.find(c=>c.id===customerId)?.empties_deposit_required);
+  const choiceScope={enabled:optionalEmptiesChoices,businessId,draftId:choiceDraftId,customerId,businessDate};
+  const offerDeposit=(empties:EmptiesMatchResult)=>optionalSaleDepositOffer({
+    ...choiceScope,empties,depositRequired:requiresDeposit,rates:depositRates,
+  });
+  const offerOwe=(empties:EmptiesMatchResult)=>oweEmptiesForSaleOffer({...choiceScope,empties});
+  const paymentEmpties=(()=>{
+    if(step!=="payment") return null;
+    try { return matchSaleEmpties(emptiesDraft,catalog); } catch { return null; }
+  })();
+  const owesForSale=Boolean(choice.oweEmptiesKey&&paymentEmpties&&offerOwe(paymentEmpties)===choice.oweEmptiesKey);
+  const optional=confirmOptionalSaleDeposit(paymentEmpties?offerDeposit(paymentEmpties):null,choice.optionalDepositKey);
+  const chosenSettlement=owesForSale||optional.status==="optional";
+  const settlementChanged=Boolean(choice.oweEmptiesKey&&!owesForSale)||optional.status==="recheck";
   const deposit=(()=>{
-    if (step!=="payment" || !requiresDeposit) return {state:"none"} as const;
-    try { return checkoutDeposit(true,matchSaleEmpties(emptiesDraft,catalog),depositRates); }
-    catch { return {state:"blocked",reason:"review-empties"} as const; }
+    if(step!=="payment") return {state:"none"} as const;
+    if(settlementChanged) return {state:"blocked",reason:"review-empties"} as const;
+    if(owesForSale) return {state:"none"} as const;
+    if(optional.status==="optional") return {state:"ready",amount:optional.amount,revision:optional.revision} as const;
+    return requiresDeposit
+      ? paymentEmpties ? checkoutDeposit(true,paymentEmpties,depositRates) : {state:"blocked",reason:"review-empties"} as const
+      : {state:"none"} as const;
   })();
   const split=method==="mixed"?splitDrinkInputs(splitInputs,total):null;
   const paidValid=method==="mixed"?Boolean(split):/^\d+$/.test(paid)&&Number.isSafeInteger(Number(paid))&&Number(paid)<=total;
@@ -88,6 +108,7 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
     Number.isSafeInteger(Number(oldPaid))&&Number(oldPaid)<=opening&&oldMethod
     ? {opening,amount:Number(oldPaid),method:oldMethod}:null;
   const previousReady=!payingOld||(!checkingBalance&&previous!==null);
+  const incompatiblePayment=chosenSettlement&&(method==="mixed"||payingOld);
   async function checkPrevious() {
     const checkedCustomer=customerId;
     setCheckingBalance(true);
@@ -97,13 +118,14 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
   }
 
   const confirmationKey=deposit.state==="ready"&&depositMethod
-    ? JSON.stringify([customerId,deposit.amount,deposit.revision,depositMethod,previous]) : null;
+    ? JSON.stringify([customerId,deposit.amount,deposit.revision,depositMethod,previous,choice.optionalDepositKey]) : null;
   const depositCollected=confirmationKey!==null && confirmedDeposit===confirmationKey;
   const describeIssue=(issue:CheckoutDepositIssue)=>depositCheckoutIssueText(issue,
     "crateTypeId" in issue ? catalog.crateTypes.find(c=>c.id===issue.crateTypeId)?.name : undefined);
 
 
   function resetEmpties() {
+    setChoice({});
     setPaid("");
     setOldPaid("");
     setOldMethod("");
@@ -146,6 +168,8 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
       setMessage(method==="mixed"?"Enter at least two payment amounts that don’t exceed the drinks total.":"Enter an amount received between ₦0 and the sale total.");return;
     }
     if(!previousReady){setMessage("Check the amount and method for the previous balance.");return;}
+    if(settlementChanged){setMessage("The empties or deposit changed. Go back and choose again.");return;}
+    if(incompatiblePayment){setMessage("Use one method for the drinks and record any old-balance payment separately.");return;}
     if (deposit.state==="blocked" || (deposit.state==="ready" && (!depositCollected || !depositMethod))) {
       setMessage("Confirm the refundable deposit was collected before recording the sale.");return;
     }
@@ -164,7 +188,8 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
         paymentMethod:method,lines:reviewedLines,emptiesV2,
         ...(split?{tenders:split.tenders}:{}),
         ...(previous?{previous}:{}),
-        ...(deposit.state==="ready"&&depositMethod?{deposit:{amount:deposit.amount,revision:deposit.revision,method:depositMethod}}:{}),
+        ...(owesForSale?{emptiesSettlement:"owe-this-sale" as const}:{}),
+        ...(deposit.state==="ready"&&depositMethod?{deposit:{amount:deposit.amount,revision:deposit.revision,method:depositMethod,...(optional.status==="optional"?{intent:"one-off" as const}:{})}}:{}),
       });
       if(outcome) setMessage(outcome);
     });
@@ -209,7 +234,7 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
       </ul>
       <div className="mt-3 flex justify-between border-t border-stone-300 pt-3 font-bold"><span>Total</span><span className="tabular-nums">{formatNaira(total)}</span></div>
       {step==="drinks"&&<button type="button" className="primary mt-4 min-h-12 w-full" disabled={!customerId||!lines.length}
-        onClick={()=>{setMessage("");setEmptiesV2(emptyEmptiesState());setStep("empties");}}>
+        onClick={()=>{setMessage("");setChoice({});if(optionalEmptiesChoices)setChoiceDraftId(crypto.randomUUID());setEmptiesV2(emptyEmptiesState());setStep("empties");}}>
         Review returned empties
       </button>}
     </section>}
@@ -219,6 +244,7 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
       draft={emptiesDraft}
       catalog={catalog}
       allowDepositCheckout={result=>checkoutDeposit(requiresDeposit,result,depositRates).state==="ready"}
+      {...(optionalEmptiesChoices?{optionalDepositOffer:offerDeposit,oweEmptiesOffer:offerOwe}: {})}
       describeDepositIssue={result=>{
         const issue=checkoutDeposit(requiresDeposit,result,depositRates);
         return issue.state==="blocked"&&issue.reason!=="review-empties" ? {
@@ -228,6 +254,10 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
       refreshDepositPrices={()=>{setConfirmedDeposit(null);router.refresh();}}
       update={patch=>{
         if(patch.emptiesV2) setEmptiesV2(patch.emptiesV2);
+        if(patch.step==="payment"){
+          setChoice({optionalDepositKey:patch.optionalDepositKey,oweEmptiesKey:patch.oweEmptiesKey});
+          setConfirmedDeposit(null);
+        }
         if(patch.step) setStep(patch.step);
       }}
       onBack={()=>setStep("drinks")}
@@ -349,8 +379,9 @@ export function BusinessSaleForm({businessId,businessDate,catalog,depositRates,o
           </span>
         </label>
       </div>}
+      {incompatiblePayment&&<p role="alert">Use one method for the drinks and record any old-balance payment separately.</p>}
       {deposit.state==="blocked"&&<p role="alert" className="text-sm font-semibold">{describeIssue(deposit)} Don’t collect payment yet.</p>}
-      <button type="button" disabled={busy||!lines.length||!paidValid||!previousReady||deposit.state==="blocked"||(deposit.state==="ready"&&(!depositCollected||!depositMethod))}
+      <button type="button" disabled={busy||!lines.length||!paidValid||!previousReady||incompatiblePayment||deposit.state==="blocked"||(deposit.state==="ready"&&(!depositCollected||!depositMethod))}
         className="primary min-h-12 w-full" onClick={submit}>{busy?"Recording sale…":"Record sale"}</button>
     </section>}
 

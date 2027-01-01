@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { SaleFeedback } from "./sale-feedback";
+import { OPEN_BAY_PATH, OPEN_BAY_SIZE } from "@/domain/depotflow-brand";
 
 type ReceiptShareItem = {
   name: string;
@@ -19,9 +21,11 @@ type ReceiptImageData = {
   tenders?: { method: string; amount: string }[];
   amount: string;
   total?: string;
+  rounding?: string;
+  wholeNairaNote?: string;
   balanceLabel: string;
   balance: string;
-  deposit?: { amount: string; method: string; totalReceived: string; empties?: string[] };
+  deposit?: { amount: string; method: string; totalReceived: string; empties?: string[]; agreement?: { pricing:string; refund:string } };
   account?: {
     bd: string;
     saleTotal: string;
@@ -80,6 +84,23 @@ function fitLabel(context:CanvasRenderingContext2D, value:string, width:number, 
     else hi=mid-1;
   }
   return chars.slice(0,lo).join("").trimEnd()+"…";
+}
+
+function drawOpenBay(context: CanvasRenderingContext2D, x: number, y: number, size: number) {
+  // If a browser cannot draw SVG paths, keep receipt generation usable.
+  if (typeof Path2D === "undefined") return false;
+  context.save();
+  try {
+    context.translate(x, y);
+    context.scale(size / OPEN_BAY_SIZE, size / OPEN_BAY_SIZE);
+    context.fillStyle = "#1c1917";
+    context.fill(new Path2D(OPEN_BAY_PATH));
+    return true;
+  } catch {
+    return false;
+  } finally {
+    context.restore();
+  }
 }
 
 function drawCenteredText(
@@ -220,7 +241,14 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
     c.font = "400 26px Arial, sans-serif";
     return wrapReceiptLabel(c, value, end - pad - 40);
   }) : [];
-  const heightBudget = (data.deposit ? (data.account ? 1700 : 1470) + coverageLines.length * 34 : 1560) + rowsHeight;
+  const agreementLines=data.deposit?.agreement ? [
+    "Deposit pricing: "+data.deposit.agreement.pricing,
+    "Refund: "+data.deposit.agreement.refund,
+  ].flatMap(value=>{
+    c.font="400 26px Arial, sans-serif";
+    return wrapReceiptLabel(c,value,end-pad-40);
+  }) : [];
+  const heightBudget = (agreementLines.length ? 74+agreementLines.length*34 : 0)+(data.deposit ? (data.account ? 1700 : 1470) + coverageLines.length * 34 : 1560) + rowsHeight + (data.rounding ? 42 : 0) + (data.wholeNairaNote ? 36 : 0);
   if (heightBudget > 4000) throw new ReceiptTooLongError(longReceiptMessage);
   canvas.height = heightBudget;
 
@@ -228,7 +256,8 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
   const deposit = data.deposit;
   const account = data.account;
   box(0, 0, width, canvas.height, 0, paper);
-  text("DepotFlow", pad, 68, { size: 31, color: moss, weight: 750 });
+  const markDrawn = drawOpenBay(c, pad - 5, 30, 46);
+  text("DepotFlow", pad + (markDrawn ? 48 : 0), 68, { size: 31, color: moss, weight: 750 });
   text(data.date, end, 68, { color: muted, align: "right", size: 27, max: 300 });
   line(pad, end, 94);
 
@@ -305,6 +334,11 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
       baseline += height;
     }
     y += sectionHeight + 16;
+    if (data.rounding) {
+      line(pad, end, y - 16);
+      row("Rounding", "+" + data.rounding, y + 20);
+      y += 42;
+    }
     if (deposit && data.total) {
       line(pad, end, y - 16);
       row("Drinks total", data.total, y + 20, true);
@@ -338,6 +372,19 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
     text("Empties covered by deposit", pad + 20, y + 36, { size: 26, weight: 700 });
     coverageLines.forEach((part, index) => text(part, pad + 20, y + 68 + index * 34, { size: 26, color: muted, weight: 400, max: end - pad - 40 }));
     y += height + 16;
+  }
+
+  if (agreementLines.length) {
+    const height=58+agreementLines.length*34;
+    box(pad,y,end-pad,height,15,"#ebf2ed");
+    text("Original deposit agreement",pad+20,y+36,{size:26,weight:700});
+    agreementLines.forEach((part,index)=>text(part,pad+20,y+68+index*34,{size:26,color:muted,weight:400,max:end-pad-40}));
+    y+=height+16;
+  }
+
+  if (data.wholeNairaNote) {
+    text(data.wholeNairaNote, pad, y + 19, { size: 24, color: muted, max: end - pad });
+    y += 36;
   }
 
   // A real quiet zone and nearest-neighbour expansion keep the QR scannable.
@@ -544,6 +591,12 @@ async function createLegacyReceiptPng(number: string, qrDataUrl: string, data: R
   if (data.total) y = drawSummaryRow(context, "Sale total", data.total, y);
   y = drawSummaryRow(context, "Amount received", data.amount, y, true);
   y = drawSummaryRow(context, data.balanceLabel, data.balance, y);
+  if (data.wholeNairaNote) {
+    context.font = "400 24px Arial, sans-serif";
+    context.textAlign = "left";
+    context.fillText(data.wholeNairaNote, sidePadding, y);
+    y += 36;
+  }
   y += 14;
 
   drawDivider(context, y);
@@ -575,7 +628,10 @@ async function createLegacyReceiptPng(number: string, qrDataUrl: string, data: R
   context.fillStyle = "#78716c";
   context.font = "400 22px Arial, sans-serif";
   context.textAlign = "center";
-  context.fillText("Receipt generated by DepotFlow", receiptWidth / 2, y);
+  const credit = "Receipt generated by DepotFlow";
+  const creditWidth = context.measureText(credit).width;
+  const markDrawn = drawOpenBay(context, (receiptWidth - creditWidth - 35) / 2, y - 25, 31);
+  context.fillText(credit, receiptWidth / 2 + (markDrawn ? 17.5 : 0), y);
   y += 64;
 
   const output = document.createElement("canvas");
@@ -626,12 +682,13 @@ export function ShareReceipt({
   qrDataUrl: string;
   receipt: ReceiptImageData;
 }) {
-  const [feedback, setFeedback] = useState("");
+  const [feedback, setFeedback] = useState<{ message: string; kind: "info" | "image-error" | "long" } | null>(null);
+  const showInfo = (message: string) => setFeedback({ kind: "info", message });
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (!feedback || feedback === longReceiptMessage) return;
-    const timeout = window.setTimeout(() => setFeedback(""), 5500);
+    if (feedback?.kind !== "info") return;
+    const timeout = window.setTimeout(() => setFeedback(null), 5500);
     return () => window.clearTimeout(timeout);
   }, [feedback]);
 
@@ -642,16 +699,16 @@ export function ShareReceipt({
         title: "Receipt " + number,
         text,
       });
-      setFeedback("Receipt verification details shared.");
+      showInfo("Receipt verification details shared.");
       return;
     }
 
     await navigator.clipboard.writeText(text);
-    setFeedback("Receipt verification details copied.");
+    showInfo("Receipt verification details copied.");
   }
 
   async function share() {
-    setFeedback("");
+    setFeedback(null);
     setBusy(true);
     try {
       const blob = await createReceiptPng(number, qrDataUrl, receipt);
@@ -669,7 +726,7 @@ export function ShareReceipt({
             text: shortReceiptText(receipt.businessName, number, url),
             files: [file],
           });
-          setFeedback("Receipt image shared.");
+          showInfo("Receipt image shared.");
           return;
         } catch (error) {
           if (error instanceof DOMException && error.name === "AbortError")
@@ -682,18 +739,18 @@ export function ShareReceipt({
         await navigator.clipboard.writeText(
           shortReceiptText(receipt.businessName, number, url),
         );
-        setFeedback(
+        showInfo(
           "Your phone could not attach the image automatically. The PNG was saved and the verification link was copied.",
         );
       } catch {
-        setFeedback(
+        showInfo(
           "Your phone could not attach the image automatically. The receipt PNG was saved so you can share it from Photos or Files.",
         );
       }
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
       if (error instanceof ReceiptTooLongError) {
-        setFeedback(longReceiptMessage);
+        setFeedback({ kind: "long", message: longReceiptMessage });
         return;
       }
       try {
@@ -704,9 +761,7 @@ export function ShareReceipt({
           fallbackError.name === "AbortError"
         )
           return;
-        setFeedback(
-          "Could not create the receipt image. Open the verification link and share it instead.",
-        );
+        setFeedback({ kind: "image-error", message: "You can still open the verified receipt and share its link." });
       }
     } finally {
       setBusy(false);
@@ -714,14 +769,16 @@ export function ShareReceipt({
   }
 
   async function savePng() {
-    setFeedback("");
+    setFeedback(null);
     setBusy(true);
     try {
       const blob = await createReceiptPng(number, qrDataUrl, receipt);
       downloadBlob(blob, receiptFilename(number));
-      setFeedback("Receipt PNG saved.");
+      showInfo("Receipt PNG saved.");
     } catch (error) {
-      setFeedback(error instanceof ReceiptTooLongError ? longReceiptMessage : "Could not create the receipt image.");
+      setFeedback(error instanceof ReceiptTooLongError
+        ? { kind: "long", message: longReceiptMessage }
+        : { kind: "image-error", message: "You can still open the verified receipt and share its link." });
     } finally {
       setBusy(false);
     }
@@ -755,11 +812,16 @@ export function ShareReceipt({
           Save PNG
         </button>
       </div>
-      {feedback && (
-        <p role="status" aria-live="polite" className="rounded-lg bg-white/80 px-3 py-2 text-sm leading-5 text-emerald-900">
-          {feedback}{" "}
-          {feedback === longReceiptMessage && <a href={`${url}#all-drinks`} className="mt-1 flex min-h-11 items-center font-bold no-underline">Open full receipt <span aria-hidden="true" className="ml-2">→</span></a>}
-        </p>
+      {feedback?.kind === "info" && (
+        <p role="status" className="rounded-lg bg-white/80 px-3 py-2 text-sm leading-5 text-emerald-900">{feedback.message}</p>
+      )}
+      {feedback && feedback.kind !== "info" && (
+        <SaleFeedback title={feedback.kind === "long" ? "Receipt won’t fit in one image" : "Couldn’t create the receipt image"} tone={feedback.kind === "long" ? "warning" : "error"}>
+          <p>{feedback.message}</p>
+          <a href={feedback.kind === "long" ? `${url}#all-drinks` : url} className="mt-1 flex min-h-11 items-center font-bold underline">
+            {feedback.kind === "long" ? "Open full receipt" : "Open verified receipt"} <span aria-hidden="true" className="ml-2">→</span>
+          </a>
+        </SaleFeedback>
       )}
     </div>
   );

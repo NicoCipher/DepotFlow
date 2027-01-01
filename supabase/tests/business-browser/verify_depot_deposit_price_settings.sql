@@ -30,7 +30,7 @@ begin
  begin
   perform public.save_depot_deposit_price_setting(a,initial_revision,'bottle',null,null,null,null,125);
   raise exception 'Older tab overwrote a price';
- exception when serialization_failure then null; end;
+ exception when sqlstate 'PT409' then null; end;
  begin
   perform public.save_depot_deposit_price_setting(a,rev,'crate',bc,original,500,500,null);
   raise exception 'Foreign crate accepted';

@@ -11,6 +11,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
+import sharp from "sharp";
 
 const API = "http://127.0.0.1:54321";
 const APP = "http://127.0.0.1:3000";
@@ -86,6 +87,89 @@ async function login(page, email, password) {
   await page.waitForURL("**/businesses", { timeout: 15000 });
   await page.getByRole("heading", { name: "Choose your depot" }).waitFor();
 }
+async function rehearseLegacyRetailPrice(browser, email, password, userId, customerId, crateId) {
+  // The already-signed synthetic legacy owner and scoped triggers seed only this product.
+  const productId = randomUUID();
+  const productName = "Legacy Retail Test Drink";
+  const businessId = sql("select business_id from private.legacy_write_scope_gate where enabled is true");
+  assert.match(businessId, /^[0-9a-f-]{36}$/);
+  sql(`begin;
+    select set_config('request.jwt.claim.sub','${userId}',true);
+    insert into public.products(id,business_id,name,bottles_per_crate,full_crate_price,bottle_price,bottles_returnable,crate_type_id)
+      values ('${productId}','${businessId}','${productName}',20,2050,150,false,'${crateId}');
+    insert into public.stock(product_id,business_id,total_bottles) values ('${productId}','${businessId}',40);
+    commit;`);
+  const stock = () => Number(sql(`select total_bottles from public.stock where product_id='${productId}' and business_id='${businessId}'`));
+  const saleCount = () => Number(sql(`select count(*) from public.sales where customer_id='${customerId}' and business_id='${businessId}'`));
+  const stockBefore = stock();
+  const salesBefore = saleCount();
+  assert.equal(stockBefore, 40);
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  try {
+    const page = await context.newPage();
+    const route = APP + "/record-sale";
+    await page.goto(APP + "/sign-in?next=%2Frecord-sale");
+    await page.getByLabel("Email").fill(email);
+    await page.getByLabel("Password").fill(password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.waitForURL(route, { timeout: 15000 });
+    assert.equal((await page.goto(route))?.status(), 200);
+    assert.equal(page.url(), route, "The legacy shop route must not fall through to a tenant sale");
+    const reviewApi = APP + "/api/sales/review";
+    let reviewRequests = 0;
+    page.on("request", request => { if (request.url() === reviewApi && request.method() === "POST") reviewRequests++; });
+    await page.getByRole("button", { name: /^Legacy E2E fixture\b/ }).click();
+    const pricing = page.getByRole("group", { name: "Pricing for the next drink" });
+    const retail = pricing.getByRole("button", { name: /^Retail\b/ });
+    const wholesale = pricing.getByRole("button", { name: /^Wholesale\b/ });
+    const drink = page.getByRole("list", { name: "Available drinks to choose" }).getByRole("button", { name: new RegExp(productName) });
+    await page.getByRole("heading", { name: "Choose sale type", exact: true }).waitFor();
+    assert.equal(await retail.getAttribute("aria-pressed"), "false");
+    assert.equal(await wholesale.getAttribute("aria-pressed"), "false");
+    assert.equal(await page.getByRole("list", { name: "Available drinks to choose" }).count(), 0);
+    assert.equal(await page.getByRole("searchbox", { name: "Find a drink" }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: /Review|Confirm & save sale/ }).count(), 0);
+    assert.equal(reviewRequests, 0);
+    assert.equal(stock(), stockBefore);
+    assert.equal(saleCount(), salesBefore);
+
+    await retail.click();
+    await drink.click();
+    await page.locator("#sale-bottles").fill("1");
+    await page.getByRole("status", { name: "Selected quantity" }).getByText("₦150", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Add to sale", exact: true }).click();
+    await page.getByRole("button", { name: "Next: Empty returns", exact: true }).click();
+    // The fixture is a non-returnable single bottle, so no empties are expected.
+    await page.getByRole("group", { name: "How the customer paid" }).getByRole("button", { name: "Transfer", exact: true }).click();
+    await page.getByRole("button", { name: "Full", exact: true }).click();
+    const reviewResponse = page.waitForResponse(response => response.url() === reviewApi && response.request().method() === "POST");
+    await page.getByRole("button", { name: "Review · Collect ₦150", exact: true }).click();
+    const review = await reviewResponse;
+    assert.equal(review.status(), 200);
+    const quoted = (await review.json()).catalog.products.find(product => product.id === productId);
+    assert.ok(quoted);
+    assert.deepEqual([quoted.bottle_price, quoted.full_crate_price, quoted.bottles_per_crate, quoted.available], [150, 2050, 20, stockBefore]);
+    await page.getByRole("region", { name: "Sale overview" }).getByText("₦150", { exact: true }).waitFor();
+    assert.equal(stock(), stockBefore);
+    assert.equal(saleCount(), salesBefore);
+    await page.getByRole("button", { name: "Continue to save", exact: true }).click();
+    await page.getByRole("button", { name: "Confirm & save sale", exact: true }).click();
+    await page.getByRole("heading", { name: "Sale recorded", exact: true }).waitFor();
+    const receipt = page.getByRole("link", { name: "View & share customer receipt", exact: true });
+    const receiptPath = await receipt.getAttribute("href");
+    const saleId = receiptPath?.match(/^\/receipts\/sale\/([0-9a-f-]{36})$/)?.[1];
+    assert.ok(saleId);
+    assert.equal(sql(`select total_amount||'|'||paid_amount from public.sales where id='${saleId}' and customer_id='${customerId}' and business_id='${businessId}'`), "150|150");
+    assert.equal(sql(`select total_bottles||'|'||line_total from public.sale_items where sale_id='${saleId}' and product_id='${productId}'`), "1|150");
+    assert.equal(stock(), stockBefore - 1);
+    assert.equal(saleCount(), salesBefore + 1);
+    assert.equal((await page.goto(APP + receiptPath))?.status(), 200);
+    await page.getByRole("table", { name: "Drinks purchased" }).getByRole("row", { name: new RegExp(productName) }).getByText("₦150", { exact: true }).waitFor();
+    console.log("PASS: legacy /record-sale blocks unchosen pricing and saves one explicit Retail bottle at ₦150, matching review, stock and receipt.");
+  } finally {
+    await context.close();
+  }
+}
 async function rehearseLegacyEmptyCrateRecovery(browser, email, password, crateId, nonLegacyEmail) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   try {
@@ -101,6 +185,26 @@ async function rehearseLegacyEmptyCrateRecovery(browser, email, password, crateI
     };
     await page.goto(APP + "/sign-in");
     await signIn(page);
+    assert.equal((await page.goto(APP + "/customers/new"))?.status(), 200);
+    const originalMatches = page.getByRole("region", { name: "Possible matches" });
+    await page.getByLabel("Name", { exact: true }).fill("fixture");
+    await originalMatches.getByRole("link", { name: /Legacy E2E fixture.*View this customer/ }).waitFor();
+    assert.equal(await originalMatches.getByRole("checkbox").count(),0);
+    await page.getByLabel("Name", { exact: true }).fill("");
+    await page.getByLabel("Phone", { exact: true }).fill("+234 (800) 000-0003");
+    await originalMatches.getByRole("checkbox",{name:"This is a different customer"}).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Check for matches", exact: true }).count(), 0);
+    const useOriginal = originalMatches.getByRole("link", { name: /Legacy E2E fixture.*View this customer/ });
+    await useOriginal.waitFor();
+    assert.equal(await page.getByRole("button", { name: "Save as a different customer" }).isEnabled(), false);
+    assert.equal(sql("select count(*) from public.customers where name='Legacy E2E fixture'"), "1");
+    await page.getByLabel("Phone", { exact: true }).fill("");
+    const noMatchResponse = page.waitForResponse(response =>
+      response.request().method() === "POST" && response.url().endsWith("/customers/new"));
+    await page.getByLabel("Name", { exact: true }).fill("E2E Customer");
+    assert.ok((await noMatchResponse).ok());
+    await originalMatches.waitFor({ state: "hidden" });
+    console.log("PASS: original shop checks phone before saving and does not suggest another depot's customer.");
     const countUrl = APP + "/empty-crates/count?type=" + crateId;
     const date = "2026-09-10";
     const review = async (tab, quantity) => {
@@ -566,20 +670,177 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   console.log("PASS: completed counts, including a confirmed zero, remove the count shortcut.");
 
   await page.goto(APP + depot + "/customers");
-  await page.getByLabel("Customer name", { exact: true }).fill("E2E opening customer");
-  await page.locator("#add-customer").getByLabel(/^Phone number(?:\s*\(optional\))?$/).fill("08000000006");
+  const customerForm = page.locator("#add-customer");
+  const contactButton = customerForm.getByRole("button", { name: "Add from contacts", exact: true });
+  assert.equal(await contactButton.count(), 0, "Manual customer entry stays available without a browser picker");
+  await page.addInitScript(() => {
+    let calls = 0;
+    Object.defineProperty(navigator, "contacts", { configurable: true, value: {
+      async select(properties, options) {
+        if (properties.join(",") !== "name,tel" || options.multiple !== false) throw Error("Overbroad contact request");
+        if (!navigator.userActivation.isActive) throw Error("Missing user activation");
+        if (calls === 0) { calls++; return []; }
+        if (calls === 1) { calls++; return [{ name: [], tel: [] }]; }
+        if (calls === 2) { calls++; throw new DOMException("Blocked", "NotAllowedError"); }
+        calls++;
+        return [{ name: ["E2E opening customer"], tel: ["08000000005", "08000000006"] }];
+      },
+    } });
+  });
+  await page.reload();
+  const contactName = customerForm.getByLabel("Customer name", { exact: true });
+  const contactPhone = customerForm.getByLabel(/^Phone number(?:\s*\(optional\))?$/);
+  await customerForm.getByRole("button", { name: "Save customer", exact: true }).click();
+  const nameError = customerForm.locator("#setup-customer-name-error");
+  await nameError.waitFor({ state: "visible" });
+  await page.waitForFunction(() => document.activeElement?.id === "setup-customer-name");
+  assert.equal(await contactName.getAttribute("aria-describedby"), "setup-customer-name-error");
+  await contactName.fill("Unsaved manual name");
+  await contactPhone.fill("08000000009");
+  await contactButton.click();
+  assert.equal(await contactName.inputValue(), "Unsaved manual name", "Cancel must leave existing input alone");
+  assert.equal(await contactPhone.inputValue(), "08000000009");
+  await contactButton.click();
+  await customerForm.getByRole("status").filter({ hasText: "No contact details shared" }).waitFor();
+  assert.equal(await contactName.inputValue(), "Unsaved manual name");
+  await contactButton.click();
+  await customerForm.getByRole("status").filter({ hasText: "Couldn’t open contacts" }).waitFor();
+  assert.equal(await contactPhone.inputValue(), "08000000009");
+  await contactButton.click();
+  const numberChoice = customerForm.getByRole("group", { name: "Choose a phone number" });
+  await numberChoice.getByRole("button", { name: "+2348000000006", exact: true }).click();
+  assert.equal(await contactName.inputValue(), "E2E opening customer");
+  assert.equal(await contactPhone.inputValue(), "+2348000000006");
+  assert.equal(sql("select count(*) from public.customers where name='E2E opening customer'"), "0");
   await page.getByRole("button", { name: "Save customer" }).click();
-  await page.getByRole("link", { name: /Record old balances for E2E opening customer/ }).click();
+  console.log("PASS: one contact fills editable customer fields, cancellation leaves input intact, and Save creates the record.");
+  const openingLink = page.getByRole("link", { name: /Record old balances for E2E opening customer/ });
+  await openingLink.waitFor();
+  const duplicatePage = await page.context().newPage();
+  try {
+    await duplicatePage.addInitScript(() => Object.defineProperty(navigator, "contacts", { configurable: true, value: {
+      async select() { return [{ name: ["Same phone, different contact name"], tel: ["08000000006"] }]; },
+    } }));
+    await duplicatePage.goto(APP + depot + "/customers");
+    const duplicateForm = duplicatePage.locator("#add-customer");
+    await duplicateForm.getByRole("button", { name: "Add from contacts" }).click();
+    const matches = duplicateForm.getByRole("region", { name: "Possible matches" });
+    await matches.getByText("Use the existing account if this is the same customer.").waitFor();
+    await matches.getByRole("link", { name: /E2E opening customer/ }).waitFor();
+    assert.equal(await duplicateForm.getByRole("button", { name: "Save as a different customer" }).isDisabled(), true);
+    assert.equal(sql("select count(*) from public.customers where phone='+2348000000006'"), "1");
+    assert.equal(sql("select count(*) from public.customers where name='Same phone, different contact name'"), "0");
+  } finally {
+    await duplicatePage.close();
+  }
+  console.log("PASS: contact picker errors leave inputs editable; a repeat contact offers the existing customer.");
+  await openingLink.click();
   assert.equal(await page.getByLabel("Customer owes depot").inputValue(), "");
   assert.equal(await page.getByLabel("Refundable deposit held").inputValue(), "");
   assert.equal(await page.getByRole("button", { name: "Confirm opening balances" }).isDisabled(), true);
   await page.getByLabel("Customer owes depot").fill("1200");
   await page.getByLabel("Refundable deposit held").fill("300");
+  await page.getByRole("button", { name: "+ Add empty crates", exact: true }).click();
+  await page.getByLabel("Choose empty crates type", { exact: true }).selectOption({ index: 1 });
+  await page.locator("#owed-crate-quantity-0").fill("2");
+  await page.getByRole("button", { name: "+ Add empty bottles", exact: true }).click();
+  await page.getByLabel("Choose empty bottles type", { exact: true }).selectOption({ index: 1 });
+  await page.locator("#owed-bottle-quantity-0").fill("7");
+  await page.getByLabel(/Source or note/).fill("Previous notebook balance");
   await page.getByLabel(/I checked these previous balances/).check();
+  const openingForm=page.locator("form").filter({has:page.getByRole("button",{name:"Confirm opening balances",exact:true})});
+  const originalRequest=await openingForm.getAttribute("data-opening-request-id");
+  const originalDate=await openingForm.getAttribute("data-opening-business-date");
+  assert.match(originalRequest,/^[a-f0-9-]{36}$/);
+  assert.match(originalDate,/^\d{4}-\d{2}-\d{2}$/);
+  const crateChoice=await page.getByLabel("Choose empty crates type",{exact:true}).inputValue();
+  const bottleChoice=await page.getByLabel("Choose empty bottles type",{exact:true}).inputValue();
+  // Above the integer limit: browser permits entering it, server rejects it
+  // before the RPC. Neither the other money field nor the review should vanish.
+  await page.getByLabel("Customer owes depot").fill("2147483648");
+  await page.getByRole("button",{name:"Confirm opening balances",exact:true}).click();
+  await openingForm.getByRole("alert").filter({hasText:"Enter valid whole-naira amounts, including zero."}).waitFor();
+  assert.equal(await page.getByLabel("Customer owes depot").inputValue(),"2147483648");
+  assert.equal(await page.getByLabel("Refundable deposit held").inputValue(),"300");
+  assert.equal(await page.getByLabel(/Source or note/).inputValue(),"Previous notebook balance");
+  assert.equal(await page.getByLabel("Choose empty crates type",{exact:true}).inputValue(),crateChoice);
+  assert.equal(await page.locator("#owed-crate-quantity-0").inputValue(),"2");
+  assert.equal(await page.getByLabel("Choose empty bottles type",{exact:true}).inputValue(),bottleChoice);
+  assert.equal(await page.locator("#owed-bottle-quantity-0").inputValue(),"7");
+  assert.equal(await page.getByLabel(/I checked these previous balances/).isChecked(),true);
+  assert.equal(await openingForm.getAttribute("data-opening-request-id"),originalRequest);
+  assert.equal(await openingForm.getAttribute("data-opening-business-date"),originalDate);
+  assert.equal(sql(`select count(*) from public.customer_opening_balances o join public.customers c on c.id=o.customer_id where o.business_id='${businessId}' and c.name='E2E opening customer'`),"0");
+  await page.getByLabel("Customer owes depot").fill("1200");
+  // Race two genuine tabs on the same synthetic customer without changing
+  // the writer or faking a response. The second must check the saved record.
+  const staleOpening=await page.context().newPage();
+  await staleOpening.goto(page.url());
+  await staleOpening.getByLabel("Customer owes depot").fill("999");
+  await staleOpening.getByLabel("Refundable deposit held").fill("10");
+  await staleOpening.getByLabel(/Source or note/).fill("Stale tab");
+  await staleOpening.getByLabel(/I checked these previous balances/).check();
   await page.getByRole("button", { name: "Confirm opening balances" }).click();
   await page.waitForURL(url=>url.pathname===depot+"/customers" && url.searchParams.get("opened")==="1");
   await page.getByRole("status").filter({hasText:"Opening balances saved."}).waitFor();
-  await page.getByRole("link",{name:"Review opening for E2E opening customer",exact:true}).waitFor();
+  const reviewSavedOpening = page.getByRole("link",{name:"Review opening for E2E opening customer",exact:true});
+  const savedCustomerOpeningUrl = await reviewSavedOpening.getAttribute("href");
+  assert.match(savedCustomerOpeningUrl, /\/customers\/[a-f0-9-]{36}\/opening$/);
+  const readExactCustomerOpening = () => sql(`select json_build_object(
+    'day', o.business_date, 'request', o.request_id, 'crates', o.crates, 'bottles', o.bottles
+  ) from public.customer_opening_balances o
+  join public.customers c on c.id=o.customer_id and c.business_id=o.business_id
+  where o.business_id='${businessId}' and c.name='E2E opening customer'`);
+  const beforeReview = readExactCustomerOpening();
+  const openingRecord = JSON.parse(beforeReview);
+  assert.equal(openingRecord.request,originalRequest);
+  assert.equal(openingRecord.day,originalDate);
+  assert.equal(openingRecord.crates[0]?.quantity, 2);
+  assert.equal(openingRecord.bottles[0]?.quantity, 7);
+  try {
+    await staleOpening.getByRole("button",{name:"Confirm opening balances",exact:true}).click();
+    await staleOpening.getByText("The opening was not confirmed. Check the customer's saved balances before retrying.",{exact:true}).waitFor();
+    assert.equal(await staleOpening.getByLabel("Customer owes depot").inputValue(),"999");
+    assert.equal(await staleOpening.getByLabel("Refundable deposit held").inputValue(),"10");
+    assert.equal(await staleOpening.getByLabel(/Source or note/).inputValue(),"Stale tab");
+    const check=staleOpening.getByRole("link",{name:"Check saved opening",exact:true});
+    assert.equal(await check.getAttribute("href"),savedCustomerOpeningUrl);
+    const popup=staleOpening.waitForEvent("popup");
+    await check.click();
+    const savedTab=await popup;
+    try {
+      const card=savedTab.getByRole("region",{name:"Saved customer opening",exact:true});
+      await card.getByText("Opening balances already recorded",{exact:true}).waitFor();
+      await card.getByText("₦1,200",{exact:true}).waitFor();
+      await card.getByText("₦300",{exact:true}).waitFor();
+      assert.equal(await card.locator("time").getAttribute("datetime"),openingRecord.day);
+      assert.equal(await savedTab.getByRole("button",{name:"Confirm opening balances",exact:true}).count(),0);
+      assert.equal(readExactCustomerOpening(),beforeReview);
+      assert.equal(sql(`select count(*) from public.customer_opening_balances o join public.customers c on c.id=o.customer_id where o.business_id='${businessId}' and c.name='E2E opening customer'`),"1");
+      assert.equal(await staleOpening.getByLabel("Customer owes depot").inputValue(),"999","Checking must not erase the stale draft.");
+    } finally {await savedTab.close();}
+  } finally {await staleOpening.close();}
+  console.log("PASS: invalid opening retains all entered financial and empty balances; a second stale tab opens the existing saved read-only opening without another write.");
+  await reviewSavedOpening.click();
+  for (const pass of [0, 1]) {
+    if (pass) await page.reload();
+    const card = page.getByRole("region", {name:"Saved customer opening", exact:true});
+    await card.getByText("These are the balances recorded at setup, not what the customer owes today.", {exact:true}).waitFor();
+    assert.equal(await card.locator("time").getAttribute("datetime"),openingRecord.day);
+    for (const [label,entry] of [
+      ["Crates owed at opening",openingRecord.crates[0]],
+      ["Bottles owed at opening",openingRecord.bottles[0]],
+    ]) {
+      const group = card.getByRole("region",{name:label,exact:true});
+      const name = group.getByText(entry.name,{exact:true});
+      assert.equal(await name.locator("xpath=following-sibling::dd[1]").innerText(),String(entry.quantity));
+    }
+    assert.equal(await page.getByRole("button",{name:"Confirm opening balances"}).count(),0);
+    assert.equal(readExactCustomerOpening(),beforeReview,"Review must not replace the opening snapshot");
+  }
+  assert.equal((await otherOwnerPage.goto(APP+savedCustomerOpeningUrl)).status(),404);
+  await page.getByRole("link",{name:"Back to customers",exact:true}).click();
+  console.log("PASS: an owner reviews their exact saved opening crate, bottle and date without writing, and another owner is denied.");
 
   const foreignOpening = await otherOwnerPage.goto(APP + depot + "/opening");
   assert.equal(foreignOpening?.status(), 404, "Opening balances must stay private to their depot");
@@ -596,100 +857,101 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await activate.waitFor();
   assert.equal(sql(`select status from private.businesses where id='${businessId}'`), "setup",
     "Owner review must not activate the depot by itself");
-  // The rollout candidate is loaded in this disposable lane only. Borrow
-  // the real scoped read predicate while preserving the previous writer for
-  // the legacy compatibility checks later in this file.
-  assertLoopback();
-  const readDefinition = sql("select pg_get_functiondef('private.business_sale_write_allowed(uuid,uuid)'::regprocedure)");
-  const oldGate = "exists(select 1 from private.business_sales_gate g where g.singleton is true and g.enabled is true)";
-  assert.equal(readDefinition.split(oldGate).length, 2, "Scoped checkout read baseline changed");
-  // Install the exact release candidate, but never open it outside loopback.
-  execFileSync("psql", [DB, "-X", "-v", "ON_ERROR_STOP=1", "-f",
-    "docs/release-evidence/candidate-checkout-after-activation.sql"], { stdio: "inherit" });
-  sql(readDefinition.replace(oldGate, "private.full_checkout_pilot_allowed(p_business_id)"));
-  // Install the real recovery reader for the ordinary checkout health
-  // probe. This lane only checks a fresh reference (no deposit read or sale).
-  const recoverySource = readFileSync("docs/release-evidence/candidate-atomic-deposit-checkout.sql", "utf8");
-  const recoveryStart = "create function public.check_business_deposit_sale_request(";
-  assert.equal(recoverySource.split(recoveryStart).length, 2);
-  sql("begin;\n" + recoveryStart + recoverySource.split(recoveryStart)[1]);
-  sql("notify pgrst, 'reload schema'");
-  sql("update private.depot_checkout_rollout set enabled=true where singleton");
-  try {
-    // Even with rollout already enabled, the signed-in owner cannot enter
-    // checkout until clicking the real activation button.
-    const probe = await page.context().newPage();
-    try {
-      const saleUrl = APP + depot + "/sales";
-      // Wait for PostgREST to expose the newly installed function before
-      // clicking an action that would otherwise race the schema refresh.
-      const makeAuth = createClient(API, env("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY"), {auth:{persistSession:false,autoRefreshToken:false}});
-      const ownerLogin = await makeAuth.auth.signInWithPassword({email,password});
-      assert.ifError(ownerLogin.error);
-      let probeError;
-      for (let attempt = 0; attempt < 20; attempt++) {
-        ({error:probeError} = await makeAuth.rpc("check_business_deposit_sale_request", {
-          p_business_id:businessId,p_request_id:randomUUID(),p_close:false,
-        }));
-        if (probeError?.code !== "PGRST202") break;
-        await delay(300);
-      }
-      assert.equal(probeError?.code, "42501", "Setup owner must not recover checkout requests");
-      assert.equal((await probe.goto(saleUrl))?.status(), 404);
-      assert.equal(sql(`select count(*) from private.business_opening_activations where business_id='${businessId}'`), "0");
-      await activate.click();
-      await page.waitForURL("**/businesses");
-      await page.getByRole("link", { name: new RegExp(businessName) }).click();
-      await page.waitForURL(APP + depot);
-      const start = page.getByRole("link", { name: "Record a sale", exact: true });
-      assert.equal(await start.getAttribute("href"), depot + "/sales");
-      await start.click();
-      await page.waitForURL(saleUrl);
-      const checkout = page.getByRole("region", { name: "Original depot checkout" });
-      await checkout.getByRole("heading", { name: "Who is buying?", exact: true }).waitFor();
-      await checkout.getByRole("searchbox", { name: "Search by name or phone" }).fill("E2E opening customer");
-      await checkout.getByRole("button", { name: /E2E opening customer/ }).waitFor();
-      assert.equal((await otherOwnerPage.goto(saleUrl))?.status(), 404);
-      assert.equal(sql(`select count(*) from private.business_opening_activations where business_id='${businessId}'`), "1");
-      assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "0");
-      sql("update private.depot_checkout_rollout set enabled=false where singleton");
-      await page.reload();
-      await page.getByRole("heading", { name: "Original checkout paused", exact: true }).waitFor();
-      await page.goto(APP + "/businesses");
-    } finally {
-      await probe.close();
+  // A real activation may commit even when the owner's connection drops.
+  // Recover from the normal authenticated depot picker, never resubmit it.
+  const activationUrl = page.url();
+  assert.equal(new URL(activationUrl).origin, APP);
+  assert.ok(new URL(activationUrl).pathname.startsWith(depot + "/opening"));
+  const activationForm = activate.locator("xpath=ancestor::form[1]");
+  const activationRequest = await activationForm.locator('input[name="request_id"]').inputValue();
+  assert.match(activationRequest, /^[0-9a-f-]{36}$/);
+  const recordedReview = JSON.parse(sql(`select jsonb_build_object('actor',actor_id,'request',request_id)
+    from private.business_opening_owner_reviews where business_id='${businessId}'`));
+  const openingLedger = () => sql(`select jsonb_build_object(
+    'stock', (select coalesce(jsonb_agg(to_jsonb(t) order by to_jsonb(t)::text),'[]'::jsonb) from public.stock t where business_id='${businessId}'),
+    'crateStock', (select coalesce(jsonb_agg(to_jsonb(t) order by to_jsonb(t)::text),'[]'::jsonb) from public.empty_crate_stock t where business_id='${businessId}'),
+    'bottleStock', (select coalesce(jsonb_agg(to_jsonb(t) order by to_jsonb(t)::text),'[]'::jsonb) from public.empty_bottle_stock t where business_id='${businessId}'),
+    'opening', (select coalesce(jsonb_agg(to_jsonb(t) order by to_jsonb(t)::text),'[]'::jsonb) from public.customer_opening_balances t where business_id='${businessId}'),
+    'moneyOwed', (select coalesce(jsonb_agg(to_jsonb(t) order by to_jsonb(t)::text),'[]'::jsonb) from public.money_owed t where business_id='${businessId}'),
+    'movements', (select count(*) from public.stock_movements where business_id='${businessId}'),
+    'sales', (select count(*) from public.sales where business_id='${businessId}')
+  )`);
+  const activationAudit = () => JSON.parse(sql(`select coalesce(jsonb_agg(to_jsonb(a)),'[]'::jsonb)
+    from private.business_opening_activations a where business_id='${businessId}'`));
+  const beforeActivation = openingLedger();
+  assert.equal(activationAudit().length, 0);
+  let activationRequests = 0;
+  let committedActivation;
+  let signalActivation;
+  const activationDropped = new Promise(resolve => { signalActivation = resolve; });
+  const dropActivationResponse = async route => {
+    if (route.request().method() !== "POST" || !route.request().headers()["next-action"]) {
+      await route.continue();
+      return;
     }
+    try {
+      activationRequests++;
+      assert.equal(activationRequests, 1, "Only one activation may reach the real server");
+      const response = await route.fetch({ maxRetries: 0 });
+      assert.ok(response.ok(), "The real activation request did not complete");
+      assert.equal(sql(`select status from private.businesses where id='${businessId}'`), "active");
+      const rows = activationAudit();
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].request_id, activationRequest);
+      assert.equal(rows[0].review_request_id, recordedReview.request);
+      assert.equal(rows[0].actor_id, recordedReview.actor);
+      assert.equal(openingLedger(), beforeActivation, "Activation must not repost opening balances or stock");
+      committedActivation = rows;
+      await route.abort("connectionreset");
+      signalActivation(null);
+    } catch (error) {
+      await route.abort().catch(() => {});
+      signalActivation(error);
+    }
+  };
+  await page.route(activationUrl, dropActivationResponse);
+  try {
+    await activate.click();
+    const error = await Promise.race([activationDropped, delay(20000, new Error("Activation response was not intercepted"))]);
+    if (error) throw error;
   } finally {
-    // Restore compatibility with the later broad-gate regression checks.
-    sql("update private.depot_checkout_rollout set enabled=false where singleton");
-    sql(readDefinition);
-    sql("drop function public.check_business_deposit_sale_request(uuid,uuid,boolean)");
-    sql("notify pgrst, 'reload schema'");
-    sql(readFileSync("docs/release-evidence/candidate-original-checkout-access.sql", "utf8")
-      .replace("create function public.depot_original_checkout_access", "create or replace function public.depot_original_checkout_access"));
+    await page.unroute(activationUrl, dropActivationResponse);
   }
-  console.log("PASS: ordinary owner activation unlocked the original checkout without a depot-specific switch; a second owner was denied and rollout pause stopped entry.");
+  assert.equal(activationRequests, 1);
+  assert.equal((await page.goto(APP + "/businesses")).status(), 200);
+  await page.getByRole("heading", { name: "Choose your depot" }).waitFor();
+  assert.deepEqual(activationAudit(), committedActivation);
+  assert.equal(openingLedger(), beforeActivation);
+  assert.equal(await page.getByRole("button", { name: "Activate depot", exact: true }).count(), 0);
   const activeDepot = page.getByRole("link", { name: new RegExp(businessName) });
   await activeDepot.getByText("Active depot · Owner", { exact: true }).waitFor();
   await activeDepot.getByText("Open depot", { exact: true }).waitFor();
   assert.equal(await activeDepot.getAttribute("href"), depot);
   await activeDepot.click();
   await page.waitForURL(APP + depot);
-  await page.getByRole("heading", { name: "Sales aren’t available yet" }).waitFor();
+  const pausedSale = page.getByRole("region", { name: "Start a sale", exact: true })
+    .getByRole("button", { name: /Sales aren’t available yet/ });
+  await pausedSale.waitFor();
+  assert.equal(await pausedSale.isDisabled(), true);
   assert.equal(await page.getByRole("link", { name: "Record a sale" }).count(), 0);
-  assert.equal(await page.getByRole("link", { name: /Customers/ }).getAttribute("href"), depot + "/customers");
-  assert.equal(await page.getByRole("link", { name: /Stock/ }).getAttribute("href"), depot + "/stock");
+  const homePages = page.getByRole("navigation", { name: "Shop pages", exact: true });
+  assert.equal(await homePages.getByRole("link", { name: "Customers", exact: true }).getAttribute("href"), depot + "/customers");
+  assert.equal(await homePages.getByRole("link", { name: "Stock", exact: true }).getAttribute("href"), depot + "/stock");
   assert.equal(sql(`select status from private.businesses where id='${businessId}'`), "active");
   assert.equal(sql(`select sum(total_bottles) from public.stock where business_id='${businessId}'`), "43");
   assert.equal(sql(`select amount::int from public.money_owed where business_id='${businessId}'`), "1200");
   assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "0");
+  assert.deepEqual(activationAudit(), committedActivation, "Opening the active depot must not repeat activation");
+  assert.equal(openingLedger(), beforeActivation, "Recovered activation keeps all opening records unchanged");
+  assert.equal((await otherOwnerPage.goto(APP + depot + "/opening")).status(), 404);
+  console.log("PASS: lost activation response recovered through the signed depot picker, exact immutable owner review/activation and unchanged opening ledgers; sales remain paused and foreign owner denied.");
   const assertSalesShortcuts = async (allowed) => {
-    // Follow the actual Home links, and return through each module’s Depot Home link.
+    // Follow actual Home links; the shared Customers directory uses the shop navigation.
     for (const [label, suffix, heading] of [
       ["Customers", "/customers", "Customers"],
       ["Stock", "/stock", "Current stock"],
     ]) {
-      const link = page.getByRole("link", { name: new RegExp(label) });
+      const link = homePages.getByRole("link", { name: label, exact: true });
       await link.click();
       await page.waitForURL(APP + depot + suffix);
       await page.getByRole("heading", { name: heading, exact: true }).waitFor();
@@ -697,12 +959,153 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
       assert.equal(await sale.count(), allowed ? 1 : 0, label + " must follow the depot’s sales gate");
       if (allowed) assert.equal(await sale.getAttribute("href"), depot + "/sales");
       else if (suffix === "/customers") await page.getByText("E2E opening customer", { exact: true }).waitFor();
-      else await page.getByText(/43 bottles/).waitFor();
-      await page.getByRole("link", { name: /Depot Home/ }).click();
+      else {
+        const goldberg = page.getByRole("list", { name: "Drinks on hand" }).getByRole("listitem")
+          .filter({ has: page.getByRole("heading", { name: "Goldberg", exact: true }) });
+        // The stock row stacks the crate count and the loose-bottle count on separate lines.
+        await goldberg.getByText("2 crates", { exact: true }).waitFor();
+        await goldberg.getByText("+ 3 bottles", { exact: true }).waitFor();
+      }
+      if (suffix === "/customers") {
+        await page.getByRole("heading",{name:"Your customers",exact:true}).waitFor();
+        assert.equal(await page.getByRole("link",{name:"Depot Home",exact:true}).count(),0);
+        const directory = page.getByRole("region",{name:"Customer list",exact:true});
+        const addCustomer = directory.getByRole("link",{name:"Add customer",exact:true});
+        await addCustomer.locator('svg[data-customer-icon="person-add"][aria-hidden="true"]').waitFor();
+        await directory.getByRole("search",{name:"Find a customer",exact:true})
+          .locator('svg[data-customer-icon="search"][aria-hidden="true"]').waitFor();
+        const customerCard = directory.getByRole("link",{name:"View account for E2E opening customer",exact:true});
+        await customerCard.waitFor();
+        if (await customerCard.getByText("Money owed",{exact:true}).count()) {
+          await customerCard.locator('svg[data-customer-icon="money"][aria-hidden="true"]').waitFor();
+        }
+        assert.match(await customerCard.getAttribute("href"), /\/customers\/[0-9a-f-]{36}\/pay$/);
+      }
+      const homeLink=page.getByRole("navigation",{name:/^(Mobile shop|Shop)$/}).getByRole("link",{name:"Home",exact:true}).filter({visible:true});
+      assert.equal(await homeLink.getAttribute("href"),depot);
+      // Use keyboard activation; Next’s dev-only indicator overlays this mobile corner in CI.
+      await homeLink.press("Enter");
       await page.waitForURL(APP + depot);
     }
   };
   await assertSalesShortcuts(false);
+  // Real owner-only price editor works even while this active depot's sale gate is off.
+  const deniedPriceEditor = await otherOwnerPage.goto(APP + depot + "/prices/manage");
+  assert.equal(deniedPriceEditor?.status(),404,"Another owner opened this depot's selling-price editor");
+  await homePages.getByRole("link",{name:"Stock",exact:true}).click();
+  await page.getByRole("link",{name:"Edit selling prices",exact:true}).click();
+  await page.getByRole("heading",{name:"Selling prices",exact:true}).waitFor();
+  const filterPrices=page.getByRole("textbox",{name:"Find a drink",exact:true});
+  const priceList=page.getByRole("list",{name:"Crate selling prices"});
+  const priceRow=priceList.locator("details").filter({hasText:"Goldberg"});
+  await priceRow.waitFor();
+  await filterPrices.fill("No such fixture drink");
+  await page.getByText("No drinks match that search.",{exact:true}).waitFor();
+  assert.equal(await priceRow.count(),0);
+  assert.equal(new URL(page.url()).searchParams.has("q"),false,"Typing must filter without submitting a navigation");
+  await page.getByRole("button",{name:"Clear drink search",exact:true}).click();
+  await priceRow.waitFor();
+  assert.equal(await filterPrices.inputValue(),"");
+  const needsPriceButton=page.getByRole("button",{name:/^Needs price/});
+  await needsPriceButton.click();
+  await needsPriceButton.and(page.locator('[aria-pressed="true"]')).waitFor();
+  assert.equal(await priceRow.count(),0,"A priced drink must not appear in Needs price");
+  await page.getByRole("button",{name:"All drinks",exact:true}).click();
+  await filterPrices.fill("Goldberg");
+  await priceRow.waitFor();
+  assert.equal(await priceList.getByRole("listitem").count(),1);
+  await priceRow.getByText("₦8,000",{exact:true}).waitFor();
+  async function saveGoldbergPrice(newPrice, displayed) {
+    const input=priceRow.getByRole("textbox",{name:/^New crate price \(₦\).*Goldberg/});
+    if (!(await input.isVisible())) await priceRow.locator("summary").click();
+    await input.fill(newPrice);
+    await priceRow.getByRole("button",{name:"Save price",exact:true}).click();
+    await priceRow.getByText(displayed,{exact:true}).waitFor();
+    await page.getByRole("status").filter({hasText:"Selling price saved."}).waitFor();
+  }
+  // Two signed tabs hold the same revision. The first save wins; the
+  // second receives one ordinary conflict and must not overwrite it.
+  const staleCratePage = await page.context().newPage();
+  try {
+    await staleCratePage.goto(APP+depot+"/prices/manage");
+    const staleRow = staleCratePage.getByRole("list",{name:"Crate selling prices"}).locator("details").filter({hasText:"Goldberg"});
+    await staleRow.getByText("₦8,000",{exact:true}).waitFor();
+    const staleInput = staleRow.getByRole("textbox",{name:/^New crate price \(₦\).*Goldberg/});
+    if (!(await staleInput.isVisible())) await staleRow.locator("summary").click();
+    await staleInput.fill("8200");
+    await saveGoldbergPrice("8100","₦8,100");
+    await staleRow.getByRole("button",{name:"Save price",exact:true}).click();
+    await staleCratePage.getByRole("alert").filter({hasText:"This price changed while you were editing. Review the latest price before saving."}).waitFor();
+    assert.equal(sql(`select full_crate_price from public.products where business_id='${businessId}' and is_active and name='Goldberg'`),"8100");
+  } finally {
+    await staleCratePage.close();
+  }
+  assert.equal(sql(`select sum(total_bottles) from public.stock where business_id='${businessId}'`),"43");
+  assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`),"0");
+  await saveGoldbergPrice("8000","₦8,000");
+  const retailGoldberg = sql(`select id from public.products where business_id='${businessId}' and is_active and name='Goldberg'`);
+  assert.match(retailGoldberg,/^[0-9a-f-]{36}$/);
+  const focusedRetailUrl = APP + depot + "/prices/manage?unit=bottle&product=" + retailGoldberg;
+  const foreignRetail = await otherOwnerPage.goto(focusedRetailUrl);
+  assert.equal(foreignRetail?.status(),404);
+  await page.goto(focusedRetailUrl);
+  const retailList = page.getByRole("list",{name:"Retail bottle selling prices"});
+  assert.equal(await retailList.getByRole("listitem").count(),1);
+  const retailPrice = retailList.getByRole("textbox",{name:/^New retail bottle price .*Goldberg/});
+  await retailPrice.waitFor();
+  async function saveRetailFixturePrice(value, rendered) {
+    await retailPrice.fill(value);
+    await retailList.getByRole("button",{name:"Save price",exact:true}).click();
+    await page.getByRole("status").filter({hasText:"Selling price saved."}).waitFor();
+    await retailList.getByText(rendered,{exact:true}).waitFor();
+    assert.equal(new URL(page.url()).searchParams.get("product"),retailGoldberg);
+  }
+  const staleBottlePage=await page.context().newPage();
+  try {
+    await staleBottlePage.goto(focusedRetailUrl);
+    const staleRetail=staleBottlePage.getByRole("list",{name:"Retail bottle selling prices"});
+    const staleRetailInput=staleRetail.getByRole("textbox",{name:/^New retail bottle price .*Goldberg/});
+    await staleRetailInput.waitFor();
+    await staleRetailInput.fill("700");
+    await saveRetailFixturePrice("650","₦650");
+    await staleRetail.getByRole("button",{name:"Save price",exact:true}).click();
+    await staleBottlePage.getByRole("alert").filter({hasText:"This price changed while you were editing. Review the latest price before saving."}).waitFor();
+    assert.equal(sql(`select bottle_price from public.products where id='${retailGoldberg}'`),"650");
+  } finally {
+    await staleBottlePage.close();
+  }
+  assert.equal(sql(`select bottle_price||':'||full_crate_price from public.products where id='${retailGoldberg}'`),"650:8000");
+  assert.equal(sql(`select sum(total_bottles) from public.stock where business_id='${businessId}'`),"43");
+  assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`),"0");
+  await saveRetailFixturePrice("500","₦500");
+  console.log("PASS: the owner can edit the exact retail bottle price without changing crate price, stock or sales.");
+  const reminderHref = depot + "/prices/manage?unit=bottle&retailPending=1";
+  sql(`begin;
+    alter table public.products disable trigger legacy_scope_business_write;
+    update public.products set bottle_price=null where id='${retailGoldberg}';
+    alter table public.products enable trigger legacy_scope_business_write;
+    commit;`);
+  await page.goto(APP+depot);
+  await page.locator(`a[href="${reminderHref}"]`).first().click();
+  await page.waitForURL(APP+reminderHref);
+  const missingRetail = page.getByRole("list",{name:"Retail bottle selling prices"});
+  const missingGoldberg = missingRetail.locator("details").filter({hasText:"Goldberg"});
+  await missingGoldberg.waitFor();
+  assert.equal(await missingRetail.getByRole("button",{name:"Remind me on Home",exact:true}).count(),0);
+  assert.equal(await missingRetail.getByRole("button",{name:"Remove Home reminder",exact:true}).count(),0);
+  const otherPendingRetail=await otherOwnerPage.goto(APP+reminderHref);
+  assert.equal(otherPendingRetail?.status(),404);
+  const missingGoldbergInput=missingGoldberg.getByRole("textbox",{name:/^New retail bottle price .*Goldberg/});
+  if (!(await missingGoldbergInput.isVisible())) await missingGoldberg.locator("summary").click();
+  await missingGoldbergInput.fill("500");
+  await missingGoldberg.getByRole("button",{name:"Save price",exact:true}).click();
+  await page.getByRole("status").filter({hasText:"Selling price saved."}).waitFor();
+  assert.equal(await missingGoldberg.count(),0);
+  assert.equal(sql(`select sum(total_bottles) from public.stock where business_id='${businessId}'`),"43");
+  assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`),"0");
+  console.log("PASS: Home notices missing retail pricing without checkout, clears the priced drink and keeps the other owner out.");
+  await page.goto(APP+depot);
+  console.log("PASS: an active owner can change a confirmed crate selling price without changing stock or opening checkout; a different owner sees 404.");
   const reviewOwnerId=sql(`select user_id from private.business_memberships where business_id='${businessId}' and status='active' and member_kind='owner'`);
   assert.match(reviewOwnerId,/^[0-9a-f-]{36}$/);
   const reviewUrl=APP+"/api"+depot+"/checkout/review";
@@ -756,11 +1159,13 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   const reviewResponse=page.waitForResponse(resp=>resp.url()===reviewUrl&&resp.request().method()==="POST");
   await originalScreen.getByRole("button",{name:/E2E opening customer/}).click();
   assert.equal((await reviewResponse).status(),200);
-  await originalScreen.getByRole("heading",{name:"Choose drinks",exact:true}).waitFor();
   const pickGoldberg=originalScreen.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Goldberg/});
-  await pickGoldberg.waitFor();
+  await originalScreen.getByRole("heading",{name:"Choose sale type",exact:true}).waitFor();
+  assert.equal(await originalScreen.getByRole("list",{name:"Available drinks to choose"}).count(),0,"No unpriced drink cards before the intentional choice");
+  await originalScreen.getByRole("group",{name:"Pricing for the next drink"})
+    .getByRole("button",{name:/^Wholesale\b/}).click();
   await pickGoldberg.click();
-  await originalScreen.getByRole("heading",{name:"Set the quantity",exact:true}).waitFor();
+  await originalScreen.getByRole("heading",{name:"Quantity",exact:true}).waitFor();
   assert.equal(await originalScreen.getByRole("button",{name:/Confirm & save sale|Continue to save|Record sale/i}).count(),0);
   assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`),"0");
   assert.equal(sql(`select sum(total_bottles) from public.stock where business_id='${businessId}'`),"43");
@@ -773,7 +1178,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     await page.getByLabel("Full crates").fill("1");
     await page.getByRole("button", { name: "Add drink to sale" }).click();
     await page.getByRole("button", { name: "Review returned empties" }).click();
-    await page.getByRole("button", { name: /Yes, all empty returns received/ }).click();
+    await page.getByRole("button", { name: "All returned", exact:true }).click();
     if (await enterPayment.isVisible()) await enterPayment.click();
     await page.getByLabel("Paying now for drinks (₦)").fill("8000");
     await page.getByRole("button", { name: "One method", exact: true }).click();
@@ -850,16 +1255,27 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   try {
     const stockPage = await receivingTab.goto(APP + depot + "/stock");
     assert.equal(stockPage?.status(), 200, "The active depot owner must be able to open Current stock");
-    const receivePath = depot + "/stock/receive/" + openingProductId;
+    await receivingTab.getByRole("region", { name: "Drinks", exact: true }).getByRole("list", { name: "Drinks on hand" }).waitFor();
+    const stockViews = receivingTab.getByRole("navigation", { name: "Stock views" });
+    if (await stockViews.isVisible()) {
+      await stockViews.getByRole("button", { name: /^Empties/ }).click();
+      assert.equal(await receivingTab.getByRole("region", { name: "Drinks", exact: true }).isVisible(), false);
+    }
+    const emptyRegister = receivingTab.getByRole("region", { name: "Empties", exact: true });
+    await emptyRegister.getByText("Crates counted by type", { exact: true }).waitFor();
+    await emptyRegister.getByText("Loose empty bottles", { exact: true }).waitFor();
+    assert.equal(await emptyRegister.getByText(/owes/i).count(), 0, "Customer obligations must not appear in on-hand totals");
+    if (await stockViews.isVisible()) await stockViews.getByRole("button", { name: /^Drinks/ }).click();
+    const receivePath = depot + "/stock/receive?drink=" + openingProductId;
     const receiveUrl = APP + receivePath;
-    const receiveLink = receivingTab.getByRole("link", { name: "Receive", exact: true })
-      .and(receivingTab.locator(`a[href="${receivePath}"]`));
-    await receiveLink.waitFor();
-    assert.equal(new URL(await receiveLink.getAttribute("href"), APP).href, receiveUrl);
-    await receiveLink.click();
-    await receivingTab.waitForURL(receiveUrl);
-    await receivingTab.getByLabel("Whole crates received").waitFor();
-    await receivingTab.getByText("Matching empty crates when opened: 0", { exact: true }).waitFor();
+    assert.equal(await receivingTab.getByRole("link", { name: /^Add stock:/ }).count(), 0);
+    const recordPurchase = receivingTab.getByRole("link", { name: "Record purchase", exact: true });
+    await recordPurchase.waitFor();
+    const purchaseURL = new URL(await recordPurchase.getAttribute("href"), APP).href;
+    await recordPurchase.click();
+    await receivingTab.waitForURL(purchaseURL);
+    assert.equal((await receivingTab.goto(receiveUrl))?.status(), 200);
+    await receivingTab.getByLabel("Full crates", { exact: true }).waitFor();
   } finally {
     sql("update private.business_receiving_gate set enabled=false where singleton");
   }
@@ -920,17 +1336,31 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
 
   sql("update private.business_receiving_gate set enabled=true where singleton");
   try {
-    await receivingTab.getByText("Matching empty crates when opened: 0", { exact: true }).waitFor();
-    const receivedCrates = receivingTab.getByLabel("Whole crates received");
-    const reviewReceived = receivingTab.getByRole("button", { name: "Review received stock" });
-    await receivedCrates.fill("2");
-    await reviewReceived.click();
-    await receivingTab.getByText("Not enough matching empty crates are recorded now. Check the latest count or enter fewer crates.", { exact: true }).waitFor();
-    await receivedCrates.fill("1");
-    await reviewReceived.click();
-    await receivingTab.getByRole("heading", { name: "Check what came in" }).waitFor();
-    const emptyBefore = receivingTab.getByText("Empty crates before", { exact: true }).locator("..");
-    assert.match(await emptyBefore.innerText(), /Empty crates before\s+1/);
+    const fillDrink = async (quantity) => {
+      await receivingTab.getByLabel("Full crates", { exact: true }).fill(quantity);
+      await receivingTab.getByLabel("Cost per crate (₦)", { exact: true }).fill("6000");
+    };
+    await fillDrink("2");
+    await receivingTab.getByRole("button", { name: "Add to purchase" }).click();
+    await receivingTab.getByRole("button", { name: "Next: Empties" }).click();
+    await receivingTab.getByRole("button", { name: "Enter empties sent", exact: true }).click();
+    await receivingTab.getByRole("heading", { name: "What went out?" }).waitFor();
+    await receivingTab.getByLabel(/Full empties sent/).fill("2");
+    await receivingTab.getByRole("status").filter({ hasText: "1 still needed" }).waitFor();
+    await receivingTab.getByRole("button", { name: "Review purchase" }).click();
+    await receivingTab.getByRole("alert").filter({ hasText: "Not enough matching empty crates" }).waitFor();
+    await receivingTab.getByRole("button", { name: "Back", exact: true }).click();
+    await receivingTab.getByRole("list", { name: "Drinks available for purchase" })
+      .getByRole("button", { name: /2 crates added/ }).click();
+    await fillDrink("1");
+    await receivingTab.getByRole("button", { name: "Update drink" }).click();
+    await receivingTab.getByRole("button", { name: "Next: Empties" }).click();
+    await receivingTab.getByRole("button", { name: "Enter empties sent", exact: true }).click();
+    await receivingTab.getByRole("heading", { name: "What went out?" }).waitFor();
+    await receivingTab.getByLabel(/Full empties sent/).fill("1");
+    const outgoing = receivingTab.getByRole("list", { name: "Full crate exchanges" });
+    await outgoing.getByText("1 available", { exact: true }).waitFor();
+    await outgoing.getByText("1 out", { exact: true }).waitFor();
     assert.equal(sql(`select total_bottles from public.stock where product_id='${openingProductId}' and business_id='${businessId}'`), "23");
     assert.equal(sql(`select quantity from public.empty_crate_stock where business_id='${businessId}'`), "1");
     console.log("PASS: stale receiving tab allowed review using current crates; shortage was rejected and neither review wrote stock.");
@@ -958,7 +1388,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await page.getByLabel("Full crates").fill("1");
   await page.getByRole("button", { name: "Add drink to sale" }).click();
   await page.getByRole("button", { name: "Review returned empties" }).click();
-  await page.getByRole("button", { name: /Yes, all empty returns received/ }).click();
+  await page.getByRole("button", { name: "All returned", exact:true }).click();
   if (await enterPayment.isVisible()) await enterPayment.click();
   await page.getByLabel("Paying now for drinks (₦)").fill("8000");
   sql("update private.business_sales_gate set enabled=false where singleton");
@@ -1030,7 +1460,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   const context = page.context();
   const receiving = await context.newPage();
   const otherReceiving = await context.newPage();
-  const receiveURL = APP + depot + "/stock/receive/" + openingProductId;
+  const receiveURL = APP + depot + "/stock/receive?drink=" + openingProductId;
   const receiptSnapshot = () => JSON.parse(sql(`select json_build_object(
     'stock', (select total_bottles from public.stock where business_id='${businessId}' and product_id='${openingProductId}'),
     'empties', (select quantity from public.empty_crate_stock where business_id='${businessId}'),
@@ -1038,10 +1468,21 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     'movements', (select count(*) from public.stock_movements where business_id='${businessId}' and product_id='${openingProductId}' and movement_type='receive'),
     'requests', (select count(*) from private.business_receiving_requests where business_id='${businessId}' and product_id='${openingProductId}')
   )`));
-  const verifyReview = async tab => {
-    await tab.getByLabel("Whole crates received").fill("1");
-    await tab.getByRole("button", { name: "Review received stock" }).click();
-    await tab.getByRole("heading", { name: "Check what came in" }).waitFor();
+  const verifyReview = async (tab, { fill = true, choice = "matching" } = {}) => {
+    if (fill) {
+      await tab.getByLabel("Full crates", { exact: true }).fill("1");
+      await tab.getByLabel("Cost per crate (₦)", { exact: true }).fill("6000");
+      await tab.getByRole("button", { name: "Add to purchase", exact: true }).click();
+    }
+    await tab.getByRole("button", { name: "Next: Empties" }).click();
+    if (choice === "retained") {
+      await tab.getByRole("heading", { name: "What went out?", exact: true }).waitFor();
+      await tab.getByRole("button", { name: "Review purchase", exact: true }).click();
+    } else {
+      await tab.getByRole("heading", { name: "Did you send empties?", exact: true }).waitFor();
+      await tab.getByRole("button", { name: choice === "none" ? "None sent" : "Sent 1 matching crate", exact: true }).click();
+    }
+    await tab.getByRole("button", { name: "Save purchase" }).waitFor();
   };
   sql("update private.business_receiving_gate set enabled=true where singleton");
   try {
@@ -1050,23 +1491,28 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     const second = { stock: 43, empties: 0, receipts: 2, movements: 2, requests: 2 };
     assert.deepEqual(receiptSnapshot(), opening);
     for (const tab of [receiving, otherReceiving]) {
+      // Each review represents a separately entered purchase. Earlier rehearsal
+      // edits and the other tab share this disposable browser's editable draft.
+      // Isolate only that draft; leave server-side saved/uncertain attempts intact.
+      await page.evaluate((key) => localStorage.removeItem(key), `depotflow:purchase-draft:v1:${actorId}:${businessId}`);
       assert.equal((await tab.goto(receiveURL))?.status(), 200);
       await verifyReview(tab);
     }
     assert.deepEqual(receiptSnapshot(), opening, "Neither review should post stock");
-    await otherReceiving.getByRole("button", { name: "Save stock received" }).click();
-    await otherReceiving.getByRole("status").filter({ hasText: "Stock received successfully." }).waitFor();
+    await otherReceiving.getByRole("button", { name: "Save purchase" }).click();
+    await otherReceiving.getByRole("status").filter({ hasText: "Purchase saved" }).waitFor();
     assert.deepEqual(receiptSnapshot(), first);
+    await otherReceiving.getByRole("button", { name: "Record another purchase", exact: true }).click();
+    await otherReceiving.getByRole("searchbox", { name: "Find a drink" }).waitFor();
 
-    await receiving.getByRole("button", { name: "Save stock received" }).click();
-    await receiving.getByRole("alert").filter({ hasText: "Stock or empty crates changed. Go back and review the latest amounts." }).waitFor();
+    await receiving.getByRole("button", { name: "Save purchase" }).click();
+    await receiving.getByRole("alert").filter({ hasText: "The delivery can’t be saved as shown." }).waitFor();
     assert.deepEqual(receiptSnapshot(), first, "A stale confirm must not post stock, receipt, movement or request");
-    assert.equal(await receiving.getByRole("button", { name: "Save stock received" }).isDisabled(), true);
-    await receiving.getByRole("button", { name: "Review latest stock" }).click();
-    await verifyReview(receiving);
-    const latest = receiving.getByText("Empty crates before", { exact: true }).locator("..");
-    assert.match(await latest.innerText(), /Empty crates before\s+1/);
-    console.log("PASS: receiving confirmed in the other tab, stale Save made no writes, and a fresh review used updated counts.");
+    assert.equal(await receiving.getByRole("button", { name: "Save purchase" }).isDisabled(), true);
+    await receiving.getByRole("button", { name: "Check again" }).click();
+    await verifyReview(receiving, { fill: false, choice: "retained" });
+    await receiving.getByText("1 matching empties out", { exact: false }).waitFor();
+    console.log("PASS: fresh stock review rejects stale purchases without changing any records.");
 
     let finishDrop;
     const droppedReceipt = new Promise(resolve => { finishDrop = resolve; });
@@ -1087,25 +1533,28 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
       }
     };
     await receiving.route(receiveURL, dropResponse);
-    await receiving.getByRole("button", { name: "Save stock received" }).click();
+    await receiving.getByRole("button", { name: "Save purchase" }).click();
     const dropFailure = await Promise.race([
       droppedReceipt,
       delay(20000, new Error("Receiving response was not intercepted")),
     ]);
     if (dropFailure) throw dropFailure;
     await receiving.unroute(receiveURL, dropResponse);
-    await receiving.getByRole("alert").filter({ hasText: "Could not confirm this receipt." }).waitFor();
-    const savedId = sql(`select request_id from private.business_receiving_requests
-      where business_id='${businessId}' and product_id='${openingProductId}' and stock_after=43`);
+    await receiving.getByRole("alert").filter({ hasText: "Couldn’t confirm the save" }).waitFor();
+    const purchaseId = sql(`select request_id from private.stock_deliveries d where business_id='${businessId}'
+      and d.receipt#>>'{lines,0,movementRequestId}' = (select request_id::text from private.business_receiving_requests
+        where business_id='${businessId}' and product_id='${openingProductId}' and stock_after=43)`);
+    const savedId = sql(`select receipt#>>'{lines,0,movementRequestId}' from private.stock_deliveries
+      where business_id='${businessId}' and request_id='${purchaseId}'`);
     assert.match(savedId, /^[0-9a-f-]{36}$/);
-    await receiving.getByText(`Receipt request: ${savedId}`, { exact: true }).waitFor();
-    assert.equal(await receiving.getByRole("button", { name: "Change amount" }).isDisabled(), true);
+    await receiving.getByText(`Purchase reference: ${purchaseId}`, { exact: true }).waitFor();
+    assert.equal(await receiving.getByRole("button", { name: "Back" }).isDisabled(), true);
 
     await context.clearCookies();
-    await receiving.getByRole("button", { name: "Retry same receipt" }).click();
+    await receiving.getByRole("button", { name: "Retry same purchase" }).click();
     await receiving.getByRole("alert").filter({ hasText: "Sign in again as the same owner" }).waitFor();
     assert.deepEqual(receiptSnapshot(), second, "Signing out must not allow another write");
-    assert.equal(await receiving.getByRole("button", { name: "Change amount" }).isDisabled(), true);
+    assert.equal(await receiving.getByRole("button", { name: "Back" }).isDisabled(), true);
     const signInTab = receiving.waitForEvent("popup");
     await receiving.getByRole("link", { name: "Sign in in a new tab" }).click();
     const restored = await signInTab;
@@ -1121,14 +1570,31 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     assert.equal(newer.code, 0, newer.error);
     const now = { ...second, stock: 44 };
     assert.deepEqual(receiptSnapshot(), now);
-    await receiving.getByRole("button", { name: "Retry same receipt" }).click();
-    const reviewed = receiving.getByRole("status").filter({ hasText: "Stock received successfully." });
-    await reviewed.getByText("43 bottles", { exact: true }).waitFor();
+    await receiving.reload();
+    const reviewed = receiving.getByRole("status").filter({ hasText: "Purchase saved" });
+    await reviewed.getByRole("heading", { name: "Purchase saved", exact: true }).waitFor();
     assert.deepEqual(receiptSnapshot(), now, "Same-ID recovery must not duplicate the receipt or overwrite later stock");
     for (const table of ["private.stock_receipts", "public.stock_movements", "private.business_receiving_requests"]) {
       assert.equal(sql(`select count(*) from ${table} where business_id='${businessId}' and request_id='${savedId}'`), "1");
     }
-    console.log("PASS: committed receiving response lost, same-tab owner reauth and exact retry recovered one receipt and preserved a newer stock count.");
+    console.log("PASS: committed receiving response lost, owner reauth and reload recovered one receipt and preserved a newer stock count.");
+    await receiving.getByRole("button", { name: "Record another purchase", exact: true }).click();
+    await receiving.getByRole("searchbox", { name: "Find a drink" }).waitFor();
+    assert.equal((await receiving.goto(receiveURL))?.status(), 200);
+    await receiving.getByRole("button", { name: "½ crate, 10 bottles", exact: true }).click();
+    await receiving.getByLabel("Cost per crate (₦)", { exact: true }).fill("6001");
+    await receiving.getByText("₦3,000.50", { exact: true }).waitFor();
+    await receiving.getByRole("button", { name: "Add to purchase", exact: true }).click();
+    await verifyReview(receiving, { fill: false, choice: "none" });
+    await receiving.getByText("10 loose bottles in", { exact: false }).waitFor();
+    await receiving.getByRole("button", { name: "Save purchase" }).click();
+    await receiving.getByRole("heading", { name: "Purchase saved", exact: true }).waitFor();
+    assert.deepEqual(receiptSnapshot(), { ...now, stock: 54, movements: now.movements + 1 },
+      "An exact half crate must add only ten bottles, without consuming another empty crate");
+    assert.equal(sql(`select count(*) from private.stock_deliveries
+      where business_id='${businessId}' and (receipt->>'total')::numeric=3000.50`), "1");
+    console.log("PASS: half-crate purchase on the shared UI saves exact stock and cost.");
+
   } finally {
     await receiving.close();
     await otherReceiving.close();
@@ -1275,6 +1741,50 @@ try {
   });
   await waitForApp(app);
   browser = await chromium.launch({ headless: true });
+
+  // Exercise the empty legacy dashboard without borrowing a tenant session,
+  // touching production, or creating a product just to test a link.
+  const legacyContext = await browser.newContext();
+  const dashboardPage = await legacyContext.newPage();
+  // In production self-service depot registration is off. Restore that
+  // state for the legacy sign-in; the tenant fixtures below need it on.
+  sql("update private.business_registration_gate set enabled=false where singleton");
+  try {
+    await dashboardPage.goto(APP + "/sign-in");
+    await dashboardPage.getByLabel("Email").fill(legacyEmail);
+    await dashboardPage.getByLabel("Password").fill(password);
+    await dashboardPage.getByRole("button", { name: "Sign in" }).click();
+    await dashboardPage.getByRole("heading", { name: "Your shop today" }).waitFor();
+  } finally {
+    sql("update private.business_registration_gate set enabled=true where singleton");
+  }
+  const startSetup = dashboardPage.getByRole("region", { name: "Start setup" });
+  const chooseDrink = startSetup.getByRole("link", { name: /Choose a drink/ });
+  const removedDrinks = startSetup.getByRole("link", { name: "View removed drinks" });
+  for (const width of [320, 768, 1280]) {
+    await dashboardPage.setViewportSize({ width, height: 850 });
+    await chooseDrink.waitFor();
+    await removedDrinks.waitFor();
+    assert.equal(await dashboardPage.getByText("No active drinks to monitor", { exact: true }).count(), 1);
+    assert.equal(await dashboardPage.getByText("All caught up", { exact: true }).count(), 0);
+    assert.equal(await dashboardPage.evaluate(() =>
+      document.documentElement.scrollWidth <= document.documentElement.clientWidth), true,
+      "Dashboard must not scroll horizontally at " + width + "px");
+  }
+  await dashboardPage.setViewportSize({ width: 390, height: 850 });
+  await chooseDrink.click();
+  await dashboardPage.waitForURL("**/products/catalogue");
+  await dashboardPage.getByRole("heading", { name: "Choose a drink", exact: true }).waitFor();
+  await dashboardPage.getByRole("link", { name: /Drink not listed\? Add your own/ }).waitFor();
+  await dashboardPage.goBack();
+  await removedDrinks.click();
+  await dashboardPage.waitForURL(url => url.pathname === "/products" && url.searchParams.get("show") === "removed");
+  await dashboardPage.getByRole("link", { name: "Removed drinks", exact: true }).waitFor();
+  await dashboardPage.goBack();
+  await chooseDrink.waitFor();
+  await legacyContext.close();
+  console.log("PASS: empty shop dashboard points to catalogue and removed drinks at phone, tablet and desktop widths; both mobile links and Back work.");
+
 
   // Verify the new invitation callback and first-password setup end to end
   // using a disposable GoTrue invite token (never a hosted account).
@@ -1465,9 +1975,43 @@ try {
     viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
   });
   const depotHomePage = await depotHomeContext.newPage();
+  // Test the same launch URL and public assets used by a home-screen install.
+  const start = await depotHomePage.goto(APP + "/sign-in");
+  assert.equal(start?.status(), 200);
+  await depotHomePage.locator('[data-app-brand] [data-depotflow-mark="open-bay"]').waitFor();
+  assert.equal(new URL(await depotHomePage.locator('link[rel="apple-touch-icon"]').getAttribute("href"), APP).pathname, "/icons/depotflow-192.png");
+  assert.match(start.headers()["cache-control"] ?? "", /no-store/);
+  const manifestPath = "/manifest.webmanifest";
+  assert.equal(new URL(await depotHomePage.locator('link[rel="manifest"]').getAttribute("href"), APP).pathname, manifestPath);
+  // An unauthenticated installer must receive JSON, not a sign-in redirect.
+  const installResponse = await depotHomePage.request.get(APP + manifestPath, { maxRedirects: 0 });
+  assert.equal(installResponse.status(), 200);
+  assert.match(installResponse.headers()["content-type"] ?? "", /^application\/(manifest\+)?json\b/);
+  assert.equal(installResponse.headers()["set-cookie"], undefined);
+  const manifest = await installResponse.json();
+  assert.equal(manifest.id, "/");
+  assert.equal(manifest.name, "DepotFlow");
+  assert.equal(manifest.scope, "/");
+  assert.equal(manifest.start_url, "/sign-in");
+  assert.equal(manifest.display, "standalone");
+  for (const [size, purpose] of [[192, "any"], [512, "any"], [512, "maskable"]]) {
+    const icon = manifest.icons.find((item) => item.sizes === `${size}x${size}` && item.purpose === purpose);
+    assert.ok(icon, `Missing ${size}px ${purpose} icon`);
+    const iconUrl = new URL(icon.src, APP);
+    assert.equal(iconUrl.origin, new URL(APP).origin);
+    const response = await depotHomePage.request.get(iconUrl.href, { maxRedirects: 0 });
+    assert.equal(response.status(), 200);
+    assert.match(response.headers()["content-type"] ?? "", /^image\/png\b/);
+    const png = await response.body();
+    assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+    assert.equal(png.readUInt32BE(16), size);
+    assert.equal(png.readUInt32BE(20), size);
+  }
+  console.log("PASS: DepotFlow installation manifest, public launcher icons, and signed-out launch.");
+  const launchInstalled = () => depotHomePage.goto(new URL(manifest.start_url, APP).href);
   const signInNormally = async (email, destination) => {
     await depotHomeContext.clearCookies();
-    await depotHomePage.goto(APP + "/sign-in");
+    await launchInstalled();
     await depotHomePage.getByLabel("Email").fill(email);
     await depotHomePage.getByLabel("Password").fill(password);
     await depotHomePage.getByRole("button", { name: "Sign in", exact: true }).click();
@@ -1476,9 +2020,126 @@ try {
   const homeA = `/businesses/${businessA}`;
   const homeB = `/businesses/${businessB}`;
   await signInNormally(owners[0].email, homeA);
-  await depotHomePage.getByRole("heading", { name: owners[0].name, exact: true }).waitFor();
-  assert.equal(await depotHomePage.getByRole("link", { name: /Customers/ }).getAttribute("href"), homeA + "/customers");
-  assert.equal(await depotHomePage.getByRole("link", { name: /Stock/ }).getAttribute("href"), homeA + "/stock");
+  await launchInstalled();
+  await depotHomePage.waitForURL(APP + homeA);
+  await depotHomePage.getByRole("heading", { name: "Your shop today", level: 1, exact: true }).waitFor();
+  await depotHomePage.getByText(owners[0].name, { exact: true }).waitFor();
+  await depotHomePage.locator('[data-depot-masthead] [data-depotflow-mark="open-bay"]').waitFor();
+  const mobileNav = depotHomePage.getByRole("navigation", { name: "Mobile shop", exact: true });
+  assert.equal(await mobileNav.getByRole("link", { name: "Customers", exact: true }).getAttribute("href"), homeA + "/customers");
+  assert.equal(await mobileNav.getByRole("link", { name: "Stock", exact: true }).getAttribute("href"), homeA + "/stock");
+  const unavailableSale = mobileNav.getByRole("link", { name: "Sale", exact: true });
+  assert.equal(await unavailableSale.getAttribute("aria-disabled"), "true");
+  assert.equal(await unavailableSale.getAttribute("href"), null);
+
+  // This script is loopback-only. Temporarily lower the existing checkout
+  // fixture to an exact one-crate read, then restore it before later sale tests.
+  const attention = depotHomePage.getByRole("region", { name: "Needs attention", exact: true });
+  assert.equal(await attention.getByRole("link",{name:/Low stock/}).count(), 0, "Two measured crates must not create a low-stock alert");
+  const setFixtureStock = (amount) => sql(`begin;
+    alter table public.stock disable trigger legacy_scope_business_write;
+    update public.stock set total_bottles=${amount} where product_id='${productId}' and business_id='${businessA}';
+    alter table public.stock enable trigger legacy_scope_business_write;
+    commit;`);
+  setFixtureStock(20);
+  try {
+    assert.equal((await depotHomePage.goto(APP + homeA))?.status(), 200);
+    const lowStock = attention.getByRole("link", { name: "Needs attention: Low stock. 1 drink at one crate or less", exact: true });
+    const collapsed = attention.locator("details:not([open]) > summary");
+    if (await collapsed.count()) await collapsed.click();
+    await lowStock.waitFor();
+    assert.equal(await depotHomePage.evaluate(() =>
+      document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1), true);
+    assert.equal(await lowStock.getAttribute("href"), homeA + "/stock?filter=low#stock-drinks");
+    await lowStock.click();
+    await depotHomePage.waitForURL(APP + homeA + "/stock?filter=low#stock-drinks");
+    await depotHomePage.getByRole("heading", { name: "Drinks", exact: true }).waitFor();
+    const stockFilters = depotHomePage.getByRole("group", { name: "Filter drinks by stock" });
+    assert.equal(await stockFilters.getByRole("button", { name: "Low stock", exact: true }).getAttribute("aria-pressed"), "true");
+    const lowRows = depotHomePage.getByRole("list", { name: "Drinks on hand" }).getByRole("listitem");
+    await lowRows.getByText("E2E Lager", { exact: true }).waitFor();
+    await lowRows.getByText("Low stock", { exact: true }).waitFor();
+    assert.equal(await lowRows.count(), 1);
+    assert.equal(await lowRows.getByRole("link", { name: /Add stock:|Set count|Set selling price/ }).count(), 0);
+    await stockFilters.getByRole("button", { name: "All", exact: true }).click();
+    assert.equal(await stockFilters.getByRole("button", { name: "All", exact: true }).getAttribute("aria-pressed"), "true");
+
+    // The first-price rollout is optional in this browser stack. When absent,
+    // use a disposable fixture with its existing owner-scoped scalar shape to
+    // exercise two real strip rows without installing the price rollout SQL.
+    const fixtureCountMissing = sql("select to_regprocedure('public.owner_depot_first_crate_price_count(uuid)') is null") === "t";
+    if (fixtureCountMissing) {
+      const fixtureOwner = sql(`select user_id from private.business_memberships
+        where business_id='${businessA}' and member_kind='owner' and status='active'`);
+      sql(`begin;
+        create function public.owner_depot_first_crate_price_count(p_business_id uuid)
+        returns integer language sql stable security invoker set search_path='' as $fixture$
+          select case when p_business_id='${businessA}'::uuid and auth.uid()='${fixtureOwner}'::uuid
+                 then 1 else 0 end
+        $fixture$;
+        revoke all on function public.owner_depot_first_crate_price_count(uuid) from public,anon;
+        grant execute on function public.owner_depot_first_crate_price_count(uuid) to authenticated;
+        notify pgrst, 'reload schema';
+        commit;`);
+      try {
+        for (let attempt = 0; attempt < 10; attempt++) {
+          await depotHomePage.goto(APP + homeA);
+          if (await attention.locator("summary").count() === 1) break;
+          await delay(250);
+        }
+        const summary = attention.locator("summary");
+        await summary.waitFor();
+        await summary.focus();
+        await summary.press("Enter");
+        const tasks = attention.getByRole("list", { name: "Tasks needing attention" });
+        await tasks.waitFor({ state: "visible" });
+        assert.equal(await depotHomePage.evaluate(() =>
+          document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1), true);
+        assert.equal(await tasks.getByRole("listitem").count(), 2);
+        assert.equal(await tasks.getByRole("link", { name: /Low stock/ }).getAttribute("href"), homeA + "/stock?filter=low#stock-drinks");
+        assert.equal(await tasks.getByRole("link", { name: /Set selling prices/ }).getAttribute("href"), homeA + "/prices/manage?pending=1");
+      } finally {
+        sql("drop function public.owner_depot_first_crate_price_count(uuid); notify pgrst, 'reload schema';");
+      }
+    }
+    // Force a capped response in the signed app by extending only this
+    // disposable depot's active roster. Unknown quantities get no stock rows.
+    const capPrefix = "E2E notification cap " + randomUUID();
+    sql(`begin;
+      alter table public.products disable trigger legacy_scope_business_write;
+      insert into public.products(
+        id,business_id,name,size,bottles_per_crate,full_crate_price,half_crate_price,
+        quarter_crate_price,bottle_price,bottles_returnable,empty_family,crate_type,
+        bottle_type,crate_type_id,is_active
+      ) select gen_random_uuid(),business_id,'${capPrefix} ' || idx,size,bottles_per_crate,
+        full_crate_price,half_crate_price,quarter_crate_price,bottle_price,bottles_returnable,
+        empty_family,crate_type,bottle_type,crate_type_id,is_active
+        from public.products cross join generate_series(1,250) as series(idx)
+        where id='${productId}';
+      alter table public.products enable trigger legacy_scope_business_write;
+      commit;`);
+    try {
+      assert.equal((await depotHomePage.goto(APP + homeA))?.status(), 200);
+      assert.equal(await attention.getByRole("link", { name: /Low stock/ }).count(), 0,
+        "Home must not publish a partial low-stock result");
+    } finally {
+      sql(`begin;
+        alter table public.products disable trigger legacy_scope_business_write;
+        delete from public.products where business_id='${businessA}' and name like '${capPrefix} %';
+        alter table public.products enable trigger legacy_scope_business_write;
+        commit;`);
+    }
+    assert.equal((await ownerBPage.goto(APP + homeA))?.status(), 404);
+    assert.equal(await ownerBPage.getByRole("region", { name: "Needs attention", exact: true }).count(), 0);
+    assert.equal(sql(`select total_bottles from public.stock where product_id='${productId}'`), "20",
+      "Following an attention item must not change stock");
+  } finally {
+    setFixtureStock(40);
+  }
+  assert.equal((await depotHomePage.goto(APP + homeA))?.status(), 200);
+  assert.equal(await attention.getByRole("link", { name: /Low stock/ }).count(), 0);
+  console.log("PASS: signed phone Home shows only measured low stock, opens existing Drinks, and hides it from another owner.");
+
   assert.equal((await depotHomePage.goto(APP + homeB))?.status(), 404);
   assert.equal(await depotHomePage.getByText(owners[1].name, { exact: true }).count(), 0);
   await signInNormally(owners[1].email, homeB);
@@ -1490,6 +2151,8 @@ try {
   const branchId = await registerDepot(depotHomePage, branchName, "202 Prototype Avenue", "08000000019");
   const branchHome = `/businesses/${branchId}`;
   await signInNormally(owners[1].email, "/businesses");
+  await launchInstalled();
+  await depotHomePage.waitForURL(APP + "/businesses");
   await depotHomePage.getByRole("link", { name: new RegExp(owners[1].name) }).click();
   await depotHomePage.waitForURL(APP + homeB);
   await depotHomePage.getByRole("link", { name: "Switch depot" }).click();
@@ -1498,6 +2161,32 @@ try {
   await depotHomePage.getByRole("heading", { name: branchName, exact: true }).waitFor();
   assert.equal(await depotHomePage.getByRole("link", { name: /Stock/ }).getAttribute("href"), branchHome + "/stock");
   assert.equal(await depotHomePage.getByRole("link", { name: /Customers/ }).getAttribute("href"), branchHome + "/customers");
+  const setupHomeState = await depotHomeContext.storageState();
+  const responsiveHomeWidths = [320, 768, 1280];
+  async function assertHomeFitsViewport(home) {
+    const fit = await home.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
+    assert.equal(fit, true, "Home must not require horizontal scrolling");
+  }
+  for (const width of responsiveHomeWidths) {
+    const context = await browser.newContext({ storageState: setupHomeState, viewport: { width, height: 900 },
+      isMobile: width < 600, hasTouch: width < 600, reducedMotion: "reduce" });
+    try {
+      const home = await context.newPage();
+      assert.equal((await home.goto(APP + branchHome))?.status(), 200);
+      await home.getByRole("heading", { name: branchName, exact: true }).waitFor();
+      assert.equal(await home.getByRole("link", { name: "Record a sale", exact: true }).count(), 0);
+      await assertHomeFitsViewport(home);
+      await home.getByRole("link", { name: "Continue setup", exact: true }).click();
+      await home.waitForURL(APP + branchHome + "/drinks");
+      await home.goBack();
+      await home.waitForURL(APP + branchHome);
+      await home.getByRole("heading", { name: branchName, exact: true }).waitFor();
+      await assertHomeFitsViewport(home);
+    } finally {
+      await context.close();
+    }
+  }
+  console.log("PASS: responsive Depot Home setup navigation and return at 320, 768, and 1280px.");
   await depotHomeContext.close();
   console.log("PASS: single-depot Home, cross-owner denial, and same-owner depot switching.");
 
@@ -1529,14 +2218,16 @@ try {
   await page.getByLabel("Full crates").fill("1");
   await page.getByRole("button", { name: "Add drink to sale" }).click();
   await page.getByRole("button", { name: "Review returned empties" }).click();
-  await page.getByRole("button", { name: /Something is different/ }).click();
+  await page.getByRole("button", { name: "Something different", exact:true }).click();
   await page.getByRole("textbox", { name: "E2E return crate empty crates" }).fill("0");
   await page.getByRole("textbox", { name: "Empty bottles · E2E return bottle" }).fill("10");
-  await page.locator("details").filter({ hasText: "Different type brought back? Add it here" }).locator("summary").click();
+  await page.locator("details").filter({ hasText: "Add a different type" }).locator("summary").click();
   await page.getByLabel("Different empty crate type").selectOption(swapCrateId);
   await page.getByRole("textbox", { name: "E2E swap crate empty crates" }).fill("1");
-  await page.getByRole("button", { name: /Accepted as replacement/ }).click();
+  await page.getByText("Kept aside stays out of empty stock. Accepted instead adds the returned type to empty stock when you save.",{exact:true}).waitFor();
+  await page.getByRole("button", { name: "Accepted as replacement · Reduces empties owed",exact:true }).click();
   await page.getByRole("button", { name: "Record what happened" }).click();
+  await page.getByText(/accepted instead · returned type will go into empty stock when saved; reduces empties owed today/).waitFor();
   await page.getByRole("button", { name: "Next: Enter payment" }).click();
   await page.getByLabel("Paying now for drinks (₦)").fill("3000");
   await page.getByRole("button", { name: "One method", exact: true }).click();
@@ -1559,10 +2250,18 @@ try {
   await receiptLink.click();
   await page.getByRole("heading", { name: "Sale receipt", exact: true }).waitFor();
   const totals = page.getByRole("region", { name: "Sale totals" });
-  for (const [label, value] of [["Sale total", "₦8,000"], ["Amount paid", "₦3,000"], ["Unpaid on this sale", "₦5,000"]]) {
+  for (const [label, value] of [["Sale total", "₦8000"], ["Amount paid", "₦3000"], ["Unpaid on this sale", "₦5000"]]) {
     assert.equal(await totals.getByText(label, { exact: true }).locator("xpath=following-sibling::dd[1]").innerText(), value);
   }
   await page.getByRole("button", { name: "Share receipt" }).waitFor();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Save PNG" }).click();
+  const image = await download;
+  const png = readFileSync(await image.path());
+  assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+  const header = await sharp(png).extract({ left: 91, top: 58, width: 1, height: 1 }).removeAlpha().raw().toBuffer();
+  assert.deepEqual([...header], [28, 25, 23], "Saved receipt must include the monochrome Open Bay mark");
+  await page.getByText("Receipt PNG saved.", { exact: true }).waitFor();
   const saleMatch = page.url().match(/\/businesses\/[0-9a-f-]+\/sales\/([0-9a-f-]+)\/receipt$/);
   assert.ok(saleMatch, "Successful checkout did not open its tenant receipt");
   const saleId = saleMatch[1];
@@ -1586,6 +2285,85 @@ try {
   assert.equal(sql(`select receipt_business->>'name' from public.sales where id='${saleId}'`), owners[0].name,
     "Receipt did not capture the correct depot profile");
 
+  // Counts must be visible on the directory card before opening the account.
+  assert.equal((await page.goto(APP + `/businesses/${businessA}/customers`))?.status(), 200);
+  const owingCard = page.getByRole("link", {name:"View account for E2E Customer",exact:true});
+  const stillOwesCrates = Number(sql(`select coalesce(sum(quantity),0) from public.crate_obligations where business_id='${businessA}' and customer_id='${customerId}'`));
+  await owingCard.getByText(`${stillOwesCrates} ${stillOwesCrates===1?"crate":"crates"} owed`, {exact:true}).waitFor();
+  await owingCard.getByText("10 bottles owed", {exact:true}).waitFor();
+  assert.match(await owingCard.getAttribute("aria-describedby"), /.+/);
+  assert.equal((await ownerBPage.goto(APP + `/businesses/${businessA}/customers`))?.status(), 404);
+
+  const owedPath = APP + `/businesses/${businessA}/customers/${customerId}/pay`;
+  assert.equal((await page.goto(owedPath))?.status(), 200);
+  const overview = page.getByRole("region", {name:"Current balances", exact:true});
+  const owed = overview.getByRole("button",{name:/^Empty bottles owed/});
+  const crateTile=overview.locator("[data-balance-tone]").filter({hasText:"Empty crates owed"});
+  const height=async el=>Math.round((await el.boundingBox()).height);
+  await owed.getByText("Empty bottles owed", { exact: true }).waitFor();
+  await crateTile.waitFor();
+  const closedHeights=await Promise.all([height(owed),height(crateTile)]);
+  await owed.click();
+  const bottleBreakdown=overview.getByRole("region",{name:"Empty bottles owed breakdown",exact:true});
+  await bottleBreakdown.waitFor();
+  assert.deepEqual(await Promise.all([height(owed),height(crateTile)]),closedHeights,"Opening bottles must not resize either card");
+  assert.ok((await bottleBreakdown.boundingBox()).width > (await owed.boundingBox()).width,"Breakdown must use the whole row, not the bottle tile");
+  await page.getByRole("region", { name: "Bottles owed", exact: true }).getByText("E2E return bottle", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("region", { name: "Bottles owed", exact: true }).getByText("10", { exact: true }).count(), 1);
+  assert.equal(await page.getByText("Empties owed", {exact:true}).filter({visible:true}).count(),0);
+  assert.equal(await page.getByText("Money owed", {exact:true}).filter({visible:true}).count(),1);
+  await owed.click();
+  assert.equal(await owed.getAttribute("aria-expanded"),"false");
+  await bottleBreakdown.waitFor({state:"hidden"});
+  if (stillOwesCrates > 0) {
+    await overview.getByRole("button",{name:/^Empty crates owed/}).click();
+    await overview.getByRole("region",{name:"Crates owed",exact:true}).waitFor();
+  }
+  assert.equal((await ownerBPage.goto(owedPath))?.status(), 404, "Owner B cannot see Owner A's customer empties");
+
+  // Customer management must exist on the shared depot account, not only
+  // the original shop. Exercise actual save and unrelated ledger isolation.
+  const manage = page.getByRole("link", {name:"Manage", exact:true});
+  const editPath = owedPath.replace(/\/pay$/, "/edit");
+  assert.equal(new URL(await manage.getAttribute("href"), APP).href, editPath);
+  await manage.click();
+  await page.getByRole("heading", {name:"Manage Customer"}).waitFor();
+  const foreignEdit = await ownerBPage.goto(editPath);
+  assert.equal(foreignEdit?.status(), 404);
+  await page.getByRole("textbox", {name:"Name", exact:true}).fill("E2E Customer Updated");
+  await page.getByRole("button", {name:"Save changes", exact:true}).click();
+  await page.getByRole("status").filter({hasText:"Customer details saved."}).waitFor();
+  assert.equal(sql(`select name from public.customers where id='${customerId}' and business_id='${businessA}'`), "E2E Customer Updated");
+  assert.equal(sql(`select amount from public.money_owed where customer_id='${customerId}'`), "5000");
+  assert.equal(sql(`select quantity from public.bottle_obligations where customer_id='${customerId}'`), "10");
+  assert.equal(sql(`select receipt_customer_name from public.sales where id='${saleId}'`), "E2E Customer");
+  await page.getByRole("link", {name:"Manage", exact:true}).click();
+  await page.getByRole("textbox", {name:"Name", exact:true}).fill("E2E Customer");
+  await page.getByRole("button", {name:"Save changes", exact:true}).click();
+  await page.getByRole("status").filter({hasText:"Customer details saved."}).waitFor();
+
+  const balances = page.getByRole("region", {name:"Current balances", exact:true});
+  await balances.getByText("Empty crates owed", {exact:true}).waitFor();
+  await balances.getByText("Empty bottles owed", {exact:true}).waitFor();
+  await page.getByRole("link", {name:"Manage", exact:true}).click();
+  await page.getByRole("button", {name:"Deposit required", exact:true}).click();
+  await page.getByRole("status").filter({hasText:"Empties terms saved."}).waitFor();
+  assert.equal(sql(`select empties_deposit_required from public.customers where id='${customerId}'`), "t");
+  await page.getByRole("button", {name:"Can owe empties", exact:true}).click();
+  await page.getByRole("button", {name:"Can owe empties", exact:true, pressed:true}).waitFor();
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", {name:"Archive Customer", exact:true}).click();
+  await page.getByText(/Archived\. History stays available/).waitFor();
+  assert.equal(await page.getByRole("button", {name:"Record payment",exact:true}).count(), 0);
+  const archiveUrl = APP + `/businesses/${businessA}/customers/archived`;
+  assert.equal((await ownerBPage.goto(archiveUrl))?.status(), 404);
+  assert.equal((await page.goto(archiveUrl))?.status(), 200);
+  await page.getByRole("link", {name:"View account for E2E Customer",exact:true}).click();
+  await page.getByRole("link", {name:"Manage",exact:true}).click();
+  await page.getByRole("button", {name:"Restore Customer",exact:true}).click();
+  await page.getByRole("heading", {name:"E2E Customer",exact:true}).waitFor();
+  assert.equal(sql(`select archived_at is null from public.customers where id='${customerId}'`), "t");
+  console.log("PASS: owner can manage their customer without changing money, empties or the old receipt.");
   const deniedReceipt = await ownerBPage.goto(APP + `/businesses/${businessA}/sales/${saleId}/receipt`);
   assert.equal(deniedReceipt?.status(), 404, "Owner B direct access to Owner A's receipt must return 404");
 
@@ -1941,6 +2719,170 @@ try {
   console.log("PASS: clean depot saved exact Goldberg stock and empties before price; only one SKU finalized and no sales opened.");
   await guideContext.close();
   sql("update private.depot_preprice_gate set enabled=false where singleton");
+  // The walk-in release is separately staged from base migrations. Reuse the
+  // exact production table/FKs/policy for this disposable read-only rehearsal.
+  if (sql("select to_regclass('public.walk_in_sale_customers') is not null") === "f") {
+    const staged = readFileSync("docs/release-evidence/candidate-walk-in-customer-link.sql", "utf8");
+    const start = staged.indexOf("create table public.walk_in_sale_customers");
+    const end = staged.indexOf("create function private.attach_walk_in_sale_customer");
+    assert.ok(start >= 0 && end > start, "Missing released walk-in association DDL");
+    sql(staged.slice(start, end));
+  }
+  const walkInDDL = readFileSync("docs/release-evidence/candidate-walk-in-sale.sql", "utf8");
+  const nullableStart = walkInDDL.indexOf("alter table public.sales alter column customer_id drop not null;");
+  const nullableEnd = walkInDDL.indexOf("create table private.walk_in_sale_context");
+  assert.ok(nullableStart >= 0 && nullableEnd > nullableStart, "Missing released paid walk-in shape");
+  if (sql("select is_nullable from information_schema.columns where table_schema='public' and table_name='sales' and column_name='customer_id'") === "NO") {
+    sql(walkInDDL.slice(nullableStart, nullableEnd));
+  }
+  sql("notify pgrst, 'reload schema'");
+  const historyBuyer = randomUUID();
+  const otherBuyer = randomUUID();
+  const wantedSale = randomUUID();
+  const excludedSale = randomUUID();
+  const olderSales = Array.from({length: 10}, () => randomUUID());
+  const otherSale = randomUUID();
+  const historyRows = [
+    [wantedSale, "2026-12-10", "2026-12-11 10:00:00+00", historyBuyer, "RECENT-LINKED"],
+    ...olderSales.map((id, i) => [id, "2026-12-01", `2026-12-12 10:${String(i).padStart(2,"0")}:00+00`, historyBuyer, `BACKDATED-LINK-${i}`]),
+    [otherSale, "2026-12-12", "2026-12-12 12:00:00+00", otherBuyer, "OTHER-CUSTOMER-LINK"],
+  ];
+  const historyOwner = sql(`select user_id from private.business_memberships where business_id='${businessA}'
+    and status='active' and member_kind='owner' limit 1`);
+  assert.match(historyOwner, /^[0-9a-f-]{36}$/);
+  sql(`begin;
+    select set_config('request.jwt.claim.sub','${historyOwner}',true);
+    insert into public.customers(id,business_id,name,phone) values
+      ('${historyBuyer}','${businessA}','E2E Linked History','08123001121'),
+      ('${otherBuyer}','${businessA}','E2E Other History','08123001122');
+    alter table public.sales disable trigger legacy_scope_business_write;
+    alter table public.sales disable trigger capture_sale_business;
+    insert into public.sales(id,business_id,customer_id,total_amount,paid_amount,business_date,
+      receipt_status, receipt_number,receipt_customer_name,receipt_customer_name_source,receipt_business)
+    values ${[...historyRows,[excludedSale,"2026-12-14",null,null,"UNLINKED-SALE"]].map(([id, day,,, label]) =>
+      `('${id}','${businessA}',null,100,100,'${day}','valid','DF-${label}','Walk-in customer','captured','{"name":"Synthetic Depot"}')`).join(",")};
+    set constraints all immediate;
+    alter table public.sales enable trigger capture_sale_business;
+    alter table public.sales enable trigger legacy_scope_business_write;
+    insert into public.walk_in_sale_customers (business_id,sale_id,customer_id,linked_by,linked_at)
+    select '${businessA}', sale_id, buyer_id, actor.user_id, linked_at
+    from (values ${historyRows.map(([id,,linkedAt,buyer]) =>
+      `('${id}'::uuid,'${buyer}'::uuid,'${linkedAt}'::timestamptz)`).join(",")}) as fixture(sale_id,buyer_id,linked_at)
+    cross join (select user_id from private.business_memberships where business_id='${businessA}' and status='active'
+      and member_kind='owner' limit 1) actor;
+    commit;`);
+  const historyPath = APP + `/businesses/${businessA}/customers/${historyBuyer}/pay`;
+  const history = await page.goto(historyPath);
+  assert.equal(history?.status(), 200);
+  const linkedReceipt = page.locator(`a[href="/businesses/${businessA}/sales/${wantedSale}/receipt"]`);
+  await linkedReceipt.waitFor({timeout: 10000});
+  assert.equal(await linkedReceipt.count(), 1, "A linked sale must appear once");
+  for (const id of [otherSale, excludedSale]) {
+    assert.equal(await page.locator(`a[href="/businesses/${businessA}/sales/${id}/receipt"]`).count(),0);
+  }
+  assert.equal((await ownerBPage.goto(historyPath))?.status(), 404);
+  console.log("PASS: recent linked customer sales follow business dates without showing another customer's sales.");
+  await rehearseLegacyRetailPrice(browser, legacyEmail, password, legacyUser.data.user.id, legacyCustomerId, legacyCountCrateId);
+
+  // Last: simulate the new balance capability only in the disposable loopback database.
+  // Keep the ordinary account tests above exercising the older-schema fallback.
+  const oldChangeSale = randomUUID(), newChangeSale = randomUUID();
+  sql(`begin;
+    select set_config('request.jwt.claim.sub','${historyOwner}',true);
+    alter table public.sales disable trigger legacy_scope_business_write;
+    alter table public.sales disable trigger capture_sale_business;
+    insert into public.sales(id,business_id,customer_id,total_amount,paid_amount,business_date,
+      receipt_status,receipt_number,receipt_customer_name,receipt_customer_name_source,receipt_business)
+    values ('${oldChangeSale}','${businessA}','${historyBuyer}',1000,1000,'2026-12-17','valid','DF-HISTORY-CHANGE','Synthetic account','captured','{"name":"Synthetic Depot"}'),
+      ('${newChangeSale}','${businessA}','${historyBuyer}',1000,1000,'2026-12-18','valid','DF-NEW-CHANGE','Synthetic account','captured','{"name":"Synthetic Depot"}');
+    set constraints all immediate;
+    alter table public.sales enable trigger capture_sale_business;
+    alter table public.sales enable trigger legacy_scope_business_write;
+    create table private.unpaid_sale_change_receipts (
+      sale_id uuid primary key, business_id uuid not null, customer_id uuid not null,
+      request_id uuid not null, received_cash int not null, received_transfer int not null, amount int not null,
+      unique (business_id,request_id)
+    );
+    insert into private.unpaid_sale_change_receipts values
+      ('${oldChangeSale}','${businessA}','${historyBuyer}','${randomUUID()}',1400,0,400);
+    update private.business_customer_payment_gate set enabled=true where singleton;
+    update private.legacy_write_scope_gate set enabled=true where singleton;
+    commit;`);
+  execFileSync("psql",[DB,"-X","-v","ON_ERROR_STOP=1","-f","validation/customer_money_position/checkout_change_lifecycle.sql"],{
+    timeout:15000,stdio:"pipe",
+  });
+  sql(`insert into private.unpaid_sale_change_receipts values
+    ('${newChangeSale}','${businessA}','${historyBuyer}','${randomUUID()}',1300,0,300);
+    notify pgrst,'reload schema';`);
+  // A real verified debt can remain collectible while historical change is
+  // unresolved. Seed only this disposable ledger and keep the payment cap.
+  sql(`begin;
+    alter table public.money_owed disable trigger legacy_scope_business_write;
+    insert into public.money_owed(customer_id,business_id,amount) values('${historyBuyer}','${businessA}',825);
+    alter table public.money_owed enable trigger legacy_scope_business_write;
+    commit;`);
+  const changeEventsBefore=sql(`select count(*) from private.customer_change_events where customer_id='${historyBuyer}'`);
+  const gross=page.getByRole("button",{name:/^They owe us/});
+  for (let attempt=0;attempt<8;attempt++) {
+    await page.goto(historyPath+"?open=payment");
+    if (await gross.getByText("Outstanding debt only. Net balance unavailable until change is reviewed",{exact:true}).isVisible()) break;
+    await delay(300);
+  }
+  await gross.getByText("₦825",{exact:true}).waitFor();
+  await gross.getByText("Outstanding debt only. Net balance unavailable until change is reviewed",{exact:true}).waitFor();
+  assert.equal(await page.getByLabel("Amount received (₦)",{exact:true}).getAttribute("max"),"825");
+  await gross.click();
+  await page.getByText("Confirm earlier change before this account can show a net balance.").waitFor();
+
+  // Simulate an RPC failure without changing either ledger or the separate
+  // authenticated debt read. Restore the exact function immediately.
+  const positionDefinition=sql("select pg_get_functiondef('public.read_business_customer_money_position(uuid,uuid)'::regprocedure)");
+  try {
+    sql(`create or replace function public.read_business_customer_money_position(p_business_id uuid,p_customer_id uuid)
+      returns jsonb language plpgsql security definer set search_path='' as $fixture$
+      begin raise exception 'Synthetic position read failure' using errcode='22023'; end $fixture$;`);
+    await page.goto(historyPath+"?open=payment");
+    await gross.getByText("₦825",{exact:true}).waitFor();
+    await gross.getByText("Outstanding debt only. Net balance unavailable",{exact:true}).waitFor();
+    assert.equal(await page.getByLabel("Amount received (₦)",{exact:true}).getAttribute("max"),"825");
+    await gross.click();
+    await page.getByText("The two-way balance couldn’t load. Refresh to try again.").waitFor();
+  } finally { sql(positionDefinition); }
+  assert.equal(sql(`select amount from public.money_owed where business_id='${businessA}' and customer_id='${historyBuyer}'`),"825");
+  assert.equal(sql(`select count(*) from private.customer_change_events where customer_id='${historyBuyer}'`),changeEventsBefore);
+  sql(`begin;
+    alter table public.money_owed disable trigger legacy_scope_business_write;
+    delete from public.money_owed where business_id='${businessA}' and customer_id='${historyBuyer}';
+    alter table public.money_owed enable trigger legacy_scope_business_write;
+    commit;`);
+  console.log("PASS: signed account shows verified gross debt and unchanged payment limit with unresolved change or failed net RPC.");
+  const needsReview = page.getByRole("button",{name:/^Money balance unavailable/});
+  for (let attempt=0;attempt<8;attempt++) {
+    await page.goto(historyPath);
+    if (await needsReview.isVisible()) break;
+    await delay(300);
+  }
+  await needsReview.waitFor();
+  await needsReview.click();
+  await page.getByText("Confirm earlier change before this account can show a net balance.").waitFor();
+  const earlier = page.getByRole("listitem").filter({hasText:"DF-HISTORY-CHANGE"}).filter({has:page.getByRole("button",{name:"Mark change paid",exact:true})});
+  await earlier.getByLabel("We already gave the full change back. This only records it.").check();
+  await earlier.getByRole("button",{name:"Mark change paid",exact:true}).click();
+  const payable=page.getByRole("button",{name:/^We owe them/});
+  await payable.getByText("₦300",{exact:true}).waitFor();
+  assert.equal(await payable.getAttribute("data-balance-tone"),"payable");
+  await page.reload();
+  await payable.click();
+  const current = page.getByRole("listitem").filter({hasText:"DF-NEW-CHANGE"}).filter({has:page.getByRole("button",{name:"Mark change paid",exact:true})});
+  await current.getByLabel("We already gave the full change back. This only records it.").check();
+  await current.getByRole("button",{name:"Mark change paid",exact:true}).click();
+  await page.getByText("Nothing owed",{exact:true}).waitFor();
+  assert.equal((await ownerBPage.goto(historyPath))?.status(),404);
+  assert.equal(sql(`select count(*) from private.customer_change_events where customer_id='${historyBuyer}' and kind='paid'`),"2");
+  assert.equal(sql(`select count(*) from public.money_owed where customer_id='${historyBuyer}'`),"0");
+  assert.equal(sql(`select sum(amount) from private.unpaid_sale_change_receipts where customer_id='${historyBuyer}'`),"700");
+  console.log("PASS: signed customer account withholds unreconciled history, shows change owed in red, and clears after recording payment.");
+
   await openingContext.close();
   await ownerBContext.close();
 } finally {

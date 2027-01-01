@@ -1,0 +1,49 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": [
+    "dub1"
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "test/partial-three-method-checkout": false,
+      "fix/selling-price-retry-loop": false,
+      "fix/deposit-price-retry-loop": false,
+      "fix/checkout-crate-change": false,
+      "sage/parallel-browser-ci-bootstrap-20261211": false,
+      "fix/checkout-existing-crate-balance": false,
+      "sage/depot-sale-customer-account-link": false,
+      "chore/remove-unused-list-components": false,
+      "sage/depotflow-customers-runtime-performance-20261211": false,
+      "chore/remove-unused-empties-code": false,
+      "fix/sales-error-ui": false,
+      "chore/remove-unused-starter-icons": false,
+      "sage/owner-auth-delivery-runbook-2026-12-03": false,
+      "fix/customer-money-position": false,
+      "fix/checkout-credit-intent": false,
+      "fix/customer-error-ui": false,
+      "fix/checkout-multiple-outgoing-crates": false,
+      "rehearsal/home-attention-unavailable": false,
+      "fix/checkout-bare-crate-picker": false,
+      "test/signed-pos-receipt-pairs": false,
+      "feat/five-naira-checkout-rounding": false,
+      "test/five-naira-cutover-recovery": false,
+      "fix/customer-known-gross-debt": false,
+      "cipher/depotflow-sentry-server-dec25": false,
+      "fix/node-only-monitoring-import": false,
+      "cipher/depotflow-sentry-backpressure-dec25": false,
+      "fix/sale-review-outstanding-today": false,
+      "feat/checkout-extra-empties-integration": false,
+      "cipher/carry-crate-ordinary-payments": false,
+      "cipher/carry-crate-upgrade-rehearsal": false,
+      "cipher/custom-sale-deposit": false,
+      "cipher/combined-carry-deposit": false,
+      "fix/ordinary-return-retry-loop": false,
+      "fix/tiger-nb20-purchase-only": false,
+      "fix/paused-sale-pricing-preview": false,
+      "fix/checkout-pricing-unit-clarity": false,
+      "fix/customer-opening-recovery": false,
+      "fix/checkout-empties-accessibility": false,
+      "sage/invited-depot-reviewed-activation": false
+    }
+  }
+}

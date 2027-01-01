@@ -26,6 +26,7 @@ update private.business_opening_readiness_gate set enabled=true;
 select set_config('test.zero',(select id::text from public.product_catalogue where name='Budweiser' and manufacturer is null),true);
 select set_config('test.uncounted',(select id::text from public.product_catalogue where name='33' and manufacturer='NB'),true);
 select set_config('test.gold',(select id::text from public.product_catalogue where name='Goldberg' and manufacturer='NB'),true);
+select set_config('test.amstel_can',(select id::text from public.product_catalogue where name='Amstel Can' and manufacturer='NB'),true);
 set local role authenticated;
 do $two_owners$
 declare
@@ -35,7 +36,8 @@ declare
  z constant uuid:=current_setting('test.zero')::uuid;
  uncounted constant uuid:=current_setting('test.uncounted')::uuid;
  login constant text:='ab980000-0000-4000-8000-00000000000';
- d uuid; sel uuid; review jsonb; posted jsonb; v_patch jsonb; v_revision uuid; n integer;
+ carton constant uuid:=current_setting('test.amstel_can')::uuid;
+ d uuid; mixed uuid; sel uuid; review jsonb; posted jsonb; v_patch jsonb; v_revision uuid; n integer;
 begin
  for n in 1..2 loop
   d:=case n when 1 then a else b end;
@@ -70,6 +72,25 @@ begin
   review:=public.owner_starting_stock(d);
   if not review @> '{"state":"ready","count":1,"deferredCount":1}' or
     (review#>>'{items,0,id}') is distinct from gold::text then raise exception 'Checked zero or wrong SKU in review: %',review; end if;
+  -- Record the current mixed-assortment limitation in the disposable fixture.
+  -- A positive carton must not be silently omitted, treated as returnable, or
+  -- overwritten. Replace this assertion with mixed posting once it is supported.
+  begin
+   mixed:=(public.save_depot_opening_drink_selection(d,sel,array[gold,z,carton])->>'revision')::uuid;
+   perform public.save_depot_bulk_drink_counts(d,jsonb_build_array(jsonb_build_object(
+    'id',carton,'full',1,'loose',6,'packKind','carton_cans','packSize',24)));
+   posted:=public.save_depot_opening_price_drafts(d,mixed,jsonb_build_array(jsonb_build_object(
+    'id',carton,'revision',null,'kind','carton_cans','units',24,'cost',6000,'selling',8000,'loose',400)));
+   if not coalesce(posted->'rows' @> jsonb_build_array(jsonb_build_object(
+      'id',carton,'kind','carton_cans','units',24,'selling',8000,'needsReview',false)),false)
+     then raise exception 'Expected a saved, verified carton price draft'; end if;
+   if public.owner_starting_stock(d)->>'state' is distinct from 'blocked' then
+     raise exception 'Mixed positive carton must not be silently omitted'; end if;
+   if not coalesce(public.read_depot_bulk_drink_counts(d) @> jsonb_build_array(jsonb_build_object(
+      'catalogueId',carton,'fullCrates',1,'looseBottles',6,'countPackKind','carton_cans')),false)
+     then raise exception 'Blocked posting did not preserve the exact carton count'; end if;
+   raise exception using errcode='PT232',message='Discard mixed carton scenario';
+  exception when sqlstate 'PT232' then null; end;
   -- A formerly checked-zero draft that becomes positive must never be
   -- silently omitted, even if an older tab holds a valid prior review.
   begin

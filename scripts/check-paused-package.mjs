@@ -14,6 +14,9 @@ try {
 await go("supabase/tests/bootstrap.sql");
 await go("supabase/tests/fixtures/bootstrap_storage_for_history.sql");
 for(const file of fs.readdirSync("supabase/migrations").filter(f=>f.endsWith(".sql")).sort()){
+ // The purchase migration follows these pinned release candidates in deployment.
+ // It has independent disposable stock and pricing acceptance coverage.
+ if(file==="20261210133000_stock_deliveries_with_cost.sql") continue;
  if(file.startsWith("20261030100000")) await go("supabase/tests/fixtures/tenant_client_maintenance_acl_before.sql");
  if(file.startsWith("20261018112000")) await db.exec("alter table auth.users owner to supabase_auth_admin; grant usage on schema auth to supabase_auth_admin");
  if(file.startsWith("20261018124000")) await db.exec("update private.legacy_creation_cutover_gate set authorized=true,authorized_at=now() where singleton; begin; set local depotflow.legacy_creation_cutover_attempt='confirmed'");
@@ -56,6 +59,83 @@ const verification=await db.query(`select
  not has_function_privilege('anon','public.depot_original_checkout_access(uuid)','execute') as anonymous_denied,
  has_function_privilege('authenticated','public.depot_original_checkout_access(uuid)','execute') as owner_endpoint`);
 if(!Object.values(verification.rows[0]).every(v=>v===true)) throw new Error("Release did not preserve pause and access boundaries");
+// Exercise the separately approved follow-on on top of the exact historic
+// bundle. Do not add these files to the emitted, checksum-pinned bundle.
+await go("docs/release-evidence/candidate-owner-depot-crate-selling-prices.sql");
+await go("supabase/tests/business-browser/verify_owner_crate_selling_prices.sql");
+const bottlePrices=fs.readFileSync("docs/release-evidence/candidate-owner-depot-bottle-selling-prices.sql","utf8");
+if (!/\nrollback;\s*$/.test(bottlePrices)) throw new Error("Bottle price proof must retain its rollback boundary");
+await db.exec(bottlePrices.replace(/\nrollback;\s*$/,"\ncommit;"));
+await go("supabase/tests/business-browser/verify_owner_bottle_selling_prices.sql");
+const postPrice=await db.query("select (select not enabled and business_id is null from private.full_checkout_pilot where singleton) and (select not enabled from private.business_sales_gate where singleton) and (select not enabled from private.business_customer_payment_gate where singleton) as still_paused");
+if(postPrice.rows[0]?.still_paused!==true) throw new Error("Price setup changed paused checkout gates");
+console.log("PASS: owner crate and bottle price fixtures compose with the checksum-pinned paused checkout package.");
+if (process.env.DEPOTFLOW_VERIFY_EMPTY_INTAKE === "1") {
+  await go("docs/release-evidence/candidate-customer-empty-intake.sql");
+  await go("docs/release-evidence/candidate-fix-empty-intake-grouping.sql");
+  const intakeFixture="supabase/tests/business-browser/verify_customer_empty_intake.sql";
+  if (!/\nrollback;\s*$/.test(fs.readFileSync(intakeFixture,"utf8"))) throw new Error("Return intake fixture must roll back");
+  await go(intakeFixture);
+  // Prove the already released owner price guard still works after intake is installed.
+  await go("supabase/tests/business-browser/verify_owner_crate_selling_prices.sql");
+  console.log("PASS: scoped atomic bottle repayment, audited full sets, and retry protection.");
+}
+if (process.env.DEPOTFLOW_VERIFY_BREWERY_SURPLUS === "1") {
+  if (process.env.DEPOTFLOW_VERIFY_EMPTY_INTAKE !== "1") throw new Error("Surplus stock requires receipt intake");
+  await go("docs/release-evidence/candidate-brewery-surplus-empty-stock.sql");
+  const fixture="supabase/tests/business-browser/verify_brewery_surplus_empty_stock.sql";
+  if (!/\nrollback;\s*$/.test(fs.readFileSync(fixture,"utf8"))) throw new Error("Surplus fixture must roll back");
+  await go(fixture);
+  console.log("PASS: idempotent, owner-scoped brewery stock postings leave physical SKU counts unchanged.");
+}
+if (process.env.DEPOTFLOW_VERIFY_EMPTY_AGREEMENT === "1") {
+  if (process.env.DEPOTFLOW_VERIFY_EMPTY_INTAKE !== "1" || process.env.DEPOTFLOW_VERIFY_BREWERY_SURPLUS !== "1") throw new Error("Agreement release replay needs the intake and surplus release fixtures");
+  await go("docs/release-evidence/candidate-owner-agreed-empty-settlement.sql");
+  await go("docs/release-evidence/candidate-linked-empty-pickup-settlement.sql");
+  await go("docs/release-evidence/candidate-customer-balance-history.sql");
+  await go("docs/release-evidence/candidate-walk-in-sale.sql");
+  await go("docs/release-evidence/candidate-walk-in-customer-link.sql");
+  await go("docs/release-evidence/candidate-owner-depot-records-index.sql");
+  const fixture="supabase/tests/business-browser/verify_owner_agreed_empty_settlement.sql";
+  if (!/\nrollback;\s*$/.test(fs.readFileSync(fixture,"utf8"))) throw new Error("Agreement fixture must roll back");
+  await go(fixture);
+  // Reuse the deposit calculation without installing the separate V2 return
+  // writers in this disposable checkout fixture.
+  const protection = fs.readFileSync("validation/empties-settlement/candidate-protect-deposit-backed-empties.sql","utf8");
+  const guard = protection.split("\ndo $protect$");
+  if (guard.length !== 2 || !/\nrollback;\s*$/.test(protection) ||
+      !/\nbegin;\ncreate function private\.deposit_reserved_empty_units\(/.test(guard[0]) ||
+      !/from public,anon,authenticated,service_role;\s*$/.test(guard[0])) {
+    throw new Error("Review the changed deposit reservation fixture before composing checkout");
+  }
+  await db.exec(guard[0] + "\ncommit;");
+  await go("docs/release-evidence/candidate-checkout-older-empty-balances.sql");
+  await go("docs/release-evidence/candidate-lock-checkout-older-empty-credits.sql");
+  await go("docs/release-evidence/candidate-checkout-extra-empty-receipt-lines.sql");
+  await go("docs/release-evidence/candidate-checkout-older-empty-credit-intents.sql");
+  await go("docs/release-evidence/candidate-apply-checkout-older-empty-credits.sql");
+  await go("docs/release-evidence/candidate-attach-checkout-older-empty-credit-receipt.sql");
+  await go("docs/release-evidence/candidate-checkout-extra-empty-request-inputs.sql");
+  await go("docs/release-evidence/candidate-attach-checkout-held-empty-receipt.sql");
+  await go("docs/release-evidence/candidate-checkout-extra-empties-rpc.sql");
+  const extrasFixture="supabase/tests/business-browser/verify_checkout_older_empty_balances.sql";
+  if (!/\nrollback;\s*$/.test(fs.readFileSync(extrasFixture,"utf8"))) throw new Error("Checkout quote fixture must roll back");
+  await go(extrasFixture);
+  console.log("PASS: #404 extra-empties SQL candidates and older-empty balance checks passed.");
+  const e2eFixture="supabase/tests/business-browser/verify_checkout_extra_empties_e2e.sql";
+  if (!/\nrollback;\s*$/.test(fs.readFileSync(e2eFixture,"utf8"))) throw new Error("Extra-empties E2E fixture must roll back");
+  await go(e2eFixture);
+  console.log("PASS: complete Castle Lite checkout via public RPC wrapper (2 Goldberg held, 1 NB crate credited, lost response recovered, retry idempotent, paused recovery works).");
+  await go("supabase/tests/business-browser/verify_brewery_surplus_empty_stock.sql");
+  console.log("PASS: agreed settlement and surplus stock compose without cross-depot or duplicate writes.");
+  const {verifyOrdinaryReturnConflict} = await import("./verify-ordinary-return-conflict.mjs");
+  await verifyOrdinaryReturnConflict(db,go,protection);
+}
+if (process.env.DEPOTFLOW_VERIFY_CARRY_ORDINARY === "1") {
+  for (const file of ["atomic-candidate.sql","signed-guard-fixture.sql","owner-entry.sql","ordinary-payment-real-writer.sql"])
+    await go("validation/multi_bare_crate_checkout/"+file);
+  console.log("PASS: ordinary carry-crate checkout through the real disposable sales writer.");
+}
 if(process.env.GITHUB_ACTIONS==="true" && process.env.RUNNER_TEMP) {
  const output=path.join(process.env.RUNNER_TEMP,"depotflow-original-paused-evidence");
  fs.mkdirSync(output,{recursive:true});

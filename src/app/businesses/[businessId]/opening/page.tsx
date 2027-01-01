@@ -4,7 +4,7 @@ import { depotLaunchProgress } from "@/domain/depot-launch-progress";
 import { OwnerStartingStockCard } from "@/components/owner-starting-stock-card";
 import { parseOwnerStartingStock } from "@/domain/owner-starting-stock";
 import { DepotDraftReview } from "@/components/depot-draft-review";
-import { depotDraftProgress, depotDraftReview } from "@/domain/depot-draft-review";
+import { depotDraftProgress, depotDraftReview, savedNonCrateStock } from "@/domain/depot-draft-review";
 import { parseBulkDrinkCounts } from "@/domain/depot-bulk-counts";
 import { parseSharedDrinkSelection } from "@/domain/depot-drink-draft";
 import { parseOpeningPriceDrafts } from "@/domain/depot-opening-prices";
@@ -93,7 +93,8 @@ export default async function BusinessOpeningReviewPage({
     }
     return <DepotDraftReview base={`/businesses/${matched.business_id}`} name={matched.business_name}
       draft={draft} progress={progress}
-      startingStock={launch && draft ? <OwnerStartingStockCard businessId={businessId} launch={launch} /> : null}
+      startingStock={launch && draft ? <OwnerStartingStockCard businessId={businessId} launch={launch}
+        savedPacks={launch.state === "blocked" ? savedNonCrateStock(draft) : undefined} /> : null}
       replacingStockLink={launch?.state === "ready"} />;
   }
 

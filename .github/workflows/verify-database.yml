@@ -365,6 +365,10 @@ jobs:
           grant execute on function public.create_crate_type(uuid,text,text,numeric,text) to authenticated;
           grant execute on function private.create_crate_type(uuid,text,text,numeric,text) to authenticated;
           SQL
+          # Later-payment feature is released as a separate, opt-in SQL candidate.
+          # Apply it only to this disposable test database, not the pinned historical replays.
+          psql -h /tmp -p 55439 -d postgres -X -v ON_ERROR_STOP=1 \
+            -f docs/release-evidence/candidate-depot-sale-payment-allocations.sql
           for f in supabase/tests/*.sql; do
             case "$f" in
               */customer_archiving.sql|*/customer_payments.sql|*/empties_rules.sql|*/sale_partial_pricing.sql|*/record_sale_v2_empties.sql|*/legacy_creation_pre_cutover_compat.sql|*/tenant_product_write_policy_scope.sql) continue ;;
@@ -782,9 +786,9 @@ jobs:
             echo "::error::Release guard unexpectedly accepted unapplied migrations"
             exit 1
           fi
-          grep -Fq "Unreviewed migrations newer than the live production tip: ['20261203012324_tenant_sale_uncertain_recovery.sql', '20261205085000_shared_crate_catalogue.sql', '20261205092000_exact_loose_opening_counts.sql', '20261205142500_count_before_price.sql', '20261205144500_bulk_opening_drink_counts.sql', '20261205153000_opening_count_pack_sizes.sql', '20261205154000_edit_opening_drink_counts.sql', '20261205162000_opening_brewery_empty_crates.sql', '20261205173500_detailed_opening_returns.sql', '20261205175500_shared_opening_drink_selection.sql', '20261205194500_add_nb_opening_return_crates.sql', '20261205195500_add_amstel_opening_return_crate.sql', '20261205201500_depot_opening_price_drafts.sql']" "$work/release-guard.log"
+          grep -Fq "Unreviewed migrations newer than the live production tip: ['20261203012324_tenant_sale_uncertain_recovery.sql', '20261205085000_shared_crate_catalogue.sql', '20261205092000_exact_loose_opening_counts.sql', '20261205142500_count_before_price.sql', '20261205144500_bulk_opening_drink_counts.sql', '20261205153000_opening_count_pack_sizes.sql', '20261205154000_edit_opening_drink_counts.sql', '20261205162000_opening_brewery_empty_crates.sql', '20261205173500_detailed_opening_returns.sql', '20261205175500_shared_opening_drink_selection.sql', '20261205194500_add_nb_opening_return_crates.sql', '20261205195500_add_amstel_opening_return_crate.sql', '20261205201500_depot_opening_price_drafts.sql', '20261210133000_stock_deliveries_with_cost.sql']" "$work/release-guard.log"
           python3 scripts/validate-m2-current-operations-release.py \
-            --rehearse-unapplied-checkout --rehearse-unapplied-exact-loose-opening --rehearse-unapplied-count-before-price --rehearse-unapplied-bulk-opening
+            --rehearse-unapplied-checkout --rehearse-unapplied-exact-loose-opening --rehearse-unapplied-count-before-price --rehearse-unapplied-bulk-opening --acknowledge-isolated-purchase
           createdb -h /tmp -p 55439 -T "$db" depotflow_current_132_replay
           current_phase_a_passed=0
           for current_sql in "${staged[@]}"; do

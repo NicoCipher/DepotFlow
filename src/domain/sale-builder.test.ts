@@ -383,6 +383,8 @@ test("early sale preference applies to new drinks only and survives parked draft
   assert.equal(modeForSaleDrink(retailDraft, undefined), "retail");
   assert.equal(modeForSaleDrink(retailDraft, q(1)), "wholesale");
   assert.equal(modeForSaleDrink(retailDraft, q(0, 0, 6)), "retail");
+  assert.equal(modeForSaleDrink(retailDraft, q(0, 0, 6), "wholesale"), "wholesale");
+  assert.equal(modeForSaleDrink(emptySaleDraft, q(0, 0, 6), "retail"), "retail");
   assert.equal(modeForSaleDrink({ ...retailDraft, preferredSellingMode: "wholesale" }, undefined), "wholesale");
   const resumed = readSaleDraft(JSON.stringify({ ...retailDraft, step: "drinks" }));
   assert.equal(resumed.preferredSellingMode, "retail");
@@ -528,4 +530,14 @@ test("multi-method drafts restore selected POS methods and invalidate confirmed 
   assert.deepEqual(switchedCustomer.multiMethods,[]);
   assert.deepEqual(switchedCustomer.multiReceived,{ cash:"0", transfer:"0", pos:"0" });
   assert.deepEqual(switchedCustomer.multiOldDebt,{ cash:"0", transfer:"0", pos:"0" });
+});
+
+test("paused sale preserves a deposit agreement, and switching customer clears it",()=>{
+ const agreement={pricing:"custom",refundPolicy:"per-piece",customAmount:5100} as const;
+ const draft={...emptySaleDraft,customerId:"customer-a",depositAgreement:agreement};
+ assert.deepEqual(readSaleDraft(JSON.stringify(draft)).depositAgreement,agreement);
+ assert.equal(readSaleDraft(JSON.stringify({...draft,depositAgreement:{...agreement,extra:true}})).depositAgreement,null);
+ assert.equal(changeSaleCustomer(draft,"customer-b").depositAgreement,undefined);
+ assert.equal(hasCustomerBoundSaleWork(draft),true);
+ assert.notEqual(saleSaveConfirmationKey(draft,0,1000),saleSaveConfirmationKey({...draft,depositAgreement:{...agreement,refundPolicy:"complete-set"}},0,1000));
 });

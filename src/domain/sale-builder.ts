@@ -1,8 +1,15 @@
+import { readSaleDepositAgreement, type SaleDepositAgreement } from "./sale-deposit-quote.ts";
+import type { BareCrateReceiptLine } from "./depot-bare-crate-recovery.ts";
+import { readCarryDepositProof, type CarryDepositProof } from "./checkout-deposit.ts";
+import { readDraftExtraEmpties, type CheckoutExtraEmptyDecision } from "./checkout-extra-empties-draft.ts";
+import { isUuid } from "./ids.ts";
 import { formatQuantity, toBottles, validateStock } from "./quantity.ts";
 import { normalizePhone } from "./customers.ts";
 import { formatNaira } from "./products.ts";
 import { emptyMultiAmounts, paymentMethods, type MultiMethodAmounts } from "./multi-tenders.ts";
 import type { SaleTenderMethod } from "./sale-tenders.ts";
+import { readConfirmedIssuedCrate, type ConfirmedIssuedCrate } from "./depot-issued-crate-checkout.ts";
+import { acceptedSaleSellingMode, type SaleSellingMode } from "./sale-pricing-choice.ts";
 export type SaleProduct = {
   id: string;
   name: string;
@@ -24,7 +31,7 @@ export type SaleProduct = {
   bottles_returnable: boolean;
   bottle_type: string | null;
 };
-export function saleProductSetupIssue(product: SaleProduct): string | null {
+export function saleProductSetupIssue(product: Pick<SaleProduct, "crate_type" | "bottles_per_crate" | "bottles_returnable" | "bottle_type">): string | null {
   if (
     !product.crate_type ||
     product.crate_type.is_legacy ||
@@ -80,6 +87,8 @@ export type SaleQuantity = {
 export type DraftLine = {
   productId: string;
   quantity: SaleQuantity;
+  priceMode?: "wholesale" | "retail";
+  confirmedPriceMode?: "wholesale" | "retail";
   priceSnapshot?: string;
   crateSizeSnapshot?: number;
   reviewExpected?: {
@@ -227,9 +236,10 @@ export function putSaleLine(
   lines: DraftLine[],
   line: DraftLine,
   product: SaleProduct,
+  validate: typeof priceQuantity=priceQuantity,
 ): DraftLine[] {
   if (line.productId !== product.id) throw new Error("Choose a drink.");
-  priceQuantity(product, line.quantity);
+  validate(product, line.quantity);
   line = {
     ...line,
     priceSnapshot: salePriceSnapshot(product, line.quantity),
@@ -269,6 +279,16 @@ export function saleQuantityLabel(q: SaleQuantity) {
     parts.push(`${q.bottles} ${q.bottles === 1 ? "bottle" : "bottles"}`);
   return parts.join(" + ");
 }
+/** Unfinished-sale display only: show the units selected for pricing, not
+ * just their equivalent loose count. The saved receipt label is unchanged. */
+export function salePriceUnitLabel(q: SaleQuantity) {
+  const eighth = q.eighths;
+  if (!eighth) return saleQuantityLabel(q);
+  if (q.fraction || ![1, 3, 5, 7].includes(eighth)) return "Check quantity";
+  const mark = {1:"⅛",3:"⅜",5:"⅝",7:"⅞"}[eighth];
+  return [`${q.crates || ""}${mark} ${q.crates ? "crates" : "crate"}`,
+    q.bottles ? `${q.bottles} ${q.bottles === 1 ? "bottle" : "bottles"}` : ""].filter(Boolean).join(" + ");
+}
 /** Stale customer-required feedback must not contradict a currently selected customer.
  * Other checkout errors remain visible until the operator corrects them.
  */
@@ -285,6 +305,13 @@ export function matchesSaleCustomer(customer: SaleCustomer, query: string) {
 }
 export type SaleDraft = {
   customerId: string;
+  depositAgreement?: SaleDepositAgreement | null;
+  optionalDepositKey?: string | null;
+  oweEmptiesKey?: string | null;
+  issuedCrate?: ConfirmedIssuedCrate | null;
+  bareCrates?: BareCrateReceiptLine[] | null;
+  confirmedCarryDeposit?: CarryDepositProof | null;
+  extraEmpties?: CheckoutExtraEmptyDecision[] | null;
   lines: DraftLine[];
   step:
     | "customer"
@@ -312,6 +339,7 @@ export type SaleDraft = {
     decisions?: { productId: string; kind: "crate" | "bottle"; returnedType: string; quantity: string; decision: "accept" | "hold" }[];
     mode: "exact" | "actual";
     confirmedAllReturned?: string | null;
+    nothingReturned?: true;
     cratesTaken: Record<string, string>;
     returnedCrates: Record<string, string>;
     returnedBottles: Record<string, string>;
@@ -320,6 +348,9 @@ export type SaleDraft = {
   sellingMode?: "wholesale" | "retail";
   /** Default for the next drink, not a rewrite of items already in this sale. */
   preferredSellingMode?: "wholesale" | "retail";
+  /** Explicit confirmation; never inferred from old wholesale defaults. */
+  salePricingChoice?: SaleSellingMode;
+  editingPricingChoice?: SaleSellingMode;
   crates: string;
   fraction: 0 | 1 | 2 | 3;
   eighths?: 0 | 1 | 3 | 5 | 7;
@@ -327,10 +358,15 @@ export type SaleDraft = {
   customerQuery: string;
   productQuery: string;
 };
+/** The location depends on drink quantities, not whether a crate was selected.
+ * Adding the first separate crate to a whole-crate sale must not hide its picker. */
+export function carryCratePickerStep(ordinaryAvailable: boolean, hasLooseDrinks: boolean): "empties" | "payment" {
+  return ordinaryAvailable && hasLooseDrinks ? "empties" : "payment";
+}
 /** Only customer-bound decisions require an extra confirmation when switching accounts. */
 export function hasCustomerBoundSaleWork(draft: SaleDraft): boolean {
   const empties = draft.emptiesV2;
-  return draft.lines.length > 0 ||
+  return draft.depositAgreement !== undefined || draft.optionalDepositKey !== undefined || draft.oweEmptiesKey !== undefined || draft.issuedCrate !== undefined || draft.bareCrates !== undefined || draft.extraEmpties !== undefined || draft.lines.length > 0 ||
     Number(draft.paid) > 0 || Number(draft.oldDebtPaid) > 0 ||
     Boolean(draft.paymentMethod) ||
     (draft.paymentMode !== "single") ||
@@ -351,6 +387,12 @@ export function changeSaleCustomer(draft: SaleDraft, customerId: string): Partia
   if (draft.customerId === customerId) return { customerId, step: "drinks" };
   return {
     customerId,
+    depositAgreement: undefined,
+    confirmedCarryDeposit: undefined,
+    optionalDepositKey: undefined,
+    oweEmptiesKey: undefined,
+    issuedCrate: undefined,
+    extraEmpties: undefined,
     step: "drinks",
     paid: "0",
     oldDebtPaid: "0",
@@ -363,6 +405,7 @@ export function changeSaleCustomer(draft: SaleDraft, customerId: string): Partia
     emptiesV2: {
       ...draft.emptiesV2,
       mode: "exact",
+      nothingReturned: undefined,
       confirmedAllReturned: null,
       decisions: [],
       returnedCrates: {},
@@ -372,8 +415,11 @@ export function changeSaleCustomer(draft: SaleDraft, customerId: string): Partia
   };
 }
 
-/** Existing quantities retain their own price basis. New drinks follow the sale preference. */
-export function modeForSaleDrink(draft: SaleDraft, existing: SaleQuantity | undefined): "retail" | "wholesale" {
+/** A saved selling mode wins; infer from quantity only for older lines. */
+export function modeForSaleDrink(
+  draft: SaleDraft, existing: SaleQuantity | undefined, savedMode?: DraftLine["priceMode"],
+): "retail" | "wholesale" {
+  if (existing && savedMode) return savedMode;
   if (!existing) return draft.preferredSellingMode === "retail" ? "retail" : "wholesale";
   return existing.crates === 0 && existing.fraction === 0 && !existing.eighths && existing.bottles > 0
     ? "retail"
@@ -383,7 +429,7 @@ export function modeForSaleDrink(draft: SaleDraft, existing: SaleQuantity | unde
 /** A review confirmation is valid only for the exact contents and checked debt. */
 export function saleSaveConfirmationKey(draft: SaleDraft, currentOldDebt: number | null, reviewedAmount: number | undefined): string {
   return JSON.stringify([
-    draft.customerId, draft.lines, draft.emptiesV2,
+    draft.customerId, draft.lines, draft.emptiesV2, draft.depositAgreement, draft.optionalDepositKey, draft.oweEmptiesKey, draft.issuedCrate, draft.bareCrates, draft.extraEmpties,
     draft.paid, draft.oldDebtPaid, draft.paymentMethod,
     draft.paymentMode, draft.splitCash, draft.splitTransfer, draft.splitCashToSale,
     draft.multiMethods, draft.multiReceived, draft.multiOldDebt,
@@ -425,6 +471,28 @@ export const emptySaleDraft: SaleDraft = {
   customerQuery: "",
   productQuery: "",
 };
+/** Preserve a malformed selection as a blocking marker rather than treating
+ * the draft as an ordinary sale. Only explicit removal can clear it. */
+export function readDraftBareCrates(raw: unknown): BareCrateReceiptLine[] | null {
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > 30) return null;
+  const rows: BareCrateReceiptLine[]=[];
+  const seen=new Set<string>();
+  for (const row of raw) {
+    if (!row || typeof row!=="object" || Array.isArray(row) || Object.keys(row).length!==5 ||
+        typeof row.crateTypeId!=="string" || !isUuid(row.crateTypeId) ||
+        typeof row.family!=="string" || !row.family.trim() || row.family.length>80 ||
+        !Number.isSafeInteger(row.pocketCount) || row.pocketCount<1 || row.pocketCount>120 ||
+        !Number.isSafeInteger(row.quantity) || row.quantity<1 || row.quantity>100 ||
+        !Number.isSafeInteger(row.observedAvailable) || row.observedAvailable<row.quantity ||
+        row.observedAvailable>2147483647) return null;
+    const crateTypeId=row.crateTypeId.toLowerCase();
+    if (seen.has(crateTypeId)) return null;
+    seen.add(crateTypeId);
+    rows.push({crateTypeId,family:row.family,pocketCount:row.pocketCount,quantity:row.quantity,observedAvailable:row.observedAvailable});
+  }
+  return rows.sort((a,b)=>a.crateTypeId<b.crateTypeId?-1:a.crateTypeId>b.crateTypeId?1:0);
+}
+
 export function readSaleDraft(raw: string | null): SaleDraft {
   try {
     const d = JSON.parse(raw ?? "null");
@@ -500,9 +568,28 @@ export function readSaleDraft(raw: string | null): SaleDraft {
     const legacyNeedsReentry = !hasV2Empties && d.allEmpties === false;
     const unconfirmedExact = !legacyNeedsReentry && rawEmpties.mode !== "actual" &&
       (typeof rawEmpties.confirmedAllReturned !== "string" || !rawEmpties.confirmedAllReturned);
+    const {salePricingChoice: rawSalePricing, editingPricingChoice: rawEditingPricing,
+      depositAgreement: rawDepositAgreement, optionalDepositKey: rawOptionalDeposit, oweEmptiesKey: rawOweEmpties, issuedCrate: rawIssuedCrate, bareCrates: rawBareCrates, confirmedCarryDeposit: rawCarryDeposit, extraEmpties: rawExtraEmpties, ...storedDraft} = d;
+    // If a held deposit choice is damaged, preserve the need to recheck it.
+    const readChoiceKey=(raw:unknown)=>raw===undefined ? undefined :
+      typeof raw==="string" && raw.length>0 && raw.length<=20000 ? raw : null;
+    const optionalDepositKey=readChoiceKey(rawOptionalDeposit);
+    const oweEmptiesKey=readChoiceKey(rawOweEmpties);
+    const extraEmpties=readDraftExtraEmpties(rawExtraEmpties);
+    const salePricingChoice = acceptedSaleSellingMode(rawSalePricing);
+    const editingPricingChoice = acceptedSaleSellingMode(rawEditingPricing);
     return {
       ...emptySaleDraft,
-      ...d,
+      ...storedDraft,
+      ...(rawDepositAgreement !== undefined ? {depositAgreement:readSaleDepositAgreement(rawDepositAgreement)} : {}),
+      ...(optionalDepositKey !== undefined ? { optionalDepositKey } : {}),
+      ...(oweEmptiesKey !== undefined ? { oweEmptiesKey } : {}),
+      ...(rawIssuedCrate !== undefined ? { issuedCrate:readConfirmedIssuedCrate(rawIssuedCrate) } : {}),
+      ...(rawBareCrates !== undefined ? { bareCrates:readDraftBareCrates(rawBareCrates) } : {}),
+      ...(rawCarryDeposit !== undefined ? {confirmedCarryDeposit:readCarryDepositProof(rawCarryDeposit)} : {}),
+      ...(extraEmpties !== undefined ? { extraEmpties } : {}),
+      ...(salePricingChoice ? {salePricingChoice} : {}),
+      ...(editingPricingChoice ? {editingPricingChoice} : {}),
       step:
         (legacyNeedsReentry || unconfirmedExact) && (d.step === "payment" || d.step === "review")
           ? "empties"
@@ -535,6 +622,7 @@ export function readSaleDraft(raw: string | null): SaleDraft {
             : legacyNeedsReentry
               ? "actual"
               : "exact",
+        ...(rawEmpties.mode === "actual" && rawEmpties.nothingReturned === true ? { nothingReturned: true } : {}),
         decisions: Array.isArray(rawEmpties.decisions) && rawEmpties.decisions.length <= 1000 && rawEmpties.decisions.every((entry: unknown) => {
           if (!entry || typeof entry !== "object") return false;
           const row = entry as Record<string, unknown>;
@@ -674,7 +762,8 @@ export function quantityPriceSet(product: SaleProduct, q: SaleQuantity) {
     (!q.bottles || product.bottle_price !== null)
   );
 }
-export function revalidateSaleDraft(draft: SaleDraft, catalog: SaleCatalog) {
+export function revalidateSaleDraft(draft: SaleDraft, catalog: SaleCatalog,
+  exact?: { validate(product:SaleProduct,line:DraftLine):unknown; total():number }) {
   const warnings: string[] = [];
   if (
     draft.customerId &&
@@ -694,7 +783,10 @@ export function revalidateSaleDraft(draft: SaleDraft, catalog: SaleCatalog) {
       warnings.push(`${p.name}: ${setupIssue}`);
       continue;
     }
-    const priceChange = salePriceChangeMessage(line, p);
+    const priceChange = exact
+      ? line.priceSnapshot!==undefined&&line.priceSnapshot!==salePriceSnapshot(p,line.quantity)
+        ? `${p.name}: Price changed. Current prices are shown.` : null
+      : salePriceChangeMessage(line, p);
     if (priceChange) warnings.push(priceChange);
     if (
       line.crateSizeSnapshot !== undefined &&
@@ -704,14 +796,14 @@ export function revalidateSaleDraft(draft: SaleDraft, catalog: SaleCatalog) {
         `${p.name}: Bottles per crate changed. Check the quantity.`,
       );
     try {
-      priceQuantity(p, line.quantity);
+      if(exact) exact.validate(p,line); else priceQuantity(p, line.quantity);
     } catch (error) {
       warnings.push(`${p.name}: ${(error as Error).message}`);
     }
   }
   let total: number | undefined;
   try {
-    total = saleTotal(draft.lines, catalog.products);
+    total = exact ? exact.total() : saleTotal(draft.lines, catalog.products);
   } catch {
     /* Invalid lines must be corrected before a grand total is shown. */
   }

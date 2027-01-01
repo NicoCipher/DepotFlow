@@ -1,6 +1,7 @@
 import type { ReceiptRow } from "./deposit-return-receipts.ts";
 
-export const receiptRowKey = (row: ReceiptRow) => `${row.saleId}:${row.productId}:${row.kind}`;
+export const receiptRowKey = (row: ReceiptRow) => row.origin==="carry-crate" ?
+  `${row.saleId}:${row.componentKey}` : `${row.saleId}:${row.productId}:${row.kind}`;
 
 const whole = (s: string) => {
   const v=s.trim();
@@ -26,16 +27,22 @@ export function previewDepositReturn(row: ReceiptRow,input: ReturnCounts) {
   const bottlesStillOwed=row.bottlesStillOwed-input.bottles;
   if (cratesStillOwed<0||bottlesStillOwed<0) return null;
   let newlyComplete: number;
+  let previouslyComplete: number;
   if(row.kind==="complete-set"){
     const complete=(cratesLeft:number,bottlesLeft:number)=>Math.min(
       row.originalUnits-cratesLeft,
       Math.floor((row.originalUnits*row.pockets-bottlesLeft)/row.pockets),
     );
-    newlyComplete=complete(cratesStillOwed,bottlesStillOwed)-complete(row.cratesStillOwed,row.bottlesStillOwed);
+    previouslyComplete=complete(row.cratesStillOwed,row.bottlesStillOwed);
+    newlyComplete=complete(cratesStillOwed,bottlesStillOwed)-previouslyComplete;
   } else {
     newlyComplete=row.kind==="bare-crate"?input.crates:input.bottles;
+    previouslyComplete=row.originalUnits-(row.kind==="bare-crate"?row.cratesStillOwed:row.bottlesStillOwed);
   }
-  return {cratesStillOwed,bottlesStillOwed,additionalCredit:newlyComplete*row.unitAmount};
+  const additionalCredit=row.customAmount===undefined?newlyComplete*row.unitAmount:
+    Number((BigInt(row.customAmount)*BigInt(previouslyComplete+newlyComplete)/BigInt(row.originalUnits))
+    -(BigInt(row.customAmount)*BigInt(previouslyComplete)/BigInt(row.originalUnits)));
+  return {cratesStillOwed,bottlesStillOwed,additionalCredit};
 }
 
 export function planReturnReceiptMatches(rows: ReceiptRow[],input: ReturnCounts) {
@@ -47,7 +54,7 @@ export function planReturnReceiptMatches(rows: ReceiptRow[],input: ReturnCounts)
     // Combine only separately charged bare crates and loose bottles on the
     // same original sale and exact product. Never borrow across receipts.
     for(const crateRow of rows){
-      if(crateRow.kind!=="bare-crate"||crateRow.cratesStillOwed<input.crates) continue;
+      if(crateRow.origin==="carry-crate"||crateRow.kind!=="bare-crate"||crateRow.cratesStillOwed<input.crates) continue;
       const bottleRow=rows.find(x=>x.saleId===crateRow.saleId && x.productId===crateRow.productId &&
         x.kind==="loose-bottle" && x.bottlesStillOwed>=input.bottles);
       if(bottleRow) combined.push({key:receiptRowKey(crateRow)+"+"+receiptRowKey(bottleRow),row:crateRow,

@@ -4,7 +4,9 @@ import { notFound } from "next/navigation";
 import { CustomerIcon } from "@/components/customer-icon";
 import { SetupCustomerOpeningForm } from "@/components/setup-customer-opening-form";
 import { isUuid } from "@/domain/ids";
-import { businessDateInLagos } from "@/domain/opening-business-date";
+import { businessDateInLagos, validCapturedOpeningDate } from "@/domain/opening-business-date";
+import { readSavedOpeningEmpties } from "@/domain/saved-customer-opening";
+import { formatBusinessDate } from "@/domain/sales";
 import { loadOwnerAssortment } from "@/lib/businesses/setup";
 import { createClient } from "@/lib/supabase/server";
 
@@ -34,7 +36,7 @@ export default async function NewDepotCustomerOpeningPage({
       .eq("id", customerId).eq("business_id", businessId)
       .is("archived_at", null).maybeSingle(),
     supabase.from("customer_opening_balances")
-      .select("id,amount,deposit_amount,business_id")
+      .select("id,amount,deposit_amount,business_date,crates,bottles,business_id")
       .eq("customer_id", customerId).eq("business_id", businessId)
       .maybeSingle(),
   ]);
@@ -46,6 +48,9 @@ export default async function NewDepotCustomerOpeningPage({
     throw new Error("Could not verify this customer's opening records.");
   }
 
+  const savedCrates = readSavedOpeningEmpties(existingResponse.data?.crates, "crate");
+  const savedBottles = readSavedOpeningEmpties(existingResponse.data?.bottles, "bottle");
+  const savedDate = existingResponse.data?.business_date;
   const crates = owner.snapshot.crateTypes.map((c) => ({
     type: c.id,
     name: `${c.name} · ${c.family} · ${c.pockets} pockets`,
@@ -71,11 +76,13 @@ export default async function NewDepotCustomerOpeningPage({
         </div>
       </header>
       {existingResponse.data ? (
-        <section className="space-y-3 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4">
+        <section aria-label="Saved customer opening" className="space-y-3 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4">
           <h2 className="flex items-center gap-2 font-extrabold"><CustomerIcon name="check" className="size-5"/> Opening balances already recorded</h2>
           <p className="text-sm text-[var(--review-muted)]">
-            This customer’s opening balances are saved. Don’t create a second opening for them.
+            These are the balances recorded at setup, not what the customer owes today.
           </p>
+          {validCapturedOpeningDate(savedDate) &&
+            <p className="text-xs text-[var(--review-muted)]">Opening date: <time dateTime={savedDate}>{formatBusinessDate(savedDate)}</time></p>}
           <div className="grid gap-3 text-sm sm:grid-cols-2">
             <p>Old debt owed to depot
               <strong className="block text-lg tabular-nums">
@@ -87,6 +94,22 @@ export default async function NewDepotCustomerOpeningPage({
                 ₦{existingResponse.data.deposit_amount.toLocaleString("en-NG")}
               </strong>
             </p>
+          </div>
+          <div className="grid gap-3 border-t border-[var(--rule)] pt-3 sm:grid-cols-2">
+            {([["crate", "Crates owed at opening", savedCrates], ["bottle", "Bottles owed at opening", savedBottles]] as const)
+              .map(([kind, label, rows]) => (
+                <section key={kind} aria-label={label} className="space-y-1.5 text-sm">
+                  <h3 className="flex items-center gap-2 font-semibold"><CustomerIcon name={kind} className="size-4"/>{label}</h3>
+                  {rows === null ? <p className="text-[var(--review-muted)]">Couldn’t verify the saved entries.</p>
+                    : rows.length === 0 ? <p className="text-[var(--review-muted)]">None recorded</p>
+                    : <dl className="divide-y divide-[var(--rule)]">
+                      {rows.map(row => <div key={row.type} className="flex items-start justify-between gap-3 py-1.5">
+                        <dt className="min-w-0 break-words">{row.name}</dt>
+                        <dd className="shrink-0 font-bold tabular-nums">{row.quantity}</dd>
+                      </div>)}
+                    </dl>}
+                </section>
+              ))}
           </div>
         </section>
       ) : (
