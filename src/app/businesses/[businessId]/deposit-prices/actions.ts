@@ -44,7 +44,7 @@ export async function saveDepositPrice(businessId: string, kind: "bottle" | "cra
     p_full_crate_amount: full ?? null, p_crate_only_amount: crateOnly ?? null, p_bottle_amount: bottle ?? null,
   });
   if (error?.code === "42501") notFound();
-  if (error?.code === "40001") fail("stale");
+  if (error?.code === "PT409" || error?.code === "40001") fail("stale");
   if (error?.code === "55000") fail("packaging");
   if (error?.code === "22023") fail("invalid");
   if (error) fail("unknown");
