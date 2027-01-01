@@ -2619,7 +2619,11 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 {issuedChange&&<p className="text-sm text-emerald-950">No deposit or previous-debt payment will be recorded.</p>}
               </section>}
             </fieldset>
-            <div className="sale-sticky-actions sticky z-10 -mx-4 space-y-2 border-t border-stone-200 bg-background px-4 py-2 sm:mx-0 sm:px-0">
+            {/* Keep the mobile Review action in normal document flow. On a
+                long payment panel the sticky footer could overlap the nested
+                fieldset and Chromium could not tap the visible button.
+                Retain the sticky behavior on wider layouts. */}
+            <div className="relative z-10 -mx-4 space-y-2 border-t border-stone-200 bg-background px-4 py-2 sm:sticky sm:bottom-0 sm:mx-0 sm:px-0">
             {paymentIssue && (
               <SaleFeedback id="payment-review-help" title="Check payment before continuing" tone="warning"><p>{paymentIssue.message}</p>{extraEmptiesCombinationIssue && <button type="button" className="quiet-link mt-2" onClick={()=>update({step:"empties"})}>Edit empty returns</button>}{extraEmptiesCombinationIssue && draft.depositAgreement!==undefined && <button type="button" className="quiet-link mt-2" onClick={()=>{update({depositAgreement:undefined});setCheckedDepotDeposit(null);}}>Use normal deposit instead</button>}</SaleFeedback>
             )}

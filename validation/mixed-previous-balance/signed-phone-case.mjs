@@ -58,11 +58,13 @@ export async function checkMixedPreviousBalancePhone({env,sql,app,depot,ownerCli
     // payment form. Playwright's automatic center scroll can leave a
     // sticky footer overlapping the preceding fieldset. Do not force the
     // click or bypass the actual hit target.
+    let reviewProofIndex=0;
     const reviewPayment=async name=>{
       const button=form.getByRole("button",{name});
       await button.waitFor();
       await phone.evaluate(()=>window.scrollTo({top:document.documentElement.scrollHeight,left:0,behavior:"instant"}));
       await button.scrollIntoViewIfNeeded();
+      await captureProof(phone,button,"mixed-previous-payment-action-"+(++reviewProofIndex));
       await button.click();
     };
     const openSale=async(allReturned=true)=>{
