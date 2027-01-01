@@ -12,6 +12,7 @@ import { checkExtraEmptiesPhone } from "../validation/checkout_extra_empties/sig
 import { checkCustomDepositPhone } from "../validation/deposit-agreement/signed-phone-case.mjs";
 import { checkCombinedCarryDepositPhone } from "../validation/combined-carry-deposit/signed-phone-case.mjs";
 import { checkSignedPosPairs } from "../validation/split_tender_pos_pairs/signed-phone-case.mjs";
+import { verifyPausedPricing } from "./test-interrupted-sale-browser.mjs";
 import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
 import { verifySavedPurchaseReceiptBrowser } from "./test-saved-purchase-receipt-browser.mjs";
 import { installPausedReturnUiOverlay } from "../docs/release-evidence/paused-return-recovery/phone-overlay.mjs";
@@ -2075,6 +2076,7 @@ try{
      await checkout.getByRole("button",{name:"Add one wholesale bottle",exact:true}).click();
      await checkout.getByRole("button",{name:"Add to sale",exact:true}).click();
      await drink.getByText("₦110",{exact:true}).waitFor();
+     await verifyPausedPricing(pausedPrice,checkout);
      const latest=await read();
      const historical=structuredClone(latest.active);
      historical.pausedAt=new Date().toISOString();

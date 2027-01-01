@@ -23,6 +23,7 @@ on:
       - "supabase/tests/business-browser/verify-owner-purchase-receipt.sql"
       - "scripts/seed-full-checkout-ci.mjs"
       - "scripts/test-repeat-medium-purchase-browser.mjs"
+      - "scripts/test-interrupted-sale-browser.mjs"
       - "scripts/fixtures/verify-tiger-shared-cart-browser.mjs"
       - "docs/release-evidence/candidate-tiger-purchase-identity.sql"
       - "supabase/tests/business-browser/seed_tiger_shared_cart_browser.sql"
@@ -170,3 +171,11 @@ jobs:
         if: always()
         working-directory: ${{ runner.temp }}/depotflow-business-e2e
         run: npx --yes supabase@2.119.0 stop --no-backup || true
+      - name: Preserve synthetic paused pricing screenshot
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: depotflow-paused-price-proof
+          path: ${{ runner.temp }}/depotflow-paused-pricing-proof/*.png
+          retention-days: 1
+          if-no-files-found: error
