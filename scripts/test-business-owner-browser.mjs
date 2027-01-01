@@ -749,8 +749,10 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await page.getByLabel(/Source or note/).fill("Previous notebook balance");
   await page.getByLabel(/I checked these previous balances/).check();
   const openingForm=page.locator("form").filter({has:page.getByRole("button",{name:"Confirm opening balances",exact:true})});
-  const originalRequest=await openingForm.locator('input[name="request_id"]').inputValue();
-  const originalDate=await openingForm.locator('input[name="business_date"]').inputValue();
+  const originalRequest=await openingForm.getAttribute("data-opening-request-id");
+  const originalDate=await openingForm.getAttribute("data-opening-business-date");
+  assert.match(originalRequest,/^[a-f0-9-]{36}$/);
+  assert.match(originalDate,/^\d{4}-\d{2}-\d{2}$/);
   const crateChoice=await page.getByLabel("Choose empty crates type",{exact:true}).inputValue();
   const bottleChoice=await page.getByLabel("Choose empty bottles type",{exact:true}).inputValue();
   // Above the integer limit: browser permits entering it, server rejects it
@@ -766,8 +768,8 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   assert.equal(await page.getByLabel("Choose empty bottles type",{exact:true}).inputValue(),bottleChoice);
   assert.equal(await page.locator("#owed-bottle-quantity-0").inputValue(),"7");
   assert.equal(await page.getByLabel(/I checked these previous balances/).isChecked(),true);
-  assert.equal(await openingForm.locator('input[name="request_id"]').inputValue(),originalRequest);
-  assert.equal(await openingForm.locator('input[name="business_date"]').inputValue(),originalDate);
+  assert.equal(await openingForm.getAttribute("data-opening-request-id"),originalRequest);
+  assert.equal(await openingForm.getAttribute("data-opening-business-date"),originalDate);
   assert.equal(sql(`select count(*) from public.customer_opening_balances o join public.customers c on c.id=o.customer_id where o.business_id='${businessId}' and c.name='E2E opening customer'`),"0");
   await page.getByLabel("Customer owes depot").fill("1200");
   // Race two genuine tabs on the same synthetic customer without changing

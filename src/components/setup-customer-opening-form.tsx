@@ -93,8 +93,8 @@ export function SetupCustomerOpeningForm({
   const [note, setNote] = useState("");
   const [state, action, pending] = useActionState(
     (previous: CustomerOpeningState, submitted: FormData) => {
-      // A form reset must not change the original request or its exact date.
-      // Restore these from this draft before calling the existing server action.
+      // These draft values are not resettable form inputs. Always submit the
+      // captured identity, date and exact empties to the existing server action.
       submitted.set("business_id", businessId);
       submitted.set("customer_id", customerId);
       submitted.set("request_id", originalRequestId);
@@ -109,18 +109,9 @@ export function SetupCustomerOpeningForm({
   const missingTypes=crates.length===0||bottleTypes.length===0;
   const card="space-y-3 rounded-2xl border border-[var(--rule)] bg-[var(--surface-soft)] p-4 sm:p-5";
   return (
-    <form action={action} className="space-y-4">
-      <input type="hidden" name="business_id" defaultValue={businessId} />
-      <input type="hidden" name="customer_id" defaultValue={customerId} />
-      <input type="hidden" name="request_id" defaultValue={originalRequestId} />
-      <input type="hidden" name="business_date" defaultValue={originalBusinessDate} />
-      <input type="hidden" name="crates"
-        value={JSON.stringify(crateEntries.map((x) =>
-          ({ type: x.type, quantity: Number(x.quantity) })))} />
-      <input type="hidden" name="bottles"
-        value={JSON.stringify(bottleEntries.map((x) =>
-          ({ type: x.type, quantity: Number(x.quantity) })))} />
-
+    <form action={action} className="space-y-4"
+      data-opening-request-id={originalRequestId}
+      data-opening-business-date={originalBusinessDate}>
       <section aria-label="Money balances" className={card}>
         <h2 className="flex items-center gap-2 text-base font-extrabold"><CustomerIcon name="money" className="size-5" /> Money balances</h2>
         <div className="grid gap-4 sm:grid-cols-2">
