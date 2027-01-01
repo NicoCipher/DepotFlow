@@ -123,8 +123,10 @@ export async function checkExtraEmptiesPhone({
     // Apply the extra NB crate directly to eligible earlier NB crate debt.
     await form.getByRole("button", { name: "Apply 1 to earlier debt", exact: true }).click();
     // Hold the incompatible Goldberg bottles against today's Castle Lite bottle obligation.
+    await form.getByText("Kept aside stays out of empty stock. Accepted instead adds the returned type to empty stock when you save.", {exact:true}).waitFor();
     await form.getByRole("button", { name: "Kept aside · Customer still owes the correct type", exact: true }).click();
     await form.getByRole("button", { name: "Record what happened", exact: true }).click();
+    await form.getByText(/kept separately · not added to stock; correct type still owed/).waitFor();
     await form.getByRole("button", { name: "Next: Enter payment", exact: true }).click();
 
     await form.getByRole("button", { name: "Multiple methods", exact: true }).click();
@@ -179,7 +181,7 @@ export async function checkExtraEmptiesPhone({
     await reviewButton.click();
     const extraReview = form.getByRole("region", { name: "Extra empties on this sale", exact: true });
     await extraReview.getByText("1 Walnik NB 12 empty crate → applied to earlier debt", { exact: true }).waitFor();
-    await form.getByText(/Castle Lite · 2 Goldberg 60cl empty bottles: held for customer/).waitFor();
+    await form.getByText(/Castle Lite · 2 Goldberg 60cl empty bottles: held for customer; not added to empty stock; correct type is still owed/).waitFor();
     const originalReview = await readStored();
     assert.equal(JSON.parse(originalReview.raw).active.draft.step, "review");
     for (const patch of incompatibleChoices) {

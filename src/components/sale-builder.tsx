@@ -2538,8 +2538,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 </div>}
                 </>
                 )}
-                <dl className="mt-4 rounded-xl border border-emerald-100 bg-gradient-to-b from-emerald-50/80 to-white dark:from-emerald-950/60 dark:to-[#192821] px-3 py-3 text-sm sm:px-4" aria-live="polite">
-                  <div className="grid grid-cols-1 gap-3 min-[440px]:grid-cols-2">
+                <dl className="mt-4 grid grid-cols-1 gap-x-3 rounded-xl border border-emerald-100 bg-gradient-to-b from-emerald-50/80 to-white dark:from-emerald-950/60 dark:to-[#192821] px-3 py-3 text-sm min-[440px]:grid-cols-2 sm:px-4" aria-live="polite">
                     <div className="min-w-0">
                       <dt className="text-xs font-semibold uppercase tracking-wide text-emerald-800">{scope.kind==="depot"?"Collect now":"Received now"}</dt>
                       <dd className="mt-1 break-words text-xl font-bold tabular-nums text-emerald-950 [overflow-wrap:anywhere]">
@@ -2551,19 +2550,18 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                             ? formatNaira(splitEntry.received) : "—"}
                       </dd>
                     </div>
-                    <div className="min-w-0">
+                    <div className="mt-3 min-w-0 min-[440px]:mt-0">
                       <dt className="text-xs font-semibold uppercase tracking-wide text-stone-600">Unpaid today</dt>
                       <dd className="mt-1 break-words text-xl font-bold tabular-nums text-stone-900 [overflow-wrap:anywhere]">
                         {paymentBreakdown ? formatNaira(paymentBreakdown.saleRemaining) : "—"}
                       </dd>
                     </div>
-                  </div>
-                  {depotDeposit.state==="ready"&&<div className="mt-3 flex justify-between gap-3">
+                  {depotDeposit.state==="ready"&&<div className="col-span-full mt-3 flex justify-between gap-3">
                     <dt>Refundable deposit <span className="block text-xs text-stone-600">Separate from payment for the drinks.</span></dt>
                     <dd className="font-semibold">{formatNaira(depotDeposit.amount)}</dd>
                   </div>}
                   {!walkIn && <>
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-emerald-100 pt-2.5">
+                  <div className="col-span-full mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-emerald-100 pt-2.5">
                     <dt className="text-stone-600">Old debt left</dt>
                     <dd className="min-w-0 break-words text-right font-semibold tabular-nums [overflow-wrap:anywhere]">
                       {paymentBreakdown && oldDebtAmount !== null
@@ -2571,7 +2569,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                         : "Confirm on Review"}
                     </dd>
                   </div>
-                  <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                  <div className="col-span-full mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                     <dt className="font-semibold text-stone-900">Total customer will owe</dt>
                     <dd className="min-w-0 break-words text-right text-base font-bold tabular-nums text-amber-900 [overflow-wrap:anywhere]">
                       {paymentBreakdown && oldDebtAmount !== null
@@ -2955,7 +2953,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 ))}
               </section>
             )}
-            {emptiesReview?.decisions.map((choice, index) => <p key={`empty-choice-${index}`} className="rounded-lg bg-amber-50 p-3 text-sm">{catalog.products.find(product => product.id === choice.productId)?.name} · {choice.quantity} {choice.kind === "crate" ? catalog.crateTypes.find(crate => crate.id === choice.returnedType)?.name : choice.returnedType} {choice.kind === "crate" ? "empty crates" : "empty bottles"}: {choice.decision === "hold" ? "held for customer; correct type is still owed" : "accepted for this sale"}.</p>)}
+            {emptiesReview?.decisions.map((choice, index) => <p key={`empty-choice-${index}`} className="rounded-lg bg-amber-50 p-3 text-sm">{catalog.products.find(product => product.id === choice.productId)?.name} · {choice.quantity} {choice.kind === "crate" ? catalog.crateTypes.find(crate => crate.id === choice.returnedType)?.name : choice.returnedType} {choice.kind === "crate" ? "empty crates" : "empty bottles"}: {choice.decision === "hold" ? "held for customer; not added to empty stock; correct type is still owed" : "accepted for this sale; returned type will go into empty stock when saved and reduce empties owed today"}.</p>)}
             {emptiesReview?.swaps.map((swap) => {
               const from = catalog.crateTypes.find(
                 (crate) => crate.id === swap.returnedCrateTypeId,
