@@ -908,7 +908,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     await staleInput.fill("8200");
     await saveGoldbergPrice("8100","₦8,100");
     await staleRow.getByRole("button",{name:"Save price",exact:true}).click();
-    await staleCratePage.getByRole("status").filter({hasText:"This price changed while you were editing. Review the latest price before saving."}).waitFor();
+    await staleCratePage.getByRole("alert").filter({hasText:"This price changed while you were editing. Review the latest price before saving."}).waitFor();
     assert.equal(sql(`select full_crate_price from public.products where business_id='${businessId}' and is_active and name='Goldberg'`),"8100");
   } finally {
     await staleCratePage.close();
@@ -942,7 +942,7 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
     await staleRetailInput.fill("700");
     await saveRetailFixturePrice("650","₦650");
     await staleRetail.getByRole("button",{name:"Save price",exact:true}).click();
-    await staleBottlePage.getByRole("status").filter({hasText:"This price changed while you were editing. Review the latest price before saving."}).waitFor();
+    await staleBottlePage.getByRole("alert").filter({hasText:"This price changed while you were editing. Review the latest price before saving."}).waitFor();
     assert.equal(sql(`select bottle_price from public.products where id='${retailGoldberg}'`),"650");
   } finally {
     await staleBottlePage.close();
