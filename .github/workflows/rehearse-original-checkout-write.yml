@@ -179,3 +179,12 @@ jobs:
           path: ${{ runner.temp }}/depotflow-paused-pricing-proof/*.png
           retention-days: 1
           if-no-files-found: error
+
+      - name: Preserve synthetic pricing clarity screenshots
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: depotflow-pricing-clarity-proof
+          path: ${{ runner.temp }}/depotflow-pricing-clarity-proof/*.png
+          retention-days: 1
+          if-no-files-found: error

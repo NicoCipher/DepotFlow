@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { emptySaleDraft, salePriceUnitLabel, type SaleCatalog, type SaleDraft, type SaleProduct } from "./sale-builder.ts";
 import { EXACT_CHECKOUT_PRICE_VERSION, FIVE_NAIRA_PRICE_VERSION, LEGACY_BASKET_PRICE_VERSION } from "./exact-checkout-review.ts";
+import { exactQuantityPreview } from "./exact-checkout-draft.ts";
 import { pausedSalePreview } from "./checkout-draft-review.ts";
 
 const star: SaleProduct = {
@@ -84,4 +85,15 @@ test("unfinished pricing units keep eighth-crates distinct from equal loose quan
   assert.equal(salePriceUnitLabel({crates: 0, fraction: 0, eighths: 3, bottles: 1}), "⅜ crate + 1 bottle");
   assert.equal(salePriceUnitLabel({crates: 0, fraction: 0, bottles: 10}), "10 bottles");
   assert.equal(salePriceUnitLabel({crates: 1, fraction: 2, bottles: 1}), "1½ crates + 1 bottle");
+});
+
+test("nineteen physical bottles can have two different wholesale pricing selections", () => {
+  const loose = { crates:1, fraction:0 as const, bottles:7 };
+  const half = { crates:1, fraction:2 as const, bottles:1 };
+  const a = exactQuantityPreview(goldberg, loose, "wholesale", version);
+  const b = exactQuantityPreview(goldberg, half, "wholesale", version);
+  assert.deepEqual(a, {totalBottles:19,lineTotal:16310});
+  assert.deepEqual(b, {totalBottles:19,lineTotal:14160});
+  assert.equal(salePriceUnitLabel(loose), "1 crate + 7 bottles");
+  assert.equal(salePriceUnitLabel(half), "1½ crates + 1 bottle");
 });
