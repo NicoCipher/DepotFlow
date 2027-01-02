@@ -2312,6 +2312,17 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
             {oneOffPaymentBlocked && <p role="alert" className="text-sm text-amber-950">
               Use one payment method for the drinks and record old-debt payments separately.
             </p>}
+            {scope.kind === "depot" && customer && !walkIn && !runtime.readOnly && !saveUncertain &&
+              runtime.extraEmptiesEnabled === true && runtime.previewOlderEmpties &&
+              emptiesReview && hasNoExpectedSaleEmpties(emptiesReview) &&
+              !hasSeparateLooseRate && draft.issuedCrate === undefined && draft.bareCrates === undefined &&
+              draft.depositAgreement === undefined && (
+              <button type="button" className="secondary min-h-11 w-full"
+                disabled={pending || reviewBusy || sessionExpired}
+                onClick={() => update({ step: "empties" })}>
+                {draft.extraEmpties?.length ? "Edit earlier empty returns" : "Customer returned earlier empties"}
+              </button>
+            )}
             <fieldset disabled={pending || reviewBusy} aria-label="Payment details" className="relative isolate z-0 min-w-0">
               <section id="sale-method" tabIndex={-1} aria-label="Payment and customer balance"
                 className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-[0_4px_18px_rgba(16,65,46,0.07)]">
