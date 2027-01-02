@@ -1433,7 +1433,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
         aria-busy={!checkoutClientReady || reviewBusy || pending}
         aria-label="Sale draft"
         data-sale-draft
-        className={(step === "drinks" ? "w-full min-w-0 " : "") + "space-y-3 pb-[calc(1rem_+_var(--customer-keyboard-space,0px))]"}
+        className={(step === "drinks" || step === "payment" ? "w-full min-w-0 " : "") + "space-y-3 pb-[calc(1rem_+_var(--customer-keyboard-space,0px))]"}
       >
         <header className={compactSaleStep ? "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 border-b border-[var(--rule)] pb-2 sm:block sm:space-y-2" : "space-y-3 border-b border-stone-200 pb-3"}>
           <div className={"flex min-w-0 items-center justify-between gap-2 " + (compactSaleStep ? "col-start-2 row-start-1" : "")}>
@@ -2392,7 +2392,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                   <div className="mt-4 border-t border-stone-100 pt-3">
                     <label className="mb-1 text-sm" htmlFor="sale-paid">Received for today&apos;s sale (₦)</label>
                     <div className="flex min-w-0 gap-2">
-                      <input id="sale-paid" inputMode="numeric" pattern="[0-9]+" maxLength={12}
+                      <input id="sale-paid" className="min-w-0 flex-1" inputMode="numeric" pattern="[0-9]+" maxLength={12}
                         onFocus={selectDefaultZero} onClick={selectDefaultZero}
                         value={draft.paid} aria-invalid={Boolean(paymentInputError && !cashChange)}
                         aria-describedby={paymentInputError || cashChange ? "sale-paid-error" : undefined}

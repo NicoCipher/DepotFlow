@@ -67,8 +67,20 @@ export async function checkMixedPreviousBalancePhone({env,sql,app,depot,ownerCli
         const nav=document.querySelector('nav[aria-label="Mobile shop"]')?.getBoundingClientRect();
         const x=rect.x+rect.width/2,y=rect.y+rect.height/2;
         const hit=document.elementFromPoint(x,y);
+        const visualWidth=window.visualViewport?.width??window.innerWidth;
+        const overflow=Array.from(document.querySelectorAll("[data-sale-draft], [data-sale-draft] *"))
+          .map(node=>{
+            const box=node.getBoundingClientRect();
+            return {tag:node.tagName,id:node.id||null,
+              cls:typeof node.className==="string"?node.className.slice(0,180):null,
+              width:Math.round(box.width),left:Math.round(box.left),right:Math.round(box.right),
+              scrollWidth:node.scrollWidth,clientWidth:node.clientWidth,minWidth:getComputedStyle(node).minWidth};
+          })
+          .filter(node=>node.width>visualWidth+1||node.scrollWidth>node.clientWidth+1||
+            node.right>visualWidth+1).slice(0,10);
         return {x,y,top:rect.top,bottom:rect.bottom,navTop:nav?.top,
           viewportWidth:window.innerWidth,viewportHeight:window.innerHeight,
+          documentWidth:document.documentElement.scrollWidth,overflow,
           visualViewportWidth:window.visualViewport?.width,visualViewportHeight:window.visualViewport?.height,
           visualScale:window.visualViewport?.scale,visualLeft:window.visualViewport?.offsetLeft,
           visualTop:window.visualViewport?.offsetTop,
@@ -76,6 +88,9 @@ export async function checkMixedPreviousBalancePhone({env,sql,app,depot,ownerCli
           ownHit:hit!==null&&el.contains(hit),enabled:!el.matches(":disabled")};
       });
       console.log("Mixed payment Review geometry:",JSON.stringify(geometry));
+      const phoneWidth=phone.viewportSize()?.width;
+      assert.ok(Number.isFinite(phoneWidth)&&geometry.viewportWidth<=phoneWidth+1&&
+        geometry.documentWidth<=phoneWidth+1,"Payment must fit the actual phone width without horizontal panning");
       assert.ok(geometry.top>=0&&Number.isFinite(geometry.navTop)&&geometry.bottom<=geometry.navTop+1,
         "Mixed payment Review must remain above the mobile tabs");
       assert.ok(geometry.ownHit&&geometry.enabled&&geometry.x>=0&&geometry.x<geometry.viewportWidth&&
