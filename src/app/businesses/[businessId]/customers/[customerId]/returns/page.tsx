@@ -66,7 +66,7 @@ export default async function CustomerReturnsPage({params,searchParams}:{
       {openPage>1 && <Link className="depot-flow-control" href={`${receiptsPath}?openPage=${openPage-1}`}>Previous sales</Link>}
       {openReceipts.hasMore && openPage<3334 && <Link className="depot-flow-control" href={`${receiptsPath}?openPage=${openPage+1}`}>More sales</Link>}
     </nav>}
-    {refundsDue && <CustomerRefunds refunds={refundsDue} businessId={businessId} customerId={customerId} actorId={user.id} />}
+    <CustomerRefunds refunds={refundsDue} businessId={businessId} customerId={customerId} actorId={user.id} />
     <details className="group rounded-2xl border border-[var(--rule)] p-4">
       <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 font-bold [&::-webkit-details-marker]:hidden">
         <span className="flex items-center gap-2"><CustomerIcon name="history" className="size-4" /> Return history</span> <CustomerIcon name="chevron" className="size-4 group-open:rotate-90" />

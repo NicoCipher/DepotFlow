@@ -1,3 +1,4 @@
+import { verifyRefundPaymentRecovery } from "./fixtures/verify-refund-payment-recovery.mjs";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -2667,6 +2668,20 @@ try{
          on credit.business_id=payout.business_id and credit.request_id=payout.credit_request_id
        where credit.business_id='${depot}' and credit.sale_id='${receipts.get("deposit")}'`),"0");
      console.log("PASS: signed mixed return protected reserved empties and earned the original refund exactly once");
+     const signedUser=await signed.auth.getUser();
+     assert.ifError(signedUser.error);
+     const refundPhone=await signIn("rehearsal-owner-a@example.test");
+     try{
+       await verifyRefundPaymentRecovery({phone:refundPhone,app,sql,depot,customer:mixedCustomer,
+         actorId:signedUser.data.user.id,ownerClient:signed,refundKey:sql(`select request_id from private.deposit_return_credits where business_id='${depot}' and sale_id='${receipts.get("deposit")}'`),amount:deposit,balances,productStock,
+         reauthenticate:async phone=>{
+           await phone.getByLabel("Email").fill("rehearsal-owner-a@example.test");
+           await phone.getByLabel("Password").fill(password);
+           await phone.getByRole("button",{name:"Sign in",exact:true}).click();
+           await phone.waitForURL(u=>!u.pathname.startsWith("/sign-in"));
+         }});
+     } finally {await refundPhone.context().close();}
+
    } finally {sql(`update private.empties_settlement_checkout_pilot set enabled=false where business_id='${depot}'`);}
  }
 

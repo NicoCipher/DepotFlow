@@ -82,7 +82,7 @@ export default async function ReceiveCustomerEmpties({params,searchParams}:{para
           {page>1&&<Link href={`${path}?mode=deposit&openPage=${page-1}`} className="depot-flow-control">Previous sales</Link>}
           {rows.hasMore&&page<3334&&<Link href={`${path}?mode=deposit&openPage=${page+1}`} className="depot-flow-control">More sales</Link>}
         </nav>}</>:<p role="status" className="text-sm">Couldn’t load the deposit receipts.</p>}
-      {due&&<CustomerRefunds refunds={due} businessId={businessId} customerId={customerId} actorId={session.data.user.id}/>}
+      <CustomerRefunds refunds={due} businessId={businessId} customerId={customerId} actorId={session.data.user.id}/>
     </DepotReturnLayout>;
   }
   const [debt,crates,products,history,agreement,linked]=intake??await loadIntake();
