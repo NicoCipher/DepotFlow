@@ -17,7 +17,6 @@ import { checkSignedPosPairs } from "../validation/split_tender_pos_pairs/signed
 import { verifyPausedPricing } from "./test-interrupted-sale-browser.mjs";
 import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
 import { verifySavedPurchaseReceiptBrowser } from "./test-saved-purchase-receipt-browser.mjs";
-import { installPausedReturnUiOverlay } from "../docs/release-evidence/paused-return-recovery/phone-overlay.mjs";
 const api="http://127.0.0.1:54321",app="http://127.0.0.1:3000",db="postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 assert.equal(process.env.GITHUB_ACTIONS,"true");
 assert.equal(process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,"I_VERIFY_SYNTHETIC_WRITES_ONLY");
@@ -81,7 +80,6 @@ if (runEmptiesFixture) {
 }
 let before=Number(sql("select count(*) from public.sales where business_id='"+depot+"'"));
 const route="/businesses/"+depot+"/sales";
-const restorePausedReturnUi=await installPausedReturnUiOverlay();
 assert.match(process.env.RUNNER_TEMP,/^\/home\/runner\/.+/);
 const homeTotalsControl=mkdtempSync(join(process.env.RUNNER_TEMP,"depotflow-home-"));
 const pricingClarityProof=join(process.env.RUNNER_TEMP,"depotflow-pricing-clarity-proof");
@@ -2885,5 +2883,5 @@ try{
  }
 }finally{
  try{if(b) await b.close();}
- finally{child.kill();rmSync(homeTotalsControl,{recursive:true,force:true});await restorePausedReturnUi();}
+ finally{child.kill();rmSync(homeTotalsControl,{recursive:true,force:true});}
 }

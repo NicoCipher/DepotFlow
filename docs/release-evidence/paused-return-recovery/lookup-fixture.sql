@@ -16,7 +16,8 @@ create function pg_temp.lookup_saved_return(
       join private.businesses b on b.id=m.business_id
       join public.customers u on u.business_id=b.id and u.id=c and u.archived_at is null
       where b.id=d and m.user_id=auth.uid() and m.member_kind='owner'
-        and m.status='active' and b.status='active' and b.legacy_singleton is null)
+        and m.status='active' and b.status='active' and b.legacy_singleton is null
+        and exists(select 1 from private.customer_return_v2_gate g where g.business_id=b.id and g.enabled is not null))
     and jsonb_typeof(complete)='array' and jsonb_typeof(bare)='array'
     and jsonb_typeof(loose)='array' and jsonb_typeof(credits)='array'
     and r.input=jsonb_build_object('date',dt,'complete',complete,'bare',bare,'loose',loose,'credits',credits)
