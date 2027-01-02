@@ -77,3 +77,17 @@ export function recordedReturnReceiptCopy({plan,agreement,crateCredit,stockPoste
     stockAndMoney:stockPosted ? (version===2?"Returned empties added to stock. No money moved.":"Complete sets were added to empties stock by brewery. No money moved.") : "No stock or money changed.",
   };
 }
+
+
+// A seller can review ordinary balance conflicts and receipt-protected
+// empties immediately. Accept both the old and terminal database codes
+// during rollout; unknown failures still require checking the same return.
+export function customerReturnFailure(error: {code:string;message?:string}): {ok:false;retry:boolean;message:string} {
+  const balanceConflict = error.code==="PT409" || error.code==="40001";
+  if(balanceConflict && (error.message==="Check the original deposit receipt for these bottles" ||
+    error.message==="Check the original deposit receipt for these crates"))
+    return {ok:false,retry:false,message:"These empties are tied to a refundable deposit. Use that sale’s deposit receipt."};
+  if(balanceConflict) return {ok:false,retry:false,message:"The balance changed. Reload the customer before recording."};
+  if(error.code==="22023") return {ok:false,retry:false,message:"These counts or bottle matches could not be verified. Review the return."};
+  return {ok:false,retry:true,message:"Return not confirmed. Check the same return before entering it again."};
+}

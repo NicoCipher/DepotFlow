@@ -29,7 +29,9 @@ export async function verifyPausedReturnReceiptPostgrest({
     assert.equal(result.data,expected);
   };
   await gate(true);
-  assert.equal(await call(ownerClient),null,"A paused-only reader is not active while writes are enabled");
+  const expected={requestId:args.p_request_id,stockPostingVersion:2,crateCredit:2,crateRemaining:3};
+  assert.deepEqual(await call(ownerClient),expected,"The same exact reader serves an open depot");
+  assert.equal(await call(ownerClient,{...args,p_request_id:crypto.randomUUID()}),null);
   try {
     sql(`update private.customer_return_v2_gate set enabled=false where business_id='${d}'`);
     await gate(false);
@@ -42,7 +44,6 @@ export async function verifyPausedReturnReceiptPostgrest({
       (select count(*) from private.customer_return_v2_stock_receipts where business_id='${d}'),
       (select count(*) from private.customer_return_v2_crate_credit where business_id='${d}'))`);
     const before=ledger();
-    const expected={requestId:args.p_request_id,stockPostingVersion:2,crateCredit:2,crateRemaining:3};
     assert.deepEqual(await call(ownerClient),expected);
     assert.deepEqual(await call(ownerClient),expected,"An exact recheck must be read-only");
     const unknown={...args,p_request_id:crypto.randomUUID()};
@@ -69,6 +70,10 @@ export async function verifyPausedReturnReceiptPostgrest({
     }
     assert.deepEqual(await call(ownerClient),expected);
     assert.equal(ledger(),before);
+    sql(`delete from private.customer_return_v2_gate where business_id='${d}'`);
+    try{assert.equal(await call(ownerClient),null,"Missing V2 enrolment must not expose old receipt");}
+    finally{sql(`insert into private.customer_return_v2_gate values ('${d}',false)`);}
+    assert.equal(ledger(),before);
     assert.equal(sql(`select not exists (
       select 1 from unnest(array['private.customer_empty_intake_receipts',
         'private.customer_return_v2_stock_receipts','private.customer_return_v2_crate_credit']) t(name)
@@ -76,7 +81,7 @@ export async function verifyPausedReturnReceiptPostgrest({
         or has_table_privilege('authenticated',t.name,'INSERT')
         or has_table_privilege('authenticated',t.name,'UPDATE')
         or has_table_privilege('authenticated',t.name,'DELETE'))`),"t");
-    console.log("PASS: signed paused return receipt recovered the exact UUID and allocation; foreign, revoked, anonymous, unknown and changed requests were withheld, both writer calls denied and stock/debt/receipt rows stayed unchanged.");
+    console.log("PASS: signed open and paused return receipt recovered the exact UUID and allocation; foreign, revoked, anonymous, unknown and changed requests were withheld, both writer calls denied and stock/debt/receipt rows stayed unchanged.");
   } finally {
     sql(`update private.customer_return_v2_gate set enabled=true where business_id='${d}'`);
   }

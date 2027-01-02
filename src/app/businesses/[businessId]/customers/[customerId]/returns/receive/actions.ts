@@ -1,10 +1,10 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import type { ActualReturn, EmptyAgreement, CrateReturnCredit } from "@/domain/customer-return-intake";
+import { customerReturnFailure, type ActualReturn, type EmptyAgreement, type CrateReturnCredit } from "@/domain/customer-return-intake";
+import { isHeldV2Return, matchesHeldV2Receipt } from "@/domain/held-return-recovery";
 import { isUuid } from "@/domain/ids";
 import { createClient } from "@/lib/supabase/server";
-import { pausedReturnCheckEnabled } from "./held-return-scope";
 
 export async function saveCustomerActualReturn(input: {
   businessId: string; customerId: string; actorId: string; requestId: string; date: string; plan: ActualReturn; agreement?: EmptyAgreement; version?: 2; crateCredit?: CrateReturnCredit;
@@ -37,14 +37,7 @@ export async function saveCustomerActualReturn(input: {
     : agreement
     ? await rpc("record_customer_empty_intake_by_agreement",{...args,p_expected:agreement.expected,p_reason:agreement.reason})
     : await rpc("record_customer_empty_intake",{...args,p_credits:plan.credits});
-  if(result.error){
-    if(result.error.code==="40001" && (result.error.message==="Check the original deposit receipt for these bottles" ||
-      result.error.message==="Check the original deposit receipt for these crates"))
-      return {ok:false,retry:false,message:"These empties are tied to a refundable deposit. Use that sale’s deposit receipt."};
-    if(result.error.code==="40001") return {ok:false,retry:false,message:"The balance changed. Reload the customer before recording."};
-    if(result.error.code==="22023") return {ok:false,retry:false,message:"These counts or bottle matches could not be verified. Review the return."};
-    return {ok:false,retry:true,message:"Return not confirmed. Check the same return before entering it again."};
-  }
+  if(result.error) return customerReturnFailure(result.error);
   if(!result.data||typeof result.data!=="object"||!("requestId" in result.data)||result.data.requestId!==requestId){
     return {ok:false,retry:true,message:"Return not confirmed. Check the same return before entering it again."};
   }
@@ -52,7 +45,7 @@ export async function saveCustomerActualReturn(input: {
   revalidatePath(customerPath+"/pay");
   revalidatePath(customerPath+"/returns");
   revalidatePath(customerPath+"/returns/receive");
-  if(version===2 && (!("stockPostingVersion" in result.data)||result.data.stockPostingVersion!==2)) {
+  if(version===2 && (!isHeldV2Return(input)||!matchesHeldV2Receipt(result.data,input))) {
     return {ok:false,retry:true,message:"Return not confirmed. Check the same return before entering it again."};
   }
   const stockPosted = version===2 || ("stockPosted" in result.data && result.data.stockPosted === true);
@@ -64,32 +57,25 @@ export async function saveCustomerActualReturn(input: {
   return {ok:true,stockPosted};
 }
 
-// Read only. A failed or missing RPC is not evidence that the return did not save.
+
+// Read-only: a NULL result is not proof that the original request failed.
 export async function checkHeldV2Return(input: Parameters<typeof saveCustomerActualReturn>[0]):
-  Promise<{ok:true;stockPosted:boolean}|{ok:false;retry:true;message:string}> {
+  Promise<{ok:true;stockPosted:true}|{ok:false;retry:true;message:string}> {
   const unresolved={ok:false,retry:true,message:"Return not confirmed yet. Keep checking this same return."} as const;
-  if(!input || typeof input!=="object" || !pausedReturnCheckEnabled(input.businessId))return unresolved;
-  const {actorId,businessId,customerId,requestId,date,plan,version,agreement,crateCredit}=input;
-  if(version!==2 || agreement || !plan || ![actorId,businessId,customerId,requestId].every(isUuid)
-    || !/^\d{4}-\d{2}-\d{2}$/.test(date)
-    || ![plan.complete,plan.bare,plan.loose,plan.credits].every(Array.isArray))return unresolved;
-  const client=await createClient();
-  const session=await client.auth.getUser();
-  if(session.error||session.data.user?.id!==actorId)return unresolved;
-  const call=client.rpc.bind(client) as unknown as (name:string,args:Record<string,unknown>)=>
-    Promise<{data:unknown;error:unknown}>;
-  // Checking is never another save. The exact reader establishes a pause
-  // using its own signed scope and returns no result outside that scope.
-  const result=await call("find_paused_customer_return_v2",{
-    p_business_id:businessId,p_customer_id:customerId,p_request_id:requestId,p_business_date:date,
-    p_complete:plan.complete,p_bare:plan.bare,p_loose:plan.loose,
-    p_bottle_credits:plan.credits,p_crate_credit:crateCredit??null,
-  });
-  if(result.error||!result.data||typeof result.data!=="object")return unresolved;
-  const dto=result.data as Record<string,unknown>;
-  if(dto.requestId!==requestId||dto.stockPostingVersion!==2)return unresolved;
-  if(crateCredit
-    ? dto.crateCredit!==crateCredit.quantity||dto.crateRemaining!==crateCredit.expectedOwed-crateCredit.quantity
-    : dto.crateCredit!==undefined||dto.crateRemaining!==undefined)return unresolved;
-  return {ok:true,stockPosted:true};
+  if(!input||![input.actorId,input.businessId,input.customerId].every(isUuid)||!isHeldV2Return(input))return unresolved;
+  const {actorId,businessId,customerId,requestId,date,plan,crateCredit}=input;
+  try{
+    const client=await createClient();
+    const session=await client.auth.getUser();
+    if(session.error||session.data.user?.id!==actorId)return unresolved;
+    const call=client.rpc.bind(client) as unknown as (name:"find_paused_customer_return_v2",args:Record<string,unknown>)=>Promise<{data:unknown;error:unknown}>;
+    const result=await call("find_paused_customer_return_v2",{
+      p_business_id:businessId,p_customer_id:customerId,p_request_id:requestId,p_business_date:date,
+      p_complete:plan.complete,p_bare:plan.bare,p_loose:plan.loose,p_bottle_credits:plan.credits,p_crate_credit:crateCredit??null,
+    });
+    if(result.error||!matchesHeldV2Receipt(result.data,input))return unresolved;
+    const path=`/businesses/${businessId}/customers/${customerId}`;
+    for(const p of [path+"/pay",path+"/returns",path+"/returns/receive",`/businesses/${businessId}/stock`,`/businesses/${businessId}/stock/empties`,`/businesses/${businessId}/stock/receive`])revalidatePath(p);
+    return {ok:true,stockPosted:true};
+  }catch{return unresolved;}
 }

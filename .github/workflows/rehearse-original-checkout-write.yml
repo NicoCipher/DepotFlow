@@ -5,7 +5,35 @@ on:
       - ".github/workflows/rehearse-original-checkout-write.yml"
       - "scripts/install-ci-chromium.sh"
       - "scripts/test-original-checkout-supabase-ci.mjs"
+      - "scripts/fixtures/verify-refund-payment-recovery.mjs"
+      - "src/components/customer-refunds.tsx"
+      - "src/domain/customer-refund-recovery*.ts"
       - "validation/empties-settlement/**"
+      - "validation/checkout_extra_empties/**"
+      - "validation/multi_bare_crate_checkout/**"
+      - "validation/combined-carry-deposit/**"
+      - "validation/split_tender_pos_pairs/**"
+      - "validation/mixed-previous-balance/**"
+      - "docs/release-evidence/candidate-tenant-mixed-previous-balance-exact.sql"
+      - "supabase/tests/business-browser/verify_tenant_mixed_previous_balance_exact.sql"
+      - "src/domain/mixed-previous-balance-*.ts"
+      - "src/components/account-receipt-summary.tsx"
+      - "src/components/record-history-row.tsx"
+      - "src/components/share-receipt.tsx"
+      - "src/app/**/sales/shared-checkout-actions.ts"
+      - "src/app/**/sales/actions.ts"
+      - "src/domain/shared-depot-checkout.ts"
+      - "src/domain/sale-save-action.ts"
+      - "src/lib/businesses/sales-availability.ts"
+      - "src/app/**/sales/original-checkout-rehearsal.tsx"
+      - "src/app/**/records/page.tsx"
+      - "src/app/verify/**"
+      - "src/app/**/sales/extra-empties-actions.ts"
+      - "src/app/**/sales/[saleId]/receipt/page.tsx"
+      - "src/domain/checkout-extra-empties*.ts"
+      - "src/components/sale-empties-step.tsx"
+      - "docs/release-evidence/candidate-*empty*.sql"
+      - "docs/release-evidence/candidate-*empties*.sql"
       - "scripts/test-saved-purchase-receipt-browser.mjs"
       - "src/components/purchase-records-page.tsx"
       - "src/app/**/records/purchases/**"
@@ -13,6 +41,14 @@ on:
       - "supabase/tests/business-browser/verify-owner-purchase-receipt.sql"
       - "scripts/seed-full-checkout-ci.mjs"
       - "scripts/test-repeat-medium-purchase-browser.mjs"
+      - "docs/release-evidence/paused-return-recovery/**"
+      - "src/app/**/returns/receive/**"
+      - "src/domain/held-return-recovery*.ts"
+      - "scripts/test-interrupted-sale-browser.mjs"
+      - "scripts/fixtures/verify-tiger-shared-cart-browser.mjs"
+      - "docs/release-evidence/candidate-tiger-purchase-identity.sql"
+      - "supabase/tests/business-browser/seed_tiger_shared_cart_browser.sql"
+      - "supabase/tests/business-browser/verify_tiger_shared_cart_purchase.sql"
       - "supabase/tests/business-browser/seed_repeat_medium_purchase_browser.sql"
       - "docs/release-evidence/candidate-repeat-medium-nb-purchases.sql"
       - "docs/release-evidence/candidate-depotflow-sealed-pack-purchases.sql"
@@ -31,6 +67,9 @@ on:
       - "src/components/sale-builder.tsx"
       - "docs/release-evidence/candidate-exact-*.sql"
       - "docs/release-evidence/candidate-tenant-exact-sale-writer.sql"
+      - "docs/release-evidence/candidate-walk-in-sale.sql"
+      - "docs/release-evidence/candidate-walk-in-exact-price-order.sql"
+      - "supabase/tests/business-browser/verify_walk_in_exact_price_order.sql"
 permissions:
   contents: read
 
@@ -69,6 +108,8 @@ jobs:
           anchor='-- Deliberately leave Desperado'
           test "$(grep -Fc -- "$anchor" "$catalogue")" = 1
           sed -i "/^$anchor/i update public.product_catalogue set id='8c0fed6f-0241-4f32-b8fa-a35b16da2e69' where name='Medium Heineken';" "$catalogue"
+          sed -i "/^$anchor/i update public.product_catalogue set id='2293e9e3-f9a3-4216-940d-07a644710868' where name='Tiger';" "$catalogue"
+          sed -i "/^$anchor/i update public.product_catalogue set id='d750a597-8323-4af7-b9dc-7067bdd8c346' where name='Radler';" "$catalogue"
           # Production Supabase projects have this platform-owned event-trigger
           # function before project migrations run. This test-only stub exists
           # solely in the disposable project copy.
@@ -151,3 +192,30 @@ jobs:
         if: always()
         working-directory: ${{ runner.temp }}/depotflow-business-e2e
         run: npx --yes supabase@2.119.0 stop --no-backup || true
+      - name: Preserve synthetic paused pricing screenshot
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: depotflow-paused-price-proof
+          path: ${{ runner.temp }}/depotflow-paused-pricing-proof/*.png
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Preserve synthetic pricing clarity screenshots
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: depotflow-pricing-clarity-proof
+          path: ${{ runner.temp }}/depotflow-pricing-clarity-proof/*.png
+          retention-days: 1
+          if-no-files-found: error
+
+
+      - name: Preserve synthetic refund recovery screenshots
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: depotflow-refund-recovery-proof
+          path: ${{ runner.temp }}/depotflow-refund-recovery-proof/*.png
+          retention-days: 1
+          if-no-files-found: error

@@ -2,7 +2,7 @@
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { checkoutDraftStorage, type CheckoutDraftScope } from "@/domain/checkout-draft-scope";
 import { withBoundedSaleDraftLock } from "@/domain/sale-draft-lock";
-import { transitionSaleToReview } from "@/domain/sale-review-transition";
+import { transitionSaleToReview, type ReviewedSaleDraft } from "@/domain/sale-review-transition";
 import {
   emptySaleDraft,
   readSaleDraft,
@@ -22,6 +22,7 @@ import {
   setActiveSaleSaveUncertain,
   recoverConfirmedUnsavedSplit,
   type SaleDrafts,
+  type SaleDraftPatch,
 } from "@/domain/sale-drafts";
 const eventName = "depotflow-sale-drafts";
 function subscribe(callback: () => void) {
@@ -112,7 +113,7 @@ export function useSaleDrafts(owner: string | CheckoutDraftScope) {
     state: state ?? emptySaleDrafts,
     draft: state.active?.draft ?? emptySaleDraft,
     error,
-    update: (patch: Partial<SaleDraft>) =>
+    update: (patch: SaleDraftPatch) =>
       mutate((current) =>
         updateActiveSale(current, activeId, patch, crypto.randomUUID()),
       ),
@@ -120,7 +121,7 @@ export function useSaleDrafts(owner: string | CheckoutDraftScope) {
     // This is a local draft step, NOT a sale or financial database write.
     enterReview: (
       expectedDraft: SaleDraft,
-      reviewed: Pick<SaleDraft, "lines" | "businessDate">,
+      reviewed: ReviewedSaleDraft,
     ) => mutate((current) =>
       transitionSaleToReview(current, activeId, expectedDraft, reviewed, crypto.randomUUID()),
     ),
@@ -146,9 +147,9 @@ export function useSaleDrafts(owner: string | CheckoutDraftScope) {
       const newId = crypto.randomUUID();
       return mutate((current) => recoverConfirmedUnsavedSplit(current, expectedId, newId));
     },
-    setSaveUncertain: (expectedId: string, value: boolean) =>
+    setSaveUncertain: (expectedId: string, value: boolean, carryDeposit?: import("@/domain/checkout-deposit").CarryDepositProof) =>
       mutate((current) =>
-        setActiveSaleSaveUncertain(current, expectedId, value),
+        setActiveSaleSaveUncertain(current, expectedId, value,carryDeposit),
       ),
   };
 }

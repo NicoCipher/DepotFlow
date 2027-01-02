@@ -167,7 +167,13 @@ try {
   // An older receipt exists in the same journal but has no v2 proof.
   await row(`select private.record_customer_empty_intake(${argSQL})`,
     args({request:legacy,bottleCredits:[]}).slice(0,8));
-  await exec(`update private.customer_return_v2_gate set enabled=false where business_id='${d}'`);
+  const openLedger=await ledger();
+  assert.deepEqual(await recover(),{requestId:req,stockPostingVersion:2,crateCredit:2,crateRemaining:3});
+  assert.equal(await recover({request:never}),null);
+  assert.deepEqual(await ledger(),openLedger);
+  await exec(`delete from private.customer_return_v2_gate where business_id='${d}'`);
+  assert.equal(await recover(),null,"Missing enrolment cannot confirm the receipt");
+  await exec(`insert into private.customer_return_v2_gate values ('${d}',false)`);
   const saved=await ledger();
   assert.deepEqual(saved,{receipts:3,markers:2,credits:1,bare:4,loose:4,crate_owed:3,bottles_owed:6});
   await assert.rejects(()=>write(),error=>error.code==="42501");
@@ -211,7 +217,7 @@ try {
     exists (select from pg_proc p join pg_namespace n on p.pronamespace=n.oid
             where p.proname='lookup_saved_return' and n.nspname='public') public_recovery`);
   assert.deepEqual(acl,{marker_read:false,credit_read:false,public_recovery:false});
-  console.log("PASS: paused exact recovery in read-only transactions, no mutation or public grant; withheld unknown, conflicting, older, cross-actor/depot/customer and revoked/archived results.");
+  console.log("PASS: open and paused exact recovery in read-only transactions, no mutation or public grant; withheld unknown, conflicting, older, cross-actor/depot/customer and revoked/archived results.");
 } finally {
   await db.close();
 }

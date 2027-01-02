@@ -3,7 +3,9 @@ import { execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { verifyPausedReturnReceiptPostgrest } from "../docs/release-evidence/paused-return-recovery/verify-postgrest.mjs";
 import { verifyPausedReturnPhone } from "../docs/release-evidence/paused-return-recovery/verify-phone.mjs";
-import { verifySignedHomeTotalsLoading } from "./fixtures/verify-home-totals-loading.mjs";
+import { verifySignedHomeTotalsStates } from "./fixtures/verify-home-totals-loading.mjs";
+import { verifySignedHomeAttentionFailure } from "./fixtures/verify-home-attention-failure.mjs";
+import { verifyTigerSharedCartBrowser } from "./fixtures/verify-tiger-shared-cart-browser.mjs";
 
 const base = "http://127.0.0.1:3000";
 const api = "http://127.0.0.1:54321";
@@ -328,21 +330,23 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient, foreig
   assert.equal(sql(`select quantity from public.empty_crate_stock where crate_type_id='${gn}'`),"2");
   console.log("PASS: one Android purchase adds Big Ice, sealed Amstel and a stocked returnable; one declared complete Guinness return leaves once, and retry after a lost response recovers the same receipt.");
   const depotHome = `${base}/businesses/${depot}`;
-  await verifySignedHomeTotalsLoading(page,depotHome,homeTotalsControl);
+  await verifySignedHomeTotalsStates(page,depotHome,homeTotalsControl);
+  await verifySignedHomeAttentionFailure(page,depotHome,homeTotalsControl);
   assert.equal((await page.goto(`${depotHome}/stock`)).status(),200);
   const stockItem=page.getByRole("list",{name:"Drinks on hand",exact:true})
     .getByRole("listitem").filter({has:page.getByRole("heading",{name:"Medium Heineken",exact:true})});
   await stockItem.getByText("Selling price not set",{exact:true}).waitFor();
-  assert.equal(await stockItem.getByRole("link",{name:/^(?:Set selling price|Add stock)/}).count(),0,
-    "An unpriced drink in Current Stock must not expose an inline edit or purchase action.");
+  assert.equal(await stockItem.getByRole("link",{name:/Add stock:|Set selling price/}).count(),0,
+    "Current stock drink rows are read-only; set prices from Home.");
   assert.equal(readStock(sql),60,"An unpriced drink must still be in current stock.");
   assert.equal((await page.goto(depotHome)).status(),200);
   const attention=page.getByRole("region",{name:"Needs attention",exact:true});
   // This rehearsal signs in a new phone context. Seed only that exact signed-in
   // user's synthetic draft; the earlier checkout test separately covers real pause.
-  const initialPrice=attention.getByRole("link",{name:/^(?:Needs attention: Set selling prices|Set prices:)/});
-  await initialPrice.waitFor();
-  assert.equal(await initialPrice.getAttribute("href"),`/businesses/${depot}/prices/manage?pending=1`);
+  const pendingPricesHref=`/businesses/${depot}/prices/manage?pending=1`;
+  const visibleFirstPrices=attention.getByRole("link",{name:/^(Needs attention: Set selling prices|Set prices:)/});
+  await visibleFirstPrices.waitFor();
+  assert.equal(await visibleFirstPrices.getAttribute("href"),pendingPricesHref);
   const fixtureOwner=await ownerClient.auth.getUser();
   assert.ifError(fixtureOwner.error);
   const draftOwner=fixtureOwner.data.user?.id;
@@ -534,7 +538,7 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient, foreig
       const stockBefore=Number(sql(`select coalesce((select quantity from public.empty_crate_stock where business_id='${depot}' and crate_type_id='${writerCrate}'),0)`));
       const receiptsBefore=Number(sql(`select count(*) from private.customer_return_v2_stock_receipts where business_id='${depot}'`));
       const identity=await verifyPausedReturnPhone({
-        page:customerReturn,sql,writerPage,depot,customer:writerCustomer,actorId:draftOwner,crate:writerCrate,ownerClient,
+        page:customerReturn,sql,writerPage,depot,customer:writerCustomer,actorId:draftOwner,crate:writerCrate,
       });
       const savedHeading=customerReturn.getByRole("heading",{name:"Return recorded",exact:true});
       await savedHeading.waitFor();
@@ -730,6 +734,7 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient, foreig
   const newNone=noOut.data.recent.find(r=>!afterGroups.data.recent.some(old=>old.id===r.id));
   assert.ok(newNone&&newNone.lines.length===1&&newNone.lines[0].fullCratesOut===0);
   console.log("PASS: None sent saves a full-crate purchase without deducting any empties.");
+  await verifyTigerSharedCartBrowser({page,sql,ownerClient,foreignClient,receiptDate});
 
 
 }

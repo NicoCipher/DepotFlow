@@ -1,6 +1,7 @@
 import { customerEmptiesRpc } from "@/lib/depot/customer-empties-access";
 import { readSalePayments } from "@/lib/depot/sale-payments";
 import { getDepotPageSession, readDepotPageMemberships, depotPageSalesAvailable, readPageOriginalPilotAccess } from "@/lib/businesses/depot-page-session";
+import { depotHomeAttentionStatus } from "@/domain/depot-home-attention-status";
 import { DEPOT_HOME_STOCK_LIMIT, depotLowStockCount } from "@/domain/depot-low-stock-attention";
 import { readDepotMissingRetailPrices } from "@/lib/businesses/depot-missing-retail-prices";
 import { parseOwnerStartingStock } from "@/domain/owner-starting-stock";
@@ -65,11 +66,16 @@ export default async function DepotHome({ params }: {
     const dayLabel = new Intl.DateTimeFormat("en-NG", {
       timeZone: "Africa/Lagos", weekday: "long", day: "numeric", month: "long",
     }).format(now);
+    const firstPriceCount = !firstPrices.error && typeof firstPrices.data === "number" &&
+      Number.isSafeInteger(firstPrices.data) && firstPrices.data >= 0 ? firstPrices.data : null;
+    const lowStockCount = lowStock.error ? null : depotLowStockCount(businessId, lowStock.data, lowStock.count);
+    const retailPriceCount = retailPrices?.length ?? null;
+    const attentionStatus = depotHomeAttentionStatus({ firstPriceCount, lowStockCount, retailPriceCount });
     return <DepotDashboard businessId={businessId} businessName={depot.business_name} canSell={canSell} ownerId={user.id} canResume={originalAccess === "ready"}
       canSwitch={owned.length > 1} dayLabel={dayLabel} today={today}
-      firstPriceCount={!firstPrices.error && typeof firstPrices.data === "number" && Number.isSafeInteger(firstPrices.data) && firstPrices.data > 0 ? firstPrices.data : 0}
-      retailPriceCount={retailPrices?.length ?? 0}
-      lowStockCount={lowStock.error ? null : depotLowStockCount(businessId, lowStock.data, lowStock.count)}
+      firstPriceCount={firstPriceCount ?? 0}
+      retailPriceCount={retailPriceCount ?? 0}
+      lowStockCount={lowStockCount} attentionStatus={attentionStatus}
       canReceive={!receiving.error && receiving.data === true}
       canPay={!payment.error && payment.data === true}
       canIntake={!intake.error && intake.data === true} />;

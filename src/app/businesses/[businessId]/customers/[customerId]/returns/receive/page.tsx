@@ -16,7 +16,6 @@ import {isUuid} from "@/domain/ids";
 import {readEmptyAgreementBalance,type ReturnBrewery} from "@/domain/customer-return-intake";
 import { LinkedSettlementCard, type LinkedPreview } from "./linked-settlement-card";
 import {ActualReturnForm} from "./return-form";
-import {pausedReturnCheckEnabled} from "./held-return-scope";
 
 function family(value:string|null):ReturnBrewery|null {
   if(value==="NB")return "NB";
@@ -83,7 +82,7 @@ export default async function ReceiveCustomerEmpties({params,searchParams}:{para
           {page>1&&<Link href={`${path}?mode=deposit&openPage=${page-1}`} className="depot-flow-control">Previous sales</Link>}
           {rows.hasMore&&page<3334&&<Link href={`${path}?mode=deposit&openPage=${page+1}`} className="depot-flow-control">More sales</Link>}
         </nav>}</>:<p role="status" className="text-sm">Couldn’t load the deposit receipts.</p>}
-      {due&&<CustomerRefunds refunds={due} businessId={businessId} customerId={customerId} actorId={session.data.user.id}/>}
+      <CustomerRefunds refunds={due} businessId={businessId} customerId={customerId} actorId={session.data.user.id}/>
     </DepotReturnLayout>;
   }
   const [debt,crates,products,history,agreement,linked]=intake??await loadIntake();
@@ -112,7 +111,7 @@ export default async function ReceiveCustomerEmpties({params,searchParams}:{para
   const linkedCard=!linked.error&&linked.data&&<LinkedSettlementCard preview={linked.data} businessId={businessId} customerId={customerId}/>;
   const agreementBalance=agreement.error?null:readEmptyAgreementBalance(agreement.data);
   const form=(!integrated||view!=="history")&&<ActualReturnForm key={mode??"ordinary"} legacyPresentation={!integrated}
-    countsFirst={integrated&&!mode} checkHeldReturn={pausedReturnCheckEnabled(businessId)} canUseV2={canUseV2} owedCrates={owedCrates} stockOnly={mode==="stock"}
+    countsFirst={integrated&&!mode} canUseV2={canUseV2} owedCrates={owedCrates} stockOnly={mode==="stock"}
     agreementBalance={!integrated||mode==="debt"?agreementBalance:null} actorId={session.data.user.id}
     businessId={businessId} customerId={customerId} date={date} requestId={randomUUID()} owed={owed}
     bottleTypes={[...brands.keys()]} crateOptions={crates.data.map(c=>({id:c.id,label:c.pocket_count?`${c.name} · ${c.pocket_count} pockets`:c.name}))} accountHref={base}/>;

@@ -63,3 +63,16 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Check Webpack sign-in with server instrumentation on loopback
+        timeout-minutes: 2
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: |
+          set -euo pipefail
+          node node_modules/next/dist/bin/next dev --webpack --hostname 127.0.0.1 --port 3179 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          status=$(curl --retry 8 --retry-connrefused --retry-delay 1 --max-time 60 -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:3179/sign-in)
+          test "$status" = 200

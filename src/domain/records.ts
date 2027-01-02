@@ -1,3 +1,5 @@
+import type { DrinkTender } from "./tenant-split-payment.ts";
+
 export const recordKinds = ["all", "sale", "payment", "empties", "opening"] as const;
 export const recordMethods = ["all", "cash", "transfer", "pos", "not_recorded"] as const;
 export const recordRanges = ["today", "7d", "30d", "all"] as const;
@@ -19,6 +21,7 @@ export type CustomerRecord = {
   sale_total: number;
   received: number;
   old_debt_paid: number;
+  old_debt_tenders?: DrinkTender[];
   checkout_received: number;
   sale_paid_later?: number;
   checkout_balance: number | null;

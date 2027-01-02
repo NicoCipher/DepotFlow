@@ -1,5 +1,5 @@
--- Staged evidence only. Not a migration; the signed checkout loads this only
--- into its disposable loopback database after installing the V2 candidate.
+-- Staged evidence only. Not a migration. Return receipt lookup works for
+-- an explicitly enrolled V2 depot whether intake is open or paused.
 begin;
 
 create function private.find_paused_customer_return_v2(
@@ -24,9 +24,8 @@ begin
     join public.customers c on c.business_id=b.id and c.id=p_customer_id and c.archived_at is null
     where m.business_id=p_business_id and m.user_id=actor and m.member_kind='owner'
       and m.status='active' and b.status='active' and b.legacy_singleton is null
-      -- A missing or unreadable configuration is not proof of an explicit pause.
       and exists (
-        select 1 from private.customer_return_v2_gate g where g.business_id=b.id and g.enabled is false
+        select 1 from private.customer_return_v2_gate g where g.business_id=b.id and g.enabled is not null
       )
   ) then return null; end if;
 

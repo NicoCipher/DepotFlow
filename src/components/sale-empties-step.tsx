@@ -1,12 +1,26 @@
 "use client";
 
-import { useState } from "react";
+import { CheckoutBareCratePicker } from "./checkout-bare-crate-picker";
+import type { CheckoutRuntime } from "./checkout-runtime";
+import { SaleFeedback } from "./sale-feedback";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { SaleIcon } from "@/components/sale-icon";
 import { CustomerIcon } from "@/components/customer-icon";
 import { EmptyQuantityRow } from "@/components/empty-quantity-row";
 import { BulkEmptyReturnGroup } from "@/components/bulk-empty-return-group";
 import { bulkReturnGroups, bulkReturnParts } from "@/domain/bulk-empties";
+import {
+  balanceKey,
+  eligibleOlderCreditUnits,
+  formatExtraEmptyDecision,
+  hasUnresolvedExtraEmpties,
+  remainingUnmatchedAfterExtraEmpties,
+  replaceExtraEmptyDecisionsForPiece,
+  type CheckoutExtraEmptyBalance,
+  type CheckoutExtraEmptyDecision,
+} from "@/domain/checkout-extra-empties-draft";
+import { WALK_IN } from "@/domain/walk-in-sale";
 import {
   crateReturnIssues,
   allReturnedConfirmationKey,
@@ -15,7 +29,6 @@ import {
   paymentStepAfterEmpties,
   depositSetupIssues,
   matchSaleEmpties,
-  hasUnmatchedSaleEmpties,
   leaveUnrelatedEmptiesOutOfSale,
   missingEmptiesMessage,
   nothingReturnedState,
@@ -32,12 +45,21 @@ type Props = {
   update: (patch: Partial<SaleDraft>) => void;
   onBack: () => void;
   businessId?: string;
+  extraEmptiesEnabled?: boolean;
+  previewOlderEmpties?: (
+    customerId: string,
+    crateIds: string[],
+    bottleTypes: string[],
+  ) => Promise<{ ok: true; balances: CheckoutExtraEmptyBalance[] } | { ok: false; message: string }>;
   allowDepositCheckout?: (result: EmptiesMatchResult) => boolean;
   oweEmptiesOffer?: (result: EmptiesMatchResult) => string | null;
   optionalDepositOffer?: (result: EmptiesMatchResult) => { selectionKey: string; amount: number } | null;
   quoteDepositAmount?: (result: EmptiesMatchResult) => number | null;
   describeDepositIssue?: (result: EmptiesMatchResult) => { message: string; canOpenPrices: boolean } | null;
   refreshDepositPrices?: () => void;
+  carryCrateStock?: CheckoutRuntime["bareCrates"];
+  combinedCarryDepositEnabled?: boolean;
+  newDepositTerms?: boolean;
 };
 
 function add(map: Record<string, string>, key: string, amount: number) {
@@ -49,7 +71,7 @@ function selectDefaultZero(event: { currentTarget: HTMLInputElement }) {
   if (event.currentTarget.value === "0") event.currentTarget.select();
 }
 
-export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, allowDepositCheckout, oweEmptiesOffer, optionalDepositOffer, quoteDepositAmount, describeDepositIssue, refreshDepositPrices }: Props) {
+export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, extraEmptiesEnabled, previewOlderEmpties, allowDepositCheckout, oweEmptiesOffer, optionalDepositOffer, quoteDepositAmount, describeDepositIssue, refreshDepositPrices, carryCrateStock, combinedCarryDepositEnabled, newDepositTerms }: Props) {
   const state = draft.emptiesV2;
   const [choice, setChoice] = useState({
     productId: "",
@@ -63,6 +85,12 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
   const [separateConfirmation, setSeparateConfirmation] = useState("");
   const [extraCrates, setExtraCrates] = useState<string[]>([]);
   const [extraBottles, setExtraBottles] = useState<string[]>([]);
+  const [olderBalanceState, setOlderBalanceState] = useState<{
+    key: string;
+    loading: boolean;
+    balances: CheckoutExtraEmptyBalance[];
+    error: string;
+  }>({ key: "", loading: false, balances: [], error: "" });
   const customer = catalog.customers.find(
     (item) => item.id === draft.customerId,
   );
@@ -237,14 +265,14 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
   );
   const bulkCrateIds = new Set(visibleBulkGroups.map((group) => group.crateTypeId));
   const bulkBottleTypes = new Set(visibleBulkGroups.map((group) => group.bottleType));
-  const quickRetailSale = isQuickRetailEmptiesSale(draft);
+  const quickRetailSale = carryCrateStock===undefined && isQuickRetailEmptiesSale(draft);
 
   const shortages =
     result?.lines.filter((line) => line.cratesOwed || line.bottlesOwed) ?? [];
   const crateIssues = result ? crateReturnIssues(result, catalog) : [];
+  const combinedShortage=combinedCarryDepositEnabled===true && Boolean(draft.bareCrates?.length);
   const depositBlocked =
-    Boolean(customer?.empties_deposit_required) && shortages.length > 0 && !(result && allowDepositCheckout?.(result));
-  const scopedDepositIssue = depositBlocked && result ? describeDepositIssue?.(result) : null;
+    Boolean(customer?.empties_deposit_required) && (shortages.length > 0 || combinedShortage) && !(result && allowDepositCheckout?.(result));
   const missingDepositSetup =
     depositBlocked && !describeDepositIssue && result ? depositSetupIssues(result, catalog) : [];
 
@@ -259,8 +287,52 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
   );
   const actualHasException = actualCratesDiffer || actualBottlesDiffer || physicalCratesDiffer || (state.decisions?.length ?? 0) > 0;
 
-  const unmatchedCrateTypes = Object.entries(result?.unmatchedCrates ?? {}).filter(([, count]) => count > 0);
-  const unmatchedBottleTypes = Object.entries(result?.unmatchedBottles ?? {}).filter(([, count]) => count > 0);
+  const afterExtra = result
+    ? remainingUnmatchedAfterExtraEmpties(result, draft.extraEmpties)
+    : { unmatchedCrates: {}, unmatchedBottles: {}, valid: true };
+  const rawUnmatchedCrateTypes = Object.entries(result?.unmatchedCrates ?? {}).filter(([, count]) => count > 0);
+  const rawUnmatchedBottleTypes = Object.entries(result?.unmatchedBottles ?? {}).filter(([, count]) => count > 0);
+  const unmatchedCrateTypes = Object.entries(afterExtra.unmatchedCrates).filter(([, count]) => count > 0);
+  const unmatchedBottleTypes = Object.entries(afterExtra.unmatchedBottles).filter(([, count]) => count > 0);
+  const extraLookupKey =
+    extraEmptiesEnabled && previewOlderEmpties && customer && draft.customerId !== WALK_IN &&
+    (rawUnmatchedCrateTypes.length > 0 || rawUnmatchedBottleTypes.length > 0)
+      ? JSON.stringify([
+          draft.customerId,
+          rawUnmatchedCrateTypes.map(([t]) => t).sort(),
+          rawUnmatchedBottleTypes.map(([t]) => t).sort(),
+        ])
+      : "";
+  useEffect(() => {
+    if (!extraLookupKey || !previewOlderEmpties || !draft.customerId) return;
+    let active = true;
+    const crateIds = rawUnmatchedCrateTypes.map(([t]) => t);
+    const bottleList = rawUnmatchedBottleTypes.map(([t]) => t);
+    void Promise.resolve().then(() => {
+      if (!active) return;
+      setOlderBalanceState(prev =>
+        prev.key === extraLookupKey && prev.balances.length > 0
+          ? prev
+          : { key: extraLookupKey, loading: true, balances: [], error: "" },
+      );
+      return previewOlderEmpties(draft.customerId, crateIds, bottleList);
+    }).then(res => {
+      if (!active || !res) return;
+      if (res.ok) {
+        setOlderBalanceState({ key: extraLookupKey, loading: false, balances: res.balances, error: "" });
+      } else {
+        setOlderBalanceState({ key: extraLookupKey, loading: false, balances: [], error: res.message });
+      }
+    });
+    return () => { active = false; };
+  }, [extraLookupKey, previewOlderEmpties, draft.customerId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const olderBalanceByKey = new Map(
+    (olderBalanceState.key === extraLookupKey ? olderBalanceState.balances : []).map(row => [balanceKey(row.kind, row.type), row]),
+  );
+  const canHandleExtraInline = Boolean(
+    extraEmptiesEnabled && previewOlderEmpties && customer && draft.customerId !== WALK_IN &&
+    draft.issuedCrate === undefined && draft.bareCrates === undefined,
+  );
   const decisionKind = (choice.kind === "crate" && unmatchedCrateTypes.length > 0)
     || (choice.kind === "bottle" && unmatchedBottleTypes.length > 0)
     ? choice.kind : unmatchedCrateTypes.length > 0 ? "crate" : "bottle";
@@ -305,22 +377,29 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
     }
   }
 
+  const unresolvedExtraEmpties = result ? hasUnresolvedExtraEmpties(result, draft.extraEmpties) : false;
   const returnVerified = !hasFieldErrors && !!result && !error &&
     !(state.mode === "exact" && !exactConfirmed) &&
-    !(state.mode === "actual" && !actualHasException) &&
-    !hasUnmatchedSaleEmpties(result);
+    !(state.mode === "actual" && !(actualHasException || (draft.extraEmpties?.length ?? 0) > 0)) &&
+    !unresolvedExtraEmpties;
   const oweOffer = returnVerified && result ? oweEmptiesOffer?.(result) ?? null : null;
   const canEnterPayment = returnVerified && !depositBlocked;
   const requiredDeposit = Boolean(customer?.empties_deposit_required);
-  const showDepositHere = Boolean(returnVerified && result?.hasShortage &&
+  const showDepositHere = Boolean(returnVerified && (result?.hasShortage || combinedShortage) &&
     (quoteDepositAmount && requiredDeposit || (optionalDepositOffer || oweEmptiesOffer) && customer));
   const oneOffOffer = showDepositHere && !requiredDeposit && result && canEnterPayment
     ? optionalDepositOffer?.(result) ?? null : null;
+  const scopedDepositIssue = result && (depositBlocked || (showDepositHere && oweOffer && !oneOffOffer))
+    ? describeDepositIssue?.(result) : null;
   const depositAmount = showDepositHere && result && canEnterPayment
     ? requiredDeposit ? quoteDepositAmount?.(result) ?? null : oneOffOffer?.amount ?? null : null;
   const startPayment = (choice?: string, oweKey?: string) => {
     if (result && (oweKey ? oweKey === oweOffer : canEnterPayment))
-      update({ ...paymentStepAfterEmpties(draft, result), optionalDepositKey: choice, oweEmptiesKey: oweKey });
+      update({ ...paymentStepAfterEmpties(draft, result), optionalDepositKey: choice, oweEmptiesKey: oweKey,
+        ...(combinedShortage||newDepositTerms?{depositAgreement:!oweKey&&(requiredDeposit||choice)&&(result.hasShortage||combinedShortage)
+          ? (combinedShortage && draft.depositAgreement ? {...draft.depositAgreement,refundPolicy:"per-piece"} :
+             draft.depositAgreement===undefined ? {pricing:"fixed",refundPolicy:"per-piece"} : draft.depositAgreement)
+          : undefined}:{}) });
   };
 
   const depositPanel = showDepositHere ? (
@@ -331,7 +410,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
             </div>
             {depositAmount !== null ? (
               <>
-                <p className="mt-1 text-xs">For the missing empties. You’ll record it in Payment.</p>
+                <p className="mt-1 text-xs">Not part of the drinks bill.</p>
                 <button type="button" onClick={() => startPayment(oneOffOffer?.selectionKey)} className="primary mt-2 min-h-11 w-full">
                   Continue with deposit
                 </button>
@@ -345,7 +424,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
             ) : (
               <p className="mt-1 text-xs">
                 {result && (exactConfirmed || editReturns) && !result.hasShortage &&
-                  !hasUnmatchedSaleEmpties(result) ? "No deposit needed."
+                  !unresolvedExtraEmpties ? "No deposit needed."
                   : !requiredDeposit && result && canEnterPayment && result.hasShortage
                     ? "Can’t verify a deposit yet. You can continue without one."
                     : "Choose what came back to see if a deposit is due."}
@@ -354,6 +433,9 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
             {oweOffer && (
               <button type="button" className="secondary mt-2 min-h-11 w-full"
                 onClick={() => startPayment(undefined,oweOffer)}>Let customer owe the empties</button>
+            )}
+            {oweOffer && (
+              <p className="mt-1 text-xs">No deposit is collected. The missing crates or bottles stay owed.</p>
             )}
           </section>
   ) : null;
@@ -370,12 +452,12 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
                 {icon:"crate",count:totalExpectedCrates,label:"Empty crates"},
                 {icon:"bottle",count:totalExpectedBottles,label:"Empty bottles"},
               ] as const).map(({icon,count,label}) => (
-                <div key={icon} className="flex min-w-0 items-center gap-2 rounded-lg bg-[var(--surface-soft)] px-2 py-1.5">
-                  <CustomerIcon name={icon} className="size-5 shrink-0 text-emerald-800 dark:text-emerald-200"/>
-                  <div className="flex min-w-0 flex-1 items-center justify-between gap-1.5">
-                    <dt className="text-xs leading-tight text-stone-600">{label}</dt>
-                    <dd className="font-bold tabular-nums text-stone-950">{count}</dd>
-                  </div>
+                <div key={icon} className="flex min-w-0 items-center justify-between gap-1.5 rounded-lg bg-[var(--surface-soft)] px-2 py-1.5">
+                  <dt className="flex min-w-0 items-center gap-2 text-xs leading-tight text-stone-600">
+                    <CustomerIcon name={icon} className="size-5 shrink-0 text-emerald-800 dark:text-emerald-200"/>
+                    <span className="min-w-0">{label}</span>
+                  </dt>
+                  <dd className="shrink-0 font-bold tabular-nums text-stone-950">{count}</dd>
                 </div>
               ))}
             </dl>
@@ -408,6 +490,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
                 ...(quickRetailSale ? { step: "payment" as const } : {}),
                 optionalDepositKey: undefined,
                 oweEmptiesKey: undefined,
+                extraEmpties: undefined,
                 emptiesV2: {
                   ...state,
                   mode: "exact",
@@ -439,7 +522,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
                 setExtraCrates([]);
                 setExtraBottles([]);
                 setChoiceError("");
-                update({ emptiesV2: nothingReturnedState(state) });
+                update({ emptiesV2: nothingReturnedState(state), extraEmpties: undefined });
               }}
             >
               <span className="min-w-0">
@@ -464,6 +547,19 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
             </span>
           </button>
         </div>
+      {carryCrateStock!==undefined && <div className="space-y-2">
+        <CheckoutBareCratePicker purpose="carry" stock={carryCrateStock}
+          selected={draft.bareCrates} onChange={bareCrates=>update({bareCrates})}/>
+        {!!draft.bareCrates?.length && <p role="status" className="text-sm font-semibold">
+          Crates the customer owes: {draft.bareCrates.reduce((sum,row)=>sum+row.quantity,0)}.
+        </p>}
+        {(draft.bareCrates !== undefined || draft.issuedCrate !== undefined) &&
+          (rawUnmatchedCrateTypes.length > 0 || rawUnmatchedBottleTypes.length > 0 || (draft.extraEmpties?.length ?? 0) > 0) && (
+          <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm font-medium text-amber-950">
+            You can’t record a crate taken and an old empty returned in one sale yet. Record the old return on the customer page.
+          </p>
+        )}
+      </div>}
         {!editReturns && depositPanel}
         {state.mode === "exact" && !exactConfirmed && (
           <p role="status" className="flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-950">
@@ -689,6 +785,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
                   Accepted instead · Reduces empty bottles still owed
                 </button>
               </div>
+              <p className="mt-2 text-xs leading-5 text-stone-600">Kept aside stays out of empty stock. Accepted instead adds the returned type to empty stock when you save.</p>
               {choiceError && <p role="alert" className="mt-2 text-sm text-red-800">{choiceError}</p>}
             </section>
           )}
@@ -762,10 +859,11 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
                           onClick={() => setChoice({ ...choice, decision })}>
                           {decision === "hold"
                             ? "Kept aside · Customer still owes the correct type"
-                            : "Accepted as replacement · Reduces the amount owed"}
+                            : "Accepted as replacement · Reduces empties owed"}
                         </button>
                       ))}
                     </div>
+                    <p className="mt-2 text-xs leading-5 text-stone-600">Kept aside stays out of empty stock. Accepted instead adds the returned type to empty stock when you save.</p>
                   </fieldset>
                   {choiceError && <p role="alert" className="text-sm font-medium text-red-800">{choiceError}</p>}
                   <button type="button" className="primary w-full min-h-12" onClick={() => {
@@ -790,17 +888,104 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
                 </>
               ) : (
                 <div className="space-y-3">
-                  <p className="text-sm leading-6 text-stone-700">
-                    These extra empties are not owed in today&apos;s sale. Leave them out here, then record the earlier return from the customer&apos;s page.
-                  </p>
+                  {!canHandleExtraInline && (draft.bareCrates !== undefined || draft.issuedCrate !== undefined) ? (
+                    <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm font-medium text-amber-950">
+                      Outgoing carry crates and extra or earlier empty returns can’t be saved together yet. Remove the carry crate above to handle this here, or leave the extra return out and record it from the customer’s page.
+                    </p>
+                  ) : (
+                    <p className="text-sm leading-6 text-stone-700">
+                      {canHandleExtraInline
+                        ? "These extra empties are not owed in today’s sale. Apply them to eligible earlier debt or keep them separately on this sale."
+                        : "These extra empties are not owed in today’s sale. Leave them out here, then record the earlier return from the customer’s page."}
+                    </p>
+                  )}
+                  {canHandleExtraInline && olderBalanceState.loading && (
+                    <p role="status" className="text-sm text-stone-600">Checking earlier empties owed…</p>
+                  )}
+                  {canHandleExtraInline && olderBalanceState.error && (
+                    <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+                      {olderBalanceState.error} You can still keep these separately or leave them out of this sale.
+                    </p>
+                  )}
                   {availableWrongTypes.map(([type, quantity]) => {
                     const label = decisionKind === "crate" ? crateName.get(type) ?? type : type;
+                    const unit = decisionKind === "crate"
+                      ? (quantity === 1 ? "empty crate" : "empty crates")
+                      : (quantity === 1 ? "empty bottle" : "empty bottles");
                     const key = `${decisionKind}:${type}`;
+                    const balance = olderBalanceByKey.get(balanceKey(decisionKind, type));
+                    const eligible = balance ? eligibleOlderCreditUnits(balance) : 0;
+                    const creditQty = Math.min(quantity, eligible);
+                    const leftoverQty = quantity - creditQty;
+                    const depositProtected = Boolean(balance && balance.outstanding > 0 && balance.reserved > 0);
                     return (
-                      <div key={key} className="rounded-xl border border-stone-200 p-3">
-                        <p className="font-semibold text-stone-900">{quantity} {label} {decisionKind === "crate" ? "empty crates" : "empty bottles"}</p>
+                      <div key={key} className="rounded-xl border border-stone-200 p-3 space-y-2.5">
+                        <p className="font-semibold text-stone-900">{quantity} {label} {unit}</p>
+                        {canHandleExtraInline && balance && (
+                          <p className="text-xs text-stone-600">
+                            Earlier owed: {balance.outstanding} · Eligible now: {eligible}
+                            {depositProtected ? ` (${balance.reserved} protected by a deposit receipt)` : ""}
+                          </p>
+                        )}
+                        {canHandleExtraInline && creditQty > 0 && balance && (
+                          <button
+                            type="button"
+                            className="primary min-h-12 w-full"
+                            onClick={() => {
+                              const nextForPiece: CheckoutExtraEmptyDecision[] = [
+                                {
+                                  kind: decisionKind,
+                                  type,
+                                  quantity: creditQty,
+                                  disposition: "older_debt",
+                                  expectedOutstanding: balance.outstanding,
+                                },
+                                ...(leftoverQty > 0 ? [{
+                                  kind: decisionKind,
+                                  type,
+                                  quantity: leftoverQty,
+                                  disposition: "unallocated" as const,
+                                }] : []),
+                              ];
+                              update({
+                                extraEmpties: replaceExtraEmptyDecisionsForPiece(
+                                  draft.extraEmpties,
+                                  decisionKind,
+                                  type,
+                                  nextForPiece,
+                                ),
+                              });
+                              setSeparateConfirmation("");
+                              setChoiceError("");
+                            }}
+                          >
+                            {leftoverQty > 0
+                              ? `Apply ${creditQty} to earlier debt · keep ${leftoverQty} separately`
+                              : `Apply ${creditQty} to earlier debt`}
+                          </button>
+                        )}
+                        {canHandleExtraInline && (
+                          <button
+                            type="button"
+                            className="secondary min-h-12 w-full"
+                            onClick={() => {
+                              update({
+                                extraEmpties: replaceExtraEmptyDecisionsForPiece(
+                                  draft.extraEmpties,
+                                  decisionKind,
+                                  type,
+                                  [{ kind: decisionKind, type, quantity, disposition: "unallocated" }],
+                                ),
+                              });
+                              setSeparateConfirmation("");
+                              setChoiceError("");
+                            }}
+                          >
+                            Keep separately (not added to stock)
+                          </button>
+                        )}
                         {separateConfirmation === key ? (
-                          <div className="mt-3 space-y-3">
+                          <div className="mt-2 space-y-3">
                             <p role="alert" className="text-sm text-amber-950">
                               This will remove the extra {decisionKind === "crate" ? "crate" : "bottle"} count from today&apos;s sale only. It will NOT record the earlier return or add it to stock. Record that return separately on the customer page.
                             </p>
@@ -808,7 +993,12 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
                               <button type="button" className="secondary min-h-12" onClick={() => setSeparateConfirmation("")}>Cancel</button>
                               <button type="button" className="primary min-h-12" onClick={() => {
                                 try {
-                                  update({ emptiesV2: leaveUnrelatedEmptiesOutOfSale(draft, result!, decisionKind, type) });
+                                  update({
+                                    emptiesV2: leaveUnrelatedEmptiesOutOfSale(draft, result!, decisionKind, type),
+                                    extraEmpties: replaceExtraEmptyDecisionsForPiece(draft.extraEmpties, decisionKind, type, []).length
+                                      ? replaceExtraEmptyDecisionsForPiece(draft.extraEmpties, decisionKind, type, [])
+                                      : undefined,
+                                  });
                                   setSeparateConfirmation("");
                                   setChoiceError("");
                                 } catch (cause) {
@@ -818,7 +1008,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
                             </div>
                           </div>
                         ) : (
-                          <button type="button" className="secondary mt-3 min-h-12 w-full" onClick={() => setSeparateConfirmation(key)}>
+                          <button type="button" className={canHandleExtraInline ? "quiet-link min-h-11 w-full text-center text-sm" : "secondary mt-1 min-h-12 w-full"} onClick={() => setSeparateConfirmation(key)}>
                             Leave out of this sale
                           </button>
                         )}
@@ -831,18 +1021,30 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
             </section>
           )}
 
-          {(state.decisions?.length ?? 0) > 0 && (
+          {((state.decisions?.length ?? 0) > 0 || (draft.extraEmpties?.length ?? 0) > 0) && (
             <section className="rounded-xl border border-stone-200 bg-stone-50 p-3">
               <h3 className="text-sm font-bold text-stone-950">Your decisions</h3>
               <ul className="mt-2 space-y-2">
                 {(state.decisions ?? []).map((entry, index) => (
-                  <li key={index} className="flex items-start justify-between gap-2 text-sm text-stone-700">
+                  <li key={`line-${index}`} className="flex items-start justify-between gap-2 text-sm text-stone-700">
                     <span className="min-w-0">
                       {entry.quantity} {entry.kind === "crate" ? crateName.get(entry.returnedType) ?? entry.returnedType : entry.returnedType} {entry.kind === "crate" ? "empty crates" : "empty bottles"}
-                      {entry.decision === "hold" ? " kept separately · correct type still owed" : " accepted instead · reduces empty returns still owed"}
+                      {entry.decision === "hold" ? " kept separately · not added to stock; correct type still owed" : " accepted instead · returned type will go into empty stock when saved; reduces empties owed today"}
                     </span>
                     <button type="button" className="shrink-0 rounded-lg border border-stone-300 bg-white px-3 py-2 font-semibold text-emerald-900"
                       onClick={() => update({ emptiesV2: { ...state, decisions: state.decisions?.filter((_, i) => i !== index) } })}>
+                      Undo
+                    </button>
+                  </li>
+                ))}
+                {(draft.extraEmpties ?? []).map((entry, index) => (
+                  <li key={`extra-${index}`} className="flex items-start justify-between gap-2 text-sm text-stone-700">
+                    <span className="min-w-0">{formatExtraEmptyDecision(entry, crateName)}</span>
+                    <button type="button" className="shrink-0 rounded-lg border border-stone-300 bg-white px-3 py-2 font-semibold text-emerald-900"
+                      onClick={() => {
+                        const next = (draft.extraEmpties ?? []).filter((_, i) => i !== index);
+                        update({ extraEmpties: next.length > 0 ? next : undefined });
+                      }}>
                       Undo
                     </button>
                   </li>
@@ -855,18 +1057,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
 
       {editReturns && depositPanel}
 
-      {hasFieldErrors && (
-        <p role="alert" className="text-red-800">
-          Check the highlighted fields. Everything you entered is still here.
-        </p>
-      )}
-      {error && !hasFieldErrors && (
-        <p role="alert" className="text-red-800">
-          {error}
-        </p>
-      )}
-
-      {result && state.mode === "actual" && actualHasException && (crateIssues.length > 0 || result.swaps.length > 0 || hasUnmatchedSaleEmpties(result) || depositBlocked) && (
+      {result && state.mode === "actual" && actualHasException && (crateIssues.length > 0 || result.swaps.length > 0 || unresolvedExtraEmpties || depositBlocked) && (
         <details
           open={depositBlocked}
           className="rounded-lg border border-stone-200 bg-white p-4"
@@ -960,7 +1151,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
             </div>
           )}
 
-          {hasUnmatchedSaleEmpties(result) && <p role="alert" className="mt-4 rounded-lg bg-amber-50 p-3 text-amber-950">Some different empties still need attention above. When they belong to another sale, choose “Leave out of this sale” instead of applying them here.</p>}
+          {unresolvedExtraEmpties && <p role="alert" className="mt-4 rounded-lg bg-amber-50 p-3 text-amber-950">{canHandleExtraInline ? "Some extra empties still need a decision above before payment." : "Some different empties still need attention above. When they belong to another sale, choose “Leave out of this sale” instead of applying them here."}</p>}
           {depositBlocked && !describeDepositIssue && missingDepositSetup.length > 0 && (
             <div
               role="alert"
@@ -1002,7 +1193,7 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
         </p>
       )}
 
-      {result && hasUnmatchedSaleEmpties(result) && (
+      {result && unresolvedExtraEmpties && (
         <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-950">
           Resolve the different {unmatchedCrateTypes.length ? "empty crates" : "empty bottles"} above before payment. Your sale is still saved as a draft.
         </p>
@@ -1013,7 +1204,11 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
         {businessId && scopedDepositIssue.canOpenPrices && <Link href={`/businesses/${businessId}/deposit-prices`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-white px-3 text-sm font-bold text-[#104e3a] no-underline">Open deposit prices <SaleIcon name="arrow" className="size-4"/></Link>}
         {scopedDepositIssue.canOpenPrices && refreshDepositPrices && <button type="button" onClick={refreshDepositPrices} className="ml-2 inline-flex min-h-11 items-center rounded-lg px-2 text-sm font-bold">Refresh prices</button>}
       </section>}
-      <div className="sale-sticky-actions sticky z-10 -mx-4 flex items-center gap-2 border-t border-stone-200 bg-background px-4 py-2 sm:mx-0 sm:px-0">
+      <div className="sale-sticky-actions sticky z-10 -mx-4 space-y-2 border-t border-stone-200 bg-background px-4 py-2 sm:mx-0 sm:px-0">
+        {(hasFieldErrors || error) && <SaleFeedback id="sale-empty-return-error" title="Check empty returns">
+          <p>{hasFieldErrors ? "Check the highlighted fields. Everything you entered is still here." : error}</p>
+        </SaleFeedback>}
+        <div className="flex items-center gap-2">
         <button
           type="button"
           className="secondary min-h-12 shrink-0 px-4"
@@ -1025,10 +1220,12 @@ export function SaleEmptiesStep({ draft, catalog, update, onBack, businessId, al
           type="button"
           className="primary min-w-0 flex-1"
           disabled={!canEnterPayment}
+          aria-describedby={hasFieldErrors || error ? "sale-empty-return-error" : undefined}
           onClick={() => startPayment()}
         >
           {oneOffOffer ? "Continue without deposit" : "Next: Enter payment"}
         </button>}
+        </div>
       </div>
     </>
   );

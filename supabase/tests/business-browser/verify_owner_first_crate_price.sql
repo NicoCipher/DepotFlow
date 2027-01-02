@@ -46,7 +46,7 @@ begin
  begin
   perform public.save_depot_crate_selling_price(depot,p,0,null,19500);
   raise exception 'A stale editor changed the now active drink';
- exception when serialization_failure then null; end;
+ exception when sqlstate 'PT409' then null; end;
 end
 $proof$;
 rollback;
