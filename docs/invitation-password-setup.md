@@ -12,9 +12,13 @@ The callback also accepts a PKCE `code` for projects configured to use PKCE conf
 
 ## Supabase Auth email templates
 
-The default Supabase email templates can be used without custom SMTP. Keep the default **Invite user** and **Reset password** action links (which use `{{ .ConfirmationURL }}`). The application supplies `/auth/confirm` as the redirect target when it requests an invitation or password-recovery email, and the callback supports Supabase's PKCE authorization-code links.
+Check delivery and templates separately. Use the token-hash template below for operator invitations. The callback accepts a token hash or PKCE code in the query. URL fragments never reach the server route.
 
-Custom SMTP is only needed if you want to edit the email subject or body in the Supabase dashboard. If custom SMTP is configured later and you choose to customize the templates, use these token-hash links:
+For password recovery, the default `{{ .ConfirmationURL }}` template can work with the same-browser PKCE flow requested by DepotFlow; the disposable test exercises that path. Use the token-hash recovery template below if deliberately configuring server-side recovery by that route.
+
+Verify the existing sender can deliver to the intended owner. A local mail test only proves the application flow. Keep provider settings unchanged during verification.
+
+Token-hash links for the existing server callback:
 
 Invite template link:
 
@@ -46,12 +50,16 @@ For local-only tests, add the local callback separately. Do not use localhost as
 
 Do not delete/reinvite the user. Open `/forgot-password`, request a recovery email for the same account, follow its link, and set a password. This is the intended path when the original invitation has already been consumed or expired.
 
+- **No mail:** The public form intentionally gives the same response even if sending fails. Use the time of a fresh request to check hosted Auth logs for delivery errors before requesting more links.
+- **Sent back to Sign in:** `auth_error=link` means the callback did not establish a session from the link. `auth_error=expired` means the password page could not read a valid session. Record the displayed error and landing host, never the full reset URL or token.
+- For a fresh test, use only the newest message, open it promptly, and keep the same browser for a PKCE flow. If a new link is already invalid before the owner uses it, check for email-scanner prefetching as one possibility, not a confirmed cause.
+
 ## Release checklist
 
-- Confirm the default Supabase action links remain enabled, or verify customized templates use the correct `TokenHash` and type.
+- Confirm the configured Invite template reaches the server callback with the invite token hash, and verify the configured recovery template separately. Before broadening access, test the actual delivered hosted invitation from a different browser with a pre-authorized recipient, and verify their first password and clean sign-in. Never send an unapproved test invite.
 - Confirm production Site URL and allowed callback URL.
-- Run the local disposable GoTrue invitation and recovery browser tests, including submitting the public recovery form and reading the resulting message from local Inbucket.
+- Run the local disposable GoTrue invitation and recovery browser tests, including submitting the public recovery form and reading the resulting message from the disposable mail service.
 - Verify an invalid/expired token cannot open the password form with a session.
 - Verify a password update requires a valid authenticated session.
 - Review CI and deploy only after all checks pass.
-- Keep all business rollout gates OFF until Walnik's setup and separate operational review are complete.
+- Keep existing permissions, signup settings and operational switches unchanged. Check owner membership and depot status separately from explicit checkout enrollment. A password reset does not authorize activation or a test sale.

@@ -44,3 +44,17 @@ export function visibleSaleStep(input: {
     return input.draftStep;
   return "customer";
 }
+
+/** A depot records the previous payment under one method. Catch unsupported
+ * allocations before the sale can lock itself for an uncertain write. */
+export function previousDebtAllocationIssue(
+  scope: "shop" | "depot",
+  legs: readonly { oldDebtAmount: number }[] | null,
+  mixedPreviousBalanceAvailable=false,
+) {
+  if (scope !== "depot" || mixedPreviousBalanceAvailable || !legs || legs.filter(leg => leg.oldDebtAmount > 0).length < 2) return null;
+  return {
+    target: "sale-split-payment" as const,
+    message: "This checkout can only record one payment method for previous debt. If the customer used more than one, pause the sale and keep the actual amounts.",
+  };
+}

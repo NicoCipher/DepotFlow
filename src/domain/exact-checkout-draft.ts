@@ -1,15 +1,15 @@
 import type { DraftLine, SaleProduct, SaleQuantity } from "./sale-builder.ts";
-import { reviewExactCheckout, EXACT_CHECKOUT_PRICE_VERSION, LEGACY_BASKET_PRICE_VERSION, type ExactCheckoutPriceVersion } from "./exact-checkout-review.ts";
-import { quoteExactCheckoutLine, settleExactCheckoutQuote, settlePerLineCheckoutQuote } from "./exact-checkout-price.ts";
+import { reviewExactCheckout, EXACT_CHECKOUT_PRICE_VERSION, FIVE_NAIRA_PRICE_VERSION, settleCheckoutQuoteForVersion, type ExactCheckoutPriceVersion } from "./exact-checkout-review.ts";
+import { quoteExactCheckoutLine } from "./exact-checkout-price.ts";
 import { toBottles, validateStock } from "./quantity.ts";
 
 export type CheckoutPriceMode = "wholesale" | "retail";
 
 export function exactDraftQuote(lines: readonly DraftLine[], catalogue?: readonly SaleProduct[], version: ExactCheckoutPriceVersion = EXACT_CHECKOUT_PRICE_VERSION) {
-  const selections = lines.map(({ productId, quantity, priceMode }) => {
+  const selections = lines.map(({ productId, quantity, priceMode, loosePriceMode }) => {
     if (priceMode !== "wholesale" && priceMode !== "retail")
       throw new Error("Reopen each drink and confirm Wholesale or Retail before reviewing this sale.");
-    return { productId, quantity, mode:priceMode };
+    return { productId, quantity, mode:priceMode, ...(loosePriceMode !== undefined ? {loosePriceMode} : {}) };
   });
   const products = catalogue ?? lines.map(({productId,reviewExpected:e}) => {
     if (!e) throw new Error("Review current prices and stock before saving.");
@@ -23,9 +23,9 @@ export function exactDraftQuote(lines: readonly DraftLine[], catalogue?: readonl
   return reviewExactCheckout(selections,products,version);
 }
 
-export function exactQuantityPreview(product: SaleProduct, quantity: SaleQuantity, mode: CheckoutPriceMode, version: ExactCheckoutPriceVersion = EXACT_CHECKOUT_PRICE_VERSION) {
-  const settle = version === LEGACY_BASKET_PRICE_VERSION ? settleExactCheckoutQuote : settlePerLineCheckoutQuote;
-  const quote=settle([quoteExactCheckoutLine(product,quantity,mode)]);
+export function exactQuantityPreview(product: SaleProduct, quantity: SaleQuantity, mode: CheckoutPriceMode, version: ExactCheckoutPriceVersion = EXACT_CHECKOUT_PRICE_VERSION, loosePriceMode?: "retail") {
+  if (loosePriceMode !== undefined && version !== FIVE_NAIRA_PRICE_VERSION) throw new Error("This checkout does not support a separate loose-bottle price.");
+  const quote=settleCheckoutQuoteForVersion([quoteExactCheckoutLine(product,quantity,mode,loosePriceMode)],version);
   const size=product.bottles_per_crate;
   const totalBottles=toBottles(quantity.crates+(quantity.eighths?quantity.eighths/8:quantity.fraction/4),size,quantity.bottles);
   if(product.available===null) throw new Error("Stock has not been counted for this drink yet.");

@@ -41,7 +41,7 @@ function add(a: ExactKobo, b: ExactKobo): ExactKobo {
 }
 
 export function quoteExactCheckoutLine(
-  product: PriceInputs, q: ExactQuantity, mode: "wholesale" | "retail",
+  product: PriceInputs, q: ExactQuantity, mode: "wholesale" | "retail", loosePriceMode?: "retail",
 ): ExactKobo {
   const crates = count(q.crates, "whole crates");
   const bottles = count(q.bottles, "bottles");
@@ -53,6 +53,10 @@ export function quoteExactCheckoutLine(
     (crates === BigInt(0) && bottles === BigInt(0) && q.fraction === 0 && eighths === 0)) {
     throw new Error("Choose a valid drink quantity.");
   }
+  if (loosePriceMode !== undefined && (
+    loosePriceMode !== "retail" || mode !== "wholesale" || crates === BigInt(0) ||
+    bottles === BigInt(0) || q.fraction !== 0 || eighths !== 0
+  )) throw new Error("Choose whole crates and loose retail bottles.");
   if (mode === "retail") {
     if (crates > BigInt(0) || q.fraction || eighths) throw new Error("Retail uses bottles only.");
     return rational(price(product.bottle_price, "Retail bottle price") * bottles);
@@ -64,7 +68,9 @@ export function quoteExactCheckoutLine(
     ? rational(full(), BigInt(2)) : rational(price(product.half_crate_price, "Half-crate price")));
   if (q.fraction % 2) result = add(result, product.quarter_crate_price === null
     ? rational(full(), BigInt(4)) : rational(price(product.quarter_crate_price, "Quarter-crate price")));
-  if (bottles) result = add(result, rational(bottles * full(), pack));
+  if (bottles) result = add(result, loosePriceMode === "retail"
+    ? rational(bottles * price(product.bottle_price, "Retail bottle price"))
+    : rational(bottles * full(), pack));
   return result;
 }
 
@@ -92,11 +98,11 @@ export function settleExactCheckoutQuote(lines: readonly ExactKobo[]) {
 
 /** Round the exact price of each complete drink line once, not its unit rate.
  * The charged line amounts reconcile directly, without a basket adjustment. */
-export function settlePerLineCheckoutQuote(lines: readonly ExactKobo[]) {
-  const tenNaira = BigInt(1000);
+export function settlePerLineCheckoutQuote(lines: readonly ExactKobo[], incrementNaira: 5 | 10 = 10) {
+  const incrementKobo = BigInt(incrementNaira * 100);
   const lineKobo = lines.map(({ numerator, denominator }) => {
-    const step = denominator * tenNaira;
-    return ((numerator + step - BigInt(1)) / step) * tenNaira;
+    const step = denominator * incrementKobo;
+    return ((numerator + step - BigInt(1)) / step) * incrementKobo;
   });
   const totalKobo = lineKobo.reduce((sum, amount) => sum + amount, BigInt(0));
   return { totalKobo, subtotalKobo: totalKobo, roundingKobo: BigInt(0), lineKobo };

@@ -1,13 +1,24 @@
 "use client";
+import { DepositAgreementChoice } from "./deposit-agreement-choice";
+import { CheckoutBareCratePicker } from "./checkout-bare-crate-picker";
+import { issuedCrateReviewIssue } from "@/domain/depot-issued-crate-review-policy";
+import { isUuid } from "@/domain/ids";
+import { businessDateInLagos } from "@/domain/opening-business-date";
 import { SetupNewCustomerForm } from "@/components/setup-new-customer-form";
 import { WALK_IN, walkInPaymentMessage } from "@/domain/walk-in-sale";
 import Link from "next/link";
-import { useEffect, useRef, useState, useTransition } from "react";
-import { originalCheckout, type CheckoutRuntime } from "./checkout-runtime";
-import { EXACT_CHECKOUT_PRICE_VERSION, LEGACY_BASKET_PRICE_VERSION } from "@/domain/exact-checkout-review";
+import { useRouter } from "next/navigation";
+import { isBlockedRetailDrink } from "@/domain/checkout-retail-reminder";
+import { useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
+import { previewCheckoutChangeOwed } from "@/domain/checkout-change-owed";
+import { originalCheckout, type CheckoutRuntime, type RecoveredCheckoutSale } from "./checkout-runtime";
+import { LEGACY_BASKET_PRICE_VERSION, FIVE_NAIRA_PRICE_VERSION } from "@/domain/exact-checkout-review";
 import { exactDraftQuote, exactQuantityPreview } from "@/domain/exact-checkout-draft";
+import { reviewCheckoutDraft } from "@/domain/checkout-draft-review";
 import { WholesaleBottleCounter } from "@/components/wholesale-bottle-counter";
-import { checkoutDeposit, type CheckoutDepositRates } from "@/domain/checkout-deposit";
+import { acceptedSaleSellingMode, checkoutPricingIssue, confirmedSaleLineMode, chooseSalePricingMessage, legacyWholesaleLooseMessage, saleLinePricingIssue } from "@/domain/sale-pricing-choice";
+import { checkoutDeposit, combinedCarryReviewMatches, depositCheckoutIssueText, STANDARD_CARRY_DEPOSIT, readCarryDepositProof, type CheckoutDepositRates } from "@/domain/checkout-deposit";
+import { confirmOptionalSaleDeposit, optionalSaleDepositOffer, oweEmptiesForSaleOffer } from "@/domain/optional-sale-deposit";
 import { isDrinkMethod, type DrinkMethod } from "@/domain/tenant-split-payment";
 import { sharedCheckoutCollectTotal } from "@/domain/shared-depot-recovery";
 import { checkoutDraftStorage, type CheckoutDraftScope } from "@/domain/checkout-draft-scope";
@@ -15,15 +26,16 @@ import { CustomerForm } from "./customer-form";
 import { emptyCustomer } from "@/domain/customers";
 import { ProductImage } from "@/components/product-image";
 import { SaleAddCustomerToggle, SaleCustomerSearch, SaleWalkInButton } from "./sale-customer-controls";
+import { SaleFeedback } from "./sale-feedback";
 import { SaleIcon } from "@/components/sale-icon";
 import { SalePriceCheck } from "@/components/sale-price-check";
-import { salePaymentTotals, debtPaymentInputError, paymentReviewIssue, needsClearHiddenOldDebtPayment, splitPaymentFromReceived, oneMethodAmountsFromReceived } from "@/domain/sale-payment";
+import { salePaymentTotals, debtPaymentInputError, paymentReviewIssue, needsClearHiddenOldDebtPayment, splitPaymentFromReceived, oneMethodAmountsFromReceived, returnedCashChange, reviewedSaleRemaining, creditSaleAmount } from "@/domain/sale-payment";
 import { allocateSplitTender } from "@/domain/sale-tenders";
 import { allocateMultiTender, emptyMultiAmounts, multiPaymentFromReceived } from "@/domain/multi-tenders";
 import { MultiPaymentPanel } from "./multi-payment-panel";
 import { isSaleReviewProgressMessage, saleReviewCheckingMessage, saleReviewOpeningMessage, contextualSaleReviewMessage, clearOwnSaleReviewProgress, canApplySaleBalancePreview, shouldDisableSaleDraftControls } from "@/domain/sale-review-feedback";
 import { shouldFocusSaleStep } from "@/domain/sale-step-focus";
-import { saleSaveBlocker, visibleSaleStep } from "@/domain/sale-save-action";
+import { previousDebtAllocationIssue, saleSaveBlocker, visibleSaleStep } from "@/domain/sale-save-action";
 import { useSaleDrafts } from "./sale-draft-session";
 import { hasSaleWork } from "@/domain/sale-drafts";
 import { PausedSales } from "./paused-sales";
@@ -34,9 +46,13 @@ import {
   allReturnedConfirmationKey,
   hasConfirmedAllReturned,
   hasNoExpectedSaleEmpties,
-  hasUnmatchedSaleEmpties,
   missingEmptiesMessage,
 } from "@/domain/sale-empties";
+import {
+  checkoutExtraEmptiesCombinationIssue,
+  formatExtraEmptyDecision,
+  hasUnresolvedExtraEmpties,
+} from "@/domain/checkout-extra-empties-draft";
 import { wholeNumberInputMessage } from "@/domain/sale-input";
 import {
   saleNetworkMessage,
@@ -48,18 +64,17 @@ import { formatSaleTicketNaira as formatWholeNaira } from "@/domain/sale-ticket-
 import { saleCardPrice } from "@/domain/sale-card-price";
 import { formatQuantity } from "@/domain/quantity";
 import {
+  carryCratePickerStep,
   matchesSaleCustomer,
   currentSaleFeedback,
-  modeForSaleDrink,
   changeSaleCustomer,
   hasCustomerBoundSaleWork,
   saleSaveConfirmationKey,
-  revalidateSaleDraft,
   saleProductSetupIssue,
   priceQuantity,
   putSaleLine,
   removeSaleLine,
-  saleQuantityLabel,
+  salePriceUnitLabel,
   saleTotal,
   reviewedLine,
   reviewedLineTotal,
@@ -96,6 +111,7 @@ type CheckoutScreenProps = {
   scope: CheckoutDraftScope;
   initialCatalog: SaleCatalog;
   runtime: CheckoutRuntime;
+  initiallyShowPaused?: boolean;
 };
 export function CheckoutScreen(props: CheckoutScreenProps) {
   if(props.runtime.kind!==props.scope.kind) throw new Error("Checkout transport does not match the selected depot.");
@@ -103,7 +119,15 @@ export function CheckoutScreen(props: CheckoutScreenProps) {
   return <CheckoutSurface key={checkoutDraftStorage(props.scope).key} {...props} />;
 }
 
-function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
+// Do not let a visible, unhydrated customer choice swallow the first tap.
+const subscribeCheckoutClient = () => () => undefined;
+const checkoutClientSnapshot = () => true;
+const checkoutServerSnapshot = () => false;
+
+function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false}: CheckoutScreenProps) {
+  const checkoutClientReady = useSyncExternalStore(
+    subscribeCheckoutClient, checkoutClientSnapshot, checkoutServerSnapshot,
+  );
   const {ownerId}=scope;
   const {refreshSaleCatalog,saveSale,recoverSale,requestSaleReview,readBalance,links}=runtime;
   const sales = useSaleDrafts(scope);
@@ -121,19 +145,27 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   const [requestedCustomerId, setRequestedCustomerId] = useState<string | null>(null);
   const [confirmNewCustomer, setConfirmNewCustomer] = useState(false);
   const [confirmedSaveKey, setConfirmedSaveKey] = useState<string | null>(null);
-  const pricingMode = draft.sellingMode === "retail" ? "retail" : "wholesale";
-  const browsingMode = draft.preferredSellingMode === "retail" ? "retail" : "wholesale";
+  const savedEditingLine = draft.lines.find((line) => line.productId === draft.editingId);
+  const pricingMode = acceptedSaleSellingMode(draft.editingPricingChoice) ?? confirmedSaleLineMode(savedEditingLine);
+  const browsingMode = acceptedSaleSellingMode(draft.salePricingChoice);
   const exactPricing = runtime.exactPricing === true;
+  const priceContract = exactPricing ? "exact" : "legacy";
   const exactPriceVersion = runtime.exactPriceVersion ?? LEGACY_BASKET_PRICE_VERSION;
-  const roundPerLine = exactPricing && exactPriceVersion === EXACT_CHECKOUT_PRICE_VERSION;
+  const hasSeparateLooseRate=draft.lines.some(line=>line.loosePriceMode!==undefined);
+  const pricingIssue = checkoutPricingIssue(draft, priceContract) ?? (hasSeparateLooseRate && (!runtime.looseRetailPriceEnabled || exactPriceVersion!==FIVE_NAIRA_PRICE_VERSION) ? "Reopen the drink to review its loose-bottle price." : null);
+  const roundPerLine = exactPricing && exactPriceVersion !== LEGACY_BASKET_PRICE_VERSION;
   const walkIn = scope.kind === "depot" && draft.customerId === WALK_IN;
   const splitEnabled = runtime.splitEnabled && !walkIn;
   const multiEnabled = runtime.multiEnabled && !walkIn;
   const [catalog, setCatalog] = useState(initialCatalog);
   const [depositRates,setDepositRates]=useState<CheckoutDepositRates|null>(runtime.initialDepositRates??null);
+  const refreshingDepositPrices = useRef(false);
   const [message, setMessage] = useState("");
+  const [missingReceiptFor, setMissingReceiptFor] = useState<string | null>(null);
+  const [confirmCloseFor, setConfirmCloseFor] = useState<string | null>(null);
+  const closingReceipt = useRef(false);
   const [notice, setNotice] = useState("");
-  const [showPausedSales, setShowPausedSales] = useState(false);
+  const [showPausedSales, setShowPausedSales] = useState(initiallyShowPaused);
   const [oldDebt, setOldDebt] = useState<{ key: string; amount: number } | null>(null);
   const [debtError, setDebtError] = useState<{ key: string; message: string } | null>(null);
   const [debtRefresh, setDebtRefresh] = useState(0);
@@ -150,7 +182,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   const keepSaleButton = useRef<HTMLButtonElement>(null);
   const cancelSaleButton = useRef<HTMLButtonElement>(null);
   const [sessionExpired, setSessionExpired] = useState(false);
-  const [recoveredReceipt, setRecoveredReceipt] = useState<{saleId:string;newlySaved?:boolean}|null>(null);
+  const [recoveredReceipt, setRecoveredReceipt] = useState<(RecoveredCheckoutSale & { customerId?: string }) | null>(null);
   const [depotDepositMethod,setDepotDepositMethod]=useState<DrinkMethod|"">("");
   const [checkedDepotDeposit,setCheckedDepotDeposit]=useState<string|null>(null);
   const [saved, setSaved] = useState<{
@@ -165,6 +197,8 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
     name: string;
   } | null>(null);
   const [pending, startTransition] = useTransition();
+  const router = useRouter();
+  const retailReminderSaves = useRef(new Map<string, Promise<boolean>>());
   // Review is an independent, abortable HTTP read, not a Server Action.
   // A different checkout transition must never silently swallow Review taps.
   const [reviewBusy, setReviewBusy] = useState(false);
@@ -222,7 +256,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   const customer = catalog.customers.find((c) => c.id === draft.customerId);
   const visibleMessage = currentSaleFeedback(message, customer?.id ?? null);
   const product = catalog.products.find((p) => p.id === draft.editingId);
-  function update(patch: Partial<SaleDraft>) {
+  function update(patch: Parameters<typeof sales.update>[0]) {
     if (sessionExpired) {
       setMessage(saleSessionExpiredMessage);
       return;
@@ -390,7 +424,41 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
         ? { paid: String(entry.salePaid) } : {}),
     });
   }
+  function rememberMissingRetailPrice(productId: string): Promise<boolean> {
+    if (runtime.readOnly || !runtime.rememberBlockedRetailPrice) return Promise.resolve(false);
+    const existing = retailReminderSaves.current.get(productId);
+    if (existing) return existing;
+    const saved = runtime.rememberBlockedRetailPrice(productId).catch(() => false);
+    retailReminderSaves.current.set(productId, saved);
+    void saved.then(ok => {
+      if (!ok && retailReminderSaves.current.get(productId) === saved) {
+        retailReminderSaves.current.delete(productId);
+      }
+    });
+    return saved;
+  }
+
+  function reportBlockedRetailPrice(productId: string) {
+    const text = "This drink has no retail bottle price.";
+    setMessage(text);
+    void rememberMissingRetailPrice(productId).then(ok => {
+      if (ok) setMessage(current => current === text ? text + " Added to Needs attention on Home." : current);
+    });
+  }
+
+  async function openMissingRetailPrice(productId: string) {
+    const href = links.sellingPrices?.(productId, "bottle");
+    if (!href) return;
+    await rememberMissingRetailPrice(productId);
+    router.push(href);
+  }
+
   function edit(p: SaleProduct) {
+    const existing = draft.lines.find((line) => line.productId === p.id);
+    if (!existing && !browsingMode) {
+      setMessage(chooseSalePricingMessage);
+      return;
+    }
     const setupIssue = saleProductSetupIssue(p);
     if (setupIssue) {
       setMessage(`${p.name}: ${setupIssue}`);
@@ -400,12 +468,15 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
       update({ step: "quantity" });
       return;
     }
-    const existing = draft.lines.find((line) => line.productId === p.id);
     const q = existing?.quantity;
-    const desiredMode = modeForSaleDrink(draft, q, exactPricing ? existing?.priceMode : undefined);
-    const mode = desiredMode === "retail" && p.bottle_price === null ? "wholesale" : desiredMode;
+    const mode = existing ? confirmedSaleLineMode(existing) : browsingMode;
+    if (!existing && isBlockedRetailDrink(mode, p.bottle_price, setupIssue)) {
+      reportBlockedRetailPrice(p.id);
+      return;
+    }
     update({
-      sellingMode: mode,
+      editingPricingChoice: mode,
+      editingLoosePriceMode: existing?.loosePriceMode,
       step: "quantity",
       editingId: p.id,
       crates: String(q?.crates ?? 0),
@@ -413,20 +484,28 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
       eighths: q?.eighths ?? 0,
       bottles: String(q?.bottles ?? 0),
     });
-    if (desiredMode === "retail" && mode === "wholesale")
-      setMessage("This drink has no retail bottle price. Check the wholesale price before adding it.");
+
   }
   // Leaving the quantity screen never changes a line already in the sale.
   function backToDrinks() {
-    update({ step: "drinks", editingId: "", crates: "0", fraction: 0, eighths: 0, bottles: "0" });
+    update({ step: "drinks", editingId: "", editingPricingChoice: undefined, editingLoosePriceMode: undefined, crates: "0", fraction: 0, eighths: 0, bottles: "0" });
   }
   function requestQuantityMode(next: "wholesale" | "retail") {
+    if (product && isBlockedRetailDrink(next, product.bottle_price, saleProductSetupIssue(product))) {
+      reportBlockedRetailPrice(product.id);
+      return;
+    }
     if (next === pricingMode) return;
+    if (!pricingMode) {
+      // Confirm an older draft without changing its quantities or quoted prices.
+      update({ editingPricingChoice: next, editingLoosePriceMode: undefined, ...(browsingMode ? {} : { salePricingChoice: next }) });
+      return;
+    }
     if (Number(draft.crates) > 0 || Number(draft.bottles) > 0 || draft.fraction > 0 || (draft.eighths ?? 0) > 0) {
       setRequestedMode(next);
       return;
     }
-    update({ sellingMode: next, crates: "0", fraction: 0, eighths: 0, bottles: "0" });
+    update({ editingPricingChoice: next, editingLoosePriceMode: undefined, crates: "0", fraction: 0, eighths: 0, bottles: "0" });
   }
   function quantity(): SaleQuantity {
     if (!/^\d+$/.test(draft.crates) || !/^\d+$/.test(draft.bottles))
@@ -438,8 +517,13 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
       bottles: Number(draft.bottles),
     };
   }
-  const priceSelection: typeof priceQuantity = (p,q) =>
-    exactPricing ? exactQuantityPreview(p,q,pricingMode,exactPriceVersion) : priceQuantity(p,q);
+  const priceSelection: typeof priceQuantity = (p,q) => {
+    if (!pricingMode) throw new Error(chooseSalePricingMessage);
+    if (draft.editingLoosePriceMode !== undefined && !runtime.looseRetailPriceEnabled) throw new Error("Separate loose-bottle pricing is not available. Review this drink.");
+    const issue = saleLinePricingIssue(priceContract, pricingMode, q, draft.editingLoosePriceMode);
+    if (issue) throw new Error(issue);
+    return exactPricing ? exactQuantityPreview(p,q,pricingMode,exactPriceVersion,draft.editingLoosePriceMode) : priceQuantity(p,q);
+  };
   const cratesInputError = wholeNumberInputMessage(
     draft.crates,
     "whole crates",
@@ -470,7 +554,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
     draft.fraction > 0 || (draft.eighths ?? 0) > 0;
   let preview: ReturnType<typeof priceQuantity> | undefined;
   let quantityError = "";
-  if (product && hasSelectedQuantity && !cratesInputError && !bottlesInputError)
+  if (!saveUncertain && pricingMode && product && hasSelectedQuantity && !cratesInputError && !bottlesInputError)
     try {
       preview = priceSelection(product, quantity());
     } catch (error) {
@@ -493,11 +577,14 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
         {pricingMode === "retail" ? `${preview.totalBottles} ${preview.totalBottles === 1 ? "bottle" : "bottles"} at retail price` : selectedQuantityText}
       </p>
       <p className="text-base font-bold tabular-nums">{(roundPerLine ? formatWholeNaira : formatNaira)(preview.lineTotal)}</p>
+      {pricingMode === "wholesale" && (draft.fraction > 0 || (draft.eighths ?? 0) > 0) && (
+        <p className="basis-full text-xs leading-tight">Priced as {salePriceUnitLabel(quantity())} · {preview.totalBottles} {preview.totalBottles === 1 ? "bottle" : "bottles"} total</p>
+      )}
     </div>
   );
   let total: number | undefined;
   try {
-    total = exactPricing && draft.lines.length
+    if (!pricingIssue && !saveUncertain) total = exactPricing && draft.lines.length
       ? Number(exactDraftQuote(draft.lines,catalog.products,exactPriceVersion).totalKobo)/100
       : saleTotal(draft.lines, catalog.products);
   } catch {
@@ -508,8 +595,10 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   let reviewTotal: number | undefined;
   let reviewedExact: ReturnType<typeof exactDraftQuote> | undefined;
   try {
-    if (exactPricing) reviewedExact=exactDraftQuote(draft.lines,undefined,exactPriceVersion);
-    reviewTotal = reviewedExact ? Number(reviewedExact.totalKobo)/100 : reviewedTotal(draft.lines);
+    if (!pricingIssue && !saveUncertain) {
+      if (exactPricing) reviewedExact=exactDraftQuote(draft.lines,undefined,exactPriceVersion);
+      reviewTotal = reviewedExact ? Number(reviewedExact.totalKobo)/100 : reviewedTotal(draft.lines);
+    }
   } catch {
     /* Review requires a fresh snapshot. */
   }
@@ -519,6 +608,8 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   } catch {
     /* The empties step explains what needs to be corrected. */
   }
+  const nextSkipsEmpties = draft.emptiesV2.mode === "exact" &&
+    Boolean(emptiesReview && hasNoExpectedSaleEmpties(emptiesReview));
   const emptiesNeedConfirmation = draft.emptiesV2.mode === "exact" &&
     (!emptiesReview || !hasConfirmedAllReturned(draft, emptiesReview));
   const paymentInputError = (() => {
@@ -529,16 +620,14 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
     return "";
   })();
 
-  const draftReview = () => revalidateSaleDraft(draft,catalog,exactPricing ? {
-    validate(p,line) {
-      if(line.priceMode!=="wholesale"&&line.priceMode!=="retail")
-        throw new Error("Reopen this drink and select Wholesale or Retail.");
-      return exactQuantityPreview(p,line.quantity,line.priceMode,exactPriceVersion);
-    },
-    total:()=>Number(exactDraftQuote(draft.lines,catalog.products,exactPriceVersion).totalKobo)/100,
-  } : undefined);
+  const pricingVersion = exactPricing ? exactPriceVersion : null;
+  const draftReview = () => reviewCheckoutDraft(draft, catalog, pricingVersion);
 
   async function quickCheck() {
+    if (pricingIssue) {
+      setMessage(pricingIssue);
+      return;
+    }
     // The catalogue was loaded by the server for this visit and refreshed in
     // the background. Don't wait for another full network fetch just to show
     // empty-return questions. The payment review fetches fresh prices, stock
@@ -583,7 +672,9 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
         : `Available: ${formatQuantity(p.available, p.bottles_per_crate)}`;
   }
   const step = visibleSaleStep({
-    customerAvailable: Boolean(customer), saveUncertain, draftStep: draft.step,
+    customerAvailable: Boolean(customer), saveUncertain,
+    draftStep: !saveUncertain && pricingIssue && ["empties", "payment", "review"].includes(draft.step)
+      ? "drinks" : draft.step,
   });
   const paymentDisplayMessage = contextualSaleReviewMessage(visibleMessage,
     reviewFeedbackContext, { customerId: draft.customerId, activeId, step });
@@ -648,8 +739,24 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   const debtErrorMessage = debtError?.key === debtKey ? debtError.message : "";
   const debtChecking = Boolean(debtKey && oldDebt?.key !== debtKey && !debtErrorMessage);
   const oldDebtAmount = debtKey && oldDebt?.key === debtKey ? oldDebt.amount : null;
+  const [extraCrateChoice,setExtraCrateChoice]=useState<{draftId:string;crateTypeId:string}|null>(null);
+  const selectedExtraCrate=activeId!==null && extraCrateChoice?.draftId===activeId ? extraCrateChoice.crateTypeId : "";
+  const pickedExtraCrate=runtime.issuedCrates?.find(c=>c.crateTypeId===(draft.issuedCrate?.crateTypeId??selectedExtraCrate));
+  const candidateIssuedChange=draft.bareCrates===undefined && runtime.issuedCrates && draft.paymentMode==="multi" && draft.oldDebtPaid==="0" &&
+    draft.multiMethods.length===2 && draft.multiMethods.includes("cash") && draft.multiMethods.includes("transfer")
+    ? previewCheckoutChangeOwed({methods:draft.multiMethods,received:draft.multiReceived,
+      towardOldDebt:draft.multiOldDebt,namedCustomer:Boolean(customer&&!walkIn),changeStillOwed:true,saleTotal:total??0})
+    : null;
+  const heldExtraCrate=draft.issuedCrate;
+  const issuedChange=heldExtraCrate && pickedExtraCrate && candidateIssuedChange &&
+    heldExtraCrate.exactPriceVersion===(exactPricing?exactPriceVersion:undefined) &&
+    heldExtraCrate.emptiesKey===draft.oweEmptiesKey && draft.optionalDepositKey===undefined &&
+    heldExtraCrate.cashReceived===draft.multiReceived.cash && heldExtraCrate.transferReceived===draft.multiReceived.transfer &&
+    heldExtraCrate.observedStock===pickedExtraCrate.observedStock
+    ? candidateIssuedChange : null;
   const oldDebtInputError = debtPaymentInputError(draft.oldDebtPaid, oldDebtAmount);
-  const multiEntry = multiEnabled && draft.paymentMode === "multi" ? multiPaymentFromReceived({
+  const multiEntry = issuedChange ? {received:issuedChange.totalReceived,salePaid:issuedChange.salePaid,oldDebtPaid:0,issue:null}
+    : multiEnabled && draft.paymentMode === "multi" ? multiPaymentFromReceived({
     methods: draft.multiMethods, received: draft.multiReceived, towardOldDebt: draft.multiOldDebt,
     saleTotal: total, verifiedOldDebt: oldDebtAmount,
   }) : null;
@@ -666,25 +773,95 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
     }) : null;
   const splitEntryNeedsSync = !!splitEntry && splitEntry.issue === null &&
     splitEntry.salePaid !== Number(draft.paid);
+  // activeId is a UI coordination key (request ID plus resume time).
+  // Settlement choices are bound to the UUID that the save uses.
+  const saleRequestId = sales.state.active?.id;
+  // Older drafts choose a date at Review. Bind a one-off choice now to
+  // the same Lagos business date that the request will carry at save.
+  const emptiesChoiceDate = draft.businessDate || businessDateInLagos();
+  const allowOptionalDeposit = runtime.optionalDepositEnabled === true &&
+    !runtime.readOnly && !walkIn && scope.kind === "depot" && Boolean(customer && saleRequestId);
+  const combinedReady = runtime.combinedCarryDepositEnabled===true && runtime.depositAgreementEnabled===true &&
+    scope.kind==="depot" && Boolean(customer && !walkIn) && !runtime.readOnly;
+  const carryForDeposit=combinedReady && draft.bareCrates!==undefined ? draft.bareCrates : undefined;
+  const combinedSelection=carryForDeposit!==undefined && carryForDeposit!==null && carryForDeposit.length>0;
+  // New sale deposit terms are redeemable for returned pieces. The seller
+  // chooses when to actually pay on the Returns screen. Old choices remain
+  // bound to their original quote/key until the seller starts a new choice.
+  const newDepositTerms=runtime.depositAgreementEnabled===true && scope.kind==="depot" &&
+    !runtime.readOnly && !walkIn && Boolean(customer) && draft.issuedCrate===undefined &&
+    draft.extraEmpties===undefined && (draft.bareCrates===undefined || combinedSelection) &&
+    (draft.depositAgreement===undefined || draft.depositAgreement?.refundPolicy==="per-piece" || combinedSelection) &&
+    (draft.optionalDepositKey===undefined || draft.optionalDepositKey?.startsWith('["optional-sale-deposit-return-v2",')===true || combinedSelection);
+  const standardOfferAgreement=newDepositTerms?STANDARD_CARRY_DEPOSIT:undefined;
+  const optionalOffer = (match: ReturnType<typeof matchSaleEmpties>) =>
+    scope.kind === "depot" && customer && saleRequestId ? optionalSaleDepositOffer({
+      enabled: allowOptionalDeposit, businessId:scope.businessId, draftId:saleRequestId,
+      customerId:customer.id, businessDate:emptiesChoiceDate,
+      depositRequired:customer.empties_deposit_required === true, empties:match, rates:depositRates,carry:carryForDeposit,perPieceStandard:newDepositTerms,
+    }) : null;
+  const oweOffer = (match: ReturnType<typeof matchSaleEmpties>) =>
+    scope.kind === "depot" && customer && saleRequestId && !(combinedSelection&&customer.empties_deposit_required) ? oweEmptiesForSaleOffer({
+      enabled: allowOptionalDeposit,businessId:scope.businessId,draftId:saleRequestId,customerId:customer.id,
+      businessDate:emptiesChoiceDate,empties:match,
+    }) : null;
+  const owesThisSale = typeof draft.oweEmptiesKey === "string" && !!emptiesReview &&
+    oweOffer(emptiesReview) === draft.oweEmptiesKey && draft.optionalDepositKey === undefined;
+  const oweChoiceStale = draft.oweEmptiesKey !== undefined && !owesThisSale;
+  const optionalDeposit = confirmOptionalSaleDeposit(
+    emptiesReview ? optionalOffer(emptiesReview) : null, draft.optionalDepositKey,
+  );
+  const agreementCanUse = runtime.depositAgreementEnabled===true && scope.kind==="depot" &&
+    !runtime.readOnly && !walkIn && Boolean(emptiesReview?.hasShortage || combinedSelection) &&
+    (Boolean(customer?.empties_deposit_required) && draft.optionalDepositKey===undefined ||
+      optionalDeposit.status==="optional" && draft.paymentMode==="single" && Number(draft.oldDebtPaid)===0) &&
+    draft.oweEmptiesKey===undefined &&
+    (draft.bareCrates===undefined || (combinedSelection && draft.paymentMode==="single" && Number(draft.oldDebtPaid)===0)) &&
+    draft.issuedCrate===undefined && draft.extraEmpties===undefined;
+  const agreementHeld = draft.depositAgreement!==undefined && (!agreementCanUse || draft.depositAgreement===null);
+  const expectedAgreement = agreementCanUse ? draft.depositAgreement??(combinedSelection?STANDARD_CARRY_DEPOSIT:undefined) : undefined;
+  // Older restored carry drafts must explicitly accept their agreement before
+  // any confirmation is possible; the default is a preview, not saved consent.
+  const combinedAgreementMissing=agreementCanUse && combinedSelection && draft.depositAgreement===undefined;
+  const depotDeposit=agreementHeld || oweChoiceStale ? {state:"blocked"} as const
+    : owesThisSale ? {state:"none"} as const
+    : optionalDeposit.status==="optional"
+    ? expectedAgreement && emptiesReview ? checkoutDeposit(true,emptiesReview,depositRates,expectedAgreement,carryForDeposit)
+      : {state:"ready",amount:optionalDeposit.amount,revision:optionalDeposit.revision} as const
+    : optionalDeposit.status==="recheck" ? {state:"blocked"} as const
+    : scope.kind!=="depot"||!customer?.empties_deposit_required
+      ? {state:"none"} as const
+      : emptiesReview ? checkoutDeposit(true,emptiesReview,depositRates,expectedAgreement,carryForDeposit)
+        : {state:"blocked"} as const;
+  const oneOffPaymentBlocked = (owesThisSale || optionalDeposit.status==="optional") &&
+    (Number(draft.oldDebtPaid)!==0 || (draft.paymentMode!=="single" &&
+      !(owesThisSale && (issuedChange || runtime.splitOwedEmptiesEnabled===true || (draft.bareCrates!==undefined && runtime.bareCrates!==undefined)))));
+  const cashChange = step === "payment" && scope.kind === "depot" && !runtime.readOnly && !saveUncertain
+    ? returnedCashChange({
+      method: draft.paymentMethod, mode: draft.paymentMode, amount: draft.paid,
+      saleTotal: total, oldDebtPaid: draft.oldDebtPaid, depositState: depotDeposit.state,
+    })
+    : null;
+  const reviewSalePaid = cashChange ? String(cashChange.salePaid) : draft.paid;
   const paymentBreakdown = (() => {
     if (splitEntry && (splitEntry.issue || splitEntryNeedsSync)) return null;
     if (draft.paymentMode === "multi" && (!multiEnabled || !multiEntry || multiEntry.issue || multiEntryNeedsSync))
       return null;
-    if (total === undefined || paymentInputError || oldDebtInputError) return null;
+    if (total === undefined || (paymentInputError && !cashChange) || oldDebtInputError) return null;
     // Until a fresh balance arrives, use zero ONLY to preview what is
     // collected today when no old debt is being paid. Never display the
     // unverified final customer balance as though it were authoritative.
     if (oldDebtAmount === null && Number(draft.oldDebtPaid) !== 0) return null;
-    try { return salePaymentTotals(total, Number(draft.paid), oldDebtAmount ?? 0, Number(draft.oldDebtPaid)); }
+    try { return salePaymentTotals(total, Number(reviewSalePaid), oldDebtAmount ?? 0, Number(draft.oldDebtPaid)); }
     catch { return null; }
   })();
-  const depotDeposit=scope.kind!=="depot"||!customer?.empties_deposit_required
-    ? {state:"none"} as const
-    : emptiesReview ? checkoutDeposit(true,emptiesReview,depositRates)
-      : {state:"blocked"} as const;
+  const reviewRemaining = paymentBreakdown && !saveUncertain ? reviewedSaleRemaining(reviewTotal, draft.paid) : null;
+  const creditToday = scope.kind === "depot" && !walkIn && customer && paymentBreakdown && !saveUncertain
+    ? creditSaleAmount(step === "review" ? reviewTotal : total, step === "review" ? draft.paid : reviewSalePaid)
+    : null;
   const collectTotal=paymentBreakdown&&depotDeposit.state!=="blocked"
     ? scope.kind==="shop" ? paymentBreakdown.collectNow
-      : sharedCheckoutCollectTotal(Number(draft.paid),Number(draft.oldDebtPaid),depotDeposit.state==="ready"?depotDeposit.amount:0)
+      : sharedCheckoutCollectTotal(Number(reviewSalePaid),Number(draft.oldDebtPaid),depotDeposit.state==="ready"?depotDeposit.amount:0)
     : null;
   const splitLegsPreview = (() => {
     if (!splitEnabled || draft.paymentMode !== "split") return null;
@@ -698,6 +875,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
     }
   })();
   const multiLegsPreview = (() => {
+    if (owesThisSale && issuedChange) return issuedChange.saleTenders;
     if (!multiEnabled || draft.paymentMode !== "multi" || !multiEntry || multiEntry.issue) return null;
     try {
       return allocateMultiTender(Number(draft.paid), Number(draft.oldDebtPaid), {
@@ -705,9 +883,49 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
       });
     } catch { return null; }
   })();
+  const bareCrateStock=runtime.bareCrates;
+  const namedCrateCustomer=scope.kind==="depot" && Boolean(customer && !walkIn);
+  const hasLooseDrinks=draft.lines.some(line=>line.quantity.bottles>0||line.quantity.fraction>0||Boolean(line.quantity.eighths));
+  const ordinaryCarry=runtime.ordinaryBareCratesEnabled===true && namedCrateCustomer &&
+    (!customer?.empties_deposit_required || combinedReady) && draft.issuedCrate===undefined && !runtime.readOnly;
+  const cratePickerStep=carryCratePickerStep(ordinaryCarry,hasLooseDrinks);
+  const showCarryOnEmpties=cratePickerStep==="empties";
+  const selectedBareCrates=draft.bareCrates;
+  const hasBareCrateIntent=selectedBareCrates!==undefined;
+  const showLegacyIssuedCrate=!hasBareCrateIntent && runtime.issuedCrates!==undefined && draft.paymentMode==="multi" &&
+    (bareCrateStock===undefined || draft.issuedCrate!==undefined || Boolean(candidateIssuedChange) || Boolean(selectedExtraCrate));
+  const showBareCratePicker=bareCrateStock!==undefined && draft.issuedCrate===undefined &&
+    (!showLegacyIssuedCrate || !selectedExtraCrate) && namedCrateCustomer && !showCarryOnEmpties && (hasBareCrateIntent || draft.paymentMode==="split" || draft.paymentMode==="multi");
+  const checkedBareCrateStock=selectedBareCrates?.every(row=>bareCrateStock?.some(crate=>
+    crate.crateTypeId===row.crateTypeId && crate.pocketCount===row.pocketCount &&
+    crate.family===row.family && crate.observedStock===row.observedAvailable));
+  const tenderPreview = draft.paymentMode==="split" ? splitLegsPreview : draft.paymentMode==="multi" ? multiLegsPreview : null;
+  const debtAllocationIssue = previousDebtAllocationIssue(scope.kind, tenderPreview,
+    runtime.mixedPreviousBalanceEnabled===true && draft.bareCrates===undefined &&
+    draft.extraEmpties===undefined && draft.issuedCrate===undefined &&
+    draft.optionalDepositKey===undefined && draft.oweEmptiesKey===undefined);
+  const extraEmptiesCombinationIssue = checkoutExtraEmptiesCombinationIssue(draft);
+  const bareCrateIssue = !hasBareCrateIntent ? null
+    : !bareCrateStock || scope.kind!=="depot" || runtime.readOnly
+      ? "Extra crate checkout is unavailable. Pause this sale to keep the crate list."
+    : !namedCrateCustomer ? "Choose a named customer before recording extra empty crates."
+    : selectedBareCrates===null ? "The saved extra crates couldn’t be verified. Review the crate list again."
+    : draft.issuedCrate!==undefined ? "Keep only one extra crate option for this sale."
+    : !checkedBareCrateStock ? "Extra crate stock or type has changed. Review the crate list again."
+    : Number(draft.oldDebtPaid)!==0
+      ? "Record the previous-debt payment separately from this carry crate."
+    : depotDeposit.state!=="none" && !(combinedSelection && draft.paymentMode==="single" && expectedAgreement?.refundPolicy==="per-piece")
+      ? "Review the refundable deposit for this carry crate or remove it."
+    : draft.paymentMode==="single"
+      ? !ordinaryCarry ? "Carry crates on single-payment sales are not available for this customer yet."
+        : !hasLooseDrinks ? "The drinks are now whole crates. Review and remove the extra carry crates before saving." : null
+      : !tenderPreview || tenderPreview.length<2 ||
+        tenderPreview.some(leg=>leg.saleAmount<=0 || leg.oldDebtAmount!==0) || !total || Number(draft.paid)!==total
+      ? "Use one payment method or split the full drinks amount. No change is recorded."
+    : null;
   const basePaymentIssue = paymentReviewIssue({
     saleTotal: total,
-    paymentInputError,
+    paymentInputError: cashChange ? "" : paymentInputError,
     oldDebtInputError,
     oldDebtAmount,
     oldDebtPaid: draft.oldDebtPaid,
@@ -715,7 +933,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
     debtErrorMessage,
     breakdown: paymentBreakdown,
     paymentMethod: draft.paymentMode === "multi" ? "cash" : draft.paymentMethod,
-    salePaid: draft.paid,
+    salePaid: reviewSalePaid,
     paymentMode: draft.paymentMode === "multi" ? "single" : draft.paymentMode,
     splitCash: draft.splitCash,
     splitTransfer: draft.splitTransfer,
@@ -724,7 +942,14 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
     splitEntryIssue: splitEntry?.issue || (splitEntryNeedsSync
       ? "Use the received Cash + Transfer amount to update this unfinished sale." : null),
   });
-  const paymentIssue = draft.paymentMode === "multi"
+  const cratePaymentIssue = issuedCrateReviewIssue({
+    available:Boolean(runtime.issuedCrates?.length) && draft.paymentMode==="multi",
+    requiredForRehearsal:runtime.requireIssuedCrateForRehearsal===true,
+    selected:(showLegacyIssuedCrate && Boolean(selectedExtraCrate)) || draft.issuedCrate!==undefined,
+    complete:Boolean(owesThisSale&&issuedChange),
+  });
+  const looseRateCombinationIssue=hasSeparateLooseRate && (draft.extraEmpties!==undefined || draft.issuedCrate!==undefined || (showLegacyIssuedCrate && Boolean(selectedExtraCrate))) ? "This sale cannot combine separate loose-bottle prices with those extra empty returns or crate-and-change choices. Keep the actual choices and review the drinks or record the extra return separately." : null;
+  const paymentIssue = (looseRateCombinationIssue ? {message:looseRateCombinationIssue,target:"sale-method" as const} : null) ?? extraEmptiesCombinationIssue ?? (bareCrateIssue ? { message:bareCrateIssue, target:"sale-bare-crates" as const } : null) ?? cratePaymentIssue ?? debtAllocationIssue ?? (draft.paymentMode === "multi"
     ? !multiEnabled
       ? { message: "Multiple payment methods are temporarily unavailable. Pause this sale until they return.", target: "sale-method" as const }
       : multiEntry?.issue
@@ -732,13 +957,15 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
         : multiEntryNeedsSync
           ? { message: "Check the money received before continuing.", target: "sale-split-payment" as const }
           : basePaymentIssue
-    : basePaymentIssue;
+    : basePaymentIssue);
   const navigationBusy = pending || reviewBusy;
   const reviewKey = saleSaveConfirmationKey(draft, oldDebtAmount, reviewTotal);
-  const depositConfirmationKey=depotDeposit.state==="ready"&&depotDepositMethod
-    ? JSON.stringify([reviewKey,activeId,depotDeposit.amount,depotDeposit.revision,depotDepositMethod]):null;
+  const depositConfirmationKey=depotDeposit.state==="ready"&&depotDepositMethod&&!combinedAgreementMissing
+    ? JSON.stringify([reviewKey,activeId,depotDeposit.amount,depotDeposit.revision,depotDepositMethod,expectedAgreement]):null;
   const confirmedDeposit=depotDeposit.state==="ready"&&depotDepositMethod&&depositConfirmationKey!==null&&checkedDepotDeposit===depositConfirmationKey
-    ? {amount:depotDeposit.amount,revision:depotDeposit.revision,method:depotDepositMethod}:undefined;
+    ? {amount:depotDeposit.amount,revision:depotDeposit.revision,method:depotDepositMethod,
+      ...(expectedAgreement?{agreement:expectedAgreement}:{}),
+      ...(optionalDeposit.status==="optional"?{intent:"one-off" as const}:{})}:undefined;
   const saveConfirmationKey=scope.kind==="depot"?JSON.stringify([reviewKey,depositConfirmationKey,Boolean(confirmedDeposit)]):reviewKey;
   const finalSaveConfirmed = confirmedSaveKey === saveConfirmationKey;
   // Keep the first-step button mounted at the same location: repeated taps
@@ -758,9 +985,9 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
     hasBusinessDate: Boolean(draft.businessDate),
     reviewedTotalAvailable: reviewTotal !== undefined,
     emptiesValid: Boolean(emptiesReview && !emptiesNeedConfirmation &&
-      !hasUnmatchedSaleEmpties(emptiesReview)),
+      !hasUnresolvedExtraEmpties(emptiesReview, draft.extraEmpties)),
     paidWithinTotal: reviewTotal !== undefined && Number(draft.paid) <= reviewTotal,
-    paymentValid: Boolean(paymentBreakdown && !debtChecking && !oldDebtInputError &&
+    paymentValid: Boolean(paymentBreakdown && !debtAllocationIssue && !debtChecking && !oldDebtInputError &&
       (draft.paymentMode !== "split" || (splitEnabled && splitLegsPreview)) &&
       (draft.paymentMode !== "multi" || (multiEnabled && multiLegsPreview)) &&
       (paymentBreakdown.collectNow === 0 || draft.paymentMode !== "single" ||
@@ -769,8 +996,8 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   const walkInBlocked = walkIn && !saveUncertain && (reviewTotal === undefined || reviewTotal <= 0 ||
     Number(draft.paid) !== reviewTotal || Number(draft.oldDebtPaid) !== 0 || draft.paymentMode !== "single" ||
     Boolean(emptiesReview?.hasShortage || emptiesReview?.decisions.length));
-  const reviewSaveBlocked = runtime.readOnly || reviewSaveBlocker !== null || walkInBlocked ||
-    (!saveUncertain && scope.kind==="depot" && (collectTotal===null || depotDeposit.state==="blocked" ||
+  const reviewSaveBlocked = runtime.readOnly || reviewSaveBlocker !== null || walkInBlocked || (!saveUncertain && (pricingIssue !== null || bareCrateIssue !== null || extraEmptiesCombinationIssue !== null || looseRateCombinationIssue !== null || combinedAgreementMissing)) ||
+    (!saveUncertain && scope.kind==="depot" && (oneOffPaymentBlocked || collectTotal===null || depotDeposit.state==="blocked" ||
       (depotDeposit.state==="ready"&&!confirmedDeposit)));
   const reviewSaveGuidance = {
     catalogue: "Check current prices and stock before saving.",
@@ -794,10 +1021,10 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
   const visibleProducts = catalog.products.filter((p) =>
     (p.name + " " + (p.size ?? "")).toLowerCase().includes(draft.productQuery.trim().toLowerCase()),
   );
-  function linePriceLabel(p: SaleProduct, q: SaleQuantity, mode?: "retail" | "wholesale") {
+  function linePriceLabel(p: SaleProduct, q: SaleQuantity, mode?: "retail" | "wholesale", loosePriceMode?: "retail") {
     try {
-      if (exactPricing && !mode) return "Confirm selling mode";
-      return (roundPerLine ? formatWholeNaira : formatNaira)((exactPricing && mode ? exactQuantityPreview(p,q,mode,exactPriceVersion) : priceQuantity(p,q)).lineTotal);
+      if (!mode || saleLinePricingIssue(priceContract,mode,q,loosePriceMode)) return "Confirm selling mode";
+      return (roundPerLine ? formatWholeNaira : formatNaira)((exactPricing && mode ? exactQuantityPreview(p,q,mode,exactPriceVersion,loosePriceMode) : priceQuantity(p,q)).lineTotal);
     } catch {
       return "Check price or stock";
     }
@@ -860,7 +1087,12 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
       <section className="space-y-4 rounded-2xl border border-emerald-200 bg-white p-5">
         <h1 className="text-2xl font-bold text-stone-950">{recoveredReceipt.newlySaved?"Sale recorded":"Sale already recorded"}</h1>
         <p className="text-stone-700">{recoveredReceipt.newlySaved?"Open the saved receipt.":"No second sale was recorded. Open the original receipt."}</p>
+        {recoveredReceipt.confirmedCrateAndChange && <dl aria-label="Confirmed on this sale" className="space-y-2 text-sm">
+          <div className="flex justify-between gap-3"><dt>Change we still owe</dt><dd>{formatNaira(recoveredReceipt.confirmedCrateAndChange.changeOwed)}</dd></div>
+          <div className="flex justify-between gap-3"><dt>Empty crate taken</dt><dd>1 × {recoveredReceipt.confirmedCrateAndChange.pocketCount}-pocket</dd></div>
+        </dl>}
         <Link className="primary flex min-h-11 w-full" href={links.receipt(recoveredReceipt.saleId)}>{recoveredReceipt.newlySaved?"View receipt":"View original receipt"}</Link>
+        {recoveredReceipt.customerId && <Link className="secondary flex min-h-11 w-full" href={links.customer(recoveredReceipt.customerId)}>View customer</Link>}
         <button className="secondary min-h-11 w-full" type="button" onClick={()=>setRecoveredReceipt(null)}>Back to checkout</button>
       </section>
     );
@@ -932,15 +1164,10 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
     return (
       <div className="space-y-5">
         <h1>Record Sale</h1>
-        <div
-          role="alert"
-          className="border-l-4 border-amber-700 pl-3 text-amber-950"
-        >
-          <p className="font-semibold">{saleSessionExpiredMessage}</p>
-          <p className="mt-1 text-sm">
-            Your unfinished sale is saved on this device.
-          </p>
-        </div>
+        <SaleFeedback title="Sign in to continue" tone="warning">
+          <p>{saleSessionExpiredMessage}</p>
+          <p>Your unfinished sale is kept on this device.</p>
+        </SaleFeedback>
         <Link
           href={links.signIn}
           className="primary block w-full text-center"
@@ -950,43 +1177,269 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
       </div>
     );
 
-  if (scope.kind === "depot" && !runtime.readOnly && showPausedSales) {
+  function closePausedSales() {
+    setShowPausedSales(false);
+    if (initiallyShowPaused) {
+      const next = new URL(window.location.href);
+      if (next.searchParams.get("paused") === "1") {
+        next.searchParams.delete("paused");
+        window.history.replaceState(null, "", next.pathname + next.search + next.hash);
+      }
+    }
+  }
+
+  if (scope.kind === "depot" && !runtime.readOnly && !saveUncertain && showPausedSales) {
     return <PausedSales ownerId={ownerId} initialCatalog={catalog} inline={{
       scope,
+      priceVersion: pricingVersion,
       refresh: refreshSaleCatalog,
       signInHref: links.signIn,
-      onBack: () => setShowPausedSales(false),
+      onBack: closePausedSales,
       onResume: fresh => {
         setCatalog(fresh);
         setCustomerQuery("");
         setMessage("");
         setNotice("");
-        setShowPausedSales(false);
+        closePausedSales();
       },
     }}/>;
   }
 
+  const saveOrCheckControl = !runtime.readOnly && (
+    <button
+                type="button"
+                className="primary w-full"
+                disabled={reviewSaveBlocked}
+              onClick={() => {
+                startTransition(async () => {
+                  const activeDraftId = sales.state.active?.id;
+                  if (runtime.readOnly || !activeDraftId || reviewSaveBlocked) return;
+
+                  const requestId =
+                    await sales.ensureRequestId(activeDraftId);
+                  if (!requestId) {
+                    setMessage(
+                      sales.error ||
+                        "Could not prepare this sale for saving. Your sale is still here.",
+                    );
+                    return;
+                  }
+
+                  // Persist uncertainty before the request leaves the device.
+                  // If the tab closes or the response is lost, reopening the
+                  // draft stays locked to this same request ID.
+                  const carryProof=!saveUncertain && draft.bareCrates!==undefined && confirmedDeposit
+                    ? readCarryDepositProof(confirmedDeposit):undefined;
+                  if ((carryProof===null) || !(await sales.setSaveUncertain(requestId, true,carryProof))) {
+                    setMessage(
+                      "Could not prepare this sale for safe saving. Your sale is still here.",
+                    );
+                    return;
+                  }
+
+                  setMissingReceiptFor(null);
+                  setConfirmCloseFor(null);
+                  let response: Awaited<ReturnType<typeof recoverSale>>;
+                  try {
+                    // Never re-run a split financial write while its original
+                    // outcome is uncertain, even if the feature flag is still on.
+                    // Reconcile the saved request under its advisory lock.
+                    response = saveUncertain
+                      ? await recoverSale(requestId,draft)
+                      : await saveSale(requestId,draft,{
+                        ...(exactPricing?{exactPricing:true,exactPriceVersion}:{}),
+                        ...(typeof oldDebtAmount==="number"?{previousBalance:oldDebtAmount}:{}),
+                        ...(confirmedDeposit?{deposit:confirmedDeposit}:{}),
+                      });
+                  } catch {
+                    setMessage(saleSaveUncertainMessage);
+                    return;
+                  }
+
+                  if ("recovered" in response && response.recovered) {
+                    // Only a fresh named depot save confirms the submitted customer.
+                    // A recovered request may no longer match the local draft.
+                    const customerId = scope.kind === "depot" && !saveUncertain && !walkIn &&
+                      "newlySaved" in response.recovered && response.recovered.newlySaved &&
+                      isUuid(draft.customerId) ? draft.customerId : undefined;
+                    setRecoveredReceipt({ ...response.recovered, customerId });
+                    // If the browser cannot clear local storage, the original
+                    // receipt is still available; the request stays locked.
+                    if (!(await sales.complete(requestId))) setMessage(sales.error || saleSaveUncertainMessage);
+                    return;
+                  }
+
+                  if (response.error) {
+                    if (response.code === "save_uncertain") {
+                      if (saveUncertain && "canCloseMissingRequest" in response &&
+                          response.canCloseMissingRequest === true) setMissingReceiptFor(requestId);
+                      setMessage(response.error);
+                      return;
+                    }
+                    if (response.code === "sale_not_saved") {
+                      // The database fenced the original ID against late
+                      // writes. Rotate the draft ID before unlocking it.
+                      // Never unlock the old request, even if device storage
+                      // cannot be updated right now.
+                      if (!(await sales.restartAfterConfirmedNonSave(requestId))) {
+                        setMessage(sales.error ||
+                          "This sale was not saved, but the draft could not be unlocked. Keep it open and tap Check Sale again.");
+                        return;
+                      }
+                      setConfirmedSaveKey(null);
+                      setVerifiedId(null);
+                      setMessage(response.error);
+                      return;
+                    }
+
+                    // These responses are definitive: the sale did not commit.
+                    await sales.setSaveUncertain(requestId, false);
+
+                    if (response.code === "session_expired") {
+                      setSessionExpired(true);
+                      setMessage(saleSessionExpiredMessage);
+                      return;
+                    }
+
+                    if (response.code === "empties_changed") {
+                      // The server checked the latest product/empty setup before
+                      // starting the sale transaction. Keep the unfinished sale,
+                      // discard the old confirmation, and require fresh catalog
+                      // details before the operator can confirm it again.
+                      const moved = await sales.update({
+                        step: "empties",
+                        emptiesV2: { ...draft.emptiesV2, confirmedAllReturned: null },
+                      });
+                      if (!moved) {
+                        setMessage(sales.error || "Could not update the sale on this device. Try again.");
+                        return;
+                      }
+                      setVerifiedId(null);
+                      setCheckAttempt((n) => n + 1);
+                      setMessage(response.error);
+                      return;
+                    }
+
+                    if (response.code === "customer_unavailable") {
+                      try {
+                        const refreshed = await refreshSaleCatalog();
+                        if (!("error" in refreshed)) {
+                          setCatalog(refreshed.catalog);
+                          await sales.update({ step: "customer" });
+                        } else if (refreshed.code === "session_expired") {
+                          setSessionExpired(true);
+                          setMessage(saleSessionExpiredMessage);
+                          return;
+                        }
+                      } catch {
+                        // The draft stays intact. The customer screen will
+                        // refresh again when the sale is reopened.
+                      }
+                    }
+                    setMessage(response.error ?? saleNetworkMessage);
+                    return;
+                  }
+
+                  if ("result" in response && response.result) {
+                    if (await sales.complete(requestId))
+                      setSaved({
+                        ...response.result,
+                        name: customer?.name ?? "Customer",
+                      });
+                  }
+                });
+              }}
+            >
+              {pending
+                ? saveUncertain
+                  ? "Checking…"
+                  : "Saving…"
+                : saveUncertain
+                  ? "Check Sale"
+                  : finalSaveConfirmed
+                    ? creditToday !== null ? "Confirm & save credit sale" : "Confirm & save sale"
+                    : "Confirm sale details"}
+              </button>
+  );
+
+  const closeMissingSaleControl = (
+    saveUncertain && runtime.closeMissingSale && missingReceiptFor &&
+                sales.state.active?.id === missingReceiptFor && (
+                confirmCloseFor === missingReceiptFor ? <div className="mt-2 space-y-1" role="group" aria-label="Close unsaved attempt">
+                  <p className="text-sm">If this sale already saved, you’ll get its receipt. Otherwise the old attempt will close and you can try again.</p>
+                  <button type="button" className="secondary min-h-11 w-full"
+                    disabled={pending} onClick={() => {
+                      const close = runtime.closeMissingSale;
+                      const id = missingReceiptFor;
+                      if (!close || closingReceipt.current || pending ||
+                          !sales.state.active?.saveUncertain || sales.state.active.id !== id) return;
+                      closingReceipt.current = true;
+                      setConfirmCloseFor(null);
+                      setMissingReceiptFor(null);
+                      startTransition(async () => {
+                        try {
+                          const result = await close(id,draft);
+                          if ("recovered" in result && result.recovered) {
+                            setRecoveredReceipt(result.recovered);
+                            if (!await sales.complete(id)) setMessage(saleSaveUncertainMessage);
+                          } else if ("code" in result && result.code === "sale_not_saved") {
+                            if (!await sales.restartAfterConfirmedNonSave(id)) {
+                              setMessage("The old attempt was closed, but this device couldn’t unlock the sale. Tap Check Sale again.");
+                              return;
+                            }
+                            setConfirmedSaveKey(null);
+                            setVerifiedId(null);
+                            setMessage("This sale wasn’t saved. Review it and try again. If you already took payment, don’t collect it twice.");
+                          } else {
+                            setMessage(result.error || saleSaveUncertainMessage);
+                          }
+                        } catch {
+                          setMessage(saleSaveUncertainMessage);
+                        } finally {
+                          closingReceipt.current = false;
+                        }
+                      });
+                    }}>Confirm close if not saved</button>
+                  <button type="button" className="depot-flow-control min-h-11 w-full"
+                    disabled={pending} onClick={() => setConfirmCloseFor(null)}>Keep checking</button>
+                </div> : <button type="button" className="depot-flow-control mt-1 min-h-11 w-full"
+                  disabled={pending} onClick={() => setConfirmCloseFor(missingReceiptFor)}>Close if not saved</button>
+              )
+  );
+
+  const pausedSaleShortcut = scope.kind === "depot" && !runtime.readOnly && sales.state.paused.length > 0 && (
+    <button type="button"
+      className="secondary flex w-full !justify-between gap-2 text-sm"
+      disabled={navigationBusy || saveUncertain || customerEditorOpen}
+      onClick={() => { setNotice(""); setShowPausedSales(true); }}>
+      <span className="flex items-center gap-2">
+        <SaleIcon name="pause" className="size-4 text-emerald-800"/>
+        Paused sales <span className="rounded-md bg-[var(--surface-soft)] px-1.5 tabular-nums">{sales.state.paused.length}</span>
+      </span>
+      <SaleIcon name="arrow" className="size-4 text-emerald-800"/>
+    </button>
+  );
+
   return (
     <>
-      {!ready && !sessionExpired && (
-        <div role={checkError ? "alert" : "status"} className="mb-3 rounded-lg border border-stone-200 bg-stone-50 p-3 text-sm text-stone-700">
-          <p>{checkError || "Checking current prices and stock in the background. You can keep preparing the sale."}</p>
-          {checkError && (
-            <button
-              className="secondary mt-3"
-              onClick={() => setCheckAttempt((n) => n + 1)}
-            >
-              Try again
+      {!ready && !sessionExpired && !saveUncertain && (
+        <div className="mb-3">
+          {checkError ? <SaleFeedback title="Couldn’t check prices and stock" tone="warning">
+            <p>{checkError}</p>
+            <button type="button" className="secondary mt-2 min-h-11 w-full" onClick={() => setCheckAttempt((n) => n + 1)}>
+              Check prices and stock again
             </button>
-          )}
+          </SaleFeedback> : <SaleFeedback title="Checking prices and stock…" tone="status">
+            <p>You can keep preparing the sale.</p>
+          </SaleFeedback>}
         </div>
       )}
       <fieldset
-        disabled={shouldDisableSaleDraftControls(step, pending, reviewBusy)}
-        aria-busy={reviewBusy || pending}
+        disabled={!checkoutClientReady || shouldDisableSaleDraftControls(step, pending, reviewBusy)}
+        aria-busy={!checkoutClientReady || reviewBusy || pending}
         aria-label="Sale draft"
         data-sale-draft
-        className="space-y-3 pb-[calc(1rem_+_var(--customer-keyboard-space,0px))]"
+        className={(step === "drinks" || step === "payment" || step === "review" ? "w-full min-w-0 " : "") + "space-y-3 pb-[calc(1rem_+_var(--customer-keyboard-space,0px))]"}
       >
         <header className={compactSaleStep ? "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 border-b border-[var(--rule)] pb-2 sm:block sm:space-y-2" : "space-y-3 border-b border-stone-200 pb-3"}>
           <div className={"flex min-w-0 items-center justify-between gap-2 " + (compactSaleStep ? "col-start-2 row-start-1" : "")}>
@@ -1034,7 +1487,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               <SalePriceCheck products={catalog.products} />
             </div>
           ) : <h1 ref={stepHeading} tabIndex={-1} className="col-start-1 row-start-1 text-3xl! font-bold tracking-tight text-emerald-950 outline-none">
-            {step === "drinks" ? "Pick drinks" : step === "quantity" ? "Quantity" : step === "empties" ? "Empties" : step === "payment" ? "Payment" : "Review"}
+            {step === "drinks" ? (browsingMode ? "Pick drinks" : "Choose sale type") : step === "quantity" ? "Quantity" : step === "empties" ? "Empties" : step === "payment" ? "Payment" : "Review"}
           </h1>}
           {step === "customer" && (
             <p className={scope.kind === "depot" ? "hidden text-sm leading-5 text-stone-600 sm:block" : "text-sm leading-5 text-stone-600"}>
@@ -1072,9 +1525,19 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
           </section>
         )}
         {saveUncertain && saleHasWork && (
-          <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-            The save may have completed. Use Check Sale before pausing or cancelling.
-          </p>
+          <section aria-label="Check interrupted sale" className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-950">
+            {pending ? <p role="status" className="text-sm font-semibold">Waiting for sale status…</p> :
+              <div role="alert" className="space-y-1 text-sm">
+                <p className="font-bold">Sale status not confirmed</p>
+                <p>DepotFlow couldn’t confirm if this sale saved. Don’t record it again or collect payment twice.</p>
+                {visibleMessage && visibleMessage !== saleSaveUncertainMessage && <p>{visibleMessage}</p>}
+                {sales.error && sales.error !== visibleMessage && <p>{sales.error}</p>}
+              </div>}
+            {step === "review" && <>
+              {saveOrCheckControl}
+              {closeMissingSaleControl}
+            </>}
+          </section>
         )}
         {confirmCancel && !saveUncertain && (
               <div id="cancel-sale-panel" role="group" aria-labelledby="cancel-sale-question" className="rounded-xl border border-[var(--rule)] bg-[var(--surface)] p-3">
@@ -1118,18 +1581,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               </div>
             )}
         {scope.kind==="shop" && step === "customer" && <PausedSalesLink ownerId={ownerId} prominent />}
-        {scope.kind === "depot" && !runtime.readOnly && sales.state.paused.length > 0 && (
-          <button type="button"
-            className="secondary flex w-full !justify-between gap-2 text-sm"
-            disabled={navigationBusy || saveUncertain || customerEditorOpen}
-            onClick={() => { setNotice(""); setShowPausedSales(true); }}>
-            <span className="flex items-center gap-2">
-              <SaleIcon name="pause" className="size-4 text-emerald-800"/>
-              Paused sales <span className="rounded-md bg-[var(--surface-soft)] px-1.5 tabular-nums">{sales.state.paused.length}</span>
-            </span>
-            <SaleIcon name="arrow" className="size-4 text-emerald-800"/>
-          </button>
-        )}
+        {(step !== "drinks" || browsingMode) && pausedSaleShortcut}
         {notice && (
           <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-3 top-3 z-50 mx-auto flex max-w-lg items-start gap-3 rounded-xl bg-emerald-950 px-4 py-3 text-sm font-semibold text-white shadow-xl sm:top-5">
             <SaleIcon name="check" className="h-5 w-5 shrink-0" />
@@ -1139,27 +1591,16 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
             </button>
           </div>
         )}
-        {sales.error && (
-          <p role="alert" className="text-red-800">
-            {sales.error}
-          </p>
+        {!saveUncertain && sales.error && sales.error !== visibleMessage && (
+          <SaleFeedback title="Couldn’t update this sale on this device"><p>{sales.error}</p></SaleFeedback>
         )}
-        {draftReview().warnings.length > 0 && (
-          <div role="alert" className="space-y-2 text-amber-900">
-            {draftReview().warnings.map(
-              (warning, index) => (
-                <p key={index}>{warning}</p>
-              ),
-            )}
-          </div>
+        {!saveUncertain && draftReview().warnings.length > 0 && (
+          <SaleFeedback title="Check the items in this sale" tone="warning">
+            {draftReview().warnings.map((warning, index) => <p key={index}>{warning}</p>)}
+          </SaleFeedback>
         )}
-        {visibleMessage && step !== "payment" && !isSaleReviewProgressMessage(visibleMessage) && (
-          <p
-            role="alert"
-            className={saveUncertain ? "text-amber-900" : "text-red-800"}
-          >
-            {visibleMessage}
-          </p>
+        {!saveUncertain && visibleMessage && step !== "payment" && step !== "review" && !isSaleReviewProgressMessage(visibleMessage) && (
+          <SaleFeedback title="Check this step"><p>{visibleMessage}</p></SaleFeedback>
         )}
         {step === "customer" && (
           <section aria-labelledby="sale-customer-heading" className="space-y-3 sm:space-y-4">
@@ -1305,7 +1746,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
         {step === "drinks" && (
           <div className="space-y-2">
               {latestSaleLine && (
-                <details className="group overflow-hidden rounded-xl border border-emerald-700/35 bg-[var(--surface)]">
+                <details open={!browsingMode ? true : undefined} className="group overflow-hidden rounded-xl border border-emerald-700/35 bg-[var(--surface)]">
                   <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-2.5 py-1.5 marker:hidden [&::-webkit-details-marker]:hidden">
                     <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-emerald-100 text-emerald-900">
                       <SaleIcon name="receipt" className="size-4" />
@@ -1315,7 +1756,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                       <span className="flex items-center gap-1 text-xs leading-tight text-stone-600">
                         <span className="min-w-0 truncate">{latestSaleDrink?.name ?? "Unavailable drink"}</span>
                         <span className="shrink-0">·</span>
-                        <span className="min-w-0 truncate">{saleQuantityLabel(latestSaleLine.quantity)}</span>
+                        <span className="min-w-0 truncate">{salePriceUnitLabel(latestSaleLine.quantity)}</span>
                       </span>
                     </span>
                     {draft.lines.length > 1 && <span className="shrink-0 rounded-full bg-[var(--surface-soft)] px-2 py-0.5 text-xs font-bold tabular-nums text-emerald-950">+{draft.lines.length - 1}<span className="sr-only"> more drinks</span></span>}
@@ -1327,6 +1768,8 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   {draft.lines.map((line) => {
                     const item = catalog.products.find((p) => p.id === line.productId);
                     const removeOpen = removeLineId === line.productId;
+                    const mode = confirmedSaleLineMode(line);
+                    const modeLabel = line.loosePriceMode === "retail" ? "Wholesale crates + retail bottles" : mode === "wholesale" ? "Wholesale" : mode === "retail" ? "Retail" : "Confirm pricing";
                     const drinkDetails = (
                       <>
                         <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-md bg-[var(--surface-soft)]">
@@ -1336,10 +1779,10 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                           <strong className="block break-words text-sm leading-tight text-stone-950">
                             {item?.name ?? "Unavailable drink"} {item?.size}
                           </strong>
-                          <span className="mt-0.5 block text-xs leading-tight text-stone-600">{saleQuantityLabel(line.quantity)}</span>
+                          <span className="mt-0.5 block text-xs leading-tight text-stone-600">{salePriceUnitLabel(line.quantity)} · {modeLabel}</span>
                         </span>
                         <strong className="max-w-[38%] shrink-0 break-words text-right text-sm leading-tight tabular-nums text-stone-950">
-                          {item ? linePriceLabel(item, line.quantity, line.priceMode) : "Check drink"}
+                          {item ? linePriceLabel(item, line.quantity, confirmedSaleLineMode(line), line.loosePriceMode) : "Check drink"}
                         </strong>
                       </>
                     );
@@ -1347,7 +1790,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                       <li key={line.productId} className="min-w-0 py-1">
                         <div className="flex min-w-0 items-center gap-1">
                           {item ? (
-                            <button type="button" aria-label={`Change quantity for ${[item.name, item.size].filter(Boolean).join(" ")}: ${saleQuantityLabel(line.quantity)}, ${linePriceLabel(item, line.quantity, line.priceMode)}`}
+                            <button type="button" aria-label={`Change quantity for ${[item.name, item.size].filter(Boolean).join(" ")}: ${salePriceUnitLabel(line.quantity)}, ${modeLabel}, ${linePriceLabel(item, line.quantity, mode, line.loosePriceMode)}`}
                               className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-left hover:bg-[var(--surface-soft)]"
                               onClick={() => edit(item)}>
                               {drinkDetails}
@@ -1379,24 +1822,34 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 </details>
               )}
             <section aria-label="Pricing for the next drink">
-              <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--surface-soft)] p-1" role="group" aria-label="Pricing for the next drink">
+              {browsingMode && pricingIssue && draft.lines.length > 0 &&
+                <p className="mb-1 text-sm font-medium text-amber-900">{pricingIssue}</p>}
+              <div className={browsingMode
+                ? "grid grid-cols-2 gap-1 rounded-xl bg-[var(--surface-soft)] p-1"
+                : "grid grid-cols-2 gap-2"} role="group" aria-label="Pricing for the next drink">
                 {(["wholesale", "retail"] as const).map((mode) => (
                   <button key={mode} type="button"
                     aria-pressed={browsingMode === mode}
-                    className={(browsingMode === mode
-                      ? "border-emerald-700 bg-emerald-50 text-emerald-950"
-                      : "border-transparent text-stone-700") + " flex min-h-11 min-w-0 flex-wrap items-center justify-center gap-x-1.5 rounded-lg border px-1.5 py-1.5 text-sm"}
-                    onClick={() => update({ preferredSellingMode: mode })}>
-                    <span className="block font-bold">{mode === "retail" ? "Retail" : "Wholesale"}</span>
-                    <span className="text-xs text-stone-600">{mode === "retail" ? "Bottles" : "Crates"}</span>
+                    className={browsingMode
+                      ? "flex min-h-11 min-w-0 flex-wrap items-center justify-center gap-x-1.5 rounded-lg border px-1.5 py-1.5 text-sm " + (browsingMode === mode
+                        ? "border-emerald-700 bg-emerald-50 text-emerald-950 dark:border-emerald-400 dark:bg-emerald-950 dark:text-emerald-100"
+                        : "border-transparent text-foreground")
+                      : "flex min-h-[4.75rem] min-w-0 items-center justify-between gap-1 rounded-xl border-2 border-[var(--rule)] bg-[var(--surface)] px-2.5 py-2 text-left text-foreground hover:border-emerald-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 dark:hover:border-emerald-400 dark:focus-visible:outline-emerald-400"}
+                    onClick={() => update({ salePricingChoice: mode })}>
+                    <span className={browsingMode ? "contents" : "min-w-0"}>
+                      <span className="block font-bold">{mode === "retail" ? "Retail" : "Wholesale"}</span>
+                      <span className="block text-xs opacity-80">{mode === "retail" ? "Bottles" : "Crates"}</span>
+                    </span>
+                    {!browsingMode && <SaleIcon name="arrow" className="size-4 shrink-0 text-emerald-700 dark:text-emerald-300" />}
                   </button>
                 ))}
               </div>
               <p className="sr-only" role="status">
-                Showing {browsingMode === "retail" ? "retail bottle" : "wholesale crate"} prices. Drinks already added keep their prices.
+                {browsingMode ? `Showing ${browsingMode === "retail" ? "retail bottle" : "wholesale crate"} prices. Drinks already added keep their prices.` : "No pricing chosen."}
               </p>
             </section>
-            <section aria-labelledby="sale-choose-drink">
+            {!browsingMode && pausedSaleShortcut}
+            {browsingMode && <section aria-labelledby="sale-choose-drink">
               <div className="mb-2.5">
                 <label id="sale-choose-drink" className="sr-only" htmlFor="sale-drink-search">
                   Find a drink
@@ -1437,12 +1890,14 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 {visibleProducts.map((p) => {
                   const line = draft.lines.find((item) => item.productId === p.id);
                   const setupIssue = saleProductSetupIssue(p);
-                  const cardMode = line ? modeForSaleDrink(draft, line.quantity, exactPricing ? line.priceMode : undefined) : browsingMode;
-                  const shownPrice = saleCardPrice(p, cardMode);
-                  const selectable = Boolean(p.available) && !setupIssue && shownPrice.available;
-                  const [unitPrice, unit] = shownPrice.available ? shownPrice.primary.split(" / ") : [];
-                  const amount = line ? linePriceLabel(p, line.quantity, line.priceMode) : unitPrice;
-                  const qtyInSale = line ? saleQuantityLabel(line.quantity) : null;
+                  const cardMode = line ? confirmedSaleLineMode(line) : browsingMode;
+                  const shownPrice = cardMode ? saleCardPrice(p, cardMode) : null;
+                  const missingRetail = isBlockedRetailDrink(cardMode, p.bottle_price, setupIssue);
+                  const canFlagBlockedRetail = Boolean(!line && p.available && missingRetail && runtime.rememberBlockedRetailPrice && !runtime.readOnly);
+                  const selectable = Boolean(p.available) && !setupIssue && (Boolean(line) || !missingRetail && shownPrice?.available === true);
+                  const [unitPrice, unit] = shownPrice?.available && !missingRetail ? shownPrice.primary.split(" / ") : [];
+                  const amount = line ? linePriceLabel(p, line.quantity, confirmedSaleLineMode(line), line.loosePriceMode) : unitPrice;
+                  const qtyInSale = line ? salePriceUnitLabel(line.quantity) : null;
                   return (
                     <li key={p.id} className="min-w-0">
                       <div className={line
@@ -1451,7 +1906,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                         <button
                           type="button"
                           className="flex min-h-[3.75rem] w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left disabled:opacity-70 sm:gap-3 sm:px-3"
-                          disabled={!selectable}
+                          disabled={!selectable && !canFlagBlockedRetail}
                           onClick={() => edit(p)}
                         >
                           <span data-drink-picker-photo="" aria-hidden="true" className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-lg bg-stone-50 sm:size-11">
@@ -1462,19 +1917,27 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                             <span className={p.available === 0 ? "mt-0.5 block text-xs font-semibold text-red-800" : "mt-0.5 block text-xs text-stone-600"}>
                               {p.available && p.available > 0 ? formatQuantity(p.available, p.bottles_per_crate) + " in stock" : available(p)}
                             </span>
+                            {canFlagBlockedRetail && <span className="mt-0.5 block text-xs text-amber-900">Bottle price missing</span>}
                             {qtyInSale && <span className="mt-0.5 block text-xs font-semibold text-emerald-900">{qtyInSale} in sale</span>}
                           </span>
-                          {amount && <span className="max-w-[42%] shrink-0 text-right" aria-label={line ? "Line total: " + amount : cardMode + " price: " + shownPrice.primary}>
+                          {amount && <span className="max-w-[42%] shrink-0 text-right" aria-label={line ? (line.loosePriceMode === "retail" ? "Crates wholesale, bottles retail: " : cardMode === "wholesale" ? "Wholesale total: " : cardMode === "retail" ? "Retail total: " : "Confirm pricing: ") + amount : cardMode + " price: " + (shownPrice?.primary ?? "")}>
                             <span className="block break-words text-sm font-bold leading-tight tabular-nums text-emerald-950">{amount}</span>
-                            <span className="block text-xs text-stone-600">{line ? "Line total" : `per ${unit}`}</span>
+                            <span className="block text-xs text-stone-600">{line ? line.loosePriceMode === "retail" ? "Crates wholesale + retail bottles" : cardMode === "wholesale" ? "Wholesale total" : cardMode === "retail" ? "Retail total" : "Confirm pricing" : `per ${unit}`}</span>
                           </span>}
                           {selectable && <span className="ml-2 grid size-8 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-900">
                             <SaleIcon name={line ? "edit" : "plus"} className="size-4"/>
                             <span className="sr-only">{line ? "Change quantity" : "Add this drink"}</span>
                           </span>}
                         </button>
-                        {(setupIssue || !shownPrice.available) && (
-                          <Link className="quiet-link mx-3 mb-2 inline-block text-sm" href={links.product(p.id)}>
+                        {(setupIssue || shownPrice?.available === false || (missingRetail && runtime.rememberBlockedRetailPrice)) && (
+                          missingRetail && runtime.rememberBlockedRetailPrice && links.sellingPrices && !runtime.readOnly
+                          ? <button type="button" className="quiet-link mx-3 mb-2 inline-block text-sm" onClick={() => void openMissingRetailPrice(p.id)}>
+                            Set retail bottle price
+                          </button>
+                          : <Link className="quiet-link mx-3 mb-2 inline-block text-sm"
+                            href={!setupIssue && links.sellingPrices
+                              ? links.sellingPrices(p.id,cardMode === "retail" ? "bottle" : "crate")
+                              : links.product(p.id)}>
                             {setupIssue ? "Finish drink setup" : cardMode === "retail" ? "Set retail bottle price" : "Set wholesale crate price"}
                           </Link>
                         )}
@@ -1489,7 +1952,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   <p className="mt-1 text-sm text-stone-600">Try a different name or size.</p>
                 </div>
               )}
-            </section>
+            </section>}
             {draft.lines.length > 0 && <div className="sale-sticky-actions sticky z-10 flex min-w-0 items-center gap-3 border-t border-stone-300 bg-background py-2">
               <div className="min-w-0 flex-1">
                 <p className="truncate text-xs font-semibold text-stone-600">
@@ -1502,10 +1965,10 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               <button
                 type="button"
                 className="primary min-h-12 shrink-0 gap-1.5 px-4"
-                disabled={pending || draftReview().warnings.length > 0}
+                disabled={pending || Boolean(pricingIssue) || draftReview().warnings.length > 0}
                 onClick={quickCheck}
               >
-                {pending ? "Working…" : "Next: Empty returns"}
+                {pending ? "Working…" : nextSkipsEmpties ? "Next: Payment" : "Next: Empty returns"}
                 {!pending && <SaleIcon name="arrow" className="h-4 w-4" />}
               </button>
             </div>}
@@ -1531,22 +1994,29 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   return;
                 }
                 try {
+                  if (!pricingMode || !browsingMode) throw new Error(chooseSalePricingMessage);
                   const selected = quantity();
-                  const lines = putSaleLine(
-                    draft.lines,
-                    { productId: product.id, quantity: selected, ...(exactPricing ? {priceMode:pricingMode} : {}) },
-                    product, priceSelection,
-                  );
+                  const sameQuantity = savedEditingLine &&
+                    savedEditingLine.quantity.crates === selected.crates &&
+                    savedEditingLine.quantity.fraction === selected.fraction &&
+                    (savedEditingLine.quantity.eighths ?? 0) === (selected.eighths ?? 0) &&
+                    savedEditingLine.quantity.bottles === selected.bottles;
+                  const keepSnapshot = sameQuantity && (!savedEditingLine?.priceMode || savedEditingLine.priceMode === pricingMode) && savedEditingLine?.loosePriceMode === draft.editingLoosePriceMode;
+                  const selectedPrice = priceSelection(product, selected);
+                  const lines = keepSnapshot
+                    ? draft.lines.map((line) => line.productId === product.id ? { ...line, priceMode:pricingMode, confirmedPriceMode:pricingMode } : line)
+                    : putSaleLine(draft.lines, { productId:product.id, quantity:selected, priceMode:pricingMode, confirmedPriceMode:pricingMode, ...(draft.editingLoosePriceMode === "retail" ? {loosePriceMode:"retail" as const} : {}) }, product, priceSelection);
                   const editing = draft.lines.some((line) => line.productId === product.id);
-                  const amount = (roundPerLine ? formatWholeNaira : formatNaira)(priceSelection(product, selected).lineTotal);
+                  const amount = (roundPerLine ? formatWholeNaira : formatNaira)(selectedPrice.lineTotal);
                   startTransition(async () => {
                     if (await sales.update({
-                      lines, step: "drinks", editingId: "",
+                      lines, step: "drinks", editingId: "", editingPricingChoice: undefined, editingLoosePriceMode: undefined,
                       ...(editing ? {} : { productQuery: "" }),
                     })) {
                       setMessage("");
                       setCancelDraftId(null);
-                      setNotice(product.name + " " + saleQuantityLabel(selected) + (editing ? " updated" : " added to this sale") + " · " + amount);
+                      setNotice(keepSnapshot ? "Pricing confirmed. Your saved quantity is unchanged." :
+                        product.name + " " + salePriceUnitLabel(selected) + (editing ? " updated" : " added to this sale") + " · " + amount);
                     }
                   });
                 } catch (error) {
@@ -1554,9 +2024,9 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 }
               }}
             >
-              <details className="group border-b border-[var(--rule)] px-0.5 text-sm">
+              <details open={pricingMode ? undefined : true} className="group border-b border-[var(--rule)] px-0.5 text-sm">
                 <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-lg font-semibold marker:hidden [&::-webkit-details-marker]:hidden">
-                  <span>{pricingMode === "retail" ? "Retail · Bottles" : "Wholesale · Crates"}</span>
+                  <span>{pricingMode === "retail" ? "Retail · Bottles" : pricingMode === "wholesale" ? "Wholesale · Crates" : "Choose pricing for this drink"}</span>
                   <span className="flex shrink-0 items-center gap-1 text-xs text-emerald-800">
                     Change pricing
                     <svg aria-hidden="true" viewBox="0 0 16 16" className="size-3.5 shrink-0 transition-transform group-open:rotate-180 motion-reduce:transition-none" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="m4 6 4 4 4-4" /></svg>
@@ -1564,7 +2034,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 </summary>
                 <div role="group" aria-label="Pricing for this drink" className="grid grid-cols-2 gap-2 pb-2">
                   <button type="button" aria-pressed={pricingMode === "wholesale"} className={pricingMode === "wholesale" ? "primary !min-h-11 !py-1.5" : "secondary !min-h-11 !py-1.5"} onClick={() => requestQuantityMode("wholesale")}>Wholesale</button>
-                  <button type="button" aria-pressed={pricingMode === "retail"} className={pricingMode === "retail" ? "primary !min-h-11 !py-1.5" : "secondary !min-h-11 !py-1.5"} disabled={product.bottle_price === null} onClick={() => requestQuantityMode("retail")}>Retail</button>
+                  <button type="button" aria-pressed={pricingMode === "retail"} className={pricingMode === "retail" ? "primary !min-h-11 !py-1.5" : "secondary !min-h-11 !py-1.5"} disabled={product.bottle_price === null && (!runtime.rememberBlockedRetailPrice || runtime.readOnly)} onClick={() => requestQuantityMode("retail")}>Retail</button>
                 </div>
                 {requestedMode && requestedMode !== pricingMode && (
                   <div role="group" aria-label="Confirm price mode change" className="mb-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
@@ -1572,11 +2042,17 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                     <p className="mt-1 text-sm text-amber-950">The quantity entered on this screen will be cleared. Any drink already saved in this sale remains unchanged until you save a new quantity.</p>
                     <div className="mt-3 grid grid-cols-2 gap-2">
                       <button type="button" className="secondary min-h-11" onClick={() => setRequestedMode(null)}>Keep quantity</button>
-                      <button type="button" className="primary min-h-11" onClick={() => update({ sellingMode: requestedMode, crates: "0", fraction: 0, eighths: 0, bottles: "0" })}>Yes, switch mode</button>
+                      <button type="button" className="primary min-h-11" onClick={() => update({ editingPricingChoice: requestedMode, editingLoosePriceMode: undefined, crates: "0", fraction: 0, eighths: 0, bottles: "0" })}>Yes, switch mode</button>
                     </div>
                   </div>
                 )}
-                {product.bottle_price === null && <p className="pb-2 text-xs font-medium text-amber-900">Bottle price not set. Retail is unavailable.</p>}
+                {!pricingMode && savedEditingLine && <p className="pb-2 text-xs font-medium text-amber-900">Confirm pricing for this drink. Its quantity stays the same.</p>}
+                {product.bottle_price === null && <div className="space-y-1 pb-2 text-xs font-medium text-amber-900">
+                  <p>Retail bottle price not set. This does not change Wholesale pricing.</p>
+                  {links.sellingPrices && (runtime.rememberBlockedRetailPrice && !runtime.readOnly
+                    ? <button type="button" className="quiet-link text-sm" onClick={() => void openMissingRetailPrice(product.id)}>Set retail bottle price</button>
+                    : <Link className="quiet-link text-sm" href={links.sellingPrices(product.id,"bottle")}>Set retail bottle price</Link>)}
+                </div>}
               </details>
               {quantitySummary}
               {pricingMode === "wholesale" && (
@@ -1690,10 +2166,15 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   </fieldset>
                 </div>
               )}
-              {exactPricing&&pricingMode==="wholesale"
-                ? <WholesaleBottleCounter count={Number(draft.bottles)||0} canAdd={canIncreaseQuantity("bottles")}
+              {pricingMode && (exactPricing&&pricingMode==="wholesale"
+                ? <WholesaleBottleCounter retail={draft.editingLoosePriceMode==="retail"} count={Number(draft.bottles)||0} canAdd={canIncreaseQuantity("bottles")}
                     onChange={delta=>changeNumber("bottles",delta)} />
-                : <div>
+                : !exactPricing && pricingMode === "wholesale"
+                  ? Number(draft.bottles) > 0 && <div role="alert" className="text-sm text-amber-900">
+                    <p>{legacyWholesaleLooseMessage}</p>
+                    <button type="button" className="quiet-link" onClick={() => update({ bottles: "0" })}>Remove loose bottles from this line</button>
+                  </div>
+                  : <div>
                 <label htmlFor="sale-bottles" className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                   <span>{pricingMode === "retail" ? "Bottles" : "Extra loose bottles"}</span>{" "}
                   <span className="text-xs font-medium text-stone-600">{product.bottle_price === null
@@ -1739,7 +2220,16 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                     Remove unpriced bottles
                   </button>
                 )}
-              </div>}
+              </div>)}
+              {pricingMode === "wholesale" && ((runtime.looseRetailPriceEnabled && exactPriceVersion === FIVE_NAIRA_PRICE_VERSION && Number(draft.crates)>0 && Number(draft.bottles)>0 && !draft.fraction && !draft.eighths) || draft.editingLoosePriceMode !== undefined) && (
+                <fieldset className="space-y-1">
+                  <legend className="text-sm font-semibold">Price for loose bottles</legend>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button type="button" aria-pressed={draft.editingLoosePriceMode === undefined} className={draft.editingLoosePriceMode === undefined ? "primary !min-h-11" : "secondary !min-h-11"} onClick={() => update({editingLoosePriceMode:undefined})}>Wholesale</button>
+                    <button type="button" disabled={!runtime.looseRetailPriceEnabled || exactPriceVersion !== FIVE_NAIRA_PRICE_VERSION || product.bottle_price === null || Number(draft.crates)<1 || Number(draft.bottles)<1 || Boolean(draft.fraction||draft.eighths)} aria-pressed={draft.editingLoosePriceMode === "retail"} className={draft.editingLoosePriceMode === "retail" ? "primary !min-h-11" : "secondary !min-h-11"} onClick={() => update({editingLoosePriceMode:"retail"})}>Retail {product.bottle_price===null?"":formatNaira(product.bottle_price)+"/bottle"}</button>
+                  </div>
+                </fieldset>
+              )}
               {!preview && quantityError && <p role="alert" className="text-red-800">{quantityError}</p>}
               <div className="sale-sticky-actions sticky z-10 -mx-4 flex items-center gap-2 border-t border-stone-200 bg-background px-4 py-2 sm:mx-0 sm:px-0">
                 <button
@@ -1760,7 +2250,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
         )}
         {step === "quantity" && !product && (
           <>
-            <p>This drink is no longer available.</p>
+            <SaleFeedback title="Drink unavailable"><p>Go back to Drinks and choose another one.</p></SaleFeedback>
             <button
               className="secondary w-full"
               onClick={backToDrinks}
@@ -1773,20 +2263,67 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
           <SaleEmptiesStep
             draft={draft}
             catalog={catalog}
-            update={update}
+            update={(patch) => update(patch.optionalDepositKey || patch.oweEmptiesKey
+              ? {...patch,businessDate:emptiesChoiceDate}
+              : patch)}
             onBack={() => update({ step: "drinks" })}
+            carryCrateStock={showCarryOnEmpties?bareCrateStock:undefined}
+            combinedCarryDepositEnabled={combinedReady}
+            newDepositTerms={newDepositTerms}
             {...(scope.kind==="depot" ? {
               businessId:scope.businessId,
+              extraEmptiesEnabled:runtime.extraEmptiesEnabled,
+              previewOlderEmpties:runtime.previewOlderEmpties,
               allowDepositCheckout:(match:ReturnType<typeof matchSaleEmpties>)=>checkoutDeposit(
-                Boolean(customer?.empties_deposit_required),match,depositRates,
+                Boolean(customer?.empties_deposit_required),match,depositRates,draft.depositAgreement??standardOfferAgreement,carryForDeposit,
               ).state==="ready",
-              describeDepositIssue:()=>({message:"The refundable deposit could not be verified. Check this depot’s deposit prices.",canOpenPrices:true}),
+              ...(allowOptionalDeposit ? {
+                optionalDepositOffer: optionalOffer,
+                oweEmptiesOffer: oweOffer,
+                quoteDepositAmount: (match: ReturnType<typeof matchSaleEmpties>) => {
+                  const quote = checkoutDeposit(true, match, depositRates,draft.depositAgreement??standardOfferAgreement,carryForDeposit);
+                  return quote.state === "ready" ? quote.amount : null;
+                },
+              } : {}),
+              describeDepositIssue: (match: ReturnType<typeof matchSaleEmpties>) => {
+                const issue = checkoutDeposit(Boolean(customer?.empties_deposit_required) || allowOptionalDeposit, match, depositRates,draft.depositAgreement??standardOfferAgreement,carryForDeposit);
+                if (issue.state !== "blocked" || issue.reason === "review-empties") return null;
+                const crateName = "crateTypeId" in issue
+                  ? catalog.crateTypes.find(crate => crate.id === issue.crateTypeId)?.name : undefined;
+                return { message: depositCheckoutIssueText(issue, crateName), canOpenPrices: issue.reason !== "invalid" && issue.reason !== "combined-agreement" };
+              },
+              refreshDepositPrices: runtime.refreshDepositPrices ? () => {
+                if (refreshingDepositPrices.current) return;
+                refreshingDepositPrices.current = true;
+                setCheckedDepotDeposit(null);
+                void runtime.refreshDepositPrices?.()
+                  .then(rates => setDepositRates(rates))
+                  .catch(() => setDepositRates(null))
+                  .finally(() => { refreshingDepositPrices.current = false; });
+              } : undefined,
             }:{})}
           />
         )}
         {step === "payment" && (
           <>
-            <fieldset disabled={pending || reviewBusy} aria-label="Payment details" className="min-w-0">
+            {(oweChoiceStale || optionalDeposit.status==="recheck") && <p role="alert" className="text-sm text-amber-950">
+              The empties or deposit details changed. Go back to Empties and choose again.
+            </p>}
+            {oneOffPaymentBlocked && <p role="alert" className="text-sm text-amber-950">
+              Use one payment method for the drinks and record old-debt payments separately.
+            </p>}
+            {scope.kind === "depot" && customer && !walkIn && !runtime.readOnly && !saveUncertain &&
+              runtime.extraEmptiesEnabled === true && runtime.previewOlderEmpties &&
+              emptiesReview && hasNoExpectedSaleEmpties(emptiesReview) &&
+              !hasSeparateLooseRate && draft.issuedCrate === undefined && draft.bareCrates === undefined &&
+              draft.depositAgreement === undefined && (
+              <button type="button" className="secondary min-h-11 w-full"
+                disabled={pending || reviewBusy || sessionExpired}
+                onClick={() => update({ step: "empties" })}>
+                {draft.extraEmpties?.length ? "Edit earlier empty returns" : "Customer returned earlier empties"}
+              </button>
+            )}
+            <fieldset disabled={pending || reviewBusy} aria-label="Payment details" className="relative isolate z-0 min-w-0">
               <section id="sale-method" tabIndex={-1} aria-label="Payment and customer balance"
                 className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-[0_4px_18px_rgba(16,65,46,0.07)]">
                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 bg-gradient-to-r from-emerald-950 via-emerald-900 to-emerald-800 px-4 py-3.5 text-white">
@@ -1802,7 +2339,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   multiEnabled ? (
                     <MultiPaymentPanel draft={draft} saleTotal={total} oldDebt={oldDebtAmount}
                       oldDebtError={debtErrorMessage} onRetryDebt={() => setDebtRefresh(n => n + 1)}
-                      update={update} onUseSingle={useMultiSingle} />
+                      update={update} onUseSingle={useMultiSingle} confirmedChangeOwed={issuedChange?.changeOwed}/>
                   ) : (
                     <div id="sale-split-payment" role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
                       Multiple payment methods are temporarily unavailable. Your amounts are preserved;
@@ -1881,18 +2418,23 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   <div className="mt-4 border-t border-stone-100 pt-3">
                     <label className="mb-1 text-sm" htmlFor="sale-paid">Received for today&apos;s sale (₦)</label>
                     <div className="flex min-w-0 gap-2">
-                      <input id="sale-paid" inputMode="numeric" pattern="[0-9]+" maxLength={12}
+                      <input id="sale-paid" className="min-w-0 flex-1" inputMode="numeric" pattern="[0-9]+" maxLength={12}
                         onFocus={selectDefaultZero} onClick={selectDefaultZero}
-                        value={draft.paid} aria-invalid={Boolean(paymentInputError)}
-                        aria-describedby={paymentInputError ? "sale-paid-error" : undefined}
+                        value={draft.paid} aria-invalid={Boolean(paymentInputError && !cashChange)}
+                        aria-describedby={paymentInputError || cashChange ? "sale-paid-error" : undefined}
                         onChange={(event) => update({ paid: event.target.value })} />
                       <button type="button" className="secondary min-h-11 shrink-0 px-3 text-sm"
-                        disabled={total === undefined}
+                        disabled={total === undefined || cashChange !== null}
                         onClick={() => total !== undefined && update({ paid: String(total) })}>
                         Full
                       </button>
                     </div>
-                    {paymentInputError && <p id="sale-paid-error" role="alert" className="mt-1 text-sm text-red-800">{paymentInputError}</p>}
+                    {cashChange ? (
+                      <div id="sale-paid-error" className="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+                        <p className="font-semibold">Change to give back: {formatNaira(cashChange.change)}</p>
+                        <p className="mt-1">Give back {formatNaira(cashChange.change)} before tapping Review. The sale records only {formatNaira(cashChange.salePaid)}. If you still owe the change, don&apos;t continue.</p>
+                      </div>
+                    ) : paymentInputError && <p id="sale-paid-error" role="alert" className="mt-1 text-sm text-red-800">{paymentInputError}</p>}
                     {Number(draft.paid) === 0 && <p className="mt-1 text-xs text-stone-500">{walkIn ? "A walk-in sale must be paid in full." : "₦0 means the customer will pay later."}</p>}
                   </div>
                 )}
@@ -2025,8 +2567,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 </div>}
                 </>
                 )}
-                <dl className="mt-4 rounded-xl border border-emerald-100 bg-gradient-to-b from-emerald-50/80 to-white dark:from-emerald-950/60 dark:to-[#192821] px-3 py-3 text-sm sm:px-4" aria-live="polite">
-                  <div className="grid grid-cols-1 gap-3 min-[440px]:grid-cols-2">
+                <dl className="mt-4 grid grid-cols-1 gap-x-3 rounded-xl border border-emerald-100 bg-gradient-to-b from-emerald-50/80 to-white dark:from-emerald-950/60 dark:to-[#192821] px-3 py-3 text-sm min-[440px]:grid-cols-2 sm:px-4" aria-live="polite">
                     <div className="min-w-0">
                       <dt className="text-xs font-semibold uppercase tracking-wide text-emerald-800">{scope.kind==="depot"?"Collect now":"Received now"}</dt>
                       <dd className="mt-1 break-words text-xl font-bold tabular-nums text-emerald-950 [overflow-wrap:anywhere]">
@@ -2038,18 +2579,18 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                             ? formatNaira(splitEntry.received) : "—"}
                       </dd>
                     </div>
-                    <div className="min-w-0">
+                    <div className="mt-3 min-w-0 min-[440px]:mt-0">
                       <dt className="text-xs font-semibold uppercase tracking-wide text-stone-600">Unpaid today</dt>
                       <dd className="mt-1 break-words text-xl font-bold tabular-nums text-stone-900 [overflow-wrap:anywhere]">
                         {paymentBreakdown ? formatNaira(paymentBreakdown.saleRemaining) : "—"}
                       </dd>
                     </div>
-                  </div>
-                  {depotDeposit.state==="ready"&&<div className="mt-3 flex justify-between gap-3">
-                    <dt>Refundable deposit</dt><dd className="font-semibold">{formatNaira(depotDeposit.amount)}</dd>
+                  {depotDeposit.state==="ready"&&<div className="col-span-full mt-3 flex justify-between gap-3">
+                    <dt>Refundable deposit <span className="block text-xs text-stone-600">Separate from payment for the drinks.</span></dt>
+                    <dd className="font-semibold">{formatNaira(depotDeposit.amount)}</dd>
                   </div>}
                   {!walkIn && <>
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-emerald-100 pt-2.5">
+                  <div className="col-span-full mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-emerald-100 pt-2.5">
                     <dt className="text-stone-600">Old debt left</dt>
                     <dd className="min-w-0 break-words text-right font-semibold tabular-nums [overflow-wrap:anywhere]">
                       {paymentBreakdown && oldDebtAmount !== null
@@ -2057,7 +2598,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                         : "Confirm on Review"}
                     </dd>
                   </div>
-                  <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                  <div className="col-span-full mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                     <dt className="font-semibold text-stone-900">Total customer will owe</dt>
                     <dd className="min-w-0 break-words text-right text-base font-bold tabular-nums text-amber-900 [overflow-wrap:anywhere]">
                       {paymentBreakdown && oldDebtAmount !== null
@@ -2069,12 +2610,46 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 </dl>
                 </div>
               </section>
+              {(showBareCratePicker || showLegacyIssuedCrate) && (draft.extraEmpties?.length ?? 0) > 0 && (
+                <p role="alert" className="mt-3 rounded-lg bg-amber-50 p-3 text-sm font-medium text-amber-950">
+                  Outgoing carry crates and extra or earlier empty returns can’t be saved together yet. Leave carry crates blank, or go back to Empties to remove the extra return.
+                </p>
+              )}
+              {showBareCratePicker && bareCrateStock && <CheckoutBareCratePicker stock={bareCrateStock}
+                selected={selectedBareCrates} onChange={bareCrates=>update({bareCrates})} />}
+              {showLegacyIssuedCrate && runtime.issuedCrates && <section id="sale-issued-extra-crate" tabIndex={-1}
+                aria-label="Separate empty crate and change" className="mt-3 space-y-2 rounded-xl border border-stone-200 p-3">
+                <label htmlFor="extra-crate-choice" className="block font-semibold">Empty crate the customer took</label>
+                <select id="extra-crate-choice" className="min-h-11 w-full" value={pickedExtraCrate?.crateTypeId??""} onChange={event=>{
+                  setExtraCrateChoice(activeId!==null ? {draftId:activeId,crateTypeId:event.target.value} : null);
+                  update({issuedCrate:undefined});
+                }}>
+                  <option value="">Choose a crate</option>
+                  {runtime.issuedCrates.map(crate=><option key={crate.crateTypeId} value={crate.crateTypeId}>{crate.name} · {crate.pocketCount} pockets</option>)}
+                </select>
+                {candidateIssuedChange && <label className="flex min-h-11 items-center gap-2">
+                  <input type="checkbox" checked={Boolean(issuedChange)} disabled={!pickedExtraCrate||!owesThisSale}
+                    onChange={event=>{
+                      if(!event.target.checked){update({issuedCrate:undefined});return;}
+                      const key=draft.oweEmptiesKey;
+                      if(!pickedExtraCrate||!owesThisSale||typeof key!=="string")return;
+                      update({paid:String(candidateIssuedChange.salePaid),issuedCrate:{
+                        crateTypeId:pickedExtraCrate.crateTypeId,pocketCount:pickedExtraCrate.pocketCount,
+                        family:pickedExtraCrate.family,observedStock:pickedExtraCrate.observedStock,emptiesKey:key,
+                        cashReceived:draft.multiReceived.cash,transferReceived:draft.multiReceived.transfer,changeStillOwed:true,
+                        ...(exactPricing?{exactPriceVersion}:{}),
+                      }});
+                    }}/>
+                  We still owe the customer {formatNaira(candidateIssuedChange.changeOwed)} change
+                </label>}
+                {issuedChange&&<p className="text-sm text-emerald-950">No deposit or previous-debt payment will be recorded.</p>}
+              </section>}
             </fieldset>
-            <div className="sale-sticky-actions sticky z-10 -mx-4 space-y-2 border-t border-stone-200 bg-background px-4 py-2 sm:mx-0 sm:px-0">
+            {/* Keep the action visible above the mobile tabs and above the
+                payment fieldset's isolated stacking context when they overlap. */}
+            <div className="sale-sticky-actions sticky z-20 -mx-4 space-y-2 border-t border-stone-200 bg-background px-4 py-2 sm:mx-0 sm:px-0">
             {paymentIssue && (
-              <p id="payment-review-help" role="alert" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-950">
-                {paymentIssue.message}
-              </p>
+              <SaleFeedback id="payment-review-help" title="Check payment before continuing" tone="warning"><p>{paymentIssue.message}</p>{looseRateCombinationIssue && <button type="button" className="quiet-link mt-2" onClick={()=>update({step:"drinks"})}>Review drink prices</button>}{extraEmptiesCombinationIssue && <button type="button" className="quiet-link mt-2" onClick={()=>update({step:"empties"})}>Edit empty returns</button>}{extraEmptiesCombinationIssue && draft.depositAgreement!==undefined && <button type="button" className="quiet-link mt-2" onClick={()=>{update({depositAgreement:undefined});setCheckedDepotDeposit(null);}}>Use normal deposit instead</button>}</SaleFeedback>
             )}
             {!paymentIssue && oldDebtAmount === null && (
               <p role="status" className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-sm text-stone-700">
@@ -2087,9 +2662,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   {paymentDisplayMessage}
                 </p>
               ) : (
-                <p id="payment-review-error" role="alert" className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm font-semibold text-red-900">
-                  {paymentDisplayMessage}
-                </p>
+                <SaleFeedback id="payment-review-error" title="Couldn’t continue to review"><p>{paymentDisplayMessage}</p></SaleFeedback>
               )
             )}
             <div className="flex items-center gap-3">
@@ -2106,6 +2679,10 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               disabled={reviewBusy}
               aria-describedby={paymentIssue ? "payment-review-help" : undefined}
               onClick={() => {
+                if (pricingIssue) {
+                  setMessage(pricingIssue);
+                  return;
+                }
                 if (paymentIssue) {
                   // Explain why the tap cannot advance, rather than only
                   // scrolling to a field (which appeared to do nothing).
@@ -2141,6 +2718,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                       reviewFeedbackAttempt.current === requestId;
                     let fresh: SaleCatalog;
                     let latestDebt: number;
+                    let freshDepositRates: CheckoutDepositRates | null = null;
                     try {
                       // A stalled background Server Function must not block
                       // payment Review. This independent HTTP read is abortable.
@@ -2174,7 +2752,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                         return;
                       }
                       fresh = response.catalog;
-                      if(scope.kind==="depot") setDepositRates(response.depositRates??null);
+                      if(scope.kind==="depot") {freshDepositRates=response.depositRates??null;setDepositRates(freshDepositRates);}
                       latestDebt = response.amount;
                       setMessage(saleReviewOpeningMessage);
                       if (activeId) setVerifiedId(activeId);
@@ -2196,21 +2774,56 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                       debtPreviewAbort.current = null;
                       if (debtKey) setOldDebt({ key: debtKey, amount: latestDebt });
                       setDebtError(null);
-                      salePaymentTotals(total!, Number(draft.paid), latestDebt, Number(draft.oldDebtPaid));
+                      salePaymentTotals(total!, Number(reviewSalePaid), latestDebt, Number(draft.oldDebtPaid));
                       setCatalog(fresh);
-                      matchSaleEmpties(draft, fresh);
+                      const freshEmpties = matchSaleEmpties(draft, fresh);
                       const lines = draft.lines.map((line) => {
                         const p = fresh.products.find(
                           (item) => item.id === line.productId,
                         );
                         if (!p) throw new Error("Drink unavailable.");
+                        if(line.loosePriceMode!==undefined){
+                          const previous=catalog.products.find(item=>item.id===line.productId);
+                          if(!previous||p.full_crate_price!==previous.full_crate_price||p.bottle_price!==previous.bottle_price) throw new Error("The crate or loose-bottle price changed. Review both prices before continuing.");
+                        }
                         if (!exactPricing) priceQuantity(p, line.quantity);
                         return reviewedLine(line, p);
                       });
                       if(exactPricing&&Number(exactDraftQuote(lines,fresh.products,exactPriceVersion).totalKobo)/100!==total)
                         throw new Error("The sale total changed. Check the new price and confirm payment before reviewing.");
+                      if (issuedChange && (!owesThisSale || oweOffer(freshEmpties)!==draft.oweEmptiesKey ||
+                          saleTotal(lines,fresh.products)!==total)) {
+                        throw new Error("The drinks or empties changed. Review the crate and change again.");
+                      }
+                      if (hasBareCrateIntent) {
+                        const freshCustomer=fresh.customers.find(item=>item.id===customerForReview);
+                        const freshTotal=exactPricing
+                          ? Number(exactDraftQuote(lines,fresh.products,exactPriceVersion).totalKobo)/100
+                          : saleTotal(lines,fresh.products);
+                        const freshCarryDeposit=Boolean(freshCustomer && combinedSelection && combinedCarryReviewMatches({
+                          enabled:agreementCanUse && !owesThisSale, requiredBefore:customer?.empties_deposit_required===true,
+                          requiredAfter:freshCustomer.empties_deposit_required===true, previous:depotDeposit,
+                          empties:freshEmpties,rates:freshDepositRates,carry:carryForDeposit,agreement:draft.depositAgreement,
+                        }));
+                        if (!freshCustomer || freshTotal!==total ||
+                            (combinedSelection && depotDeposit.state==="ready" && !freshCarryDeposit) ||
+                            (freshCustomer.empties_deposit_required && freshEmpties.hasShortage && !owesThisSale && !freshCarryDeposit) ||
+                            (owesThisSale && oweOffer(freshEmpties)!==draft.oweEmptiesKey))
+                          throw new Error("The price or empty returns changed. Review the extra crate sale again.");
+                      }
+                      if (cashChange) {
+                        const freshCustomer = fresh.customers.find((item) => item.id === customerForReview);
+                        const freshTotal = exactPricing
+                          ? Number(exactDraftQuote(lines,fresh.products,exactPriceVersion).totalKobo)/100
+                          : saleTotal(lines, fresh.products);
+                        if (!freshCustomer || freshTotal !== total ||
+                            (freshCustomer.empties_deposit_required && freshEmpties.hasShortage)) {
+                          throw new Error("The price or deposit changed. Check this sale again before giving back change.");
+                        }
+                      }
                       const moved = await sales.enterReview(draft, {
                         lines,
+                        ...(cashChange ? { returnedCashSaleTotal: cashChange.salePaid } : {}),
                         businessDate:
                           draft.businessDate ||
                           new Date().toLocaleDateString("sv-SE"),
@@ -2238,7 +2851,9 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
             >
               {reviewBusy
                 ? "Checking sale…"
+                : extraEmptiesCombinationIssue ? "Check crate and return choices"
                 : paymentIssue ? (paymentIssue.target === "sale-method" ? "Choose payment method" : "Fix payment details to continue")
+                : creditToday !== null ? `Review · Pay later ${formatNaira(creditToday)}`
                 : scope.kind==="depot" ? collectTotal===null ? "Review sale"
                     : `Review · Collect ${formatNaira(collectTotal)}`
                 : paymentBreakdown && paymentBreakdown.collectNow > 0
@@ -2298,7 +2913,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                         </div>
                         <div className="min-w-0 flex-1">
                           <p className="break-words font-semibold text-stone-950">{p ? p.name + " " + (p.size ?? "") : "Drink unavailable"}</p>
-                          <p className="mt-1 text-sm text-stone-600">{saleQuantityLabel(line.quantity)}</p>
+                          <p className="mt-1 text-sm text-stone-600">{salePriceUnitLabel(line.quantity)} · {line.loosePriceMode === "retail" ? "Wholesale crates + retail bottles" : confirmedSaleLineMode(line) === "wholesale" ? "Wholesale" : confirmedSaleLineMode(line) === "retail" ? "Retail" : "Confirm pricing"}</p>
                           {packaging && (packaging.cratesOwed > 0 || packaging.bottlesOwed > 0) && (
                             <p className="mt-2 text-sm font-medium text-amber-900">{missingEmptiesMessage(packaging, p?.name ?? "Drink")}</p>
                           )}
@@ -2313,6 +2928,19 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               </ul>
             </section>
 
+            {hasBareCrateIntent && <section aria-labelledby="review-bare-crates-title" className="rounded-xl border border-stone-200 bg-white p-4">
+              <h2 id="review-bare-crates-title" className="font-bold text-stone-950">Extra empty crates owed</h2>
+              {selectedBareCrates && <ul className="mt-2 space-y-1 text-sm">
+                {selectedBareCrates.map(row=><li key={row.crateTypeId}>
+                  {row.quantity} × {bareCrateStock?.find(crate=>crate.crateTypeId===row.crateTypeId)?.name ?? row.family} · {row.pocketCount} pockets
+                </li>)}
+              </ul>}
+              <p className="mt-2 text-xs text-stone-600">These are separate from the crates holding drinks.</p>
+              {!saveUncertain && <>
+                {bareCrateIssue && <p role="alert" className="mt-2 text-sm font-medium text-amber-950">{bareCrateIssue}</p>}
+                <button type="button" className="secondary mt-2 min-h-11 px-3 text-sm" onClick={()=>update({step:cratePickerStep})}>Edit extra empty crates</button>
+              </>}
+            </section>}
             {emptiesReview && (
               <section aria-labelledby="sale-review-empty-returns" className="rounded-xl border border-stone-200 bg-white p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2341,8 +2969,27 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               </section>
             )}
             {emptiesNeedConfirmation && <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"><p className="font-semibold text-amber-950">Empty crates and empty bottles need confirmation.</p><p className="mt-1 text-amber-950">Check the empty crates and empty bottles expected before saving.</p><button type="button" className="quiet-link mt-2" onClick={() => update({ step: "empties" })}>Confirm empty returns</button></div>}
-            {emptiesReview && hasUnmatchedSaleEmpties(emptiesReview) && <div role="alert" className="rounded-lg bg-amber-50 p-3"><p>Some different empty crates or empty bottles still need a decision.</p><button type="button" className="quiet-link" onClick={() => update({ step: "empties" })}>Check different empty returns</button></div>}
-            {emptiesReview?.decisions.map((choice, index) => <p key={`empty-choice-${index}`} className="rounded-lg bg-amber-50 p-3 text-sm">{catalog.products.find(product => product.id === choice.productId)?.name} · {choice.quantity} {choice.kind === "crate" ? catalog.crateTypes.find(crate => crate.id === choice.returnedType)?.name : choice.returnedType} {choice.kind === "crate" ? "empty crates" : "empty bottles"}: {choice.decision === "hold" ? "held for customer; correct type is still owed" : "accepted for this sale"}.</p>)}
+            {emptiesReview && hasUnresolvedExtraEmpties(emptiesReview, draft.extraEmpties) && <div role="alert" className="rounded-lg bg-amber-50 p-3"><p>Some different empty crates or empty bottles still need a decision.</p><button type="button" className="quiet-link" onClick={() => update({ step: "empties" })}>Check different empty returns</button></div>}
+            {!saveUncertain && looseRateCombinationIssue && <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"><p>{looseRateCombinationIssue}</p><button type="button" className="quiet-link mt-2" onClick={()=>update({step:"drinks"})}>Review drink prices</button></div>}
+            {!saveUncertain && extraEmptiesCombinationIssue && (
+              <div id="sale-extra-empties-combination-issue" role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+                <p className="font-semibold">{extraEmptiesCombinationIssue.message}</p>
+                <p className="mt-1">Keep the actual choices. If both happened, pause the sale and record the extra return separately from the customer’s page.</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button type="button" className="secondary min-h-11 px-3" onClick={()=>update({step:"empties"})}>Edit empty returns</button>
+                  <button type="button" className="secondary min-h-11 px-3" onClick={()=>update({step:draft.issuedCrate!==undefined?"payment":cratePickerStep})}>Edit outgoing crate</button>
+                </div>
+              </div>
+            )}
+            {draft.extraEmpties && draft.extraEmpties.length > 0 && (
+              <section aria-label="Extra empties on this sale" className="space-y-1.5 rounded-lg border border-stone-200 bg-stone-50 p-3 text-sm text-stone-800">
+                <h3 className="font-bold text-stone-950">Extra empties returned</h3>
+                {draft.extraEmpties.map((entry, index) => (
+                  <p key={`extra-review-${index}`}>{formatExtraEmptyDecision(entry, new Map(catalog.crateTypes.map(crate => [crate.id, crate.name])))}</p>
+                ))}
+              </section>
+            )}
+            {emptiesReview?.decisions.map((choice, index) => <p key={`empty-choice-${index}`} className="rounded-lg bg-amber-50 p-3 text-sm">{catalog.products.find(product => product.id === choice.productId)?.name} · {choice.quantity} {choice.kind === "crate" ? catalog.crateTypes.find(crate => crate.id === choice.returnedType)?.name : choice.returnedType} {choice.kind === "crate" ? "empty crates" : "empty bottles"}: {choice.decision === "hold" ? "held for customer; not added to empty stock; correct type is still owed" : "accepted for this sale; returned type will go into empty stock when saved and reduce empties owed today"}.</p>)}
             {emptiesReview?.swaps.map((swap) => {
               const from = catalog.crateTypes.find(
                 (crate) => crate.id === swap.returnedCrateTypeId,
@@ -2374,6 +3021,15 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                 <dt>Paid toward today&apos;s sale</dt>
                 <dd className="font-semibold">{formatNaira(Number(draft.paid))}</dd>
               </div>
+              {reviewRemaining !== null && (!walkIn || reviewRemaining === 0) && (
+                <div className={`flex justify-between gap-3 border-b border-stone-200 py-3 ${reviewRemaining > 0 ? "text-amber-950" : ""}`}>
+                  <dt className="font-semibold">Still owed on this sale</dt>
+                  <dd className="text-right">
+                    <span className="block font-bold tabular-nums">{formatNaira(reviewRemaining)}</span>
+                    {reviewRemaining > 0 && !runtime.readOnly && <button type="button" className="quiet-link mt-1 min-h-11" onClick={() => update({ step: "payment" })}>Edit amount received</button>}
+                  </dd>
+                </div>
+              )}
               {Number(draft.oldDebtPaid) > 0 && (
                 <div className="flex justify-between gap-3 border-b border-stone-200 py-3">
                   <dt>Paid toward previous debt</dt>
@@ -2389,7 +3045,7 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
                   {(draft.paymentMode === "multi" ? multiLegsPreview : splitLegsPreview)?.map((leg) => (
                     <div key={leg.method} className="flex justify-between gap-3 border-b border-stone-200 py-2 text-sm">
                       <dt>{leg.method === "cash" ? "Cash received" : leg.method === "pos" ? "POS received" : "Transfer received"}</dt>
-                      <dd className="font-semibold">{formatNaira(leg.amount)}</dd>
+                      <dd className="font-semibold">{formatNaira(issuedChange ? Number(issuedChange.received[leg.method]) : leg.amount)}</dd>
                     </div>
                   ))}
                 </>
@@ -2411,9 +3067,26 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
               </div>
             )}
             {scope.kind==="depot"&&<section className="rounded-xl border border-stone-200 p-3" aria-label="Collection breakdown">
+              {issuedChange&&pickedExtraCrate&&<div className="space-y-1">
+                <p>Empty crate taken: <strong>1 × {pickedExtraCrate.name}</strong></p>
+                <p>Change we still owe: <strong>{formatNaira(issuedChange.changeOwed)}</strong></p>
+                <p>No deposit or old-debt payment.</p>
+              </div>}
+              {agreementCanUse && emptiesReview && (emptiesReview.hasShortage||combinedSelection) && !saveUncertain && <DepositAgreementChoice
+                key={activeId+(combinedSelection?":carry":"")} value={draft.depositAgreement===undefined&&combinedSelection?STANDARD_CARRY_DEPOSIT:draft.depositAgreement} perPieceOnly={combinedSelection} onChange={agreement=>{update({depositAgreement:agreement});setCheckedDepotDeposit(null);}}
+                standardAmount={(()=>{const quote=checkoutDeposit(true,emptiesReview,depositRates,expectedAgreement?{pricing:"fixed",refundPolicy:expectedAgreement.refundPolicy}:undefined,carryForDeposit);return quote.state==="ready"?quote.amount:null;})()}
+                />}
+              {combinedAgreementMissing && <div role="status" className="space-y-2 text-sm">
+                <p>Choose the normal deposit or enter your own amount above.</p>
+                <button type="button" className="secondary min-h-11" onClick={()=>{update({depositAgreement:STANDARD_CARRY_DEPOSIT});setCheckedDepotDeposit(null);}}>Use normal deposit</button>
+              </div>}
+              {agreementHeld && !agreementCanUse && <div role="alert" className="space-y-2 text-sm text-amber-900">
+                <p>This deposit can’t be used for this sale. Check the empties and payment, or pause the sale.</p>
+                {!saveUncertain && <button type="button" className="quiet-link" onClick={()=>{update({depositAgreement:undefined});setCheckedDepotDeposit(null);}}>Use normal deposit instead</button>}
+              </div>}
               {depotDeposit.state==="ready"&&<p>Refundable deposit: <strong>{formatNaira(depotDeposit.amount)}</strong></p>}
-              {depotDeposit.state==="blocked"&&<p className="mt-1 text-sm text-amber-900">The deposit must be verified before this sale can be recorded.</p>}
-              {depotDeposit.state==="ready"&&!runtime.readOnly&&!saveUncertain&&<div className="mt-3 space-y-2">
+              {depotDeposit.state==="blocked"&&<p className="mt-1 text-sm text-amber-900">Check the deposit before saving the sale.</p>}
+              {depotDeposit.state==="ready"&&!oneOffPaymentBlocked&&!runtime.readOnly&&!saveUncertain&&<div className="mt-3 space-y-2">
                 <label>How was the deposit paid?
                   <select value={depotDepositMethod} onChange={event=>{
                     const method=event.target.value;
@@ -2434,174 +3107,44 @@ function CheckoutSurface({scope,initialCatalog,runtime}: CheckoutScreenProps) {
             )}
             {debtErrorMessage && <p role="alert" className="text-sm text-amber-900">{debtErrorMessage}</p>}
             <div className="sale-sticky-actions sticky z-10 -mx-4 border-t border-stone-200 bg-background/95 px-4 pb-3 pt-3 shadow-[0_-6px_18px_rgba(0,0,0,0.04)] backdrop-blur-sm sm:mx-0 sm:px-0 sm:shadow-none">
+              {!saveUncertain && visibleMessage && !isSaleReviewProgressMessage(visibleMessage) &&
+                <div className="mb-2"><SaleFeedback title="Check before saving"><p>{visibleMessage}</p></SaleFeedback></div>}
               {walkInBlocked && <p role="status" className="text-sm text-amber-900">{walkInPaymentMessage}</p>}
+              {!saveUncertain && oneOffPaymentBlocked && (
+                <p role="status" className="mb-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+                  The empties choice on this sale cannot be saved with split payment or a payment toward old debt yet. Keep the real payment amounts and pause the sale.
+                </p>
+              )}
               {reviewSaveBlocker && reviewSaveBlocker !== "pending" && (
                 <p role="status" id="sale-save-blocker" className="mb-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
                   {reviewSaveGuidance[reviewSaveBlocker]}
                 </p>
               )}
+              {creditToday !== null && !finalSaveConfirmed && (
+                <p role="status" className="mb-2 rounded-lg bg-amber-50 p-3 text-sm font-semibold text-amber-950">
+                  No payment for today&apos;s drinks. Saving adds {formatNaira(creditToday)} to {customer?.name}&apos;s balance.
+                </p>
+              )}
               {!saveUncertain && finalSaveConfirmed && (
                 <div role="status" aria-live="polite" aria-label="Confirm saving sale" className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
-                  <p ref={savePromptRef} tabIndex={-1} className="font-bold text-emerald-950">Save this sale?</p>
+                  <p ref={savePromptRef} tabIndex={-1} className="font-bold text-emerald-950">{creditToday !== null ? "Save as credit?" : "Save this sale?"}</p>
                   <p className="mt-1 text-sm text-emerald-950">{customer?.name} · {reviewTotal === undefined ? "Check total" : formatNaira(reviewTotal)} sale · Collect {scope.kind==="shop"?formatNaira(Number(draft.paid)+Number(draft.oldDebtPaid)):collectTotal===null?"Check payment and deposit":formatNaira(collectTotal)}</p>
-                  <p className="mt-1 text-xs text-stone-700">Confirm to update stock, payment and customer balance.</p>
+                  <p className="mt-1 text-xs text-stone-700">{creditToday !== null
+                    ? `No payment for today's drinks. Add ${formatNaira(creditToday)} to the customer's balance and deduct the drinks from stock.`
+                    : "Confirm to update stock, payment and customer balance."}</p>
                 </div>
               )}
-            {!runtime.readOnly && (saveUncertain || finalSaveConfirmed) && (
-              <button
-                type="button"
-                className="primary w-full"
-                disabled={reviewSaveBlocked}
-              onClick={() => {
-                startTransition(async () => {
-                  const activeDraftId = sales.state.active?.id;
-                  if (runtime.readOnly || !activeDraftId || reviewSaveBlocked) return;
-
-                  const requestId =
-                    await sales.ensureRequestId(activeDraftId);
-                  if (!requestId) {
-                    setMessage(
-                      sales.error ||
-                        "Could not prepare this sale for saving. Your sale is still here.",
-                    );
-                    return;
-                  }
-
-                  // Persist uncertainty before the request leaves the device.
-                  // If the tab closes or the response is lost, reopening the
-                  // draft stays locked to this same request ID.
-                  if (!(await sales.setSaveUncertain(requestId, true))) {
-                    setMessage(
-                      "Could not prepare this sale for safe saving. Your sale is still here.",
-                    );
-                    return;
-                  }
-
-                  let response: Awaited<ReturnType<typeof recoverSale>>;
-                  try {
-                    // Never re-run a split financial write while its original
-                    // outcome is uncertain, even if the feature flag is still on.
-                    // Reconcile the saved request under its advisory lock.
-                    response = saveUncertain
-                      ? await recoverSale(requestId,draft)
-                      : await saveSale(requestId,draft,{
-                        ...(exactPricing?{exactPricing:true,exactPriceVersion}:{}),
-                        ...(typeof oldDebtAmount==="number"?{previousBalance:oldDebtAmount}:{}),
-                        ...(confirmedDeposit?{deposit:confirmedDeposit}:{}),
-                      });
-                  } catch {
-                    setMessage(saleSaveUncertainMessage);
-                    return;
-                  }
-
-                  if ("recovered" in response && response.recovered) {
-                    setRecoveredReceipt(response.recovered);
-                    // If the browser cannot clear local storage, the original
-                    // receipt is still available; the request stays locked.
-                    if (!(await sales.complete(requestId))) setMessage(sales.error || saleSaveUncertainMessage);
-                    return;
-                  }
-
-                  if (response.error) {
-                    if (response.code === "save_uncertain") {
-                      setMessage(response.error);
-                      return;
-                    }
-                    if (response.code === "sale_not_saved") {
-                      // The database fenced the original ID against late
-                      // writes. Rotate the draft ID before unlocking it.
-                      // Never unlock the old request, even if device storage
-                      // cannot be updated right now.
-                      if (!(await sales.restartAfterConfirmedNonSave(requestId))) {
-                        setMessage(sales.error ||
-                          "This sale was not saved, but the draft could not be unlocked. Keep it open and tap Check Sale again.");
-                        return;
-                      }
-                      setConfirmedSaveKey(null);
-                      setVerifiedId(null);
-                      setMessage(response.error);
-                      return;
-                    }
-
-                    // These responses are definitive: the sale did not commit.
-                    await sales.setSaveUncertain(requestId, false);
-
-                    if (response.code === "session_expired") {
-                      setSessionExpired(true);
-                      setMessage(saleSessionExpiredMessage);
-                      return;
-                    }
-
-                    if (response.code === "empties_changed") {
-                      // The server checked the latest product/empty setup before
-                      // starting the sale transaction. Keep the unfinished sale,
-                      // discard the old confirmation, and require fresh catalog
-                      // details before the operator can confirm it again.
-                      const moved = await sales.update({
-                        step: "empties",
-                        emptiesV2: { ...draft.emptiesV2, confirmedAllReturned: null },
-                      });
-                      if (!moved) {
-                        setMessage(sales.error || "Could not update the sale on this device. Try again.");
-                        return;
-                      }
-                      setVerifiedId(null);
-                      setCheckAttempt((n) => n + 1);
-                      setMessage(response.error);
-                      return;
-                    }
-
-                    if (response.code === "customer_unavailable") {
-                      try {
-                        const refreshed = await refreshSaleCatalog();
-                        if (!("error" in refreshed)) {
-                          setCatalog(refreshed.catalog);
-                          await sales.update({ step: "customer" });
-                        } else if (refreshed.code === "session_expired") {
-                          setSessionExpired(true);
-                          setMessage(saleSessionExpiredMessage);
-                          return;
-                        }
-                      } catch {
-                        // The draft stays intact. The customer screen will
-                        // refresh again when the sale is reopened.
-                      }
-                    }
-                    setMessage(response.error ?? saleNetworkMessage);
-                    return;
-                  }
-
-                  if ("result" in response && response.result) {
-                    if (await sales.complete(requestId))
-                      setSaved({
-                        ...response.result,
-                        name: customer?.name ?? "Customer",
-                      });
-                  }
-                });
-              }}
-            >
-              {pending
-                ? saveUncertain
-                  ? "Checking…"
-                  : "Saving…"
-                : saveUncertain
-                  ? "Check Sale"
-                  : finalSaveConfirmed
-                    ? "Confirm & save sale"
-                    : "Confirm sale details"}
-              </button>
-              )}
+              {!saveUncertain && finalSaveConfirmed && saveOrCheckControl}
               {!saveUncertain && (
                 <>
                   {!runtime.readOnly && <button
                     type="button"
                     className={finalSaveConfirmed ? "secondary mt-2 w-full" : "primary w-full"}
                     disabled={reviewSaveBlocked}
-                    aria-describedby={reviewSaveBlocker && reviewSaveBlocker !== "pending" ? "sale-save-blocker" : undefined}
+                    aria-describedby={extraEmptiesCombinationIssue ? "sale-extra-empties-combination-issue" : reviewSaveBlocker && reviewSaveBlocker !== "pending" ? "sale-save-blocker" : undefined}
                     onClick={() => setConfirmedSaveKey(finalSaveConfirmed ? null : saveConfirmationKey)}
                   >
-                    {finalSaveConfirmed ? "Check again" : "Continue to save"}
+                    {finalSaveConfirmed ? "Check again" : creditToday !== null ? "Continue as credit sale" : "Continue to save"}
                   </button>}
                   <button type="button" className="depot-flow-control mt-1 flex w-full justify-center" onClick={() => update({ step: "payment" })}>
                     ← Edit payment

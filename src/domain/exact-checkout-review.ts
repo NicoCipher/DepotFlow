@@ -6,10 +6,20 @@ import { toBottles, validateStock } from "./quantity.ts";
 
 export const LEGACY_BASKET_PRICE_VERSION = "exact-naira10-up-v3";
 export const EXACT_CHECKOUT_PRICE_VERSION = "exact-naira10-per-line-v4";
-export type ExactCheckoutPriceVersion = typeof LEGACY_BASKET_PRICE_VERSION | typeof EXACT_CHECKOUT_PRICE_VERSION;
+export const FIVE_NAIRA_PRICE_VERSION = "exact-naira5-per-line-v5";
+export type ExactCheckoutPriceVersion = typeof LEGACY_BASKET_PRICE_VERSION | typeof EXACT_CHECKOUT_PRICE_VERSION | typeof FIVE_NAIRA_PRICE_VERSION;
+export function isExactCheckoutPriceVersion(value: unknown): value is ExactCheckoutPriceVersion {
+  return value===LEGACY_BASKET_PRICE_VERSION || value===EXACT_CHECKOUT_PRICE_VERSION || value===FIVE_NAIRA_PRICE_VERSION;
+}
+
+export function settleCheckoutQuoteForVersion(lines: Parameters<typeof settlePerLineCheckoutQuote>[0], version: ExactCheckoutPriceVersion) {
+  if (version===LEGACY_BASKET_PRICE_VERSION) return settleExactCheckoutQuote(lines);
+  return settlePerLineCheckoutQuote(lines, version===FIVE_NAIRA_PRICE_VERSION ? 5 : 10);
+}
 export type ExactReviewSelection = {
   productId: string;
   mode: "retail" | "wholesale";
+  loosePriceMode?: "retail";
   quantity: SaleQuantity;
 };
 
@@ -23,14 +33,16 @@ export function reviewExactCheckout(
       new Set(selections.map(line => line.productId)).size !== selections.length)
     throw new Error("Check the drinks in this sale.");
   const catalogue = new Map(products.map(p => [p.id, p]));
-  const q = selections.map(({ productId, mode, quantity }) => {
+  const q = selections.map(({ productId, mode, quantity, loosePriceMode }) => {
     const product = catalogue.get(productId);
     if (!isUuid(productId) || !product || (mode !== "wholesale" && mode !== "retail"))
       throw new Error("Choose a drink from this depot.");
     const invalid = saleProductSetupIssue(product);
     if (invalid) throw new Error(invalid);
     if (product.available === null) throw new Error("Stock has not been counted for this drink yet.");
-    const ratio = quoteExactCheckoutLine(product, quantity, mode);
+    if (loosePriceMode !== undefined && version !== FIVE_NAIRA_PRICE_VERSION)
+      throw new Error("Review the loose bottle prices on the supported checkout.");
+    const ratio = quoteExactCheckoutLine(product, quantity, mode, loosePriceMode);
     const { crates, fraction, bottles } = quantity;
     const eighths = quantity.eighths ?? 0;
     const totalBottles = toBottles(crates + (eighths ? eighths / 8 : fraction / 4), product.bottles_per_crate, bottles);
@@ -40,6 +52,7 @@ export function reviewExactCheckout(
       ratio,
       line: {
         productId, mode, quantity: { crates, fraction, eighths, bottles }, totalBottles,
+        ...(loosePriceMode === "retail" ? { loosePriceMode } : {}),
         expected: {
           full: product.full_crate_price, half: product.half_crate_price, quarter: product.quarter_crate_price,
           bottle: product.bottle_price, size: product.bottles_per_crate, crate: product.crate_type_id,
@@ -48,8 +61,7 @@ export function reviewExactCheckout(
       },
     };
   });
-  const settle = version === LEGACY_BASKET_PRICE_VERSION ? settleExactCheckoutQuote : settlePerLineCheckoutQuote;
-  const quote = settle(q.map(line => line.ratio));
+  const quote = settleCheckoutQuoteForVersion(q.map(line => line.ratio), version);
   if (quote.totalKobo > MAX_CHECKOUT_KOBO) throw new Error("Sale total is too large.");
   return {
     priceVersion: version,

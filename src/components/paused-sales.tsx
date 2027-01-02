@@ -2,9 +2,13 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { SaleFeedback } from "./sale-feedback";
 import { SaleIcon } from "@/components/sale-icon";
 import { useSaleDrafts } from "./sale-draft-session";
-import { revalidateSaleDraft, type SaleCatalog } from "@/domain/sale-builder";
+import type { SaleCatalog } from "@/domain/sale-builder";
+import { pausedSalePreview } from "@/domain/checkout-draft-review";
+import type { ExactCheckoutPriceVersion } from "@/domain/exact-checkout-review";
+import { InterruptedSaleDrinks } from "./interrupted-sale-drinks";
 import { hasSaleWork } from "@/domain/sale-drafts";
 import { formatNaira } from "@/domain/products";
 import type { CheckoutDraftScope } from "@/domain/checkout-draft-scope";
@@ -23,6 +27,7 @@ export function PausedSales({
   initialCatalog: SaleCatalog;
   inline?: {
     scope: Extract<CheckoutDraftScope, {kind:"depot"}>;
+    priceVersion: ExactCheckoutPriceVersion | null;
     refresh: CheckoutRuntime["refreshSaleCatalog"];
     signInHref: string;
     onBack: () => void;
@@ -31,7 +36,7 @@ export function PausedSales({
 }) {
   const sales = useSaleDrafts(inline?.scope ?? ownerId);
   const [catalog, setCatalog] = useState(initialCatalog);
-  const [message, setMessage] = useState("");
+  const [resumeError, setResumeError] = useState<{ id: string; message: string } | null>(null);
   const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
   const cancelTriggers = useRef<Record<string, HTMLButtonElement | null>>({});
   const [sessionExpired, setSessionExpired] = useState(false);
@@ -73,8 +78,7 @@ export function PausedSales({
         <h1 ref={heading} tabIndex={isInline ? -1 : undefined}>Paused sales</h1>
         <p className="mt-2 text-sm text-stone-600">Pick up where you stopped. Each sale is kept on this device.</p>
       </div>
-      {sales.error && <p role="alert" className="text-red-800">{sales.error}</p>}
-      {message && <p role="alert" className="text-red-800">{message}</p>}
+      {sales.error && <SaleFeedback title="Couldn’t update paused sales"><p>{sales.error}</p></SaleFeedback>}
       {sales.state.active && hasSaleWork(sales.draft) && (
         <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
           You are already recording another sale. Resuming one of these will pause the current sale first.
@@ -91,7 +95,9 @@ export function PausedSales({
       )}
       <ul className="grid gap-3">
         {sales.state.paused.map((entry) => {
-          const check = revalidateSaleDraft(entry.draft, catalog);
+          const check = entry.saveUncertain
+            ? { warnings: ["Resume to check whether this sale was saved."], total: undefined }
+            : pausedSalePreview(entry.draft, catalog, inline?.priceVersion ?? null);
           const customer = catalog.customers.find((c) => c.id === entry.draft.customerId);
           const confirm = confirmCancelId === entry.id;
           return (
@@ -106,25 +112,28 @@ export function PausedSales({
                     </time>
                   </p>
                 </div>
-                <strong className="shrink-0 text-lg font-bold tabular-nums text-emerald-950">
-                  {check.total === undefined ? "Check" : formatNaira(check.total)}
-                </strong>
+                {check.total !== undefined && <div className="min-w-0 text-right">
+                  <span className="block text-xs text-stone-600">Drinks total</span>
+                  <strong className="break-words text-lg font-bold tabular-nums text-emerald-950">{formatNaira(check.total)}</strong>
+                </div>}
               </div>
+              <InterruptedSaleDrinks lines={entry.draft.lines} products={catalog.products} />
               {check.warnings.map((warning, index) => <p key={index} className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">{warning}</p>)}
+              {resumeError?.id === entry.id && <SaleFeedback title="Couldn’t resume this sale"><p>{resumeError.message}</p></SaleFeedback>}
               <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
                 <button
                   type="button"
                   className="primary w-full gap-2"
                   onClick={() =>
                     startTransition(async () => {
+                      setResumeError(null);
                       try {
                         const response = await (inline?.refresh ?? refreshSaleCatalog)();
                         if ("error" in response) {
                           if (response.code === "session_expired") {
                             setSessionExpired(true);
-                            setMessage(saleSessionExpiredMessage);
                           } else {
-                            setMessage(response.error ?? saleNetworkMessage);
+                            setResumeError({ id: entry.id, message: response.error ?? saleNetworkMessage });
                           }
                           return;
                         }
@@ -137,7 +146,7 @@ export function PausedSales({
                           }
                         }
                       } catch {
-                        setMessage(saleNetworkMessage);
+                        setResumeError({ id: entry.id, message: saleNetworkMessage });
                       }
                     })
                   }

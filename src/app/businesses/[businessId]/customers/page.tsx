@@ -1,3 +1,4 @@
+import { customerEmptiesRpc } from "@/lib/depot/customer-empties-access";
 import { readDirectoryObligations } from "@/domain/customer-overview";
 import { CustomerDirectory } from "@/components/customer-directory";
 import { CustomerDirectorySearch } from "@/components/customer-directory-search";
@@ -49,7 +50,7 @@ export default async function BusinessCustomersPage({
   }
 
   const query = await searchParams;
-  const task = !isSetup && (query.task === "payment" || query.task === "returns") ? query.task : null;
+  const task = !isSetup && (query.task === "returns" || query.task === "receive-empties" || query.task === "record-payment") ? query.task : null;
   const search = (query.q ?? "").trim().replace(/\s+/g, " ").slice(0, 120);
   const rawPage = Number(query.page ?? "1");
   const page = Number.isSafeInteger(rawPage) && rawPage > 0
@@ -70,43 +71,77 @@ export default async function BusinessCustomersPage({
     .eq("business_id", businessId)
     .is("archived_at", null);
   if (search) request = request.or(customerSearchFilter(search));
-  const [result, canSell, customerLinkSchema, taskAccess, paymentAccess] = await Promise.all([
-    request.order("name", { ascending: true })
-      .order("id", { ascending: true }).range(offset, offset + pageSize - 1),
-    !isSetup && depotPageSalesAvailable(supabase, businessId),
-    supabase.from("walk_in_sale_customers").select("sale_id", { head: true }).eq("business_id", businessId).limit(1),
-    task === "returns" ? readDepotPageReturnAccess(supabase, businessId)
-      : task === "payment" ? supabase.rpc("can_record_business_customer_payment", { p_business_id: businessId }) : null,
-    !isSetup && !task ? supabase.rpc("can_record_business_customer_payment", { p_business_id: businessId }) : null,
-  ]);
-  const activeTask = taskAccess?.data === true && !taskAccess.error ? task : null;
-  if (result.error || !result.data || result.count === null ||
-      result.data.some((customer) => customer.business_id !== businessId)) {
-    throw new Error("Could not verify the selected depot's customers.");
-  }
-
+  // Reuse one permission result for the payment picker and the money read.
+  // Supabase builders are lazy thenables, so resolve this one exactly once.
+  const paymentRead = Promise.resolve(!isSetup && (!task || task === "record-payment")
+    ? supabase.rpc("can_record_business_customer_payment", { p_business_id: businessId }) : null);
+  const taskRead = task === "record-payment" ? paymentRead
+    : task === "receive-empties" ? customerEmptiesRpc(supabase)("can_record_customer_empty_intake", { p_business_id: businessId })
+    : task === "returns" ? readDepotPageReturnAccess(supabase, businessId) : null;
   const addedId = query.added === "1" && typeof query.customer === "string" && isUuid(query.customer)
     ? query.customer : null;
-  const created = addedId
-    ? await supabase.from("customers").select("id,name,business_id")
-        .eq("business_id", businessId).eq("id", addedId)
-        .is("archived_at", null).maybeSingle()
-    : null;
-  if (created?.error || (created?.data && created.data.business_id !== businessId)) {
-    throw new Error("Could not verify the recently saved customer.");
-  }
+  const openedId = query.opened === "1" && typeof query.customer === "string" && isUuid(query.customer)
+    ? query.customer : null;
 
-  const openedId=query.opened==="1" && typeof query.customer==="string" && isUuid(query.customer) ? query.customer : null;
-  const openingConfirmation=openedId ? await supabase.from("customer_opening_balances").select("customer_id")
-    .eq("business_id",businessId).eq("customer_id",openedId).maybeSingle() : null;
+  // Only verified customers can trigger balance reads. The sales shortcut and
+  // add-customer schema check are independent and can finish alongside them.
+  const directoryRead = Promise.all([
+    request.order("name", { ascending: true })
+      .order("id", { ascending: true }).range(offset, offset + pageSize - 1),
+    taskRead,
+  ]).then(async ([result, access]) => {
+    if (result.error || !result.data || result.count === null ||
+        result.data.some((customer) => customer.business_id !== businessId)) {
+      throw new Error("Could not verify the selected depot's customers.");
+    }
+    const created = addedId
+      ? await supabase.from("customers").select("id,name,business_id")
+          .eq("business_id", businessId).eq("id", addedId)
+          .is("archived_at", null).maybeSingle()
+      : null;
+    if (created?.error || (created?.data && created.data.business_id !== businessId)) {
+      throw new Error("Could not verify the recently saved customer.");
+    }
+
+    const activeTask = access?.data === true && !access.error ? task : null;
+    const ids = result.data.map(customer => customer.id);
+    const showCardBalances = !isSetup && !activeTask && ids.length > 0;
+    const showMoney = (showCardBalances || activeTask === "record-payment") && ids.length > 0;
+    const [openingConfirmation, balances, amounts, crateRows, bottleRows] = await Promise.all([
+      openedId ? supabase.from("customer_opening_balances").select("customer_id")
+        .eq("business_id", businessId).eq("customer_id", openedId).maybeSingle() : null,
+      isSetup && ids.length > 0 ? supabase.from("customer_opening_balances")
+        .select("customer_id").eq("business_id", businessId).in("customer_id", ids) : null,
+      paymentRead.then(paymentAccess => showMoney && paymentAccess?.data === true && !paymentAccess.error
+        ? supabase.from("money_owed").select("amount,business_id,customer_id")
+          .eq("business_id", businessId).in("customer_id", ids) : null),
+      showCardBalances ? supabase.from("crate_obligations")
+        .select("business_id,customer_id,quantity", { count: "exact" })
+        .filter("business_id", "eq", businessId).in("customer_id", ids).gt("quantity", 0).limit(500) : null,
+      showCardBalances ? supabase.from("bottle_obligations")
+        .select("business_id,customer_id,quantity", { count: "exact" })
+        .filter("business_id", "eq", businessId).in("customer_id", ids).gt("quantity", 0).limit(500) : null,
+    ]);
+    return {
+      result: { data: result.data, count: result.count }, activeTask, ids, showCardBalances,
+      created, openingConfirmation, balances, amounts, crateRows, bottleRows,
+    };
+  });
+  const [directory, canSell, customerLinkSchema] = await Promise.all([
+    directoryRead,
+    !isSetup && depotPageSalesAvailable(supabase, businessId),
+    supabase.from("walk_in_sale_customers").select("sale_id", { head: true }).eq("business_id", businessId).limit(1),
+    // Observe early payment failures even if customer validation rejects.
+    paymentRead,
+  ]);
+  const { result, activeTask, ids, showCardBalances, created, openingConfirmation,
+    balances, amounts, crateRows, bottleRows } = directory;
   const total = result.count;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const base=`/businesses/${businessId}`;
   const list=base+"/customers";
   const clearSearch = task ? `${list}?task=${task}` : list;
   const newCustomerRequestId=randomUUID();
-  const balances=isSetup&&result.data.length>0 ? await supabase.from("customer_opening_balances")
-    .select("customer_id").eq("business_id",businessId).in("customer_id",result.data.map(c=>c.id)) : null;
   const recorded=balances&&!balances.error ? new Set(balances.data?.map(b=>b.customer_id)??[]) : null;
   const notices = <>
       {task && !activeTask && <p role="status" className="rounded-xl bg-stone-100 p-3 text-sm text-stone-700">This action isn’t available right now. You can still view customer accounts.</p>}
@@ -126,20 +161,6 @@ export default async function BusinessCustomersPage({
       )}
   </>;
   if(!isSetup){
-    const canReadMoney=task==="payment" ? taskAccess?.data===true && !taskAccess.error
-      : !!(paymentAccess && paymentAccess.data===true && !paymentAccess.error);
-    const ids=result.data.map(customer=>customer.id);
-    const showCardBalances = !activeTask && ids.length > 0;
-    const [amounts, crateRows, bottleRows] = await Promise.all([
-      canReadMoney && showCardBalances ? supabase.from("money_owed")
-        .select("amount,business_id,customer_id").eq("business_id",businessId).in("customer_id",ids) : null,
-      showCardBalances ? supabase.from("crate_obligations")
-        .select("business_id,customer_id,quantity", { count: "exact" })
-        .filter("business_id", "eq", businessId).in("customer_id", ids).gt("quantity", 0).limit(500) : null,
-      showCardBalances ? supabase.from("bottle_obligations")
-        .select("business_id,customer_id,quantity", { count: "exact" })
-        .filter("business_id", "eq", businessId).in("customer_id", ids).gt("quantity", 0).limit(500) : null,
-    ]);
     const crateBalances = crateRows ? readDirectoryObligations(businessId, ids, crateRows) : null;
     const bottleBalances = bottleRows ? readDirectoryObligations(businessId, ids, bottleRows) : null;
     const verified=amounts && !amounts.error && amounts.data.every(row=>row.business_id===businessId && ids.includes(row.customer_id));
@@ -148,16 +169,19 @@ export default async function BusinessCustomersPage({
       <CustomerDirectory path={list} query={search} total={total} page={page}
         hasNext={page<totalPages} previousHref={customerListUrl(page-1)} nextHref={customerListUrl(page+1)}
         addHref="#add-customer" task={task} notices={notices}
-        description={activeTask==="payment"?"Choose a customer to record a debt payment.":activeTask==="returns"?"Choose a customer to see returns from deposit sales.":undefined}>
+        description={activeTask==="record-payment"?"Choose the customer who paid. The payment form opens after you select them.":activeTask==="returns"?"Choose a customer to see returns from deposit sales.":activeTask==="receive-empties"?"Choose who brought the empties back. They don’t need an existing balance.":undefined}>
         {result.data.length ? result.data.map(customer => <CustomerDirectoryCard key={customer.id} name={customer.name}
-          phone={customer.phone} href={`${list}/${customer.id}/${activeTask==="returns" ? "returns" : "pay"}`}
+          phone={customer.phone} href={`${list}/${customer.id}/${activeTask==="receive-empties" ? "returns/receive" : activeTask==="returns" ? "returns" : activeTask==="record-payment" ? "pay?open=payment#record-customer-payment" : "pay"}`}
           balances={showCardBalances ? {
             money: verified ? moneyByCustomer.get(customer.id) ?? null : undefined,
             crates: crateBalances?.get(customer.id) ?? null,
             bottles: bottleBalances?.get(customer.id) ?? null,
-          } : undefined}
-          actionLabel={activeTask==="returns"?"View returns":activeTask==="payment"?"View payment account":undefined}/>) : null}
+          } : activeTask==="record-payment" && verified ? {money:moneyByCustomer.get(customer.id)??null} : undefined}
+          actionLabel={activeTask==="record-payment"?((moneyByCustomer.get(customer.id)??0)>0?"Record payment":"Check balance"):activeTask==="receive-empties"?"Record return":activeTask==="returns"?"View returns":undefined}/>) : null}
       </CustomerDirectory>
+      {!task && <Link href={`${list}/archived`} className="depot-flow-control min-h-11 gap-2 text-sm">
+        <CustomerIcon name="history" className="size-4"/> Archived customers
+      </Link>}
       <SetupNewCustomerForm key={newCustomerRequestId} businessId={businessId} requestId={newCustomerRequestId} phoneOptional={!customerLinkSchema.error} knownCustomers={result.data}/>
       {canSell && <Link href={base+"/sales"} className="primary inline-flex min-h-12 items-center justify-center gap-2">
         Record a sale <CustomerIcon name="arrow" className="size-4"/>

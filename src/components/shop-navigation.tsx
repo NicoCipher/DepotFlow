@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect } from "react";
 import { usePathname } from "next/navigation";
 import { signOut } from "@/app/sign-in/actions";
 import { ThemeSelect } from "@/components/theme-select";
@@ -103,11 +104,43 @@ function NavigationIcon({
   );
 }
 
+let warmingSalesCode: Promise<unknown> | undefined;
+
+function importSalesCode() {
+  if (!warmingSalesCode) {
+    warmingSalesCode = import("@/components/sale-builder").catch(() => {
+      warmingSalesCode = undefined;
+    });
+  }
+}
+
+function useSalesCodeOnActivation(salesPath?: string) {
+  useEffect(() => {
+    if (!salesPath) return;
+    const onClick = (event: MouseEvent) => {
+      if (!event.isTrusted || event.defaultPrevented || event.button !== 0 ||
+        event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
+        !window.matchMedia("(max-width: 639px)").matches) return;
+      const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
+      if (!(anchor instanceof HTMLAnchorElement) || anchor.hasAttribute("download") ||
+        (anchor.target && anchor.target !== "_self") || anchor.origin !== location.origin ||
+        anchor.pathname !== salesPath || anchor.search || anchor.hash) return;
+
+      // Start only when the user actually opens Sales. Never read private data
+      // or interfere with navigation; run the page request and asset fetch together.
+      importSalesCode();
+    };
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
+  }, [salesPath]);
+}
+
 export function ShopNavigation({ depot }: {
   depot?: { base: string; canSell: boolean; canViewReturns: boolean };
 } = {}) {
   const pathname = usePathname();
   const root = depot?.base ?? "/";
+  useSalesCodeOnActivation(depot?.canSell && pathname === depot.base ? depot.base + "/sales" : undefined);
   const primary = sections.map(item => ({ ...item, href: depot ? ({
     Home: depot.base, "Record Sale": depot.canSell ? depot.base + "/sales" : null,
     Records: depot.base + "/records", Customers: depot.base + "/customers", Stock: depot.base + "/stock",
@@ -168,7 +201,7 @@ export function ShopNavigation({ depot }: {
         aria-label="Mobile shop"
         className="fixed inset-x-0 bottom-0 z-40 border-t border-stone-200 bg-white shadow-[0_-4px_24px_rgba(0,0,0,0.08)] sm:hidden"
       >
-        <div className="mx-auto flex max-w-xl items-stretch justify-around px-1 pb-[env(safe-area-inset-bottom)]">
+        <div className="mx-auto grid max-w-xl grid-cols-[minmax(44px,1fr)_minmax(44px,1fr)_minmax(56px,1fr)_minmax(74px,1fr)_minmax(44px,1fr)_minmax(44px,1fr)] items-stretch px-1 pb-[env(safe-area-inset-bottom)]">
           {primary.map(({ href, label }) => {
             const style = "flex min-h-16 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl px-0.5 text-center text-[11px] font-semibold leading-tight no-underline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-emerald-700";
             const isActive = active(href);

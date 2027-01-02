@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseDepositPrice, readDepotDepositPriceSettings } from "./depot-deposit-price-settings.ts";
+import { fixedCompleteDepositPrice, parseDepositPrice, readDepotDepositPriceSettings } from "./depot-deposit-price-settings.ts";
 
 test("blank deposit pricing stays unset and invalid input never clears a saved rate", () => {
   assert.equal(parseDepositPrice(""), null);
@@ -23,4 +23,14 @@ test("settings can start empty and keep the saved fingerprint even if packaging 
   assert.deepEqual(readDepotDepositPriceSettings(changed),changed);
   assert.equal(readDepotDepositPriceSettings({ ...changed, crates:[...changed.crates,...changed.crates] }),null);
   assert.equal(readDepotDepositPriceSettings({ ...changed, bottleAmount:0 }),null);
+});
+
+test("standard complete-set prices use saved bottle and bare-crate amounts", () => {
+  assert.equal(fixedCompleteDepositPrice(500, 2500, 12), 8500);
+  assert.equal(fixedCompleteDepositPrice(500, 2500, 20), 12500);
+  assert.equal(fixedCompleteDepositPrice(500, 2500, 24), 14500);
+  assert.equal(fixedCompleteDepositPrice(300, 1500, 12), 5100);
+  for (const [bottle, crate, count] of [[null,2500,12],[500,null,12],[0,2500,12],[500,-2500,12],[500,2500,0],[500,2500,121],[2147483647,2500,12]] as const) {
+    assert.equal(fixedCompleteDepositPrice(bottle,crate,count),null);
+  }
 });

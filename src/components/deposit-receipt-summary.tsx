@@ -1,10 +1,11 @@
 import { formatNaira } from "@/domain/products";
-import { receiptEmptyPieces, type DepositReceiptPayment, type ReceiptEmpties } from "@/domain/deposit-receipt-payment";
+import { depositAgreementReceiptTerms, receiptEmptyPieces, type DepositReceiptPayment, type ReceiptEmpties } from "@/domain/deposit-receipt-payment";
 import { CustomerIcon } from "./customer-icon";
 
 export function DepositReceiptSummary({payment,voided=false,empties=[],formatAmount=formatNaira}:{
   payment:DepositReceiptPayment;voided?:boolean;empties?:ReceiptEmpties[];formatAmount?:(amount:number)=>string;
 }) {
+  const agreement=depositAgreementReceiptTerms(payment.deposit.agreement);
   return <section aria-label="Payment breakdown" className="overflow-hidden rounded-[1.65rem] border border-[var(--rule)] bg-[var(--surface)] shadow-sm">
     <div className="relative isolate overflow-hidden bg-[#073d32] px-5 py-[1.15rem] text-white sm:px-6">
       <svg aria-hidden="true" viewBox="0 0 120 120" fill="none" className="pointer-events-none absolute -right-2 -top-8 -z-10 size-40 text-[#a6d9b8]/22">
@@ -38,6 +39,10 @@ export function DepositReceiptSummary({payment,voided=false,empties=[],formatAmo
             {empties.map((row,index)=><li key={index}><strong>{receiptEmptyPieces(row)}</strong> · {row.drink}</li>)}
           </ul>
         </details>)}
+      {agreement && <dl aria-label="Original deposit agreement" className="mt-2 grid gap-1 text-xs">
+        <div className="flex flex-wrap justify-between gap-x-3 gap-y-1"><dt>Deposit pricing</dt><dd className="font-semibold">{agreement.pricing}</dd></div>
+        <div className="flex flex-wrap justify-between gap-x-3 gap-y-1"><dt>Refund agreement</dt><dd className="font-semibold">{agreement.refund}</dd></div>
+      </dl>}
       <p className="mt-1.5 text-xs leading-relaxed text-[var(--review-muted)]">Later refunds aren’t shown on this receipt.</p>
     </div>
   </section>;
