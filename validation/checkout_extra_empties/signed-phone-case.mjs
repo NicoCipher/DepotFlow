@@ -342,6 +342,46 @@ export async function checkExtraEmptiesPhone({
     await canReview.click();
     await form.getByRole("region",{name:"Extra empties on this sale",exact:true})
       .getByText("1 Walnik NB 12 empty crate → applied to earlier debt",{exact:true}).waitFor();
+    const originalReviewViewport=phone.viewportSize();
+    assert.ok(originalReviewViewport);
+    for (const width of [320,393,768]) {
+      await phone.setViewportSize({width,height:originalReviewViewport.height});
+      await phone.evaluate(()=>{window.scrollTo(0,0);return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+      const metrics=await phone.evaluate(()=>{
+        const draft=document.querySelector("[data-sale-draft]");
+        if(!draft||!draft.parentElement) throw new Error("Review fieldset missing");
+        const bounds=el=>{const r=el.getBoundingClientRect();return {left:r.left,right:r.right,width:r.width};};
+        return {viewport:document.documentElement.clientWidth,innerWidth:window.innerWidth,scroll:document.documentElement.scrollWidth,
+          bodyScroll:document.body.scrollWidth,visual:window.visualViewport?{width:window.visualViewport.width,height:window.visualViewport.height,offsetLeft:window.visualViewport.offsetLeft,scale:window.visualViewport.scale}:null,
+          fieldset:bounds(draft),parent:bounds(draft.parentElement),
+          minWidth:getComputedStyle(draft).minWidth,minInlineSize:getComputedStyle(draft).minInlineSize};
+      });
+      const diagnostic=JSON.stringify({width,...metrics});
+      assert.ok(metrics.viewport<=width+1&&metrics.innerWidth<=width+1&&metrics.scroll<=width+1&&metrics.bodyScroll<=width+1&&
+        (!metrics.visual||(Math.abs(metrics.visual.width-width)<=1&&Math.abs(metrics.visual.offsetLeft)<=1&&Math.abs(metrics.visual.scale-1)<=0.01)),
+        "Review must fit the viewport: "+diagnostic);
+      assert.ok(metrics.fieldset.width>0&&metrics.fieldset.left>=metrics.parent.left-1&&
+        metrics.fieldset.right<=metrics.parent.right+1&&metrics.fieldset.right<=width+1,
+        "Review must fit the sale container: "+diagnostic);
+      for(const [label,locator] of [
+        ["header",form.locator("[data-sale-draft] > header")],
+        ["progress",form.getByRole("navigation",{name:"Sale progress"})],
+        ["cancel",form.getByRole("group",{name:"Unfinished sale actions"}).getByRole("button",{name:"Cancel",exact:true})],
+        ["customer",form.getByRole("region",{name:"Current customer",exact:true})],
+        ["overview",form.getByRole("region",{name:"Sale overview",exact:true})],
+        ["extra returns",form.getByRole("region",{name:"Extra empties on this sale",exact:true})],
+        ["continue",form.getByRole("button",{name:"Continue to save",exact:true})],
+      ]) {
+        const box=await locator.boundingBox();
+        assert.ok(box&&box.width>0&&box.x>=-1&&box.x+box.width<=width+1,
+          "Review "+label+" must fit the viewport: "+diagnostic+" "+JSON.stringify(box));
+      }
+      await form.getByRole("region",{name:"Extra empties on this sale",exact:true}).scrollIntoViewIfNeeded();
+      await phone.screenshot({path:join(evidence,"earlier-return-review-"+width+".png")});
+    }
+    await phone.setViewportSize(originalReviewViewport);
+    await phone.evaluate(()=>window.scrollTo(0,0));
+    console.log("PASS: signed Review fits 320, 393 and 768px including the earlier return and final action.");
     await phone.screenshot({path:join(evidence,"can-plus-earlier-return.png")});
     await form.getByRole("button",{name:"Continue to save",exact:true}).click();
     // Simulate an exact earlier-balance conflict in this authorized synthetic fixture.
