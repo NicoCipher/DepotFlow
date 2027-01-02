@@ -125,7 +125,7 @@ function ScopedCustomerRefunds({refunds,businessId,customerId,actorId}: Props) {
 
   return (
     <section ref={panel} tabIndex={-1} id="refunds" aria-label="Refunds" className="scroll-mt-5 rounded-[1.5rem] border border-[var(--rule)] bg-[var(--surface)] p-4 shadow-sm sm:p-6">
-      <h2 className="mb-3 flex items-center gap-2 text-lg font-extrabold"><CustomerIcon name="money" className="size-5" /> Refunds due</h2>
+      <h2 className="mb-3 flex items-center gap-2 text-lg font-extrabold"><CustomerIcon name="money" className="size-5" /> {due.length>0 ? "Refunds due" : "Refund record"}</h2>
       {storageError&&<p role="alert" className="mb-3 text-sm">{storageError}</p>}
       {selection && (pending || paid) ? (
         <button type="button" onClick={event=>{origin.current=event.currentTarget;setOpen(true);}} className="depot-flow-control">
@@ -168,7 +168,7 @@ function ScopedCustomerRefunds({refunds,businessId,customerId,actorId}: Props) {
             </button>
           </header>
           <div className="grid gap-1 rounded-2xl bg-[var(--surface-soft)] p-4">
-            <p className="text-xs font-bold text-[var(--review-muted)]">{paid ? "Refund paid" : "Refund due"}</p>
+            <p className="text-xs font-bold text-[var(--review-muted)]">{paid ? "Refund paid" : pending ? "Refund amount" : "Refund due"}</p>
             <p className="break-words text-[clamp(1.8rem,9vw,2.5rem)] leading-none font-extrabold tracking-tight tabular-nums">{naira(selection.amount)}</p>
             <p className="mt-1 break-words text-sm font-semibold">{selection.drink}</p>
             <p className="text-xs text-[var(--review-muted)]">Returned {returned.format(new Date(selection.returnedAt))}</p>

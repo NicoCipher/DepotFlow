@@ -28,6 +28,7 @@ export async function verifyRefundPaymentRecovery({phone,app,sql,depot,customer,
   assert.equal((await phone.goto(app+path)).status(),200);
   const panel=phone.getByRole("region",{name:"Refunds",exact:true});
   await panel.waitFor();
+  await panel.getByRole("heading",{name:"Refunds due",exact:true}).waitFor();
   const existing=panel.getByRole("button").filter({hasText:initial[0].drink}).filter({hasText:`₦${amount.toLocaleString("en-NG")}`});
   await existing.waitFor();assert.equal(await existing.count(),1);
   await existing.click();
@@ -67,12 +68,14 @@ export async function verifyRefundPaymentRecovery({phone,app,sql,depot,customer,
   await phone.goto(app+path);
   const recovered=phone.getByRole("region",{name:"Refunds",exact:true});
   await recovered.getByRole("button",{name:"Check refund record",exact:true}).waitFor();
+  await recovered.getByRole("heading",{name:"Refund record",exact:true}).waitFor();
   assert.equal(await recovered.getByRole("button",{name:"Mark as paid",exact:true}).count(),0);
   assert.equal(posts,1);
   await capture("01-refund-check-after-sign-in");
   await recovered.getByRole("button",{name:"Check refund record",exact:true}).click();
   const check=phone.getByRole("dialog");
   await check.getByText(`₦${amount.toLocaleString("en-NG")}`,{exact:true}).waitFor();
+  await check.getByText("Refund amount",{exact:true}).waitFor();
   await check.getByRole("button",{name:"Check payment record",exact:true}).click();
   await check.getByText("Refund paid",{exact:true}).waitFor();
   await check.getByText("Paid by bank transfer.",{exact:true}).waitFor();
