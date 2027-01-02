@@ -89,6 +89,7 @@ export type DraftLine = {
   quantity: SaleQuantity;
   priceMode?: "wholesale" | "retail";
   confirmedPriceMode?: "wholesale" | "retail";
+  loosePriceMode?: "retail";
   priceSnapshot?: string;
   crateSizeSnapshot?: number;
   reviewExpected?: {
@@ -120,6 +121,7 @@ export function reviewedLine(line: DraftLine, p: SaleProduct): DraftLine {
   };
 }
 export function reviewedLineTotal(line: DraftLine) {
+  if (line.loosePriceMode !== undefined) throw new Error("Review this drink using the exact loose-bottle pricing checkout.");
   const e = line.reviewExpected;
   if (!e) throw new Error("Review current prices and stock before saving.");
   return priceQuantity(
@@ -257,6 +259,7 @@ export function saleTotal(lines: DraftLine[], products: SaleProduct[]) {
   if (new Set(lines.map((line) => line.productId)).size !== lines.length)
     throw new Error("Review duplicate drinks.");
   const total = lines.reduce((sum, line) => {
+    if (line.loosePriceMode !== undefined) throw new Error("Review this drink using the exact loose-bottle pricing checkout.");
     const product = products.find((p) => p.id === line.productId);
     if (!product)
       throw new Error(
@@ -351,6 +354,7 @@ export type SaleDraft = {
   /** Explicit confirmation; never inferred from old wholesale defaults. */
   salePricingChoice?: SaleSellingMode;
   editingPricingChoice?: SaleSellingMode;
+  editingLoosePriceMode?: "retail";
   crates: string;
   fraction: 0 | 1 | 2 | 3;
   eighths?: 0 | 1 | 3 | 5 | 7;
@@ -796,7 +800,10 @@ export function revalidateSaleDraft(draft: SaleDraft, catalog: SaleCatalog,
         `${p.name}: Bottles per crate changed. Check the quantity.`,
       );
     try {
-      if(exact) exact.validate(p,line); else priceQuantity(p, line.quantity);
+      if(exact) exact.validate(p,line); else {
+        if (line.loosePriceMode !== undefined) throw new Error("Review this drink using exact loose-bottle pricing.");
+        priceQuantity(p, line.quantity);
+      }
     } catch (error) {
       warnings.push(`${p.name}: ${(error as Error).message}`);
     }

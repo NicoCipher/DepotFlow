@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { reviewExactCheckout, settleExactCheckoutPayment } from "./exact-checkout-review.ts";
+import { FIVE_NAIRA_PRICE_VERSION, reviewExactCheckout, settleExactCheckoutPayment } from "./exact-checkout-review.ts";
 import type { SaleProduct } from "./sale-builder.ts";
 
 const product: SaleProduct = {
@@ -62,4 +62,27 @@ test("separate ₦101 retail lines cost ₦110 each, not a ₦210 basket", () =>
   assert.deepEqual(quote.lines.map(line => line.lineKobo), ["11000", "11000"]);
   const sameLine = reviewExactCheckout([{ ...selected[0], quantity: { ...selected[0].quantity, bottles: 2 } }], [a,b]);
   assert.equal(sameLine.totalKobo, "21000");
+});
+
+test("seller can explicitly use a retail rate for the loose bottles on one wholesale crate line", () => {
+  const p = { ...product, bottle_price: 1000 };
+  const selected = { productId: p.id, mode:"wholesale" as const,
+    quantity:{ crates:1, fraction:0 as const, bottles:2 } };
+  const ordinary=reviewExactCheckout([selected],[p],FIVE_NAIRA_PRICE_VERSION);
+  const mixed=reviewExactCheckout([{...selected,loosePriceMode:"retail"}],[p],FIVE_NAIRA_PRICE_VERSION);
+  assert.equal(ordinary.totalKobo,"1202000");
+  assert.equal(mixed.totalKobo,"1230000");
+  assert.equal(mixed.lines.length,1);
+  assert.equal(mixed.lines[0].totalBottles,14);
+  assert.equal(mixed.lines[0].quantity.crates,1);
+  assert.equal(mixed.lines[0].loosePriceMode,"retail");
+  assert.equal("loosePriceMode" in ordinary.lines[0],false);
+  assert.equal(reviewExactCheckout([{...selected,loosePriceMode:"retail"}],
+    [{...p,full_crate_price:10301,bottle_price:1001}],FIVE_NAIRA_PRICE_VERSION).totalKobo,"1230500");
+  assert.throws(()=>reviewExactCheckout([{...selected,loosePriceMode:"retail"}],
+    [{...p,available:13}],FIVE_NAIRA_PRICE_VERSION),/stock/i);
+  assert.throws(()=>reviewExactCheckout([{...selected,loosePriceMode:"retail"}],
+    [{...p,bottle_price:null}],FIVE_NAIRA_PRICE_VERSION),/Retail bottle price/);
+  assert.throws(()=>reviewExactCheckout([{...selected,loosePriceMode:"retail"}],[p]),/loose bottle prices/);
+  assert.throws(()=>reviewExactCheckout([{...selected,loosePriceMode:"retail",quantity:{crates:0,fraction:1,bottles:2}}],[p],FIVE_NAIRA_PRICE_VERSION),/whole crates/);
 });

@@ -19,6 +19,7 @@ export function settleCheckoutQuoteForVersion(lines: Parameters<typeof settlePer
 export type ExactReviewSelection = {
   productId: string;
   mode: "retail" | "wholesale";
+  loosePriceMode?: "retail";
   quantity: SaleQuantity;
 };
 
@@ -32,14 +33,16 @@ export function reviewExactCheckout(
       new Set(selections.map(line => line.productId)).size !== selections.length)
     throw new Error("Check the drinks in this sale.");
   const catalogue = new Map(products.map(p => [p.id, p]));
-  const q = selections.map(({ productId, mode, quantity }) => {
+  const q = selections.map(({ productId, mode, quantity, loosePriceMode }) => {
     const product = catalogue.get(productId);
     if (!isUuid(productId) || !product || (mode !== "wholesale" && mode !== "retail"))
       throw new Error("Choose a drink from this depot.");
     const invalid = saleProductSetupIssue(product);
     if (invalid) throw new Error(invalid);
     if (product.available === null) throw new Error("Stock has not been counted for this drink yet.");
-    const ratio = quoteExactCheckoutLine(product, quantity, mode);
+    if (loosePriceMode !== undefined && version !== FIVE_NAIRA_PRICE_VERSION)
+      throw new Error("Review the loose bottle prices on the supported checkout.");
+    const ratio = quoteExactCheckoutLine(product, quantity, mode, loosePriceMode);
     const { crates, fraction, bottles } = quantity;
     const eighths = quantity.eighths ?? 0;
     const totalBottles = toBottles(crates + (eighths ? eighths / 8 : fraction / 4), product.bottles_per_crate, bottles);
@@ -49,6 +52,7 @@ export function reviewExactCheckout(
       ratio,
       line: {
         productId, mode, quantity: { crates, fraction, eighths, bottles }, totalBottles,
+        ...(loosePriceMode === "retail" ? { loosePriceMode } : {}),
         expected: {
           full: product.full_crate_price, half: product.half_crate_price, quarter: product.quarter_crate_price,
           bottle: product.bottle_price, size: product.bottles_per_crate, crate: product.crate_type_id,

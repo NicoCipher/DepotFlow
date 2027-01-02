@@ -42,6 +42,7 @@ export type CheckoutRuntime = {
   requireIssuedCrateForRehearsal?: boolean;
   /** Current exact checkout is available only in the isolated rehearsal. */
   exactPricing?: boolean;
+  looseRetailPriceEnabled?: boolean;
   exactPriceVersion?: ExactCheckoutPriceVersion;
   refreshSaleCatalog: typeof refreshSaleCatalog;
   readBalance(customerId: string, signal: AbortSignal): Promise<Response>;

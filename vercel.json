@@ -44,7 +44,8 @@
       "fix/checkout-pricing-unit-clarity": false,
       "fix/customer-opening-recovery": false,
       "fix/mixed-previous-balance-payments": false,
-      "fix/checkout-empties-accessibility": false
+      "fix/checkout-empties-accessibility": false,
+      "fix/seller-loose-bottle-pricing": false
     }
   }
 }

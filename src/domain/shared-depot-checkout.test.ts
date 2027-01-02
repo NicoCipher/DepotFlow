@@ -335,3 +335,24 @@ test("combined carry deposit requires exact capability, per-piece agreement and 
   assert.throws(()=>prepareSharedDepotSale(scope,request,{...d,depositAgreement:wholeAgreement},
     {deposit:{...deposit,agreement:wholeAgreement}},false,true,true,true,true,true),/cannot be combined/);
 });
+
+test("seller's retail loose-bottle choice survives the ordinary checkout payload and saved draft", async()=>{
+  const {FIVE_NAIRA_PRICE_VERSION}=await import("./exact-checkout-review.ts");
+  const {readSaleDraft}=await import("./sale-builder.ts");
+  const line:SaleDraft["lines"][number]={...recipe,priceMode:"wholesale",confirmedPriceMode:"wholesale",loosePriceMode:"retail",
+    quantity:{crates:1,fraction:0,bottles:2},reviewExpected:{...recipe.reviewExpected!,bottle:650}};
+  const d=draft({lines:[line],paid:"9300",salePricingChoice:"wholesale",emptiesV2:{...emptySaleDraft.emptiesV2,mode:"actual"}});
+  const restored=readSaleDraft(JSON.stringify(d));
+  assert.equal(restored.lines[0].loosePriceMode,"retail");
+  const out=prepareSharedDepotSale(scope,request,restored,{exactPriceVersion:FIVE_NAIRA_PRICE_VERSION},true);
+  assert.equal(out.lines.length,1);
+  assert.equal(out.lines[0].loosePriceMode,"retail");
+  assert.equal(out.lines[0].quotedTotalKobo,"930000");
+  assert.equal(out.lines[0].bottles,2);
+  assert.throws(()=>prepareSharedDepotSale(scope,request,d,{},false),/Separate loose-bottle pricing/);
+  assert.throws(()=>prepareSharedDepotSale(scope,request,draft({...d,extraEmpties:[]}),{exactPriceVersion:FIVE_NAIRA_PRICE_VERSION},true),/Separate loose-bottle pricing/);
+  const normal={...line,loosePriceMode:undefined};
+  const normalOut=prepareSharedDepotSale(scope,request,draft({lines:[normal],paid:"8800"}),{exactPriceVersion:FIVE_NAIRA_PRICE_VERSION},true);
+  assert.equal("loosePriceMode" in normalOut.lines[0],false);
+  assert.equal(normalOut.lines[0].quotedTotalKobo,"880000");
+});

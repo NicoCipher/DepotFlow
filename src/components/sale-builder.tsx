@@ -12,7 +12,7 @@ import { isBlockedRetailDrink } from "@/domain/checkout-retail-reminder";
 import { useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { previewCheckoutChangeOwed } from "@/domain/checkout-change-owed";
 import { originalCheckout, type CheckoutRuntime, type RecoveredCheckoutSale } from "./checkout-runtime";
-import { LEGACY_BASKET_PRICE_VERSION } from "@/domain/exact-checkout-review";
+import { LEGACY_BASKET_PRICE_VERSION, FIVE_NAIRA_PRICE_VERSION } from "@/domain/exact-checkout-review";
 import { exactDraftQuote, exactQuantityPreview } from "@/domain/exact-checkout-draft";
 import { reviewCheckoutDraft } from "@/domain/checkout-draft-review";
 import { WholesaleBottleCounter } from "@/components/wholesale-bottle-counter";
@@ -150,8 +150,9 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const browsingMode = acceptedSaleSellingMode(draft.salePricingChoice);
   const exactPricing = runtime.exactPricing === true;
   const priceContract = exactPricing ? "exact" : "legacy";
-  const pricingIssue = checkoutPricingIssue(draft, priceContract);
   const exactPriceVersion = runtime.exactPriceVersion ?? LEGACY_BASKET_PRICE_VERSION;
+  const hasSeparateLooseRate=draft.lines.some(line=>line.loosePriceMode!==undefined);
+  const pricingIssue = checkoutPricingIssue(draft, priceContract) ?? (hasSeparateLooseRate && (!runtime.looseRetailPriceEnabled || exactPriceVersion!==FIVE_NAIRA_PRICE_VERSION) ? "Reopen the drink to review its loose-bottle price." : null);
   const roundPerLine = exactPricing && exactPriceVersion !== LEGACY_BASKET_PRICE_VERSION;
   const walkIn = scope.kind === "depot" && draft.customerId === WALK_IN;
   const splitEnabled = runtime.splitEnabled && !walkIn;
@@ -475,6 +476,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     }
     update({
       editingPricingChoice: mode,
+      editingLoosePriceMode: existing?.loosePriceMode,
       step: "quantity",
       editingId: p.id,
       crates: String(q?.crates ?? 0),
@@ -486,7 +488,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   }
   // Leaving the quantity screen never changes a line already in the sale.
   function backToDrinks() {
-    update({ step: "drinks", editingId: "", editingPricingChoice: undefined, crates: "0", fraction: 0, eighths: 0, bottles: "0" });
+    update({ step: "drinks", editingId: "", editingPricingChoice: undefined, editingLoosePriceMode: undefined, crates: "0", fraction: 0, eighths: 0, bottles: "0" });
   }
   function requestQuantityMode(next: "wholesale" | "retail") {
     if (product && isBlockedRetailDrink(next, product.bottle_price, saleProductSetupIssue(product))) {
@@ -496,14 +498,14 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     if (next === pricingMode) return;
     if (!pricingMode) {
       // Confirm an older draft without changing its quantities or quoted prices.
-      update({ editingPricingChoice: next, ...(browsingMode ? {} : { salePricingChoice: next }) });
+      update({ editingPricingChoice: next, editingLoosePriceMode: undefined, ...(browsingMode ? {} : { salePricingChoice: next }) });
       return;
     }
     if (Number(draft.crates) > 0 || Number(draft.bottles) > 0 || draft.fraction > 0 || (draft.eighths ?? 0) > 0) {
       setRequestedMode(next);
       return;
     }
-    update({ editingPricingChoice: next, crates: "0", fraction: 0, eighths: 0, bottles: "0" });
+    update({ editingPricingChoice: next, editingLoosePriceMode: undefined, crates: "0", fraction: 0, eighths: 0, bottles: "0" });
   }
   function quantity(): SaleQuantity {
     if (!/^\d+$/.test(draft.crates) || !/^\d+$/.test(draft.bottles))
@@ -517,9 +519,10 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   }
   const priceSelection: typeof priceQuantity = (p,q) => {
     if (!pricingMode) throw new Error(chooseSalePricingMessage);
-    const issue = saleLinePricingIssue(priceContract, pricingMode, q);
+    if (draft.editingLoosePriceMode !== undefined && !runtime.looseRetailPriceEnabled) throw new Error("Separate loose-bottle pricing is not available. Review this drink.");
+    const issue = saleLinePricingIssue(priceContract, pricingMode, q, draft.editingLoosePriceMode);
     if (issue) throw new Error(issue);
-    return exactPricing ? exactQuantityPreview(p,q,pricingMode,exactPriceVersion) : priceQuantity(p,q);
+    return exactPricing ? exactQuantityPreview(p,q,pricingMode,exactPriceVersion,draft.editingLoosePriceMode) : priceQuantity(p,q);
   };
   const cratesInputError = wholeNumberInputMessage(
     draft.crates,
@@ -943,7 +946,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     selected:(showLegacyIssuedCrate && Boolean(selectedExtraCrate)) || draft.issuedCrate!==undefined,
     complete:Boolean(owesThisSale&&issuedChange),
   });
-  const paymentIssue = extraEmptiesCombinationIssue ?? (bareCrateIssue ? { message:bareCrateIssue, target:"sale-bare-crates" as const } : null) ?? cratePaymentIssue ?? debtAllocationIssue ?? (draft.paymentMode === "multi"
+  const looseRateCombinationIssue=hasSeparateLooseRate && (draft.extraEmpties!==undefined || draft.issuedCrate!==undefined || (showLegacyIssuedCrate && Boolean(selectedExtraCrate))) ? "This sale cannot combine separate loose-bottle prices with those extra empty returns or crate-and-change choices. Keep the actual choices and review the drinks or record the extra return separately." : null;
+  const paymentIssue = (looseRateCombinationIssue ? {message:looseRateCombinationIssue,target:"sale-method" as const} : null) ?? extraEmptiesCombinationIssue ?? (bareCrateIssue ? { message:bareCrateIssue, target:"sale-bare-crates" as const } : null) ?? cratePaymentIssue ?? debtAllocationIssue ?? (draft.paymentMode === "multi"
     ? !multiEnabled
       ? { message: "Multiple payment methods are temporarily unavailable. Pause this sale until they return.", target: "sale-method" as const }
       : multiEntry?.issue
@@ -990,7 +994,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const walkInBlocked = walkIn && !saveUncertain && (reviewTotal === undefined || reviewTotal <= 0 ||
     Number(draft.paid) !== reviewTotal || Number(draft.oldDebtPaid) !== 0 || draft.paymentMode !== "single" ||
     Boolean(emptiesReview?.hasShortage || emptiesReview?.decisions.length));
-  const reviewSaveBlocked = runtime.readOnly || reviewSaveBlocker !== null || walkInBlocked || (!saveUncertain && (pricingIssue !== null || bareCrateIssue !== null || extraEmptiesCombinationIssue !== null || combinedAgreementMissing)) ||
+  const reviewSaveBlocked = runtime.readOnly || reviewSaveBlocker !== null || walkInBlocked || (!saveUncertain && (pricingIssue !== null || bareCrateIssue !== null || extraEmptiesCombinationIssue !== null || looseRateCombinationIssue !== null || combinedAgreementMissing)) ||
     (!saveUncertain && scope.kind==="depot" && (oneOffPaymentBlocked || collectTotal===null || depotDeposit.state==="blocked" ||
       (depotDeposit.state==="ready"&&!confirmedDeposit)));
   const reviewSaveGuidance = {
@@ -1015,10 +1019,10 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   const visibleProducts = catalog.products.filter((p) =>
     (p.name + " " + (p.size ?? "")).toLowerCase().includes(draft.productQuery.trim().toLowerCase()),
   );
-  function linePriceLabel(p: SaleProduct, q: SaleQuantity, mode?: "retail" | "wholesale") {
+  function linePriceLabel(p: SaleProduct, q: SaleQuantity, mode?: "retail" | "wholesale", loosePriceMode?: "retail") {
     try {
-      if (!mode || saleLinePricingIssue(priceContract,mode,q)) return "Confirm selling mode";
-      return (roundPerLine ? formatWholeNaira : formatNaira)((exactPricing && mode ? exactQuantityPreview(p,q,mode,exactPriceVersion) : priceQuantity(p,q)).lineTotal);
+      if (!mode || saleLinePricingIssue(priceContract,mode,q,loosePriceMode)) return "Confirm selling mode";
+      return (roundPerLine ? formatWholeNaira : formatNaira)((exactPricing && mode ? exactQuantityPreview(p,q,mode,exactPriceVersion,loosePriceMode) : priceQuantity(p,q)).lineTotal);
     } catch {
       return "Check price or stock";
     }
@@ -1763,7 +1767,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                     const item = catalog.products.find((p) => p.id === line.productId);
                     const removeOpen = removeLineId === line.productId;
                     const mode = confirmedSaleLineMode(line);
-                    const modeLabel = mode === "wholesale" ? "Wholesale" : mode === "retail" ? "Retail" : "Confirm pricing";
+                    const modeLabel = line.loosePriceMode === "retail" ? "Wholesale crates + retail bottles" : mode === "wholesale" ? "Wholesale" : mode === "retail" ? "Retail" : "Confirm pricing";
                     const drinkDetails = (
                       <>
                         <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-md bg-[var(--surface-soft)]">
@@ -1776,7 +1780,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                           <span className="mt-0.5 block text-xs leading-tight text-stone-600">{salePriceUnitLabel(line.quantity)} · {modeLabel}</span>
                         </span>
                         <strong className="max-w-[38%] shrink-0 break-words text-right text-sm leading-tight tabular-nums text-stone-950">
-                          {item ? linePriceLabel(item, line.quantity, confirmedSaleLineMode(line)) : "Check drink"}
+                          {item ? linePriceLabel(item, line.quantity, confirmedSaleLineMode(line), line.loosePriceMode) : "Check drink"}
                         </strong>
                       </>
                     );
@@ -1784,7 +1788,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                       <li key={line.productId} className="min-w-0 py-1">
                         <div className="flex min-w-0 items-center gap-1">
                           {item ? (
-                            <button type="button" aria-label={`Change quantity for ${[item.name, item.size].filter(Boolean).join(" ")}: ${salePriceUnitLabel(line.quantity)}, ${modeLabel}, ${linePriceLabel(item, line.quantity, mode)}`}
+                            <button type="button" aria-label={`Change quantity for ${[item.name, item.size].filter(Boolean).join(" ")}: ${salePriceUnitLabel(line.quantity)}, ${modeLabel}, ${linePriceLabel(item, line.quantity, mode, line.loosePriceMode)}`}
                               className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-left hover:bg-[var(--surface-soft)]"
                               onClick={() => edit(item)}>
                               {drinkDetails}
@@ -1890,7 +1894,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                   const canFlagBlockedRetail = Boolean(!line && p.available && missingRetail && runtime.rememberBlockedRetailPrice && !runtime.readOnly);
                   const selectable = Boolean(p.available) && !setupIssue && (Boolean(line) || !missingRetail && shownPrice?.available === true);
                   const [unitPrice, unit] = shownPrice?.available && !missingRetail ? shownPrice.primary.split(" / ") : [];
-                  const amount = line ? linePriceLabel(p, line.quantity, confirmedSaleLineMode(line)) : unitPrice;
+                  const amount = line ? linePriceLabel(p, line.quantity, confirmedSaleLineMode(line), line.loosePriceMode) : unitPrice;
                   const qtyInSale = line ? salePriceUnitLabel(line.quantity) : null;
                   return (
                     <li key={p.id} className="min-w-0">
@@ -1914,9 +1918,9 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                             {canFlagBlockedRetail && <span className="mt-0.5 block text-xs text-amber-900">Bottle price missing</span>}
                             {qtyInSale && <span className="mt-0.5 block text-xs font-semibold text-emerald-900">{qtyInSale} in sale</span>}
                           </span>
-                          {amount && <span className="max-w-[42%] shrink-0 text-right" aria-label={line ? (cardMode === "wholesale" ? "Wholesale total: " : cardMode === "retail" ? "Retail total: " : "Confirm pricing: ") + amount : cardMode + " price: " + (shownPrice?.primary ?? "")}>
+                          {amount && <span className="max-w-[42%] shrink-0 text-right" aria-label={line ? (line.loosePriceMode === "retail" ? "Crates wholesale, bottles retail: " : cardMode === "wholesale" ? "Wholesale total: " : cardMode === "retail" ? "Retail total: " : "Confirm pricing: ") + amount : cardMode + " price: " + (shownPrice?.primary ?? "")}>
                             <span className="block break-words text-sm font-bold leading-tight tabular-nums text-emerald-950">{amount}</span>
-                            <span className="block text-xs text-stone-600">{line ? cardMode === "wholesale" ? "Wholesale total" : cardMode === "retail" ? "Retail total" : "Confirm pricing" : `per ${unit}`}</span>
+                            <span className="block text-xs text-stone-600">{line ? line.loosePriceMode === "retail" ? "Crates wholesale + retail bottles" : cardMode === "wholesale" ? "Wholesale total" : cardMode === "retail" ? "Retail total" : "Confirm pricing" : `per ${unit}`}</span>
                           </span>}
                           {selectable && <span className="ml-2 grid size-8 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-900">
                             <SaleIcon name={line ? "edit" : "plus"} className="size-4"/>
@@ -1995,16 +1999,16 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                     savedEditingLine.quantity.fraction === selected.fraction &&
                     (savedEditingLine.quantity.eighths ?? 0) === (selected.eighths ?? 0) &&
                     savedEditingLine.quantity.bottles === selected.bottles;
-                  const keepSnapshot = sameQuantity && (!savedEditingLine?.priceMode || savedEditingLine.priceMode === pricingMode);
+                  const keepSnapshot = sameQuantity && (!savedEditingLine?.priceMode || savedEditingLine.priceMode === pricingMode) && savedEditingLine?.loosePriceMode === draft.editingLoosePriceMode;
                   const selectedPrice = priceSelection(product, selected);
                   const lines = keepSnapshot
                     ? draft.lines.map((line) => line.productId === product.id ? { ...line, priceMode:pricingMode, confirmedPriceMode:pricingMode } : line)
-                    : putSaleLine(draft.lines, { productId:product.id, quantity:selected, priceMode:pricingMode, confirmedPriceMode:pricingMode }, product, priceSelection);
+                    : putSaleLine(draft.lines, { productId:product.id, quantity:selected, priceMode:pricingMode, confirmedPriceMode:pricingMode, ...(draft.editingLoosePriceMode === "retail" ? {loosePriceMode:"retail" as const} : {}) }, product, priceSelection);
                   const editing = draft.lines.some((line) => line.productId === product.id);
                   const amount = (roundPerLine ? formatWholeNaira : formatNaira)(selectedPrice.lineTotal);
                   startTransition(async () => {
                     if (await sales.update({
-                      lines, step: "drinks", editingId: "", editingPricingChoice: undefined,
+                      lines, step: "drinks", editingId: "", editingPricingChoice: undefined, editingLoosePriceMode: undefined,
                       ...(editing ? {} : { productQuery: "" }),
                     })) {
                       setMessage("");
@@ -2036,7 +2040,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                     <p className="mt-1 text-sm text-amber-950">The quantity entered on this screen will be cleared. Any drink already saved in this sale remains unchanged until you save a new quantity.</p>
                     <div className="mt-3 grid grid-cols-2 gap-2">
                       <button type="button" className="secondary min-h-11" onClick={() => setRequestedMode(null)}>Keep quantity</button>
-                      <button type="button" className="primary min-h-11" onClick={() => update({ editingPricingChoice: requestedMode, crates: "0", fraction: 0, eighths: 0, bottles: "0" })}>Yes, switch mode</button>
+                      <button type="button" className="primary min-h-11" onClick={() => update({ editingPricingChoice: requestedMode, editingLoosePriceMode: undefined, crates: "0", fraction: 0, eighths: 0, bottles: "0" })}>Yes, switch mode</button>
                     </div>
                   </div>
                 )}
@@ -2161,7 +2165,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 </div>
               )}
               {pricingMode && (exactPricing&&pricingMode==="wholesale"
-                ? <WholesaleBottleCounter count={Number(draft.bottles)||0} canAdd={canIncreaseQuantity("bottles")}
+                ? <WholesaleBottleCounter retail={draft.editingLoosePriceMode==="retail"} count={Number(draft.bottles)||0} canAdd={canIncreaseQuantity("bottles")}
                     onChange={delta=>changeNumber("bottles",delta)} />
                 : !exactPricing && pricingMode === "wholesale"
                   ? Number(draft.bottles) > 0 && <div role="alert" className="text-sm text-amber-900">
@@ -2215,6 +2219,15 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                   </button>
                 )}
               </div>)}
+              {pricingMode === "wholesale" && ((runtime.looseRetailPriceEnabled && exactPriceVersion === FIVE_NAIRA_PRICE_VERSION && Number(draft.crates)>0 && Number(draft.bottles)>0 && !draft.fraction && !draft.eighths) || draft.editingLoosePriceMode !== undefined) && (
+                <fieldset className="space-y-1">
+                  <legend className="text-sm font-semibold">Price for loose bottles</legend>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button type="button" aria-pressed={draft.editingLoosePriceMode === undefined} className={draft.editingLoosePriceMode === undefined ? "primary !min-h-11" : "secondary !min-h-11"} onClick={() => update({editingLoosePriceMode:undefined})}>Wholesale</button>
+                    <button type="button" disabled={!runtime.looseRetailPriceEnabled || exactPriceVersion !== FIVE_NAIRA_PRICE_VERSION || product.bottle_price === null || Number(draft.crates)<1 || Number(draft.bottles)<1 || Boolean(draft.fraction||draft.eighths)} aria-pressed={draft.editingLoosePriceMode === "retail"} className={draft.editingLoosePriceMode === "retail" ? "primary !min-h-11" : "secondary !min-h-11"} onClick={() => update({editingLoosePriceMode:"retail"})}>Retail {product.bottle_price===null?"":formatNaira(product.bottle_price)+"/bottle"}</button>
+                  </div>
+                </fieldset>
+              )}
               {!preview && quantityError && <p role="alert" className="text-red-800">{quantityError}</p>}
               <div className="sale-sticky-actions sticky z-10 -mx-4 flex items-center gap-2 border-t border-stone-200 bg-background px-4 py-2 sm:mx-0 sm:px-0">
                 <button
@@ -2623,7 +2636,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 payment fieldset's isolated stacking context when they overlap. */}
             <div className="sale-sticky-actions sticky z-20 -mx-4 space-y-2 border-t border-stone-200 bg-background px-4 py-2 sm:mx-0 sm:px-0">
             {paymentIssue && (
-              <SaleFeedback id="payment-review-help" title="Check payment before continuing" tone="warning"><p>{paymentIssue.message}</p>{extraEmptiesCombinationIssue && <button type="button" className="quiet-link mt-2" onClick={()=>update({step:"empties"})}>Edit empty returns</button>}{extraEmptiesCombinationIssue && draft.depositAgreement!==undefined && <button type="button" className="quiet-link mt-2" onClick={()=>{update({depositAgreement:undefined});setCheckedDepotDeposit(null);}}>Use normal deposit instead</button>}</SaleFeedback>
+              <SaleFeedback id="payment-review-help" title="Check payment before continuing" tone="warning"><p>{paymentIssue.message}</p>{looseRateCombinationIssue && <button type="button" className="quiet-link mt-2" onClick={()=>update({step:"drinks"})}>Review drink prices</button>}{extraEmptiesCombinationIssue && <button type="button" className="quiet-link mt-2" onClick={()=>update({step:"empties"})}>Edit empty returns</button>}{extraEmptiesCombinationIssue && draft.depositAgreement!==undefined && <button type="button" className="quiet-link mt-2" onClick={()=>{update({depositAgreement:undefined});setCheckedDepotDeposit(null);}}>Use normal deposit instead</button>}</SaleFeedback>
             )}
             {!paymentIssue && oldDebtAmount === null && (
               <p role="status" className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-sm text-stone-700">
@@ -2756,6 +2769,10 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                           (item) => item.id === line.productId,
                         );
                         if (!p) throw new Error("Drink unavailable.");
+                        if(line.loosePriceMode!==undefined){
+                          const previous=catalog.products.find(item=>item.id===line.productId);
+                          if(!previous||p.full_crate_price!==previous.full_crate_price||p.bottle_price!==previous.bottle_price) throw new Error("The crate or loose-bottle price changed. Review both prices before continuing.");
+                        }
                         if (!exactPricing) priceQuantity(p, line.quantity);
                         return reviewedLine(line, p);
                       });
@@ -2883,7 +2900,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                         </div>
                         <div className="min-w-0 flex-1">
                           <p className="break-words font-semibold text-stone-950">{p ? p.name + " " + (p.size ?? "") : "Drink unavailable"}</p>
-                          <p className="mt-1 text-sm text-stone-600">{salePriceUnitLabel(line.quantity)} · {confirmedSaleLineMode(line) === "wholesale" ? "Wholesale" : confirmedSaleLineMode(line) === "retail" ? "Retail" : "Confirm pricing"}</p>
+                          <p className="mt-1 text-sm text-stone-600">{salePriceUnitLabel(line.quantity)} · {line.loosePriceMode === "retail" ? "Wholesale crates + retail bottles" : confirmedSaleLineMode(line) === "wholesale" ? "Wholesale" : confirmedSaleLineMode(line) === "retail" ? "Retail" : "Confirm pricing"}</p>
                           {packaging && (packaging.cratesOwed > 0 || packaging.bottlesOwed > 0) && (
                             <p className="mt-2 text-sm font-medium text-amber-900">{missingEmptiesMessage(packaging, p?.name ?? "Drink")}</p>
                           )}
@@ -2940,6 +2957,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
             )}
             {emptiesNeedConfirmation && <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"><p className="font-semibold text-amber-950">Empty crates and empty bottles need confirmation.</p><p className="mt-1 text-amber-950">Check the empty crates and empty bottles expected before saving.</p><button type="button" className="quiet-link mt-2" onClick={() => update({ step: "empties" })}>Confirm empty returns</button></div>}
             {emptiesReview && hasUnresolvedExtraEmpties(emptiesReview, draft.extraEmpties) && <div role="alert" className="rounded-lg bg-amber-50 p-3"><p>Some different empty crates or empty bottles still need a decision.</p><button type="button" className="quiet-link" onClick={() => update({ step: "empties" })}>Check different empty returns</button></div>}
+            {!saveUncertain && looseRateCombinationIssue && <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"><p>{looseRateCombinationIssue}</p><button type="button" className="quiet-link mt-2" onClick={()=>update({step:"drinks"})}>Review drink prices</button></div>}
             {!saveUncertain && extraEmptiesCombinationIssue && (
               <div id="sale-extra-empties-combination-issue" role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
                 <p className="font-semibold">{extraEmptiesCombinationIssue.message}</p>
