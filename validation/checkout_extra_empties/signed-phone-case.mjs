@@ -355,15 +355,17 @@ export async function checkExtraEmptiesPhone({
     assert.equal(Number(sql(`select count(*) from public.sales where business_id='${second}' and customer_id='${canBuyer}'`)),0);
     assert.equal(Number(sql(`select total_bottles from public.stock where business_id='${second}' and product_id='${canDrink}'`)),12);
     assert.equal(Number(sql(`select quantity from public.empty_crate_stock where business_id='${second}' and crate_type_id='${nbCrate}'`)),beforeNbCrateStock+1);
-    const heldCan=JSON.parse((await readStored()).raw).active.draft;
-    assert.equal(heldCan.extraEmpties.length,1,"Stale return choice must remain available for review");
+    const heldCan=JSON.parse((await readStored()).raw).active;
+    assert.equal(heldCan.draft.step,"payment","A definitive non-save must return to Payment");
+    assert.equal(Boolean(heldCan.saveUncertain),false);
+    assert.equal(heldCan.draft.extraEmpties.length,1,"Stale return choice must remain available for review");
     // Restore synthetic debt, explicitly reopen the existing payment/returns flow, then save.
     sql(`begin;
       alter table public.crate_obligations disable trigger legacy_scope_business_write;
       update public.crate_obligations set quantity=1 where business_id='${second}' and customer_id='${canBuyer}' and crate_type_id='${nbCrate}';
       alter table public.crate_obligations enable trigger legacy_scope_business_write;
       commit;`);
-    await form.getByRole("button",{name:/Edit payment/}).click();
+    await form.getByRole("group",{name:"How the customer paid"}).waitFor();
     await form.getByRole("button",{name:"Edit earlier empty returns",exact:true}).click();
     await form.getByRole("button",{name:"Next: Enter payment",exact:true}).click();
     await canReview.click();
