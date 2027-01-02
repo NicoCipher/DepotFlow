@@ -857,8 +857,72 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await activate.waitFor();
   assert.equal(sql(`select status from private.businesses where id='${businessId}'`), "setup",
     "Owner review must not activate the depot by itself");
-  await activate.click();
-  await page.waitForURL("**/businesses");
+  // A real activation may commit even when the owner's connection drops.
+  // Recover from the normal authenticated depot picker, never resubmit it.
+  const activationUrl = page.url();
+  assert.equal(new URL(activationUrl).origin, APP);
+  assert.ok(new URL(activationUrl).pathname.startsWith(depot + "/opening"));
+  const activationForm = activate.locator("xpath=ancestor::form[1]");
+  const activationRequest = await activationForm.locator('input[name="request_id"]').inputValue();
+  assert.match(activationRequest, /^[0-9a-f-]{36}$/);
+  const recordedReview = JSON.parse(sql(`select jsonb_build_object('actor',actor_id,'request',request_id)
+    from private.business_opening_owner_reviews where business_id='${businessId}'`));
+  const openingLedger = () => sql(`select jsonb_build_object(
+    'stock', (select coalesce(jsonb_agg(to_jsonb(t) order by to_jsonb(t)::text),'[]'::jsonb) from public.stock t where business_id='${businessId}'),
+    'crateStock', (select coalesce(jsonb_agg(to_jsonb(t) order by to_jsonb(t)::text),'[]'::jsonb) from public.empty_crate_stock t where business_id='${businessId}'),
+    'bottleStock', (select coalesce(jsonb_agg(to_jsonb(t) order by to_jsonb(t)::text),'[]'::jsonb) from public.empty_bottle_stock t where business_id='${businessId}'),
+    'opening', (select coalesce(jsonb_agg(to_jsonb(t) order by to_jsonb(t)::text),'[]'::jsonb) from public.customer_opening_balances t where business_id='${businessId}'),
+    'moneyOwed', (select coalesce(jsonb_agg(to_jsonb(t) order by to_jsonb(t)::text),'[]'::jsonb) from public.money_owed t where business_id='${businessId}'),
+    'movements', (select count(*) from public.stock_movements where business_id='${businessId}'),
+    'sales', (select count(*) from public.sales where business_id='${businessId}')
+  )`);
+  const activationAudit = () => JSON.parse(sql(`select coalesce(jsonb_agg(to_jsonb(a)),'[]'::jsonb)
+    from private.business_opening_activations a where business_id='${businessId}'`));
+  const beforeActivation = openingLedger();
+  assert.equal(activationAudit().length, 0);
+  let activationRequests = 0;
+  let committedActivation;
+  let signalActivation;
+  const activationDropped = new Promise(resolve => { signalActivation = resolve; });
+  const dropActivationResponse = async route => {
+    if (route.request().method() !== "POST" || !route.request().headers()["next-action"]) {
+      await route.continue();
+      return;
+    }
+    try {
+      activationRequests++;
+      assert.equal(activationRequests, 1, "Only one activation may reach the real server");
+      const response = await route.fetch({ maxRetries: 0 });
+      assert.ok(response.ok(), "The real activation request did not complete");
+      assert.equal(sql(`select status from private.businesses where id='${businessId}'`), "active");
+      const rows = activationAudit();
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].request_id, activationRequest);
+      assert.equal(rows[0].review_request_id, recordedReview.request);
+      assert.equal(rows[0].actor_id, recordedReview.actor);
+      assert.equal(openingLedger(), beforeActivation, "Activation must not repost opening balances or stock");
+      committedActivation = rows;
+      await route.abort("connectionreset");
+      signalActivation(null);
+    } catch (error) {
+      await route.abort().catch(() => {});
+      signalActivation(error);
+    }
+  };
+  await page.route(activationUrl, dropActivationResponse);
+  try {
+    await activate.click();
+    const error = await Promise.race([activationDropped, delay(20000, new Error("Activation response was not intercepted"))]);
+    if (error) throw error;
+  } finally {
+    await page.unroute(activationUrl, dropActivationResponse);
+  }
+  assert.equal(activationRequests, 1);
+  assert.equal((await page.goto(APP + "/businesses")).status(), 200);
+  await page.getByRole("heading", { name: "Choose your depot" }).waitFor();
+  assert.deepEqual(activationAudit(), committedActivation);
+  assert.equal(openingLedger(), beforeActivation);
+  assert.equal(await page.getByRole("button", { name: "Activate depot", exact: true }).count(), 0);
   const activeDepot = page.getByRole("link", { name: new RegExp(businessName) });
   await activeDepot.getByText("Active depot · Owner", { exact: true }).waitFor();
   await activeDepot.getByText("Open depot", { exact: true }).waitFor();
@@ -877,6 +941,10 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   assert.equal(sql(`select sum(total_bottles) from public.stock where business_id='${businessId}'`), "43");
   assert.equal(sql(`select amount::int from public.money_owed where business_id='${businessId}'`), "1200");
   assert.equal(sql(`select count(*) from public.sales where business_id='${businessId}'`), "0");
+  assert.deepEqual(activationAudit(), committedActivation, "Opening the active depot must not repeat activation");
+  assert.equal(openingLedger(), beforeActivation, "Recovered activation keeps all opening records unchanged");
+  assert.equal((await otherOwnerPage.goto(APP + depot + "/opening")).status(), 404);
+  console.log("PASS: lost activation response recovered through the signed depot picker, exact immutable owner review/activation and unchanged opening ledgers; sales remain paused and foreign owner denied.");
   const assertSalesShortcuts = async (allowed) => {
     // Follow actual Home links; the shared Customers directory uses the shop navigation.
     for (const [label, suffix, heading] of [
