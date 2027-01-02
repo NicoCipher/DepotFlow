@@ -1,3 +1,4 @@
+import { looseRetailReceiptLabel, readLooseRetailReceipt, readOwnerLooseRetailItems } from "@/domain/loose-retail-receipt";
 import { ReceiptUnavailable } from "./receipt-unavailable";
 import { readDepotIssuedCrateCapability } from "@/lib/businesses/sales-availability";
 import { readIssuedCrateOwnerReceipt } from "@/domain/depot-issued-crate-recovery";
@@ -144,8 +145,23 @@ export default async function BusinessSaleReceiptPage({
   const mixed=sale.payment_method==="mixed";
   const privateAmounts=items.map(item=>item.line_total);
   const legacyAmountsMatch=receiptItemsMatchTotal(privateAmounts,sale.total_amount);
-  const verification=deposit||mixed||account||!legacyAmountsMatch ? await supabase.rpc("verify_receipt",{p_token:sale.verification_token}) : null;
+  const rawOwnerProof=hasSnapshot && detail && typeof detail==="object" && !Array.isArray(detail) ? detail.looseRetailItems : undefined;
+  const ownerProof=readOwnerLooseRetailItems(rawOwnerProof);
+  const verification=deposit||mixed||account||!legacyAmountsMatch||ownerProof.length>0 ? await supabase.rpc("verify_receipt",{p_token:sale.verification_token}) : null;
   const verified=verification?.data;
+  const verifiedItems=verified && typeof verified==="object" && !Array.isArray(verified) && Array.isArray(verified.items) ? verified.items : [];
+  if(ownerProof.length && (verification?.error || verifiedItems.length!==items.length)) throw new Error("Could not verify the saved loose-bottle pricing.");
+  const receiptItems=items.map((item,index)=>{
+    const publicItem=verifiedItems[index];
+    const fact=publicItem && typeof publicItem==="object" && !Array.isArray(publicItem) ? publicItem : null;
+    const owner=ownerProof.find(row=>row.itemId===item.id);
+    const looseRetailPricing=owner?.looseRetailPricing;
+    if(owner && (fact?.name!==item.product_name || fact?.total_bottles!==item.total_bottles || fact?.whole_crates!==item.whole_crates || fact?.bottles_per_crate!==item.bottles_per_crate || fact?.amount!==item.line_total ||
+      JSON.stringify(readLooseRetailReceipt(fact?.looseRetailPricing,{...item,amount:item.line_total}))!==JSON.stringify(readLooseRetailReceipt(looseRetailPricing,{...item,amount:item.line_total})))) throw new Error("Could not verify the saved loose-bottle pricing.");
+    if(!owner && fact?.looseRetailPricing!==undefined) throw new Error("Could not verify the saved loose-bottle pricing.");
+    return {...item,name:item.product_name,amount:item.line_total,looseRetailPricing};
+  });
+  if(ownerProof.some(row=>!items.some(item=>item.id===row.itemId))) throw new Error("Could not verify the saved loose-bottle pricing.");
   const publicAccount=verified&&typeof verified==="object"&&!Array.isArray(verified)
     ? readCheckoutAccountReceipt(verified.account,verified.total,verified.amount):null;
   const publicDeposit=verified && typeof verified==="object" && !Array.isArray(verified)
@@ -239,7 +255,7 @@ export default async function BusinessSaleReceiptPage({
         {linkedCustomer?.data && <Link className="depot-flow-control" href={`/businesses/${businessId}/customers/${linked.data.customer_id}/pay`}>View customer</Link>}
       </section>}
       {linked && !linked.error && !linked.data && <Link className="secondary inline-flex min-h-12 items-center" href={`/businesses/${businessId}/sales/${saleId}/receipt/customer`}>Add customer</Link>}
-      <ReceiptDrinksTable formatAmount={formatSaleTicketNaira} items={items.map(item => ({ ...item, name: item.product_name, amount: item.line_total }))} />
+      <ReceiptDrinksTable formatAmount={formatSaleTicketNaira} items={receiptItems} />
       {adjustment && <dl className="flex justify-between gap-3 px-4 text-sm">
         <dt>Rounding</dt><dd className="font-semibold tabular-nums">+{adjustment}</dd>
       </dl>}
@@ -340,8 +356,8 @@ export default async function BusinessSaleReceiptPage({
           balanceLabel: "Balance on this sale",
           balance: formatSaleTicketNaira(sale.total_amount - sale.paid_amount),
           status: sale.receipt_status === "voided" ? "voided" : (account?.collected ?? collected) === 0 && !deposit ? "unpaid" : (account ? account.cd>0 : unpaid) ? "partial" : "paid",
-          items: items.map((item) => ({
-            name: item.product_name,
+          items: receiptItems.map((item) => ({
+            name: [item.product_name,looseRetailReceiptLabel(item.looseRetailPricing,item,formatSaleTicketNaira)].filter(Boolean).join(" · "),
             quantity: formatStoredQuantity(item, { compact: true }),
             amount: formatSaleTicketNaira(item.line_total),
           })),

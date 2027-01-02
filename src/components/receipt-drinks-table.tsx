@@ -1,3 +1,4 @@
+import { looseRetailReceiptLabel } from "@/domain/loose-retail-receipt";
 import { formatNaira } from "@/domain/products";
 import { formatStoredQuantity } from "@/domain/sales";
 import { CustomerIcon } from "./customer-icon";
@@ -8,14 +9,16 @@ type ReceiptDrink = {
   bottles_per_crate: number;
   whole_crates: number;
   amount: number;
+  looseRetailPricing?: unknown;
 };
 
 export function ReceiptDrinksTable({ items, total, compact = false, formatAmount = formatNaira }: { items: ReceiptDrink[]; total?: number; compact?: boolean; formatAmount?: (amount: number) => string }) {
   const showMore = compact && items.length > 4;
   function row(item: ReceiptDrink, index: number) {
+    const breakdown=looseRetailReceiptLabel(item.looseRetailPricing,item,formatAmount);
     return (
       <tr key={index} className="border-t border-[var(--rule)] align-baseline text-sm">
-        <th scope="row" className="py-2 pr-2 text-left font-semibold [overflow-wrap:anywhere]">{item.name}</th>
+        <th scope="row" className="py-2 pr-2 text-left font-semibold [overflow-wrap:anywhere]">{item.name}{breakdown && <span className="mt-1 block text-xs font-normal text-[var(--review-muted)]">{breakdown}</span>}</th>
         <td className="w-[32%] px-1 py-2 text-center text-xs leading-4 text-[var(--review-muted)] tabular-nums">{formatStoredQuantity(item, { compact: true })}</td>
         <td className="w-px whitespace-nowrap py-2 pl-2 text-right font-semibold tabular-nums">{formatAmount(item.amount)}</td>
       </tr>

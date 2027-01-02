@@ -2,7 +2,7 @@
 import { readSaleDepositAgreement, sameSaleDepositAgreement, type SaleDepositAgreement } from "@/domain/sale-deposit-quote";
 import { readDepotDepositAgreementAvailability,readCombinedCarryDepositAvailability,readMixedPreviousBalanceAvailability } from "@/lib/businesses/sales-availability";
 import { knownDepotCheckoutRejection } from "@/domain/depot-checkout-failure";
-import { readDepotCheckoutPriceVersion, readDepotIssuedCrateCapability, readDepotIssuedCrateExactAvailability, readEmptiesSettlementAvailability, readSplitOwedEmptiesAvailability, readBareCrateCheckoutAvailability, readOrdinaryBareCrateCheckoutAvailability } from "@/lib/businesses/sales-availability";
+import { readDepotLooseRetailAvailability, readDepotCheckoutPriceVersion, readDepotIssuedCrateCapability, readDepotIssuedCrateExactAvailability, readEmptiesSettlementAvailability, readSplitOwedEmptiesAvailability, readBareCrateCheckoutAvailability, readOrdinaryBareCrateCheckoutAvailability } from "@/lib/businesses/sales-availability";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { checkoutDeposit, depositCheckoutIssueText, readCheckoutDepositRates, readSavedDeposit, type ReviewedDeposit, type SavedDeposit } from "@/domain/checkout-deposit";
@@ -15,7 +15,7 @@ import { WALK_IN, walkInChoice, walkInPaymentMessage } from "@/domain/walk-in-sa
 import { emptySaleDraft, priceQuantity, reviewedLine, reviewedTotal, saleProductSetupIssue, type SaleCatalog, type SaleDraft, type DraftLine, type SaleQuantity } from "@/domain/sale-builder";
 import { actualSaleEmpties, assertSaleEmptiesResolved, cratesTakenFor, hasConfirmedAllReturned, matchSaleEmpties } from "@/domain/sale-empties";
 
-import { EXACT_CHECKOUT_PRICE_VERSION, reviewExactCheckout } from "@/domain/exact-checkout-review";
+import { EXACT_CHECKOUT_PRICE_VERSION, FIVE_NAIRA_PRICE_VERSION, reviewExactCheckout } from "@/domain/exact-checkout-review";
 import { canWriteOriginalCheckoutRehearsal } from "@/domain/original-checkout-rehearsal";
 import { readIssuedCrateSaleRecovery } from "@/domain/depot-issued-crate-recovery";
 import { readBareCrateLines, readBareCrateSaleRecovery, ordinaryBareCrateTenders, type BareCrateReceiptLine } from "@/domain/depot-bare-crate-recovery";
@@ -23,10 +23,11 @@ import { reviewIssuedCrateSale } from "@/domain/depot-issued-crate-checkout";
 import { oweEmptiesForSaleOffer } from "@/domain/optional-sale-deposit";
 import { readConfirmedIssuedCrate, type ConfirmedIssuedCrate } from "@/domain/depot-issued-crate-checkout";
 import { emptyMultiAmounts } from "@/domain/multi-tenders";
+import { matchesExpectedLooseRetailItems, type ExpectedLooseRetailItems } from "@/domain/loose-retail-receipt";
 import { readDepotSaleQuantity } from "@/domain/shared-depot-checkout";
 
 type ReviewedTerms = Omit<NonNullable<DraftLine["reviewExpected"]>, "stock">;
-type Line = { productId: string; reviewed: ReviewedTerms; mode?:"retail"|"wholesale"; priceVersion?:string; quotedTotalKobo?:string } & Omit<SaleQuantity, "fraction"> & Partial<Pick<SaleQuantity, "fraction">>;
+type Line = { productId: string; reviewed: ReviewedTerms; mode?:"retail"|"wholesale"; loosePriceMode?:"retail"; priceVersion?:string; quotedTotalKobo?:string } & Omit<SaleQuantity, "fraction"> & Partial<Pick<SaleQuantity, "fraction">>;
 type Input = {
   businessId: string; requestId: string; sessionOwnerId: string; customerId: string; businessDate: string;
   paid: number; paymentMethod: DrinkMethod | "mixed"; tenders?: DrinkTender[]; lines: Line[];
@@ -192,7 +193,8 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
       .map(({owed_crate_type_id,returned_crate_type_id})=>({owed_crate_type_id,returned_crate_type_id})),
     bottleDepositPrice:null,crateDepositPrices:[],
   };
-  const exact=input.lines.some(line=>line.mode!==undefined||line.priceVersion!==undefined||line.quotedTotalKobo!==undefined);
+  const hasLooseRetail=input.lines.some(line=>line.loosePriceMode!==undefined);
+  const exact=input.lines.some(line=>line.loosePriceMode!==undefined||line.mode!==undefined||line.priceVersion!==undefined||line.quotedTotalKobo!==undefined);
   const syntheticExact=process.env.DEPOTFLOW_EXACT_CHECKOUT_E2E==="true"
     &&canWriteOriginalCheckoutRehearsal(process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY,
       process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.GITHUB_ACTIONS,process.env.DEPOTFLOW_ORIGINAL_CHECKOUT_E2E_WRITE,input.businessId);
@@ -200,6 +202,8 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
   if (exact && (!exactVersion || input.lines.some(line=>line.priceVersion!==exactVersion))) {
     return rejectBeforeWrite("Checkout pricing changed. Refresh and review the sale again.");
   }
+  if (hasLooseRetail && (issued || exactVersion!==FIVE_NAIRA_PRICE_VERSION || !await readDepotLooseRetailAvailability(supabase,input.businessId)))
+    return rejectBeforeWrite("Separate loose-bottle pricing is not available for this checkout.");
   const byId=new Map(fresh.products.map(product=>[product.id,product]));
   const draftLines:DraftLine[]=[];
   for(const line of input.lines){
@@ -237,7 +241,7 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
       const quote=reviewExactCheckout(input.lines.map((line,i)=>{
         if ((line.mode!=="retail"&&line.mode!=="wholesale")||line.priceVersion!==exactVersion)
           throw new Error("Review each drink’s selling mode before recording this sale.");
-        return {productId:line.productId,mode:line.mode,quantity:draftLines[i].quantity};
+        return {productId:line.productId,mode:line.mode,quantity:draftLines[i].quantity, ...(line.loosePriceMode !== undefined ? {loosePriceMode:line.loosePriceMode} : {})};
       }),fresh.products,exactVersion);
       exactTotal=Number(quote.totalKobo)/100;
       if (input.lines.some(line=>line.quotedTotalKobo!==quote.totalKobo)||input.paid>exactTotal)
@@ -331,7 +335,7 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
     return {
       productId:line.productId,
       quantity:line.quantity,
-      ...(exact&&submitted ? {mode:submitted.mode,priceVersion:submitted.priceVersion,quotedTotalKobo:submitted.quotedTotalKobo} : {}),
+      ...(exact&&submitted ? {mode:submitted.mode,priceVersion:submitted.priceVersion,quotedTotalKobo:submitted.quotedTotalKobo,...(submitted.loosePriceMode!==undefined?{loosePriceMode:submitted.loosePriceMode}:{})} : {}),
       cratesTaken:cratesTakenFor(draft,line),
       returnedCrates:resolved.cratesSettled,
       returnedBottles:resolved.bottlesSettled,
@@ -507,7 +511,7 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
 }
 
 export async function checkBusinessSale(input: {
-  businessId: string; requestId: string; sessionOwnerId: string; close: boolean; requireDeposit?: boolean; expectedDepositAgreement?: SaleDepositAgreement|null; expectedMixedPrevious?: ExpectedMixedPreviousBalance;
+  businessId: string; requestId: string; sessionOwnerId: string; close: boolean; requireDeposit?: boolean; expectedDepositAgreement?: SaleDepositAgreement|null; expectedMixedPrevious?: ExpectedMixedPreviousBalance; expectedLooseRetail?: ExpectedLooseRetailItems;
 }): Promise<
   | { kind: "saved"; saleId: string; amounts?: SavedAmounts }
   | { kind: "closed" }
@@ -523,10 +527,11 @@ export async function checkBusinessSale(input: {
   if (authError || !user || user.id !== input.sessionOwnerId) return { kind: "unavailable" };
   const args={p_business_id:input.businessId,p_request_id:input.requestId,p_close:input.close};
   const rich=await supabase.rpc("check_business_deposit_sale_request",args);
-  const {data,error}=!input.requireDeposit&&input.expectedDepositAgreement===undefined&&rich.error&&["PGRST202","42883"].includes(rich.error.code)
+  const {data,error}=!input.requireDeposit&&input.expectedDepositAgreement===undefined&&!input.expectedLooseRetail?.length&&rich.error&&["PGRST202","42883"].includes(rich.error.code)
     ? await supabase.rpc("check_business_sale_request",args) : rich;
   if (error || !data || typeof data !== "object" || Array.isArray(data)) return { kind: "unavailable" };
   if (data.status === "saved" && typeof data.saleId === "string" && isUuid(data.saleId)) {
+    if (!matchesExpectedLooseRetailItems(data.looseRetailItems,input.expectedLooseRetail??[])) return {kind:"unavailable"};
     const deposit=readSavedDeposit(data.deposit);
     if ((input.requireDeposit||data.deposit!=null||input.expectedDepositAgreement!==undefined)&&!deposit) return {kind:"unavailable"};
     if(input.expectedDepositAgreement!==undefined && !sameSaleDepositAgreement(input.expectedDepositAgreement,deposit?.agreement)) return {kind:"unavailable"};

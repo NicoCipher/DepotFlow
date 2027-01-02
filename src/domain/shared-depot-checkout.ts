@@ -89,8 +89,10 @@ export function prepareSharedDepotSale(
     throw new Error("Review the sale before recording it.");
   if (!Array.isArray(draft.lines)||draft.lines.length<1||draft.lines.length>100)
     throw new Error("Check the drinks in this sale.");
+  if (draft.lines.some(line=>line.loosePriceMode !== undefined) && (!exactPricing || draft.extraEmpties !== undefined))
+    throw new Error("Separate loose-bottle pricing is unavailable for this checkout choice.");
   const exact=exactPricing ? exactDraftQuote(draft.lines, undefined, confirmed?.exactPriceVersion) : undefined;
-  const exactLines=new Map(exact?.lines.map(line=>[line.productId,line.mode]));
+  const exactLines=new Map(exact?.lines.map(line=>[line.productId,line]));
   const lines=draft.lines.map(line=>{
     const quantity = readDepotSaleQuantity(line.quantity);
     if (!isUuid(line.productId) || !quantity)
@@ -99,7 +101,7 @@ export function prepareSharedDepotSale(
       throw new Error("Review current prices and stock before saving.");
     const {full,half,quarter,bottle,size,crate,returnable,bottleType}=line.reviewExpected;
     return {productId:line.productId,...quantity,reviewed:{full,half,quarter,bottle,size,crate,returnable,bottleType},
-      ...(exact ? {mode:exactLines.get(line.productId),priceVersion:exact.priceVersion,quotedTotalKobo:exact.totalKobo} : {})};
+      ...(exact ? {mode:exactLines.get(line.productId)?.mode,priceVersion:exact.priceVersion,quotedTotalKobo:exact.totalKobo, ...(exactLines.get(line.productId)?.loosePriceMode === "retail" ? {loosePriceMode:"retail" as const} : {})} : {})};
   });
   const total=exact ? Number(exact.totalKobo)/100 : reviewedTotal(draft.lines);
   const paid=checkedMoney(draft.paid,"drinks payment");
@@ -264,6 +266,7 @@ function prepareConfirmedIssuedCrate(
  scope:{businessId:string;sessionOwnerId:string},requestId:string,draft:SaleDraft,
  ready:NonNullable<ReturnType<typeof reviewedIssuedCrateDraft>>,exactPriceVersion?:ExactCheckoutPriceVersion,
 ) {
+  if (draft.lines.some(line=>line.loosePriceMode !== undefined)) throw new Error("Separate loose-bottle pricing is unavailable with crate and change checkout.");
   // Apply only the net cash and transfer to the drinks; preserve the gross
   // receipt and the verified price version for the separate change obligation.
   const input=prepareSharedDepotSale(scope,requestId,{

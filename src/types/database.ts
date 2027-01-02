@@ -1366,6 +1366,10 @@ export type Database = {
           member_kind: "owner"
         }[]
       }
+      depot_loose_retail_price_available: {
+        Args: { p_business_id: string }
+        Returns: boolean
+      }
       depot_exact_checkout_price_version: {
         Args: { p_business_id: string }
         Returns: string | null

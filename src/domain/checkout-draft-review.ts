@@ -11,7 +11,7 @@ export function reviewCheckoutDraft(draft: SaleDraft, catalog: SaleCatalog, vers
     validate(product, line) {
       if (line.priceMode !== "wholesale" && line.priceMode !== "retail")
         throw new Error("Reopen this drink and select Wholesale or Retail.");
-      return exactQuantityPreview(product, line.quantity, line.priceMode, version);
+      return exactQuantityPreview(product, line.quantity, line.priceMode, version, line.loosePriceMode);
     },
     total: () => Number(exactDraftQuote(draft.lines, catalog.products, version).totalKobo) / 100,
   });

@@ -16,7 +16,7 @@ export function InterruptedSaleDrinks({ lines, products }: {
         <p className="font-semibold">{item ? [item.name, item.size].filter(Boolean).join(" ") : "Drink unavailable"}</p>
         <p className="text-sm text-[var(--review-muted)]">
           {salePriceUnitLabel(line.quantity)}
-          {mode && (mode === "wholesale" ? " · Wholesale" : " · Retail")}
+          {mode && (line.loosePriceMode === "retail" ? " · Wholesale crates + retail bottles" : mode === "wholesale" ? " · Wholesale" : " · Retail")}
         </p>
       </li>
     );

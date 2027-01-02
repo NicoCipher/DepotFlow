@@ -16,13 +16,14 @@ export function confirmedSaleLineMode(line: {priceMode?:unknown;confirmedPriceMo
   return previous && previous === line?.confirmedPriceMode ? previous : undefined;
 }
 
-export function saleLinePricingIssue(contract: SalePricingContract, mode: unknown, quantity: unknown): string | null {
+export function saleLinePricingIssue(contract: SalePricingContract, mode: unknown, quantity: unknown, loosePriceMode?: unknown): string | null {
   const selected = acceptedSaleSellingMode(mode);
   if (!selected) return confirmLinePricingMessage;
   if (!quantity || typeof quantity !== "object") return confirmLinePricingMessage;
   const { crates, fraction, eighths = 0, bottles } = quantity as Record<string, unknown>;
   if (![crates, fraction, eighths, bottles].every(value => typeof value === "number" && Number.isSafeInteger(value) && value >= 0))
     return "Check the quantities for this drink.";
+  if (loosePriceMode !== undefined && (contract !== "exact" || loosePriceMode !== "retail" || selected !== "wholesale" || Number(crates) < 1 || Number(bottles) < 1 || fraction !== 0 || eighths !== 0)) return "Retail price for loose bottles requires whole crates plus loose bottles.";
   if (selected === "retail" && (crates !== 0 || fraction !== 0 || eighths !== 0)) return retailCratePricingMessage;
   if (selected === "wholesale" && contract === "legacy" && bottles !== 0) return legacyWholesaleLooseMessage;
   return null;
@@ -36,7 +37,7 @@ export function checkoutPricingIssue(draft: unknown, contract: SalePricingContra
   if (!Array.isArray(lines) || !lines.length) return "Add a drink to the sale.";
   for (const line of lines) {
     if (!line || typeof line !== "object") return confirmLinePricingMessage;
-    const issue = saleLinePricingIssue(contract, confirmedSaleLineMode(line), line.quantity);
+    const issue = saleLinePricingIssue(contract, confirmedSaleLineMode(line), line.quantity, line.loosePriceMode);
     if (issue) return issue;
   }
   return null;

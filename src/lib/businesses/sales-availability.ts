@@ -63,6 +63,14 @@ export async function readExactDepotCheckout(client:SupabaseClient,businessId:st
   return !error && data === true;
 }
 
+export async function readDepotLooseRetailAvailability(client:SupabaseClient,businessId:string) {
+  if (!isUuid(businessId)) return false;
+  try {
+    const {data,error}=await client.rpc("depot_loose_retail_price_available",{p_business_id:businessId});
+    return !error && data===true;
+  } catch { return false; }
+}
+
 /** An older schema exposes the v3 capability only. Unexpected failures fail
  * closed rather than guessing which charge an operator has reviewed. */
 export async function readDepotCheckoutPriceVersion(client:SupabaseClient,businessId:string):Promise<ExactCheckoutPriceVersion|null> {

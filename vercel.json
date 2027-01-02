@@ -45,7 +45,8 @@
       "fix/customer-opening-recovery": false,
       "fix/mixed-previous-balance-payments": false,
       "fix/checkout-empties-accessibility": false,
-      "review/paused-return-signed-contract-20261215": false
+      "review/paused-return-signed-contract-20261215": false,
+      "fix/seller-loose-bottle-pricing": false
     }
   }
 }

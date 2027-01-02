@@ -32,6 +32,7 @@ type PublicReceiptItem = {
   bottles_per_crate: number;
   whole_crates: number;
   amount: number;
+  looseRetailPricing?: unknown;
 };
 
 type ReceiptTender = {
