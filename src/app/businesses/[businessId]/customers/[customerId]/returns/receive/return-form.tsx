@@ -5,7 +5,8 @@ import { withBoundedSaleDraftLock } from "@/domain/sale-draft-lock";
 import { CustomerIcon, type CustomerIconName } from "@/components/customer-icon";
 import { useEffect, useId, useRef, useState } from "react";
 import {fullSetGroups,planActualReturn,recordedReturnReceiptCopy,type ActualReturn,type CrateReturnCredit,type EmptyAgreement,type EmptyAgreementBalance,type OwedBottle,type ReturnBrewery} from "@/domain/customer-return-intake";
-import {saveCustomerActualReturn} from "./actions";
+import {saveCustomerActualReturn,checkHeldV2Return} from "./actions";
+import { isHeldV2Return, isReturnClaimEpoch, heldReturnClaimStillMatches } from "@/domain/held-return-recovery";
 
 function Count({ label,value,onChange,icon,legacy=false }:{label:string;value:string;onChange:(v:string)=>void;icon?:CustomerIconName;legacy?:boolean}){
   if(legacy)return <label className="flex! min-w-0 items-center justify-between gap-3 text-sm">
@@ -97,7 +98,70 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
     return quantity>0&&quantity<=row.quantity ? [{...row,quantity,fromFullSets:0}] : [];
   })} : review;
 
+  async function checkV2Return(writeAgain=false){
+    if(!loaded||busy.current||!retry||retry.version!==2||!isHeldV2Return(retry))return;
+    if(writeAgain&&!canUseV2)return;
+    const locks=navigator.locks;
+    if(!locks){setError("This browser cannot safely check which return is pending. Open the same owner on a browser that supports return recovery.");return;}
+    busy.current=true;setSending(true);setError("");
+    let original:string|null=null, claimEpoch:string|null=null;
+    try{
+      await withBoundedSaleDraftLock(locks,key,()=>{
+        const current=window.localStorage.getItem(key);
+        const stored=current===null?null:JSON.parse(current);
+        if(current===null||JSON.stringify(stored)!==JSON.stringify(retry)){
+          setRetry(stored);setReview(null);return;
+        }
+        original=current;claimEpoch=window.localStorage.getItem(epochKey);
+      });
+      if(original===null){
+        setError("This pending return changed. Check it again before recording.");
+        return;
+      }
+      if(!isReturnClaimEpoch(claimEpoch)){
+        // The historic body may still be checked from its original receipt,
+        // but this browser cannot safely release or resubmit its missing claim.
+        if(writeAgain){setError("This older pending return has no safe retry reference. Check the saved receipt first.");return;}
+        const proof=await checkHeldV2Return({actorId,businessId,customerId,...retry});
+        await withBoundedSaleDraftLock(locks,key,()=>{
+          const current=window.localStorage.getItem(key);
+          if(current!==original||window.localStorage.getItem(epochKey)!==claimEpoch){
+            setRetry(current?JSON.parse(current):null);setReview(null);
+            setError("This pending return changed while checking. Check it again.");
+            return;
+          }
+          setError(proof.ok?"This exact return was already recorded. The old browser reference could not be safely cleared. Review the customer’s previous returns.":proof.message);
+        });
+        return;
+      }
+      const result=await (writeAgain?saveCustomerActualReturn:checkHeldV2Return)({actorId,businessId,customerId,...retry});
+      if(!result.ok){
+        // Even a terminal response to a retry is not proof of absence of a
+        // previous committed request. Keep the original marker unchanged.
+        setError(result.message);
+        return;
+      }
+      let accepted=false;
+      await withBoundedSaleDraftLock(locks,key,()=>{
+        const current=window.localStorage.getItem(key);
+        if(!heldReturnClaimStillMatches(current,window.localStorage.getItem(epochKey),original!,claimEpoch)){
+          setRetry(current?JSON.parse(current):null);setReview(null);
+          setError("This pending return changed while checking. Check it again.");
+          return;
+        }
+        window.localStorage.removeItem(key);
+        if(window.localStorage.getItem(key)!==null)throw new Error("Pending return cleanup could not be confirmed.");
+        accepted=true;
+      });
+      if(accepted){setSaved({...retry,stockPosted:true});setRetry(null);}
+    }catch{setError("Return not confirmed. Check this same return before entering it again.");}
+    finally{busy.current=false;setSending(false);}
+  }
+
   async function record(){
+    // Check must never call the writer for an existing V2 request.
+    if(retry?.version===2){await checkV2Return();return;}
+
     if(!loaded||busy.current||(!retry&&invalidAllocation))return;
     const pending=retry??(currentPlan?{requestId,date,plan:currentPlan,agreement:agreement??undefined,version:canUseV2&&!agreement?2 as const:undefined,crateCredit}:null);
     if(!pending)return;
@@ -107,19 +171,35 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
     }
     busy.current=true;setSending(true);setError("");
     const locks=navigator.locks;
+    if(pending.version===2&&!locks){
+      setError("This browser cannot safely hold a return for recovery. Use a supported browser before recording these counts.");
+      busy.current=false;setSending(false);return;
+    }
     const reviewedAtEpoch=reviewEpoch.current;
     const serialized=JSON.stringify(pending);
+    let claimedEpoch:string|null=null;
     const clear=async ()=>{
-      if(!locks){window.localStorage.removeItem(key);return;}
+      if(!locks){window.localStorage.removeItem(key);return true;}
+      let cleared=false;
       try {
         await withBoundedSaleDraftLock(locks,key,()=>{
           const current=window.localStorage.getItem(key);
-          if(current===serialized)window.localStorage.removeItem(key);
+          if(pending.version===2&&!heldReturnClaimStillMatches(current,window.localStorage.getItem(epochKey),serialized,claimedEpoch)){
+            setRetry(current?JSON.parse(current):null);setReview(null);
+            setError("This pending return changed while checking. Check it again.");
+            return;
+          }
+          if(current===serialized){
+            window.localStorage.removeItem(key);
+            cleared=window.localStorage.getItem(key)===null;
+          }
         });
       } catch {
-        // A finished reply is still valid. Keep the durable marker if cleanup
-        // is uncertain; another check must use the exact same request.
+        // Keep the durable marker if cleanup is uncertain. A later check
+        // uses the exact original request.
+        if(pending.version===2){setRetry(pending);setError("The return reply arrived, but the pending reference could not be cleared. Check this same return.");}
       }
+      return pending.version===2?cleared:true;
     };
     try{
       if(!locks)window.localStorage.setItem(key,serialized);
@@ -154,6 +234,7 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
             const epoch=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
             window.localStorage.setItem(epochKey,epoch);
             if(window.localStorage.getItem(epochKey)!==epoch)throw new Error("Return claim was not stored.");
+            claimedEpoch=epoch;
           }
           window.localStorage.setItem(key,serialized);
           if(window.localStorage.getItem(key)!==serialized)throw new Error("Pending return was not stored.");
@@ -168,11 +249,11 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
     try{
       const result=await saveCustomerActualReturn({actorId,businessId,customerId,...pending});
       if(result.ok){
-        setSaved({...pending,stockPosted:result.stockPosted});setRetry(null);await clear();
+        if(await clear()){setSaved({...pending,stockPosted:result.stockPosted});setRetry(null);}
       } else{
         setError(result.message);
         if(result.retry)setRetry(pending);
-        else{setRetry(null);await clear();setReview(null);}
+        else if(await clear()){setRetry(null);setReview(null);}
       }
     } catch {
       setRetry(pending);setError("Return not confirmed. Check this same return before entering it again.");
@@ -190,6 +271,12 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
       <Link href={accountHref} className="depot-flow-control">Customer account</Link>
     </section>;
   }
+
+  if(retry?.version===2&&!isHeldV2Return(retry))return <section className="space-y-3 rounded-2xl border border-[var(--rule)] p-4">
+    <h2 className="text-lg font-extrabold">Check return</h2>
+    <p role="alert">The saved return details could not be checked. Keep this browser’s pending return and review previous returns before recording it again.</p>
+    <Link href={accountHref} className="depot-flow-control">Customer account</Link>
+  </section>;
 
   if(retry||review){
     const plan=retry?.plan??currentPlan!;
@@ -243,6 +330,8 @@ export function ActualReturnForm({actorId,businessId,customerId,date,requestId,o
       <button type="button" disabled={sending||!loaded||(!retry && (invalidAllocation||unavailable))} className="primary w-full" onClick={record}>
         {sending?"Checking…":retry?"Check same return":agreedReceipt?"Record and settle":"Record return"}
       </button>
+      {retry?.version===2&&canUseV2&&<button type="button" disabled={sending||!loaded} className="secondary w-full" onClick={()=>void checkV2Return(true)}>Retry same return</button>}
+      {retry?.version===2&&<p className="text-xs text-[var(--review-muted)]">{canUseV2?"Checking only looks for the saved receipt. Retry submits these same counts with the original return reference, never a new return.":"Checking only looks for the saved receipt. Retry is not available on this screen."}</p>}
       {!retry&&<button type="button" className="depot-flow-control" onClick={()=>{setError("");setReview(null);}}>Edit counts</button>}
     </section>;
   }

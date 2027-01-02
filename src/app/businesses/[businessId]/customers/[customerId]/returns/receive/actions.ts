@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { customerReturnFailure, type ActualReturn, type EmptyAgreement, type CrateReturnCredit } from "@/domain/customer-return-intake";
+import { isHeldV2Return, matchesHeldV2Receipt } from "@/domain/held-return-recovery";
 import { isUuid } from "@/domain/ids";
 import { createClient } from "@/lib/supabase/server";
 
@@ -44,7 +45,7 @@ export async function saveCustomerActualReturn(input: {
   revalidatePath(customerPath+"/pay");
   revalidatePath(customerPath+"/returns");
   revalidatePath(customerPath+"/returns/receive");
-  if(version===2 && (!("stockPostingVersion" in result.data)||result.data.stockPostingVersion!==2)) {
+  if(version===2 && (!isHeldV2Return(input)||!matchesHeldV2Receipt(result.data,input))) {
     return {ok:false,retry:true,message:"Return not confirmed. Check the same return before entering it again."};
   }
   const stockPosted = version===2 || ("stockPosted" in result.data && result.data.stockPosted === true);
@@ -54,4 +55,27 @@ export async function saveCustomerActualReturn(input: {
     revalidatePath(`/businesses/${businessId}/stock/receive`);
   }
   return {ok:true,stockPosted};
+}
+
+
+// Read-only: a NULL result is not proof that the original request failed.
+export async function checkHeldV2Return(input: Parameters<typeof saveCustomerActualReturn>[0]):
+  Promise<{ok:true;stockPosted:true}|{ok:false;retry:true;message:string}> {
+  const unresolved={ok:false,retry:true,message:"Return not confirmed yet. Keep checking this same return."} as const;
+  if(!input||![input.actorId,input.businessId,input.customerId].every(isUuid)||!isHeldV2Return(input))return unresolved;
+  const {actorId,businessId,customerId,requestId,date,plan,crateCredit}=input;
+  try{
+    const client=await createClient();
+    const session=await client.auth.getUser();
+    if(session.error||session.data.user?.id!==actorId)return unresolved;
+    const call=client.rpc.bind(client) as unknown as (name:"find_paused_customer_return_v2",args:Record<string,unknown>)=>Promise<{data:unknown;error:unknown}>;
+    const result=await call("find_paused_customer_return_v2",{
+      p_business_id:businessId,p_customer_id:customerId,p_request_id:requestId,p_business_date:date,
+      p_complete:plan.complete,p_bare:plan.bare,p_loose:plan.loose,p_bottle_credits:plan.credits,p_crate_credit:crateCredit??null,
+    });
+    if(result.error||!matchesHeldV2Receipt(result.data,input))return unresolved;
+    const path=`/businesses/${businessId}/customers/${customerId}`;
+    for(const p of [path+"/pay",path+"/returns",path+"/returns/receive",`/businesses/${businessId}/stock`,`/businesses/${businessId}/stock/empties`,`/businesses/${businessId}/stock/receive`])revalidatePath(p);
+    return {ok:true,stockPosted:true};
+  }catch{return unresolved;}
 }
