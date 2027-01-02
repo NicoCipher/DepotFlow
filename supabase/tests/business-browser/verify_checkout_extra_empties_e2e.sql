@@ -94,6 +94,134 @@ reset role;
 update private.full_checkout_pilot set enabled = true, business_id = 'bbe00000-0000-4000-8000-000000000011' where singleton;
 update private.checkout_extra_empty_pilot set enabled = true, business_id = 'bbe00000-0000-4000-8000-000000000011' where singleton;
 
+-- Separate synthetic transaction scope: no sale empties are expected, but an older NB crate returns.
+savepoint nonreturnable_extra;
+insert into public.products(id,business_id,name,bottles_per_crate,full_crate_price,bottle_price,bottles_returnable,bottle_type,crate_type_id,empty_family)
+values ('bbe00000-0000-4000-8000-000000000044','bbe00000-0000-4000-8000-000000000011','Nonreturnable test drink',12,12000,1000,false,null,'bbe00000-0000-4000-8000-000000000031','International Breweries');
+alter table public.stock disable trigger legacy_scope_business_write;
+insert into public.stock(product_id,total_bottles,business_id) values
+ ('bbe00000-0000-4000-8000-000000000044',12,'bbe00000-0000-4000-8000-000000000011');
+alter table public.stock enable trigger legacy_scope_business_write;
+set local role authenticated;
+do $nonreturnable$
+declare
+ depot constant uuid := 'bbe00000-0000-4000-8000-000000000011';
+ customer constant uuid := 'bbe00000-0000-4000-8000-000000000021';
+ product constant uuid := 'bbe00000-0000-4000-8000-000000000044';
+ nb constant uuid := 'bbe00000-0000-4000-8000-000000000032';
+ req constant uuid := 'bbe00000-0000-4000-8000-000000000078';
+ today date := (now() at time zone 'Africa/Lagos')::date;
+ lines jsonb; reviewed jsonb; expected_disp jsonb; saved jsonb; sale_id uuid; recovered jsonb; retry jsonb;
+begin
+ perform set_config('request.jwt.claim.sub','bbe00000-0000-4000-8000-000000000001',true);
+ if coalesce((select quantity from public.crate_obligations where business_id=depot and customer_id=customer and crate_type_id=nb),0)<>1 then raise exception 'Prior NB debt must be one';end if;
+ select jsonb_build_array(jsonb_build_object(
+ 'productId',p.id,'quantity',jsonb_build_object('crates',0,'fraction',0,'bottles',1),
+ 'cratesTaken',0,'returnedCrates',0,'returnedBottles',0,
+ 'expected',jsonb_build_object('full',p.full_crate_price,'half',p.half_crate_price,'quarter',p.quarter_crate_price,
+ 'bottle',p.bottle_price,'size',p.bottles_per_crate,'crate',p.crate_type_id,'returnable',p.bottles_returnable,'bottleType',p.bottle_type,'stock',12)))
+ into lines from public.products p where p.business_id=depot and p.id=product;
+ reviewed:=jsonb_build_object('currentReturns',jsonb_build_object('crates','[]'::jsonb,'bottles','[]'::jsonb),
+ 'held','[]'::jsonb,'credits',jsonb_build_array(jsonb_build_object('kind','crate','type',nb,'quantity',1,'expectedOutstanding',1)));
+ expected_disp:=jsonb_build_array(jsonb_build_object('kind','crate','type',nb,'disposition','older_debt','quantity',1,'previousOwed',1,'remainingBeforeSale',0));
+ saved:=public.save_business_sale_with_extra_empties(depot,customer,req,today,1000,'cash',lines,reviewed);
+ sale_id:=(saved->>'id')::uuid;
+ if sale_id is null or saved->>'total' is distinct from '1000' or saved->'extraEmptyDisposition' is distinct from expected_disp then
+ raise exception 'Nonreturnable extra receipt mismatched: %',saved;end if;
+ recovered:=public.check_business_extra_empties_sale_request(depot,req);
+ if recovered->>'status' is distinct from 'saved' or (recovered->>'saleId')::uuid is distinct from sale_id
+ or recovered->'extraEmptyDisposition' is distinct from expected_disp then raise exception 'Exact recovery mismatch';end if;
+ retry:=public.save_business_sale_with_extra_empties(depot,customer,req,today,1000,'cash',lines,reviewed);
+ if (retry->>'id')::uuid is distinct from sale_id or retry->'extraEmptyDisposition' is distinct from expected_disp then raise exception 'Retry mismatch';end if;
+ begin
+ perform public.save_business_sale_with_extra_empties(depot,customer,req,today,500,'cash',lines,reviewed);
+ raise exception 'Tampered retry accepted' using errcode='PT130';
+ exception when invalid_parameter_value then null;end;
+end;
+$nonreturnable$;
+reset role;
+do $nonreturnable_state$
+declare
+ depot constant uuid := 'bbe00000-0000-4000-8000-000000000011';
+ customer constant uuid := 'bbe00000-0000-4000-8000-000000000021';
+ product constant uuid := 'bbe00000-0000-4000-8000-000000000044';
+ nb constant uuid := 'bbe00000-0000-4000-8000-000000000032';
+ req constant uuid := 'bbe00000-0000-4000-8000-000000000078';
+ sid uuid;
+begin
+ select id into sid from public.sales where business_id=depot and request_id=req;
+ if (select count(*) from public.sales where business_id=depot)<>1
+ or not exists(select 1 from public.sales where id=sid and customer_id=customer and total_amount=1000 and paid_amount=1000
+ and payment_method='cash' and receipt_status='valid') then raise exception 'Unexpected sale/paid/count';end if;
+ if (select count(*) from public.sale_items where sale_id=sid)<>1 or not exists(select 1 from public.sale_items where sale_id=sid and product_id=product and total_bottles=1 and line_total=1000) then raise exception 'Exact sale item mismatch';end if;
+ if exists(select 1 from public.money_owed where business_id=depot and customer_id=customer and amount<>0) then raise exception 'Unexpected money owed';end if;
+ if (select total_bottles from public.stock where business_id=depot and product_id=product) is distinct from 11
+ or (select count(*) from public.stock_movements where business_id=depot and sale_id=sid)<>1 then raise exception 'Unexpected drink movement';end if;
+ if exists(select 1 from public.empty_bottle_stock where business_id=depot)
+ or (select quantity from public.empty_crate_stock where business_id=depot and crate_type_id=nb) is distinct from 1
+ or (select count(*) from public.empty_crate_stock where business_id=depot)<>1 then raise exception 'Unexpected empty stock';end if;
+ if exists(select 1 from public.bottle_obligations where business_id=depot and customer_id=customer and quantity<>0)
+ or exists(select 1 from public.crate_obligations where business_id=depot and customer_id=customer and quantity<>0)
+ or exists(select 1 from private.sale_deposit_liabilities where business_id=depot and sale_id=sid) then raise exception 'Unexpected new empty debt or deposit';end if;
+ if (select count(*) from private.checkout_extra_empty_receipt_lines where business_id=depot and sale_id=sid)<>1
+ or not exists(select 1 from private.checkout_extra_empty_receipt_lines where business_id=depot and sale_id=sid
+ and kind='crate' and physical_type=nb::text and disposition='older_debt' and quantity=1 and previous_owed=1 and remaining_before_sale=0) then raise exception 'Supplemental receipt mismatch';end if;
+end;
+$nonreturnable_state$;
+update private.checkout_extra_empty_pilot set enabled=false where singleton;
+set local role authenticated;
+do $nonreturnable_paused$
+declare depot constant uuid:='bbe00000-0000-4000-8000-000000000011';req constant uuid:='bbe00000-0000-4000-8000-000000000078';readback jsonb; sid uuid; expected_disp jsonb;
+begin
+ perform set_config('request.jwt.claim.sub','bbe00000-0000-4000-8000-000000000001',true);
+ if public.can_use_checkout_extra_empties(depot) is distinct from false then raise exception 'Paused capability unexpectedly enabled';end if;
+ select id into sid from public.sales where business_id=depot and request_id=req;
+ expected_disp:=jsonb_build_array(jsonb_build_object('kind','crate','type','bbe00000-0000-4000-8000-000000000032','disposition','older_debt','quantity',1,'previousOwed',1,'remainingBeforeSale',0));
+ readback:=public.check_business_extra_empties_sale_request(depot,req);
+ if readback->>'status' is distinct from 'saved' or (readback->>'saleId')::uuid is distinct from sid or readback->>'requestKind' is distinct from 'extra-empties-v1' or readback->'extraEmptyDisposition' is distinct from expected_disp then raise exception 'Paused receipt missing';end if;
+ perform set_config('request.jwt.claim.sub','bbe00000-0000-4000-8000-000000000002',true);
+ begin
+ perform public.check_business_extra_empties_sale_request(depot,req);
+ raise exception 'Foreign owner read status' using errcode='PT130';
+ exception when insufficient_privilege then null;end;
+ begin
+ perform public.owner_read_checkout_extra_empties_receipt(depot,(readback->>'saleId')::uuid);
+ raise exception 'Foreign owner read receipt' using errcode='PT130';
+ exception when insufficient_privilege then null;end;
+end;
+$nonreturnable_paused$;
+reset role;
+do $nonreturnable_state$
+declare
+ depot constant uuid := 'bbe00000-0000-4000-8000-000000000011';
+ customer constant uuid := 'bbe00000-0000-4000-8000-000000000021';
+ product constant uuid := 'bbe00000-0000-4000-8000-000000000044';
+ nb constant uuid := 'bbe00000-0000-4000-8000-000000000032';
+ req constant uuid := 'bbe00000-0000-4000-8000-000000000078';
+ sid uuid;
+begin
+ select id into sid from public.sales where business_id=depot and request_id=req;
+ if (select count(*) from public.sales where business_id=depot)<>1
+ or not exists(select 1 from public.sales where id=sid and customer_id=customer and total_amount=1000 and paid_amount=1000
+ and payment_method='cash' and receipt_status='valid') then raise exception 'Unexpected sale/paid/count';end if;
+ if (select count(*) from public.sale_items where sale_id=sid)<>1 or not exists(select 1 from public.sale_items where sale_id=sid and product_id=product and total_bottles=1 and line_total=1000) then raise exception 'Exact sale item mismatch';end if;
+ if exists(select 1 from public.money_owed where business_id=depot and customer_id=customer and amount<>0) then raise exception 'Unexpected money owed';end if;
+ if (select total_bottles from public.stock where business_id=depot and product_id=product) is distinct from 11
+ or (select count(*) from public.stock_movements where business_id=depot and sale_id=sid)<>1 then raise exception 'Unexpected drink movement';end if;
+ if exists(select 1 from public.empty_bottle_stock where business_id=depot)
+ or (select quantity from public.empty_crate_stock where business_id=depot and crate_type_id=nb) is distinct from 1
+ or (select count(*) from public.empty_crate_stock where business_id=depot)<>1 then raise exception 'Unexpected empty stock';end if;
+ if exists(select 1 from public.bottle_obligations where business_id=depot and customer_id=customer and quantity<>0)
+ or exists(select 1 from public.crate_obligations where business_id=depot and customer_id=customer and quantity<>0)
+ or exists(select 1 from private.sale_deposit_liabilities where business_id=depot and sale_id=sid) then raise exception 'Unexpected new empty debt or deposit';end if;
+ if (select count(*) from private.checkout_extra_empty_receipt_lines where business_id=depot and sale_id=sid)<>1
+ or not exists(select 1 from private.checkout_extra_empty_receipt_lines where business_id=depot and sale_id=sid
+ and kind='crate' and physical_type=nb::text and disposition='older_debt' and quantity=1 and previous_owed=1 and remaining_before_sale=0) then raise exception 'Supplemental receipt mismatch';end if;
+end;
+$nonreturnable_state$;
+rollback to savepoint nonreturnable_extra;
+release savepoint nonreturnable_extra;
+
 -- 3. Complete checkout + lost save response + recovery + retries as authenticated owner.
 set local role authenticated;
 do $e2e$
