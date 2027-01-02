@@ -201,7 +201,7 @@ export function ShopNavigation({ depot }: {
         aria-label="Mobile shop"
         className="fixed inset-x-0 bottom-0 z-40 border-t border-stone-200 bg-white shadow-[0_-4px_24px_rgba(0,0,0,0.08)] sm:hidden"
       >
-        <div className="mx-auto flex max-w-xl items-stretch justify-around px-1 pb-[env(safe-area-inset-bottom)]">
+        <div className="mx-auto grid max-w-xl grid-cols-[minmax(44px,1fr)_minmax(44px,1fr)_minmax(56px,1fr)_minmax(74px,1fr)_minmax(44px,1fr)_minmax(44px,1fr)] items-stretch px-1 pb-[env(safe-area-inset-bottom)]">
           {primary.map(({ href, label }) => {
             const style = "flex min-h-16 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl px-0.5 text-center text-[11px] font-semibold leading-tight no-underline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-emerald-700";
             const isActive = active(href);

@@ -1971,6 +1971,46 @@ try {
   assert.equal(await unavailableSale.getAttribute("aria-disabled"), "true");
   assert.equal(await unavailableSale.getAttribute("href"), null);
 
+  const originalDockViewport = depotHomePage.viewportSize();
+  assert.ok(originalDockViewport);
+  try {
+    for (const width of [320, 393]) {
+      await depotHomePage.setViewportSize({ width, height: originalDockViewport.height });
+      await depotHomePage.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const dock = await mobileNav.evaluate(nav => {
+        const row = nav.querySelector(":scope > div");
+        if (!row) throw new Error("Mobile navigation row missing");
+        return [...row.children].map(item => {
+          const target = item.matches("details") ? item.querySelector(":scope > summary") : item;
+          const label = target?.querySelector(":scope > span:last-child");
+          if (!target || !label) throw new Error("Mobile navigation target or label missing");
+          const range = document.createRange();
+          range.selectNodeContents(label);
+          const box = target.getBoundingClientRect(), text = range.getBoundingClientRect();
+          return { label: label.textContent,
+            box: { left: box.left, right: box.right, width: box.width, height: box.height },
+            text: { left: text.left, right: text.right, width: text.width, height: text.height } };
+        });
+      });
+      assert.deepEqual(dock.map(item => item.label), ["Home", "Sale", "Records", "Customers", "Stock", "More"]);
+      for (const [index, item] of dock.entries()) {
+        const previous = dock[index - 1];
+        assert.ok(item.box.width >= 44 && item.box.height >= 64 && item.box.left >= -1 && item.box.right <= width + 1 &&
+          item.text.width > 0 && item.text.height > 0 && item.text.left >= item.box.left - 1 && item.text.right <= item.box.right + 1 &&
+          (!previous || (item.box.left >= previous.box.right - 1 && item.text.left >= previous.text.right)),
+          "Mobile navigation must fit " + width + "px: " + JSON.stringify(dock));
+      }
+      assert.ok(await depotHomePage.evaluate(w =>
+        window.innerWidth <= w + 1 && document.documentElement.scrollWidth <= w + 1 &&
+        (!window.visualViewport || (Math.abs(window.visualViewport.width - w) <= 1 && Math.abs(window.visualViewport.offsetLeft) <= 1)), width));
+      assert.equal(await unavailableSale.getAttribute("aria-disabled"), "true");
+      assert.equal(await unavailableSale.getAttribute("href"), null);
+    }
+  } finally {
+    await depotHomePage.setViewportSize(originalDockViewport);
+  }
+  console.log("PASS: signed mobile navigation labels and 44px minimum targets fit 320 and 393px without overlap.");
+
   // This script is loopback-only. Temporarily lower the existing checkout
   // fixture to an exact one-crate read, then restore it before later sale tests.
   const attention = depotHomePage.getByRole("region", { name: "Needs attention", exact: true });
