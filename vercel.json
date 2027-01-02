@@ -5,6 +5,7 @@
   ],
   "git": {
     "deploymentEnabled": {
+      "fix/refund-payment-recovery": false,
       "fix/home-low-stock-stream": false,
       "test/partial-three-method-checkout": false,
       "fix/selling-price-retry-loop": false,
@@ -20,6 +21,7 @@
       "chore/remove-unused-starter-icons": false,
       "sage/owner-auth-delivery-runbook-2026-12-03": false,
       "fix/customer-money-position": false,
+      "fix/checkout-credit-intent": false,
       "fix/customer-error-ui": false,
       "fix/checkout-multiple-outgoing-crates": false,
       "rehearsal/home-attention-unavailable": false,
@@ -38,7 +40,12 @@
       "cipher/custom-sale-deposit": false,
       "cipher/combined-carry-deposit": false,
       "fix/ordinary-return-retry-loop": false,
-      "fix/tiger-nb20-purchase-only": false
+      "fix/tiger-nb20-purchase-only": false,
+      "fix/paused-sale-pricing-preview": false,
+      "fix/checkout-pricing-unit-clarity": false,
+      "fix/customer-opening-recovery": false,
+      "fix/mixed-previous-balance-payments": false,
+      "fix/checkout-empties-accessibility": false
     }
   }
 }

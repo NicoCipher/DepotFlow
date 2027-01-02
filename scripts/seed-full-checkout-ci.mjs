@@ -1,6 +1,7 @@
 // In-process disposable PostgreSQL; never accepts a connection string.
 import fs from "node:fs";
 import pg from "pg";
+import { verifyMixedPreviousBalanceNative } from "../validation/mixed-previous-balance/native-case.mjs";
 const expectedDb = "postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 if(process.env.GITHUB_ACTIONS!=="true" || process.env.DEPOTFLOW_BUSINESS_E2E_LOCAL_ONLY!=="I_VERIFY_DISPOSABLE_LOOPBACK_ONLY" || process.env.DB_URL!==expectedDb)
  throw new Error("Refusing to seed anything except the disposable GitHub Actions service");
@@ -147,6 +148,7 @@ await go("docs/release-evidence/candidate-walk-in-sale.sql");
 await go("docs/release-evidence/candidate-additional-depot-checkout.sql");
 await go("supabase/tests/business-browser/verify_additional_depot_walk_in.sql");
 await go("docs/release-evidence/candidate-walk-in-customer-link.sql");
+await verifyMixedPreviousBalanceNative(db,process.env);
 await go("docs/release-evidence/candidate-pilot-money-brought-forward.sql");
 await go("docs/release-evidence/candidate-scoped-pilot-stock-receiving.sql");
 await go("supabase/migrations/20261210133000_stock_deliveries_with_cost.sql");

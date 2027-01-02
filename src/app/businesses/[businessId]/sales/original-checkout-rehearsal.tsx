@@ -8,6 +8,7 @@ import { rememberBlockedRetailPrice } from "../prices/manage/actions";
 import { CheckoutScreen } from "@/components/sale-builder";
 import type { ExactCheckoutPriceVersion } from "@/domain/exact-checkout-review";
 import type { CheckoutRuntime } from "@/components/checkout-runtime";
+import { expectedMixedPreviousBalancePayment } from "@/domain/shared-depot-checkout";
 import { requestSharedDepotBalance,requestSharedDepotReview } from "@/domain/shared-depot-review";
 import type { SaleCatalog } from "@/domain/sale-builder";
 import type { CheckoutDepositRates } from "@/domain/checkout-deposit";
@@ -15,8 +16,8 @@ import { closeMissingIssuedCrateSale, recoverIssuedCrateSale, saveIssuedCrateSal
 import { previewCheckoutOlderEmpties, recoverExtraEmptiesDepotSale, saveExtraEmptiesDepotSale } from "./extra-empties-actions";
 import { saveOriginalCheckoutRehearsal,recoverOriginalCheckoutRehearsal,saveOriginalDepotPilotSale,recoverOriginalDepotPilotSale,closeMissingOriginalDepotPilotSale,recoverBareCrateDepotSale,closeMissingBareCrateDepotSale } from "./shared-checkout-actions";
 
-export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite,pilot=false,exactPriceVersion,initiallyShowPaused=false,optionalDepositEnabled=false,depositAgreementEnabled=false,splitOwedEmptiesEnabled=false,extraEmptiesEnabled=false,issuedCrates,bareCrates,ordinaryBareCratesEnabled=false,combinedCarryDepositEnabled=false}:{
-  businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;depositRates:CheckoutDepositRates|null;allowSyntheticWrite:boolean;optionalDepositEnabled?:boolean;depositAgreementEnabled?:boolean;splitOwedEmptiesEnabled?:boolean;extraEmptiesEnabled?:boolean;pilot?:boolean;exactPriceVersion?:ExactCheckoutPriceVersion|null;initiallyShowPaused?:boolean;issuedCrates?:CheckoutRuntime["issuedCrates"];bareCrates?:CheckoutRuntime["bareCrates"];ordinaryBareCratesEnabled?:boolean;combinedCarryDepositEnabled?:boolean;
+export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessName,catalog,depositRates,allowSyntheticWrite,pilot=false,exactPriceVersion,initiallyShowPaused=false,optionalDepositEnabled=false,depositAgreementEnabled=false,splitOwedEmptiesEnabled=false,extraEmptiesEnabled=false,issuedCrates,bareCrates,ordinaryBareCratesEnabled=false,combinedCarryDepositEnabled=false,mixedPreviousBalanceEnabled=false}:{
+  businessId:string;sessionOwnerId:string;businessName:string;catalog:SaleCatalog;depositRates:CheckoutDepositRates|null;allowSyntheticWrite:boolean;optionalDepositEnabled?:boolean;depositAgreementEnabled?:boolean;splitOwedEmptiesEnabled?:boolean;extraEmptiesEnabled?:boolean;pilot?:boolean;exactPriceVersion?:ExactCheckoutPriceVersion|null;initiallyShowPaused?:boolean;issuedCrates?:CheckoutRuntime["issuedCrates"];bareCrates?:CheckoutRuntime["bareCrates"];ordinaryBareCratesEnabled?:boolean;combinedCarryDepositEnabled?:boolean;mixedPreviousBalanceEnabled?:boolean;
 }) {
   const runtime=useMemo<CheckoutRuntime>(()=>{
     const scope={businessId,sessionOwnerId};
@@ -42,6 +43,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
       bareCrates:pilot?bareCrates:undefined,
       ordinaryBareCratesEnabled:pilot&&ordinaryBareCratesEnabled,
       combinedCarryDepositEnabled:pilot&&combinedCarryDepositEnabled,
+      mixedPreviousBalanceEnabled:pilot&&mixedPreviousBalanceEnabled,
       rememberBlockedRetailPrice:pilot ? (productId)=>rememberBlockedRetailPrice(businessId,productId,sessionOwnerId) : undefined,
       refreshDepositPrices: async () => (await requestSharedDepotReview(scope,null)).depositRates,
       refreshSaleCatalog:async()=>({catalog:(await requestSharedDepotReview(scope,null)).catalog}),
@@ -72,14 +74,14 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
         ? recoverBareCrateDepotSale(scope,requestId,draft)
         : pilot&&draft.issuedCrate!==undefined
         ? recoverIssuedCrateSale(scope,requestId,draft)
-        : recover(scope,requestId,draft.optionalDepositKey!==undefined,draft.depositAgreement) : noWrite,
+        : recover(scope,requestId,draft.optionalDepositKey!==undefined,draft.depositAgreement,expectedMixedPreviousBalancePayment(draft)??undefined) : noWrite,
       closeMissingSale:pilot ? async (requestId,draft)=>draft.extraEmpties&&draft.extraEmpties.length>0
         ? recoverExtraEmptiesDepotSale(scope,requestId,draft)
         : draft.bareCrates!==undefined
         ? closeMissingBareCrateDepotSale(scope,requestId,draft)
         : draft.issuedCrate!==undefined
         ? closeMissingIssuedCrateSale(scope,requestId,draft)
-        : closeMissingOriginalDepotPilotSale(scope,requestId,draft.optionalDepositKey!==undefined,draft.depositAgreement) : undefined,
+        : closeMissingOriginalDepotPilotSale(scope,requestId,draft.optionalDepositKey!==undefined,draft.depositAgreement,expectedMixedPreviousBalancePayment(draft)??undefined) : undefined,
       splitEnabled:canWrite,
       multiEnabled:canWrite,
       links:{
@@ -91,7 +93,7 @@ export function OriginalCheckoutRehearsal({businessId,sessionOwnerId,businessNam
         customers:`${root}/customers`,
       },
     };
-  },[businessId,sessionOwnerId,depositRates,allowSyntheticWrite,pilot,exactPriceVersion,optionalDepositEnabled,depositAgreementEnabled,splitOwedEmptiesEnabled,extraEmptiesEnabled,issuedCrates,bareCrates,ordinaryBareCratesEnabled,combinedCarryDepositEnabled]);
+  },[businessId,sessionOwnerId,depositRates,allowSyntheticWrite,pilot,exactPriceVersion,optionalDepositEnabled,depositAgreementEnabled,splitOwedEmptiesEnabled,extraEmptiesEnabled,issuedCrates,bareCrates,ordinaryBareCratesEnabled,combinedCarryDepositEnabled,mixedPreviousBalanceEnabled]);
   return <section aria-label={pilot?"Original depot checkout":"Original checkout rehearsal"}>
     {pilot ? <>
       <nav aria-label="Depot shortcuts" className="mb-2 hidden flex-wrap gap-x-2 gap-y-1 sm:flex">
@@ -132,7 +134,7 @@ export function PausedOriginalCheckoutRehearsal({businessId,sessionOwnerId,pilot
             ? await recoverBareCrateDepotSale({businessId,sessionOwnerId},resumeId,draft)
             : pilot&&draft&&draft.issuedCrate!==undefined
             ? await recoverIssuedCrateSale({businessId,sessionOwnerId},resumeId,draft)
-            : await recover({businessId,sessionOwnerId},resumeId,draft?.optionalDepositKey!==undefined,draft?.depositAgreement);
+            : await recover({businessId,sessionOwnerId},resumeId,draft?.optionalDepositKey!==undefined,draft?.depositAgreement,draft?expectedMixedPreviousBalancePayment(draft)??undefined:undefined);
           if("recovered" in result && result.recovered) {
             setReceiptId(result.recovered.saleId);
             // Keep the original reference after failed cleanup rather than replacing it.

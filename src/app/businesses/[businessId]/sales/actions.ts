@@ -1,6 +1,6 @@
 "use server";
 import { readSaleDepositAgreement, sameSaleDepositAgreement, type SaleDepositAgreement } from "@/domain/sale-deposit-quote";
-import { readDepotDepositAgreementAvailability,readCombinedCarryDepositAvailability } from "@/lib/businesses/sales-availability";
+import { readDepotDepositAgreementAvailability,readCombinedCarryDepositAvailability,readMixedPreviousBalanceAvailability } from "@/lib/businesses/sales-availability";
 import { knownDepotCheckoutRejection } from "@/domain/depot-checkout-failure";
 import { readDepotCheckoutPriceVersion, readDepotIssuedCrateCapability, readDepotIssuedCrateExactAvailability, readEmptiesSettlementAvailability, readSplitOwedEmptiesAvailability, readBareCrateCheckoutAvailability, readOrdinaryBareCrateCheckoutAvailability } from "@/lib/businesses/sales-availability";
 import { revalidatePath } from "next/cache";
@@ -8,6 +8,8 @@ import { createClient } from "@/lib/supabase/server";
 import { checkoutDeposit, depositCheckoutIssueText, readCheckoutDepositRates, readSavedDeposit, type ReviewedDeposit, type SavedDeposit } from "@/domain/checkout-deposit";
 import { isDrinkMethod, readSplitDrinkPayment, type DrinkMethod, type DrinkTender } from "@/domain/tenant-split-payment";
 import { readAccountReceipt, type AccountReceipt } from "@/domain/account-receipt";
+import { readMixedPreviousBalancePayment, type ExpectedMixedPreviousBalance, type MixedPreviousBalanceTender } from "@/domain/mixed-previous-balance-payment";
+import { readMixedPreviousBalanceLedgerTenders } from "@/domain/mixed-previous-balance-receipt";
 import { isUuid } from "@/domain/ids";
 import { WALK_IN, walkInChoice, walkInPaymentMessage } from "@/domain/walk-in-sale";
 import { emptySaleDraft, priceQuantity, reviewedLine, reviewedTotal, saleProductSetupIssue, type SaleCatalog, type SaleDraft, type DraftLine, type SaleQuantity } from "@/domain/sale-builder";
@@ -32,7 +34,7 @@ type Input = {
   emptiesSettlement?: "owe-this-sale";
   splitOwedEmptiesReview?: string;
   deposit?: ReviewedDeposit & { method: DrinkMethod; intent?: "one-off" };
-  previous?: { opening: number; amount: number; method: DrinkMethod };
+  previous?: { opening: number; amount: number; method: DrinkMethod|"mixed"; fullTenders?: MixedPreviousBalanceTender[] };
   /** Exact explicit cash and crate choices, accepted only by the scoped owner writer or disposable rehearsal. */
   issuedCrate?: ConfirmedIssuedCrate;
   bareCrates?: BareCrateReceiptLine[];
@@ -71,7 +73,8 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
 
   if (input.previous !== undefined && (!input.previous || !Number.isSafeInteger(input.previous.opening) ||
       input.previous.opening > 2147483647 || !Number.isSafeInteger(input.previous.amount) ||
-      input.previous.amount <= 0 || input.previous.amount > input.previous.opening || !isDrinkMethod(input.previous.method)))
+      input.previous.amount <= 0 || input.previous.amount > input.previous.opening ||
+      (input.previous.method!=="mixed" && (!isDrinkMethod(input.previous.method)||input.previous.fullTenders!==undefined))))
     return unresolved("Check the previous-balance payment before recording this sale.");
   const issued=readConfirmedIssuedCrate(input.issuedCrate);
   if (input.issuedCrate!==undefined && !issued)
@@ -79,6 +82,13 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
   const split = input.paymentMethod === "mixed" ? readSplitDrinkPayment(input.tenders,input.paid) : null;
   if ((input.paymentMethod === "mixed" && !split) || (input.paymentMethod !== "mixed" && input.tenders !== undefined))
     return unresolved("Check that the split payments add up to the amount paid for drinks.");
+  const mixedPrevious=input.previous?.method==="mixed"
+    ? readMixedPreviousBalancePayment(input.previous.fullTenders,input.paid,input.previous.amount) : null;
+  if(input.previous?.method==="mixed" && (!mixedPrevious || walkIn || issued ||
+    input.bareCrates!==undefined || input.emptiesSettlement!==undefined || input.deposit?.intent==="one-off" ||
+    mixedPrevious.paymentMethod!==(input.paid===0?"not_recorded":input.paymentMethod) ||
+    (input.paymentMethod==="mixed" && JSON.stringify(mixedPrevious.drinks)!==JSON.stringify(split))))
+    return unresolved("Check the exact drinks and previous-balance payment amounts.");
   const bareCrates=readBareCrateLines(input.bareCrates);
   const combinedCarry=Boolean(bareCrates && input.deposit?.agreement?.refundPolicy==="per-piece" &&
     !split && !issued && !walkIn && !input.previous && input.emptiesSettlement===undefined);
@@ -104,6 +114,8 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
     if (!available) return unresolved("Crate and change checkout is unavailable. Keep the original sale to check its status.");
   }
 
+  if(mixedPrevious && !await readMixedPreviousBalanceAvailability(supabase,input.businessId))
+    return unresolved("Mixed previous-balance payments are not available for this depot yet. Keep the actual amounts.");
   if(bareCrates && !await (split ? readBareCrateCheckoutAvailability : readOrdinaryBareCrateCheckoutAvailability)(supabase,input.businessId))
     return unresolved("Recording several separate crates is not available for this checkout.");
   if(combinedCarry && !await readCombinedCarryDepositAvailability(supabase,input.businessId))
@@ -411,6 +423,12 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
       p_paid:input.paid,p_payment_method:paymentMethodForRpc,p_lines:rpcLines,
       p_returned_crates:actual.crates,p_returned_bottles:actual.bottles,
     })
+    : mixedPrevious && input.previous
+    ? await supabase.rpc("save_business_sale_with_mixed_previous_balance",{...commonSaleArgs,
+      p_opening:input.previous.opening,p_old_amount:input.previous.amount,p_full_tenders:mixedPrevious.fullTenders,
+      p_deposit_revision:quote.state==="ready"?quote.revision:null,
+      p_deposit_received:quote.state==="ready"?quote.amount:null,p_deposit_method:input.deposit?.method??null,
+      ...(agreement?{p_deposit_agreement:agreement}:{})})
     : input.previous
     ? await supabase.rpc("save_business_sale_with_previous_balance",{...commonSaleArgs,p_payment_method:paymentMethodForRpc,
       p_opening:input.previous.opening,p_old_amount:input.previous.amount,p_old_method:input.previous.method,
@@ -427,7 +445,7 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
         p_deposit_revision:quote.revision,p_deposit_received:quote.amount,p_deposit_method:input.deposit.method,...(agreement?{p_deposit_agreement:agreement}:{})})
       : await supabase.rpc(oweEmpties?"save_business_sale_with_empties_owed":"save_business_sale_v2",saleArgs);
   if (error) {
-    const rejection = knownDepotCheckoutRejection(error.code, error.message, Boolean(issuedArgs));
+    const rejection = knownDepotCheckoutRejection(error.code, error.message, Boolean(issuedArgs), Boolean(mixedPrevious));
     if (rejection) {
       console.warn("[depot-checkout]", { phase: "save", reason: rejection.reason, code: error.code });
       return rejectBeforeWrite(rejection.message);
@@ -478,13 +496,18 @@ export async function saveBusinessSale(input: Input): Promise<SaleSaveResponse> 
   if (input.previous && (!account || account.bd!==input.previous.opening || account.paidOld!==input.previous.amount ||
     account.paidSale!==input.paid || account.saleTotal!==data.total || account.oldDebtMethod!==input.previous.method))
     return unresolved("The previous-balance receipt could not be verified. Check the last sale before recording another.");
+  if (mixedPrevious && input.previous && (
+    JSON.stringify(readMixedPreviousBalancePayment(data.fullTenders,input.paid,input.previous.amount)?.fullTenders)
+      !==JSON.stringify(mixedPrevious.fullTenders) ||
+    JSON.stringify(account?.oldDebtTenders)!==JSON.stringify(mixedPrevious.older)))
+    return unresolved("The exact previous-balance payment breakdown could not be verified. Check the original sale.");
   revalidatePath("/businesses/" + input.businessId + "/sales");
   if (account) revalidatePath(`/businesses/${input.businessId}/customers/${input.customerId}`);
   return { kind: "saved", sale: {...(data as SavedSale),...(deposit?{deposit}:{}),...(account?{account}:{})} };
 }
 
 export async function checkBusinessSale(input: {
-  businessId: string; requestId: string; sessionOwnerId: string; close: boolean; requireDeposit?: boolean; expectedDepositAgreement?: SaleDepositAgreement|null;
+  businessId: string; requestId: string; sessionOwnerId: string; close: boolean; requireDeposit?: boolean; expectedDepositAgreement?: SaleDepositAgreement|null; expectedMixedPrevious?: ExpectedMixedPreviousBalance;
 }): Promise<
   | { kind: "saved"; saleId: string; amounts?: SavedAmounts }
   | { kind: "closed" }
@@ -509,6 +532,26 @@ export async function checkBusinessSale(input: {
     if(input.expectedDepositAgreement!==undefined && !sameSaleDepositAgreement(input.expectedDepositAgreement,deposit?.agreement)) return {kind:"unavailable"};
     const account=readAccountReceipt(data.account);
     if (data.account!=null && (!account || account.paidSale!==data.paid || account.saleTotal!==data.total)) return {kind:"unavailable"};
+    if(account?.oldDebtMethod==="mixed" || input.expectedMixedPrevious!==undefined) {
+      const expected=input.expectedMixedPrevious;
+      const allocation=expected && readMixedPreviousBalancePayment(expected.fullTenders,expected.paid,expected.oldPaid);
+      if(!allocation || !account || account.oldDebtMethod!=="mixed" ||
+         account.paidSale!==expected?.paid || account.paidOld!==expected?.oldPaid ||
+         !account.debtPaymentReference || JSON.stringify(account.oldDebtTenders)!==JSON.stringify(allocation.older))
+        return {kind:"unavailable"};
+      const [legs,payment]=await Promise.all([
+        supabase.from("sale_tender_legs").select("sale_id,method,sale_amount,old_debt_amount,old_debt_payment_id").eq("sale_id",data.saleId).limit(4),
+        supabase.from("customer_payments").select("id,amount,method,receipt_status").eq("business_id",input.businessId)
+          .eq("receipt_number",account.debtPaymentReference).maybeSingle(),
+      ]);
+      if(legs.error || !legs.data || payment.error || !payment.data || payment.data.method!=="mixed" ||
+        payment.data.receipt_status!=="valid" || payment.data.amount!==account.paidOld || !readMixedPreviousBalanceLedgerTenders(legs.data,account,
+          allocation.paymentMethod,data.saleId,payment.data.id)) return {kind:"unavailable"};
+      const actual=readMixedPreviousBalancePayment(legs.data.map(row=>({
+        method:row.method,saleAmount:row.sale_amount,oldDebtAmount:row.old_debt_amount,
+      })),account.paidSale,account.paidOld);
+      if(JSON.stringify(actual?.fullTenders)!==JSON.stringify(allocation.fullTenders)) return {kind:"unavailable"};
+    }
     const {total,paid,owing}=data;
     const amounts=typeof total==="number"&&typeof paid==="number"&&typeof owing==="number"&&
       [total,paid,owing].every(n=>Number.isSafeInteger(n)&&n>=0)&&total===paid+owing

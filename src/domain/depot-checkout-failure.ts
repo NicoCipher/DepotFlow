@@ -4,6 +4,7 @@ export function knownDepotCheckoutRejection(
   code: string | undefined,
   message: string | undefined,
   issuedCrate: boolean,
+  mixedPreviousBalance = false,
 ): { reason: string; message: string } | undefined {
   if (issuedCrate && code === "42501" &&
       message === "Only the verified active legacy owner may change shop records") {
@@ -20,6 +21,9 @@ export function knownDepotCheckoutRejection(
       reason: "crate_balance_changed",
       message: "Crate stock or the customer’s crate balance changed. Review the empties before trying again.",
     };
+  }
+  if (mixedPreviousBalance && code === "PT409" && message === "Previous balance changed. Review this sale again.") {
+    return { reason: "previous_balance_changed", message: "The customer's previous balance changed. Review the sale again." };
   }
   return undefined;
 }

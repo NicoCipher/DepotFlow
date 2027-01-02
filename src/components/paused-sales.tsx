@@ -5,7 +5,10 @@ import Link from "next/link";
 import { SaleFeedback } from "./sale-feedback";
 import { SaleIcon } from "@/components/sale-icon";
 import { useSaleDrafts } from "./sale-draft-session";
-import { revalidateSaleDraft, type SaleCatalog } from "@/domain/sale-builder";
+import type { SaleCatalog } from "@/domain/sale-builder";
+import { pausedSalePreview } from "@/domain/checkout-draft-review";
+import type { ExactCheckoutPriceVersion } from "@/domain/exact-checkout-review";
+import { InterruptedSaleDrinks } from "./interrupted-sale-drinks";
 import { hasSaleWork } from "@/domain/sale-drafts";
 import { formatNaira } from "@/domain/products";
 import type { CheckoutDraftScope } from "@/domain/checkout-draft-scope";
@@ -24,6 +27,7 @@ export function PausedSales({
   initialCatalog: SaleCatalog;
   inline?: {
     scope: Extract<CheckoutDraftScope, {kind:"depot"}>;
+    priceVersion: ExactCheckoutPriceVersion | null;
     refresh: CheckoutRuntime["refreshSaleCatalog"];
     signInHref: string;
     onBack: () => void;
@@ -91,7 +95,9 @@ export function PausedSales({
       )}
       <ul className="grid gap-3">
         {sales.state.paused.map((entry) => {
-          const check = revalidateSaleDraft(entry.draft, catalog);
+          const check = entry.saveUncertain
+            ? { warnings: ["Resume to check whether this sale was saved."], total: undefined }
+            : pausedSalePreview(entry.draft, catalog, inline?.priceVersion ?? null);
           const customer = catalog.customers.find((c) => c.id === entry.draft.customerId);
           const confirm = confirmCancelId === entry.id;
           return (
@@ -106,10 +112,12 @@ export function PausedSales({
                     </time>
                   </p>
                 </div>
-                <strong className="shrink-0 text-lg font-bold tabular-nums text-emerald-950">
-                  {check.total === undefined ? "Check" : formatNaira(check.total)}
-                </strong>
+                {check.total !== undefined && <div className="min-w-0 text-right">
+                  <span className="block text-xs text-stone-600">Drinks total</span>
+                  <strong className="break-words text-lg font-bold tabular-nums text-emerald-950">{formatNaira(check.total)}</strong>
+                </div>}
               </div>
+              <InterruptedSaleDrinks lines={entry.draft.lines} products={catalog.products} />
               {check.warnings.map((warning, index) => <p key={index} className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">{warning}</p>)}
               {resumeError?.id === entry.id && <SaleFeedback title="Couldn’t resume this sale"><p>{resumeError.message}</p></SaleFeedback>}
               <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">

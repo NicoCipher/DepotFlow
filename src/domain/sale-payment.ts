@@ -34,6 +34,12 @@ export function reviewedSaleRemaining(reviewedTotal: number | undefined, salePai
   catch { return null; }
 }
 
+/** Display only: no payment for today's drinks means the full drink total
+ * will be added to a named customer's debt, even if old debt or deposit was paid. */
+export function creditSaleAmount(total: number | undefined, salePaid: string): number | null {
+  return /^0+$/.test(salePaid) ? reviewedSaleRemaining(total, salePaid) : null;
+}
+
 /** Today's sale and an older customer debt stay separate in the ledger. */
 export function salePaymentTotals(
   saleTotal: number,

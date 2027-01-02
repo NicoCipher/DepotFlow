@@ -165,3 +165,12 @@ export async function readCombinedCarryDepositAvailability(supabase:SupabaseClie
   const {data,error}=await supabase.rpc("owner_combined_carry_deposit_checkout_available",{p_business_id:businessId});
   return !error && data===true;
 }
+
+/** Older databases lack this exact writer. No new operational switch. */
+export async function readMixedPreviousBalanceAvailability(client:SupabaseClient,businessId:string):Promise<boolean> {
+  if(!isUuid(businessId)) return false;
+  try {
+    const {data,error}=await client.rpc("can_use_checkout_mixed_previous_balance",{p_business_id:businessId});
+    return !error&&data===true;
+  } catch { return false; }
+}

@@ -5,13 +5,31 @@ on:
       - ".github/workflows/rehearse-original-checkout-write.yml"
       - "scripts/install-ci-chromium.sh"
       - "scripts/test-original-checkout-supabase-ci.mjs"
+      - "scripts/fixtures/verify-refund-payment-recovery.mjs"
       - "scripts/fixtures/home-totals-delay.mjs"
       - "scripts/fixtures/verify-home-attention-failure.mjs"
+      - "src/components/customer-refunds.tsx"
+      - "src/domain/customer-refund-recovery*.ts"
       - "validation/empties-settlement/**"
       - "validation/checkout_extra_empties/**"
       - "validation/multi_bare_crate_checkout/**"
       - "validation/combined-carry-deposit/**"
       - "validation/split_tender_pos_pairs/**"
+      - "validation/mixed-previous-balance/**"
+      - "docs/release-evidence/candidate-tenant-mixed-previous-balance-exact.sql"
+      - "supabase/tests/business-browser/verify_tenant_mixed_previous_balance_exact.sql"
+      - "src/domain/mixed-previous-balance-*.ts"
+      - "src/components/account-receipt-summary.tsx"
+      - "src/components/record-history-row.tsx"
+      - "src/components/share-receipt.tsx"
+      - "src/app/**/sales/shared-checkout-actions.ts"
+      - "src/app/**/sales/actions.ts"
+      - "src/domain/shared-depot-checkout.ts"
+      - "src/domain/sale-save-action.ts"
+      - "src/lib/businesses/sales-availability.ts"
+      - "src/app/**/sales/original-checkout-rehearsal.tsx"
+      - "src/app/**/records/page.tsx"
+      - "src/app/verify/**"
       - "src/app/**/sales/extra-empties-actions.ts"
       - "src/app/**/sales/[saleId]/receipt/page.tsx"
       - "src/domain/checkout-extra-empties*.ts"
@@ -25,6 +43,7 @@ on:
       - "supabase/tests/business-browser/verify-owner-purchase-receipt.sql"
       - "scripts/seed-full-checkout-ci.mjs"
       - "scripts/test-repeat-medium-purchase-browser.mjs"
+      - "scripts/test-interrupted-sale-browser.mjs"
       - "scripts/fixtures/verify-tiger-shared-cart-browser.mjs"
       - "docs/release-evidence/candidate-tiger-purchase-identity.sql"
       - "supabase/tests/business-browser/seed_tiger_shared_cart_browser.sql"
@@ -180,3 +199,30 @@ jobs:
         if: always()
         working-directory: ${{ runner.temp }}/depotflow-business-e2e
         run: npx --yes supabase@2.119.0 stop --no-backup || true
+      - name: Preserve synthetic paused pricing screenshot
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: depotflow-paused-price-proof
+          path: ${{ runner.temp }}/depotflow-paused-pricing-proof/*.png
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Preserve synthetic pricing clarity screenshots
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: depotflow-pricing-clarity-proof
+          path: ${{ runner.temp }}/depotflow-pricing-clarity-proof/*.png
+          retention-days: 1
+          if-no-files-found: error
+
+
+      - name: Preserve synthetic refund recovery screenshots
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: depotflow-refund-recovery-proof
+          path: ${{ runner.temp }}/depotflow-refund-recovery-proof/*.png
+          retention-days: 1
+          if-no-files-found: error

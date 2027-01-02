@@ -746,7 +746,40 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   await page.getByRole("button", { name: "+ Add empty bottles", exact: true }).click();
   await page.getByLabel("Choose empty bottles type", { exact: true }).selectOption({ index: 1 });
   await page.locator("#owed-bottle-quantity-0").fill("7");
+  await page.getByLabel(/Source or note/).fill("Previous notebook balance");
   await page.getByLabel(/I checked these previous balances/).check();
+  const openingForm=page.locator("form").filter({has:page.getByRole("button",{name:"Confirm opening balances",exact:true})});
+  const originalRequest=await openingForm.getAttribute("data-opening-request-id");
+  const originalDate=await openingForm.getAttribute("data-opening-business-date");
+  assert.match(originalRequest,/^[a-f0-9-]{36}$/);
+  assert.match(originalDate,/^\d{4}-\d{2}-\d{2}$/);
+  const crateChoice=await page.getByLabel("Choose empty crates type",{exact:true}).inputValue();
+  const bottleChoice=await page.getByLabel("Choose empty bottles type",{exact:true}).inputValue();
+  // Above the integer limit: browser permits entering it, server rejects it
+  // before the RPC. Neither the other money field nor the review should vanish.
+  await page.getByLabel("Customer owes depot").fill("2147483648");
+  await page.getByRole("button",{name:"Confirm opening balances",exact:true}).click();
+  await openingForm.getByRole("alert").filter({hasText:"Enter valid whole-naira amounts, including zero."}).waitFor();
+  assert.equal(await page.getByLabel("Customer owes depot").inputValue(),"2147483648");
+  assert.equal(await page.getByLabel("Refundable deposit held").inputValue(),"300");
+  assert.equal(await page.getByLabel(/Source or note/).inputValue(),"Previous notebook balance");
+  assert.equal(await page.getByLabel("Choose empty crates type",{exact:true}).inputValue(),crateChoice);
+  assert.equal(await page.locator("#owed-crate-quantity-0").inputValue(),"2");
+  assert.equal(await page.getByLabel("Choose empty bottles type",{exact:true}).inputValue(),bottleChoice);
+  assert.equal(await page.locator("#owed-bottle-quantity-0").inputValue(),"7");
+  assert.equal(await page.getByLabel(/I checked these previous balances/).isChecked(),true);
+  assert.equal(await openingForm.getAttribute("data-opening-request-id"),originalRequest);
+  assert.equal(await openingForm.getAttribute("data-opening-business-date"),originalDate);
+  assert.equal(sql(`select count(*) from public.customer_opening_balances o join public.customers c on c.id=o.customer_id where o.business_id='${businessId}' and c.name='E2E opening customer'`),"0");
+  await page.getByLabel("Customer owes depot").fill("1200");
+  // Race two genuine tabs on the same synthetic customer without changing
+  // the writer or faking a response. The second must check the saved record.
+  const staleOpening=await page.context().newPage();
+  await staleOpening.goto(page.url());
+  await staleOpening.getByLabel("Customer owes depot").fill("999");
+  await staleOpening.getByLabel("Refundable deposit held").fill("10");
+  await staleOpening.getByLabel(/Source or note/).fill("Stale tab");
+  await staleOpening.getByLabel(/I checked these previous balances/).check();
   await page.getByRole("button", { name: "Confirm opening balances" }).click();
   await page.waitForURL(url=>url.pathname===depot+"/customers" && url.searchParams.get("opened")==="1");
   await page.getByRole("status").filter({hasText:"Opening balances saved."}).waitFor();
@@ -754,14 +787,40 @@ async function rehearseInvitedDepotOpening(page, otherOwnerPage, businessId, bus
   const savedCustomerOpeningUrl = await reviewSavedOpening.getAttribute("href");
   assert.match(savedCustomerOpeningUrl, /\/customers\/[a-f0-9-]{36}\/opening$/);
   const readExactCustomerOpening = () => sql(`select json_build_object(
-    'day', o.business_date, 'crates', o.crates, 'bottles', o.bottles
+    'day', o.business_date, 'request', o.request_id, 'crates', o.crates, 'bottles', o.bottles
   ) from public.customer_opening_balances o
   join public.customers c on c.id=o.customer_id and c.business_id=o.business_id
   where o.business_id='${businessId}' and c.name='E2E opening customer'`);
   const beforeReview = readExactCustomerOpening();
   const openingRecord = JSON.parse(beforeReview);
+  assert.equal(openingRecord.request,originalRequest);
+  assert.equal(openingRecord.day,originalDate);
   assert.equal(openingRecord.crates[0]?.quantity, 2);
   assert.equal(openingRecord.bottles[0]?.quantity, 7);
+  try {
+    await staleOpening.getByRole("button",{name:"Confirm opening balances",exact:true}).click();
+    await staleOpening.getByText("The opening was not confirmed. Check the customer's saved balances before retrying.",{exact:true}).waitFor();
+    assert.equal(await staleOpening.getByLabel("Customer owes depot").inputValue(),"999");
+    assert.equal(await staleOpening.getByLabel("Refundable deposit held").inputValue(),"10");
+    assert.equal(await staleOpening.getByLabel(/Source or note/).inputValue(),"Stale tab");
+    const check=staleOpening.getByRole("link",{name:"Check saved opening",exact:true});
+    assert.equal(await check.getAttribute("href"),savedCustomerOpeningUrl);
+    const popup=staleOpening.waitForEvent("popup");
+    await check.click();
+    const savedTab=await popup;
+    try {
+      const card=savedTab.getByRole("region",{name:"Saved customer opening",exact:true});
+      await card.getByText("Opening balances already recorded",{exact:true}).waitFor();
+      await card.getByText("₦1,200",{exact:true}).waitFor();
+      await card.getByText("₦300",{exact:true}).waitFor();
+      assert.equal(await card.locator("time").getAttribute("datetime"),openingRecord.day);
+      assert.equal(await savedTab.getByRole("button",{name:"Confirm opening balances",exact:true}).count(),0);
+      assert.equal(readExactCustomerOpening(),beforeReview);
+      assert.equal(sql(`select count(*) from public.customer_opening_balances o join public.customers c on c.id=o.customer_id where o.business_id='${businessId}' and c.name='E2E opening customer'`),"1");
+      assert.equal(await staleOpening.getByLabel("Customer owes depot").inputValue(),"999","Checking must not erase the stale draft.");
+    } finally {await savedTab.close();}
+  } finally {await staleOpening.close();}
+  console.log("PASS: invalid opening retains all entered financial and empty balances; a second stale tab opens the existing saved read-only opening without another write.");
   await reviewSavedOpening.click();
   for (const pass of [0, 1]) {
     if (pass) await page.reload();
@@ -2097,8 +2156,10 @@ try {
   await page.locator("details").filter({ hasText: "Add a different type" }).locator("summary").click();
   await page.getByLabel("Different empty crate type").selectOption(swapCrateId);
   await page.getByRole("textbox", { name: "E2E swap crate empty crates" }).fill("1");
-  await page.getByRole("button", { name: /Accepted as replacement/ }).click();
+  await page.getByText("Kept aside stays out of empty stock. Accepted instead adds the returned type to empty stock when you save.",{exact:true}).waitFor();
+  await page.getByRole("button", { name: "Accepted as replacement · Reduces empties owed",exact:true }).click();
   await page.getByRole("button", { name: "Record what happened" }).click();
+  await page.getByText(/accepted instead · returned type will go into empty stock when saved; reduces empties owed today/).waitFor();
   await page.getByRole("button", { name: "Next: Enter payment" }).click();
   await page.getByLabel("Paying now for drinks (₦)").fill("3000");
   await page.getByRole("button", { name: "One method", exact: true }).click();

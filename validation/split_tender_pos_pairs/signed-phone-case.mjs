@@ -152,4 +152,79 @@ export async function checkSignedPosPairs({env,sql,app,second,phone,form,drink,c
     assert.equal(sql(`select total_bottles from public.stock where business_id='${second}' and product_id='${drink}'`),"0");
   }
   console.log("PASS: Cash+POS, Transfer+POS and three-method partial payment (₦250 unpaid) agree in ledger, recovered owner receipt, public receipt, and PNG.");
+
+  // Leave the default payment untouched. Credit must be a plainly named
+  // choice through the existing two-stage confirmation, not an extra setting.
+  const creditBalanceBefore=balance();
+  const creditSalesBefore=saleCount();
+  const readStock=()=>sql(`select total_bottles from public.stock where business_id='${second}' and product_id='${drink}'`);
+  assert.equal(readStock(),"0");
+  sql(`begin;
+    alter table public.stock disable trigger legacy_scope_business_write;
+    update public.stock set total_bottles=12 where business_id='${second}' and product_id='${drink}' and total_bottles=0;
+    alter table public.stock enable trigger legacy_scope_business_write;
+  commit;`);
+  await phone.goto(app+checkout);
+  await form.getByRole("button",{name:/^Second Empties Customer\b/}).click();
+  await pickPrice(form,"Wholesale");
+  await form.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/^Second Depot Test Drink 60 cl\b/}).click();
+  await form.getByLabel(/Whole crates/).fill("1");
+  await form.getByRole("button",{name:"Add to sale",exact:true}).click();
+  await form.getByRole("button",{name:"Next: Empty returns",exact:true}).click();
+  await form.getByRole("button",{name:"All returned",exact:true}).click();
+  await form.getByRole("button",{name:"Next: Enter payment",exact:true}).click();
+  const unchanged=()=>{
+    assert.equal(saleCount(),creditSalesBefore);
+    assert.equal(balance(),creditBalanceBefore);
+    assert.equal(readStock(),"12");
+  };
+  const creditReview=form.getByRole("button",{name:"Review · Pay later ₦6,000",exact:true});
+  await creditReview.click();
+  const confirmCredit=form.getByRole("button",{name:"Confirm & save credit sale",exact:true});
+  const continueCredit=form.getByRole("button",{name:"Continue as credit sale",exact:true});
+  await continueCredit.waitFor();
+  await form.getByText(/No payment for today.s drinks. Saving adds ₦6,000 to /).waitFor();
+  assert.equal(await confirmCredit.count(),0);
+  await continueCredit.click();
+  await confirmCredit.waitFor();
+  await form.getByText("Save as credit?",{exact:true}).waitFor();
+  unchanged();
+  // Returning to payment must invalidate the earlier save confirmation.
+  await form.getByRole("button",{name:/Edit payment$/}).click();
+  await creditReview.click();
+  await continueCredit.waitFor();
+  assert.equal(await confirmCredit.count(),0);
+  unchanged();
+  await continueCredit.click();
+
+  const route=url=>url.pathname===checkout;
+  const isSave=req=>req.method()==="POST"&&Boolean(req.headers()["next-action"]);
+  let creditDropped=false;
+  const lostCredit=async intercepted=>{
+    if(creditDropped||!isSave(intercepted.request()))return intercepted.continue();
+    creditDropped=true;
+    assert.equal((await intercepted.fetch()).status(),200);
+    await intercepted.abort();
+  };
+  await phone.route(route,lostCredit);
+  try {
+    const failure=phone.waitForEvent("requestfailed",{predicate:req=>route(new URL(req.url()))&&isSave(req)});
+    await confirmCredit.click();
+    await failure;
+  } finally {await phone.unroute(route,lostCredit);}
+  assert.equal(saleCount(),creditSalesBefore+1);
+  await form.getByRole("region",{name:"Check interrupted sale",exact:true}).getByRole("button",{name:"Check Sale",exact:true}).click();
+  await form.getByRole("heading",{name:"Sale already recorded",exact:true}).waitFor();
+  const creditRecord=JSON.parse(sql(`select row_to_json(s) from (select id,verification_token,total_amount,paid_amount
+    from public.sales where business_id='${second}' and customer_id='${customer}' order by created_at desc,id desc limit 1) s`));
+  assert.deepEqual([Number(creditRecord.total_amount),Number(creditRecord.paid_amount)],[6000,0]);
+  assert.equal(sql(`select count(*) from public.sale_tender_legs where sale_id='${creditRecord.id}'`),"0");
+  const receiptLink=form.getByRole("link",{name:"View original receipt",exact:true});
+  assert.equal(await receiptLink.getAttribute("href"),checkout+"/"+creditRecord.id+"/receipt");
+  await receiptLink.click();
+  await assertPartialTotals(phone,0,6000);
+  assert.equal(saleCount(),creditSalesBefore+1);
+  assert.equal(balance(),creditBalanceBefore+6000);
+  assert.equal(readStock(),"0");
+  console.log("PASS: named credit choice on untouched zero payment stays unsaved until explicit confirmation; one ₦6000 debt, no tender, stock deducted once and original receipt recovered.");
 }

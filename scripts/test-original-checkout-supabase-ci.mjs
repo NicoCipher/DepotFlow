@@ -1,7 +1,8 @@
+import { verifyRefundPaymentRecovery } from "./fixtures/verify-refund-payment-recovery.mjs";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
@@ -11,7 +12,9 @@ import { checkMultiBareCratePhone, checkOrdinaryCarryCratePhone } from "../valid
 import { checkExtraEmptiesPhone } from "../validation/checkout_extra_empties/signed-phone-case.mjs";
 import { checkCustomDepositPhone } from "../validation/deposit-agreement/signed-phone-case.mjs";
 import { checkCombinedCarryDepositPhone } from "../validation/combined-carry-deposit/signed-phone-case.mjs";
+import { checkMixedPreviousBalancePhone } from "../validation/mixed-previous-balance/signed-phone-case.mjs";
 import { checkSignedPosPairs } from "../validation/split_tender_pos_pairs/signed-phone-case.mjs";
+import { verifyPausedPricing } from "./test-interrupted-sale-browser.mjs";
 import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
 import { verifySignedHomeLowStockHold, verifyStablePriceAttentionDuringStockRead } from "./fixtures/verify-home-attention-failure.mjs";
 import { verifySavedPurchaseReceiptBrowser } from "./test-saved-purchase-receipt-browser.mjs";
@@ -82,6 +85,13 @@ const route="/businesses/"+depot+"/sales";
 const restorePausedReturnUi=await installPausedReturnUiOverlay();
 assert.match(process.env.RUNNER_TEMP,/^\/home\/runner\/.+/);
 const homeTotalsControl=mkdtempSync(join(process.env.RUNNER_TEMP,"depotflow-home-"));
+const pricingClarityProof=join(process.env.RUNNER_TEMP,"depotflow-pricing-clarity-proof");
+mkdirSync(pricingClarityProof,{recursive:true});
+async function capturePricingClarity(page, locator, name){
+  await locator.scrollIntoViewIfNeeded();
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"Pricing labels must fit the phone.");
+  await page.screenshot({path:join(pricingClarityProof,name+".png")});
+}
 const child=spawn(process.execPath,["--import","./scripts/fixtures/home-totals-delay.mjs","node_modules/next/dist/bin/next","dev","--hostname","127.0.0.1","--port","3000"],
  {stdio:"inherit",env:{...process.env,DEPOTFLOW_HOME_TOTALS_BROWSER_CONTROL:homeTotalsControl}});
 let b;
@@ -834,7 +844,7 @@ try{
  assert.equal(await screen.getByRole("region",{name:"Count what came back"}).count(),0);
  assert.equal(await screen.getByRole("region",{name:"Complete crate swap"}).count(),0);
  await screen.getByRole("button",{name:"Next: Enter payment"}).click();
- await assertActionInView(screen.getByRole("button",{name:/^Review · Collect/}));
+ await assertActionInView(screen.getByRole("button",{name:"Review · Pay later ₦"+ordinaryPrice.toLocaleString("en-NG"),exact:true}));
  await screen.getByRole("button",{name:"Multiple methods",exact:true}).click();
  const paymentChoices=screen.getByRole("group",{name:"Select methods received"});
  const firstLeg=Math.floor(ordinaryPrice/2), secondLeg=Math.floor(ordinaryPrice/3);
@@ -1646,6 +1656,9 @@ try{
  await halfScreen.getByRole("group",{name:"How the customer paid"}).getByRole("button",{name:"Transfer",exact:true}).click();
  await halfScreen.getByRole("button",{name:"Full",exact:true}).click();
  await halfScreen.getByRole("button",{name:"Review · Collect "+halfAmount,exact:true}).click();
+ const halfReviewLine=halfScreen.getByText("½ crate · Wholesale",{exact:true});
+ await halfReviewLine.waitFor();
+ await capturePricingClarity(half,halfReviewLine,"review-half-crate");
  await halfScreen.getByRole("button",{name:"Continue to save",exact:true}).click();
  await halfScreen.getByRole("button",{name:"Confirm & save sale",exact:true}).click();
  await half.getByRole("heading",{name:"Sale recorded",exact:true}).waitFor();
@@ -1935,9 +1948,70 @@ try{
    const quantitySummary=form.getByRole("status",{name:"Selected quantity"});
    await quantitySummary.getByText("1 crate + 4 bottles",{exact:true}).waitFor();
    await quantitySummary.getByText("₦13740",{exact:true}).waitFor();
+   // The same nineteen physical bottles have different prices when a half
+   // crate is selected. Preserve the pricing choice before the seller saves.
+   for(let i=5;i<=7;i++){
+     await plusBottle.click();
+     await bottleCount.filter({hasText:new RegExp("^"+i+"$")}).waitFor();
+   }
+   await quantitySummary.getByText("1 crate + 7 bottles",{exact:true}).waitFor();
+   await quantitySummary.getByText("₦16310",{exact:true}).waitFor();
+   await capturePricingClarity(exact,quantitySummary,"nineteen-loose");
+   for(let i=6;i>=1;i--){
+     await minusBottle.click();
+     await bottleCount.filter({hasText:new RegExp("^"+i+"$")}).waitFor();
+   }
+   const fractionChoices=form.getByRole("group",{name:"Part of a crate"});
+   await fractionChoices.getByRole("button",{name:/^1\/2 crate, 6 bottles,/}).click();
+   await quantitySummary.getByText("1 crate + 7 bottles",{exact:true}).waitFor();
+   await quantitySummary.getByText("Priced as 1½ crates + 1 bottle · 19 bottles total",{exact:true}).waitFor();
+   await quantitySummary.getByText("₦14160",{exact:true}).waitFor();
+   await capturePricingClarity(exact,quantitySummary,"nineteen-half-crate");
+   await form.getByRole("button",{name:"Save quantity",exact:true}).click();
+   const selectedGoldberg=drinks.getByRole("button",{name:/Goldberg 60 cl/});
+   await selectedGoldberg.getByText("1½ crates + 1 bottle in sale",{exact:true}).waitFor();
+   await selectedGoldberg.getByText("Wholesale total",{exact:true}).waitFor();
+   await selectedGoldberg.getByText("₦14160",{exact:true}).waitFor();
+   await capturePricingClarity(exact,selectedGoldberg,"basket-half-crate");
+   assert.equal(stats(),startingStock,"Changing the unsaved pricing units must not move stock.");
+   await selectedGoldberg.click();
+   await fractionChoices.getByRole("button",{name:"None",exact:true}).click();
+   for(let i=2;i<=4;i++){
+     await plusBottle.click();
+     await bottleCount.filter({hasText:new RegExp("^"+i+"$")}).waitFor();
+   }
+   await quantitySummary.getByText("1 crate + 4 bottles",{exact:true}).waitFor();
+   await quantitySummary.getByText("₦13740",{exact:true}).waitFor();
+   console.log("PASS: equal nineteen-bottle quantities keep distinct ₦16310 and ₦14160 wholesale selections; basket shows selected pricing before stock movement.");
    await form.getByRole("button",{name:"Save quantity",exact:true}).click();
    await form.getByRole("list",{name:"Available drinks to choose"}).getByRole("button",{name:/Goldberg 60 cl/}).getByText("₦13740",{exact:true}).waitFor();
    await form.getByRole("button",{name:"Next: Empty returns"}).click();
+   // The actual rendered summary must pair each label and value directly in
+   // a description-list group, including on the smallest phone and tablet.
+   const expectedList=form.getByText("Expected with this sale",{exact:true}).locator("xpath=following-sibling::dl[1]");
+   const originalPricingViewport=exact.viewportSize();
+   assert.ok(originalPricingViewport);
+   const assertDescriptionGroups=async (list,expectedPairs)=>{
+     await list.waitFor();
+     const pairs=await list.evaluate(dl=>Array.from(dl.children).map(group=>{
+       const children=Array.from(group.children);
+       if(group.tagName!=="DIV"||children.length!==2||children[0].tagName!=="DT"||children[1].tagName!=="DD") return null;
+       const textOf=node=>node.textContent.replace(/\s+/g," ").trim();
+       return [textOf(children[0]), textOf(children[1])];
+     }));
+     assert.ok(pairs.every(Boolean),"Each group must be a direct term and description pair.");
+     for(const [label,value] of expectedPairs) {
+       assert.ok(pairs.some(([term,description])=>term===label&&description===value),JSON.stringify({label,value,pairs}));
+     }
+     assert.ok(await exact.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"Checkout summary must fit screen width.");
+   };
+   try {
+     for(const width of [320,393,768]) {
+       await exact.setViewportSize({width,height:852});
+       await assertDescriptionGroups(expectedList,[["Empty crates","1"],["Empty bottles","16"]]);
+       if(width===393) await capturePricingClarity(exact,expectedList,"empties-accessible-summary");
+     }
+   } finally {await exact.setViewportSize(originalPricingViewport);}
    await form.getByRole("button",{name:"Something different", exact:true}).click();
    const returned=form.getByRole("region",{name:"Count what came back"});
    await returned.getByRole("heading",{name:"Empty crates",exact:true}).waitFor();
@@ -1980,6 +2054,20 @@ try{
      if(await button.getAttribute("aria-pressed")!=="true") await button.click();
      await form.getByLabel(method+" received (₦)",{exact:true}).fill(value);
    }
+   const paymentList=form.locator('dl[aria-live="polite"]').filter({has:exact.locator("dt").filter({hasText:/^Collect now$/})});
+   await paymentList.getByText(currency(13740+deposit),{exact:true}).waitFor();
+   await paymentList.getByText("Unpaid today",{exact:true}).locator("xpath=following-sibling::dd[1]").filter({hasText:/^₦0$/}).waitFor();
+   try {
+     for(const width of [320,393,768]) {
+       await exact.setViewportSize({width,height:852});
+       await assertDescriptionGroups(paymentList,[["Collect now",currency(13740+deposit)],["Unpaid today","₦0"]]);
+       if(width===393) await capturePricingClarity(exact,paymentList,"payment-accessible-summary");
+       for(const term of ["Refundable deposit Separate from payment for the drinks.","Old debt left","Total customer will owe"]){
+         assert.equal(await paymentList.locator(":scope > div > dt").filter({hasText:term}).count(),1);
+       }
+     }
+   } finally {await exact.setViewportSize(originalPricingViewport);}
+   console.log("PASS: signed phone and tablet Empties and Payment preserve direct accessible label/value pairs and exact counts without overflow.");
    await form.getByRole("button",{name:"Review · Collect "+currency(13740+deposit),exact:true}).click();
    assert.equal(await form.getByText("Rounding",{exact:true}).count(),0);
    const collect=form.getByRole("region",{name:"Collection breakdown"});
@@ -2078,6 +2166,7 @@ try{
      await checkout.getByRole("button",{name:"Add one wholesale bottle",exact:true}).click();
      await checkout.getByRole("button",{name:"Add to sale",exact:true}).click();
      await drink.getByText("₦110",{exact:true}).waitFor();
+     await verifyPausedPricing(pausedPrice,checkout);
      const latest=await read();
      const historical=structuredClone(latest.active);
      historical.pausedAt=new Date().toISOString();
@@ -2582,6 +2671,20 @@ try{
          on credit.business_id=payout.business_id and credit.request_id=payout.credit_request_id
        where credit.business_id='${depot}' and credit.sale_id='${receipts.get("deposit")}'`),"0");
      console.log("PASS: signed mixed return protected reserved empties and earned the original refund exactly once");
+     const signedUser=await signed.auth.getUser();
+     assert.ifError(signedUser.error);
+     const refundPhone=await signIn("rehearsal-owner-a@example.test");
+     try{
+       await verifyRefundPaymentRecovery({phone:refundPhone,app,sql,depot,customer:mixedCustomer,
+         actorId:signedUser.data.user.id,ownerClient:signed,refundKey:sql(`select request_id from private.deposit_return_credits where business_id='${depot}' and sale_id='${receipts.get("deposit")}'`),amount:deposit,balances,productStock,
+         reauthenticate:async phone=>{
+           await phone.getByLabel("Email").fill("rehearsal-owner-a@example.test");
+           await phone.getByLabel("Password").fill(password);
+           await phone.getByRole("button",{name:"Sign in",exact:true}).click();
+           await phone.waitForURL(u=>!u.pathname.startsWith("/sign-in"));
+         }});
+     } finally {await refundPhone.context().close();}
+
    } finally {sql(`update private.empties_settlement_checkout_pilot set enabled=false where business_id='${depot}'`);}
  }
 
@@ -2780,6 +2883,8 @@ try{
      foreignClient:clients.get(second),signIn,pickPrice});
    await checkCombinedCarryDepositPhone({env:process.env,sql,app,depot,ownerClient:clients.get(depot),
      foreignClient:clients.get(second),signIn,pickPrice});
+   await checkMixedPreviousBalancePhone({env:process.env,sql,app,depot,ownerClient:clients.get(depot),
+     foreignClient:clients.get(second),signIn,pickPrice,captureProof:capturePricingClarity});
  }
 }finally{
  try{if(b) await b.close();}
