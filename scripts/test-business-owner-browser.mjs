@@ -138,8 +138,15 @@ async function rehearseLegacyRetailPrice(browser, email, password, userId, custo
     await page.locator("#sale-bottles").fill("1");
     await page.getByRole("status", { name: "Selected quantity" }).getByText("₦150", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Add to sale", exact: true }).click();
-    await page.getByRole("button", { name: "Next: Empty returns", exact: true }).click();
-    // The fixture is a non-returnable single bottle, so no empties are expected.
+    // The fixture is a non-returnable single bottle: label and actual route agree.
+    const nextPayment = page.getByRole("button", { name: "Next: Payment", exact: true });
+    await nextPayment.waitFor();
+    assert.equal(await page.getByRole("button", { name: "Next: Empty returns", exact: true }).count(), 0);
+    await nextPayment.click();
+    await page.getByRole("group", { name: "How the customer paid" }).waitFor();
+    assert.equal(reviewRequests, 0);
+    assert.equal(stock(), stockBefore);
+    assert.equal(saleCount(), salesBefore);
     await page.getByRole("group", { name: "How the customer paid" }).getByRole("button", { name: "Transfer", exact: true }).click();
     await page.getByRole("button", { name: "Full", exact: true }).click();
     const reviewResponse = page.waitForResponse(response => response.url() === reviewApi && response.request().method() === "POST");

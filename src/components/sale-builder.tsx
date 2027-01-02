@@ -608,6 +608,8 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
   } catch {
     /* The empties step explains what needs to be corrected. */
   }
+  const nextSkipsEmpties = draft.emptiesV2.mode === "exact" &&
+    Boolean(emptiesReview && hasNoExpectedSaleEmpties(emptiesReview));
   const emptiesNeedConfirmation = draft.emptiesV2.mode === "exact" &&
     (!emptiesReview || !hasConfirmedAllReturned(draft, emptiesReview));
   const paymentInputError = (() => {
@@ -1966,7 +1968,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 disabled={pending || Boolean(pricingIssue) || draftReview().warnings.length > 0}
                 onClick={quickCheck}
               >
-                {pending ? "Working…" : "Next: Empty returns"}
+                {pending ? "Working…" : nextSkipsEmpties ? "Next: Payment" : "Next: Empty returns"}
                 {!pending && <SaleIcon name="arrow" className="h-4 w-4" />}
               </button>
             </div>}
