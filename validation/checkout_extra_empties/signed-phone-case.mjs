@@ -342,6 +342,8 @@ export async function checkExtraEmptiesPhone({
     await canReview.click();
     await form.getByRole("region",{name:"Extra empties on this sale",exact:true})
       .getByText("1 Walnik NB 12 empty crate → applied to earlier debt",{exact:true}).waitFor();
+    await form.getByText("This shows empties for today's drinks. Returns from past sales are shown separately. Nothing changes until you save.",{exact:true}).waitFor();
+    assert.equal(await form.getByText(/Any older empty returns owed remain on the customer account/).count(),0);
     const originalReviewViewport=phone.viewportSize();
     assert.ok(originalReviewViewport);
     for (const width of [320,393,768]) {
