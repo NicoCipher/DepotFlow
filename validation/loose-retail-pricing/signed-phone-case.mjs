@@ -55,6 +55,8 @@ export async function checkLooseRetailPhone({env,sql,app,depot,ownerClient,forei
   const saleCount=()=>Number(sql(`select count(*) from public.sales where business_id='${depot}' and customer_id='${buyer}'`));
   const stock=()=>Number(sql(`select total_bottles from public.stock where business_id='${depot}' and product_id='${drink}'`));
   const format=n=>"₦"+n.toLocaleString("en-NG");
+  // Quantity preview and printed sale receipts deliberately omit grouping.
+  const ticket=n=>"₦"+n.toLocaleString("en-NG",{useGrouping:false});
   const checkout="/businesses/"+depot+"/sales";
   const phone=await signIn("rehearsal-owner-a@example.test");
   try{
@@ -65,22 +67,26 @@ export async function checkLooseRetailPhone({env,sql,app,depot,ownerClient,forei
     const drinkList=form.getByRole("list",{name:"Available drinks to choose"});
     await drinkList.getByRole("button",{name:product.name}).click();
     await form.getByLabel(/Whole crates/).fill("1");
-    await form.getByRole("button",{name:"Add one wholesale bottle",exact:true}).click();
-    await form.getByRole("button",{name:"Add one wholesale bottle",exact:true}).click();
+    const addBottle=form.getByRole("button",{name:"Add one wholesale bottle",exact:true});
+    const count=form.getByRole("group",{name:"Bottles added at wholesale price",exact:true}).getByLabel("Extra bottles",{exact:true});
+    for(let i=1;i<=2;i++){
+      await addBottle.click();
+      await count.filter({hasText:new RegExp("^"+i+"$")}).waitFor();
+    }
     const priceGroup=form.getByRole("group",{name:"Price for loose bottles",exact:true});
     const wholesale=priceGroup.getByRole("button",{name:"Wholesale",exact:true});
     const retail=priceGroup.getByRole("button",{name:"Retail "+format(looseRate)+"/bottle",exact:true});
     const preview=form.getByRole("status",{name:"Selected quantity",exact:true});
-    await preview.getByText(format(ordinary),{exact:true}).waitFor();
+    await preview.getByText(ticket(ordinary),{exact:true}).waitFor();
     await captureProof(phone,priceGroup,"loose-rate-wholesale");
     await retail.click();
-    await preview.getByText(format(total),{exact:true}).waitFor();
+    await preview.getByText(ticket(total),{exact:true}).waitFor();
     await form.getByRole("group",{name:"Bottles added at retail price",exact:true}).waitFor();
     await captureProof(phone,priceGroup,"loose-rate-retail");
     await wholesale.click();
-    await preview.getByText(format(ordinary),{exact:true}).waitFor();
+    await preview.getByText(ticket(ordinary),{exact:true}).waitFor();
     await retail.click();
-    await preview.getByText(format(total),{exact:true}).waitFor();
+    await preview.getByText(ticket(total),{exact:true}).waitFor();
     await form.getByRole("button",{name:"Add to sale",exact:true}).click();
     await form.getByRole("button",{name:"Pause",exact:true}).click();
     assert.equal((await phone.reload()).status(),200);
@@ -94,8 +100,8 @@ export async function checkLooseRetailPhone({env,sql,app,depot,ownerClient,forei
     // Reopen the saved line; its original choice is selected and can be changed.
     await drinkList.getByRole("button",{name:new RegExp(product.name+"\\b")}).click();
     assert.equal(await retail.getAttribute("aria-pressed"),"true");
-    await wholesale.click();await preview.getByText(format(ordinary),{exact:true}).waitFor();
-    await retail.click();await preview.getByText(format(total),{exact:true}).waitFor();
+    await wholesale.click();await preview.getByText(ticket(ordinary),{exact:true}).waitFor();
+    await retail.click();await preview.getByText(ticket(total),{exact:true}).waitFor();
     await form.getByRole("button",{name:"Save quantity",exact:true}).click();
     await form.getByRole("button",{name:"Next: Empty returns",exact:true}).click();
     await form.getByRole("button",{name:"All returned",exact:true}).click();
@@ -143,7 +149,7 @@ export async function checkLooseRetailPhone({env,sql,app,depot,ownerClient,forei
     assert.equal(foreignRecovery.error?.code,"42501");
     await form.getByRole("link",{name:"View original receipt",exact:true}).click();
     const table=phone.getByRole("table",{name:"Drinks purchased",exact:true});
-    await table.getByText(new RegExp("1 crate.*"+format(wholeRate)+".*wholesale.*2 bottles.*"+format(looseRate)+".*retail")).waitFor();
+    await table.getByText(new RegExp("1 crate.*"+ticket(wholeRate)+".*wholesale.*2 bottles.*"+ticket(looseRate)+".*retail")).waitFor();
     await captureProof(phone,table,"loose-rate-owner-receipt");
     await phone.evaluate(()=>{
       window.looseRetailPng=[];
@@ -153,7 +159,7 @@ export async function checkLooseRetailPhone({env,sql,app,depot,ownerClient,forei
     const png=phone.waitForEvent("download");await phone.getByRole("button",{name:"Save PNG",exact:true}).click();
     assert.match((await png).suggestedFilename(),/\.png$/);
     const drawing=(await phone.evaluate(()=>window.looseRetailPng)).join(" ");
-    assert.ok(drawing.includes(format(wholeRate))&&drawing.includes(format(looseRate))&&drawing.includes("wholesale")&&drawing.includes("retail"));
+    assert.ok(drawing.includes(ticket(wholeRate))&&drawing.includes(ticket(looseRate))&&drawing.includes("wholesale")&&drawing.includes("retail"));
     const publicProof=await ownerClient.rpc("verify_receipt",{p_token:saved.verification_token});
     assert.ifError(publicProof.error);assert.deepEqual(publicProof.data.items[0].looseRetailPricing,expected);
     const anonContext=await phone.context().browser().newContext({viewport:{width:393,height:852},isMobile:true,hasTouch:true});
@@ -161,7 +167,7 @@ export async function checkLooseRetailPhone({env,sql,app,depot,ownerClient,forei
       const anonymous=await anonContext.newPage();
       assert.equal((await anonymous.goto(app+"/verify/"+saved.verification_token)).status(),200);
       const publicTable=anonymous.getByRole("table",{name:"Drinks purchased",exact:true});
-      await publicTable.getByText(new RegExp("1 crate.*"+format(wholeRate)+".*wholesale.*2 bottles.*"+format(looseRate)+".*retail")).waitFor();
+      await publicTable.getByText(new RegExp("1 crate.*"+ticket(wholeRate)+".*wholesale.*2 bottles.*"+ticket(looseRate)+".*retail")).waitFor();
       await captureProof(anonymous,publicTable,"loose-rate-public-receipt");
     } finally {await anonContext.close();}
 
