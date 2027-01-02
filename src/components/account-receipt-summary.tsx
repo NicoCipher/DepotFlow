@@ -38,7 +38,12 @@ export function AccountReceiptSummary({ account, voided = false, formatAmount = 
           <div className="flex justify-between gap-2"><dt>Paid toward previous balance</dt><dd className="font-semibold">{formatAmount(account.paidOld)}</dd></div>
           <div className="flex justify-between gap-2"><dt>Paid toward this sale</dt><dd className="font-semibold">{formatAmount(account.paidSale)}</dd></div>
         </dl>}
-        {account.oldDebtMethod && <p className="pb-2 text-xs">Previous balance paid by {methodLabel(account.oldDebtMethod)}.</p>}
+        {account.oldDebtTenders ? <dl className="space-y-1 pb-2 text-sm" aria-label="Previous-balance payment methods">
+          {account.oldDebtTenders.map(tender=><div key={tender.method} className="flex justify-between gap-2">
+            <dt>Previous balance · {methodLabel(tender.method)}</dt>
+            <dd className="font-semibold">{formatAmount(tender.amount)}</dd>
+          </div>)}
+        </dl> : account.oldDebtMethod && <p className="pb-2 text-xs">Previous balance paid by {methodLabel(account.oldDebtMethod)}.</p>}
         {account.debtPaymentReference && <p className="pb-2 text-xs">Previous-balance payment receipt: {account.debtPaymentReference}</p>}
         <p className="pb-3 text-xs text-[var(--review-muted)]">This shows the balance when the sale was recorded, not today’s balance.</p>
       </details>

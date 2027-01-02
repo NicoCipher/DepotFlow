@@ -5,6 +5,7 @@
   ],
   "git": {
     "deploymentEnabled": {
+      "fix/refund-payment-recovery": false,
       "test/partial-three-method-checkout": false,
       "fix/selling-price-retry-loop": false,
       "fix/deposit-price-retry-loop": false,
@@ -42,6 +43,7 @@
       "fix/paused-sale-pricing-preview": false,
       "fix/checkout-pricing-unit-clarity": false,
       "fix/customer-opening-recovery": false,
+      "fix/mixed-previous-balance-payments": false,
       "fix/checkout-empties-accessibility": false,
       "sage/invited-depot-reviewed-activation": false
     }

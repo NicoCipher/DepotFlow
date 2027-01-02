@@ -8,6 +8,7 @@ import { reviewedTotal, type SaleDraft, type SaleQuantity } from "./sale-builder
 import { isDrinkMethod, readSplitDrinkPayment, type DrinkMethod, type DrinkTender } from "./tenant-split-payment.ts";
 import { exactDraftQuote } from "./exact-checkout-draft.ts";
 import type { ExactCheckoutPriceVersion } from "./exact-checkout-review.ts";
+import { readMixedPreviousBalancePayment, type MixedPreviousBalanceTender } from "./mixed-previous-balance-payment.ts";
 import { readCarryDepositProof, type ReviewedDeposit } from "./checkout-deposit.ts";
 import { readSaleDepositAgreement, sameSaleDepositAgreement } from "./sale-deposit-quote.ts";
 import { readBareCrateLines, ordinaryBareCrateTenders, type ExpectedBareCrateReceipt } from "./depot-bare-crate-recovery.ts";
@@ -63,6 +64,7 @@ export function prepareSharedDepotSale(
   allowBareCrates=false,
   allowOrdinaryBareCrates=false,
   allowCombinedCarryDeposit=false,
+  allowMixedPreviousBalance=false,
 ) {
   if (draft.issuedCrate !== undefined) throw new Error("Use the exact reviewed crate and change flow for this sale.");
   const bareCrates=readBareCrateLines(draft.bareCrates);
@@ -105,7 +107,8 @@ export function prepareSharedDepotSale(
   if (paid>total) throw new Error("Drinks payment exceeds the amount due.");
 
   let paymentMethod: DrinkMethod|"mixed" = "cash";
-  let oldMethod: DrinkMethod|undefined;
+  let oldMethod: DrinkMethod|"mixed"|undefined;
+  let fullTenders:MixedPreviousBalanceTender[]|undefined;
   let tenders: DrinkTender[]|undefined;
   if (draft.paymentMode==="single") {
     if (paid>0||paidOld>0) {
@@ -127,17 +130,24 @@ export function prepareSharedDepotSale(
       tenders=verified;
     }
     const old=legs.filter(leg=>leg.oldDebtAmount>0);
-    if(old.length>1)
-      throw new Error("The depot writer cannot split a previous-balance payment across methods. Do not record it under one method.");
-    oldMethod=old[0]?.method;
+    if(old.length>1) {
+      if(!allowMixedPreviousBalance || bareCrates || draft.extraEmpties!==undefined || oneOff || oweEmpties)
+        throw new Error("The depot writer cannot split a previous-balance payment with these checkout choices. Keep the actual amounts.");
+      const allocation=readMixedPreviousBalancePayment(legs.map(leg=>({
+        method:leg.method,saleAmount:leg.saleAmount,oldDebtAmount:leg.oldDebtAmount,
+      })),paid,paidOld);
+      if(!allocation) throw new Error("Check the exact previous-balance payment methods.");
+      fullTenders=allocation.fullTenders;
+      oldMethod="mixed";
+    } else oldMethod=old[0]?.method;
   } else throw new Error("Check the payment methods.");
 
   const opening=confirmed?.previousBalance;
-  let previous: {opening:number;amount:number;method:DrinkMethod}|undefined;
+  let previous: {opening:number;amount:number;method:DrinkMethod|"mixed";fullTenders?:MixedPreviousBalanceTender[]}|undefined;
   if (paidOld>0) {
     if (!validMoney(opening)||opening<paidOld||!oldMethod)
       throw new Error("Verify the previous balance before recording its payment.");
-    previous={opening,amount:paidOld,method:oldMethod};
+    previous={opening,amount:paidOld,method:oldMethod,...(fullTenders?{fullTenders}:{})};
   }
   const deposit=confirmed?.deposit;
   const agreement=draft.depositAgreement===undefined?undefined:readSaleDepositAgreement(draft.depositAgreement);
@@ -261,4 +271,21 @@ function prepareConfirmedIssuedCrate(
     multiReceived:{...draft.multiReceived,cash:String(ready.cash)},
   },{exactPriceVersion},exactPriceVersion!==undefined);
   return {...input,emptiesSettlement:"owe-this-sale" as const,issuedCrate:ready.crate};
+}
+
+
+/** Recovery uses the reviewed draft's exact allocation, not current balances. */
+export function expectedMixedPreviousBalancePayment(draft:SaleDraft) {
+  try {
+    const paid=checkedMoney(draft.paid,"drinks payment");
+    const oldPaid=checkedMoney(draft.oldDebtPaid,"previous-balance payment");
+    const legs=draft.paymentMode==="split" ? allocateSplitTender(paid,oldPaid,{cash:draft.splitCash,transfer:draft.splitTransfer,
+      ...(draft.splitCashToSale?{cashToSale:draft.splitCashToSale}:{})}) :
+      draft.paymentMode==="multi" ? allocateMultiTender(paid,oldPaid,{methods:draft.multiMethods,
+        received:draft.multiReceived,towardOldDebt:draft.multiOldDebt}) : null;
+    const allocation=legs && readMixedPreviousBalancePayment(legs.map(leg=>({
+      method:leg.method,saleAmount:leg.saleAmount,oldDebtAmount:leg.oldDebtAmount,
+    })),paid,oldPaid);
+    return allocation ? {paid,oldPaid,fullTenders:allocation.fullTenders}:null;
+  } catch { return null; }
 }

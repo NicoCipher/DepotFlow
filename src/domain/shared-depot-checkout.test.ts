@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { expectedBareCrateReceipt, prepareIssuedCrateExactSale, prepareIssuedCrateRehearsalSale, reviewedIssuedCrateDraft, prepareSharedDepotSale, readDepotSaleQuantity, sharedDepotReceiptPath } from "./shared-depot-checkout.ts";
+import { expectedMixedPreviousBalancePayment, expectedBareCrateReceipt, prepareIssuedCrateExactSale, prepareIssuedCrateRehearsalSale, reviewedIssuedCrateDraft, prepareSharedDepotSale, readDepotSaleQuantity, sharedDepotReceiptPath } from "./shared-depot-checkout.ts";
 import { emptySaleDraft, type SaleDraft } from "./sale-builder.ts";
 
 const id=(suffix:number)=>"a7300000-0000-4000-9000-"+String(suffix).padStart(12,"0");
@@ -61,6 +61,17 @@ test("previous balance paid using multiple methods is not relabelled or silently
   assert.throws(()=>prepareSharedDepotSale(scope,request,d,{previousBalance:1900}),/split a previous-balance/);
 });
 
+test("compatible previous-balance checkout preserves exact reviewed and recovered allocation",()=>{
+  const d=draft({paid:"7500",oldDebtPaid:"1000",paymentMode:"multi",multiMethods:["cash","pos","transfer"],
+    multiReceived:{cash:"3500",pos:"2500",transfer:"2500"},multiOldDebt:{cash:"500",pos:"500",transfer:"0"}});
+  const fullTenders=[{method:"cash",saleAmount:3000,oldDebtAmount:500},
+    {method:"pos",saleAmount:2000,oldDebtAmount:500},{method:"transfer",saleAmount:2500,oldDebtAmount:0}];
+  const out=prepareSharedDepotSale(scope,request,d,{previousBalance:1900},false,false,false,false,false,false,true);
+  assert.deepEqual(out.previous,{opening:1900,amount:1000,method:"mixed",fullTenders});
+  assert.deepEqual(expectedMixedPreviousBalancePayment(d),{paid:7500,oldPaid:1000,fullTenders});
+  assert.equal(out.paid,7500);
+  assert.throws(()=>prepareSharedDepotSale(scope,request,d,{previousBalance:999},false,false,false,false,false,false,true),/Verify the previous balance/);
+});
 test("unreviewed, overpaid, malformed and duplicate drink lines fail before submitting",()=>{
   assert.throws(()=>prepareSharedDepotSale(scope,request,draft({step:"payment"}),{}),/Review the sale/);
   assert.throws(()=>prepareSharedDepotSale(scope,request,draft({paid:"8001"}),{}),/exceeds/);

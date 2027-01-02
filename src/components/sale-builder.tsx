@@ -895,7 +895,10 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
     crate.crateTypeId===row.crateTypeId && crate.pocketCount===row.pocketCount &&
     crate.family===row.family && crate.observedStock===row.observedAvailable));
   const tenderPreview = draft.paymentMode==="split" ? splitLegsPreview : draft.paymentMode==="multi" ? multiLegsPreview : null;
-  const debtAllocationIssue = previousDebtAllocationIssue(scope.kind, tenderPreview);
+  const debtAllocationIssue = previousDebtAllocationIssue(scope.kind, tenderPreview,
+    runtime.mixedPreviousBalanceEnabled===true && draft.bareCrates===undefined &&
+    draft.extraEmpties===undefined && draft.issuedCrate===undefined &&
+    draft.optionalDepositKey===undefined && draft.oweEmptiesKey===undefined);
   const extraEmptiesCombinationIssue = checkoutExtraEmptiesCombinationIssue(draft);
   const bareCrateIssue = !hasBareCrateIntent ? null
     : !bareCrateStock || scope.kind!=="depot" || runtime.readOnly
@@ -1430,7 +1433,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
         aria-busy={!checkoutClientReady || reviewBusy || pending}
         aria-label="Sale draft"
         data-sale-draft
-        className={(step === "drinks" ? "w-full min-w-0 " : "") + "space-y-3 pb-[calc(1rem_+_var(--customer-keyboard-space,0px))]"}
+        className={(step === "drinks" || step === "payment" ? "w-full min-w-0 " : "") + "space-y-3 pb-[calc(1rem_+_var(--customer-keyboard-space,0px))]"}
       >
         <header className={compactSaleStep ? "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 border-b border-[var(--rule)] pb-2 sm:block sm:space-y-2" : "space-y-3 border-b border-stone-200 pb-3"}>
           <div className={"flex min-w-0 items-center justify-between gap-2 " + (compactSaleStep ? "col-start-2 row-start-1" : "")}>
@@ -2294,7 +2297,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
             {oneOffPaymentBlocked && <p role="alert" className="text-sm text-amber-950">
               Use one payment method for the drinks and record old-debt payments separately.
             </p>}
-            <fieldset disabled={pending || reviewBusy} aria-label="Payment details" className="min-w-0">
+            <fieldset disabled={pending || reviewBusy} aria-label="Payment details" className="relative isolate z-0 min-w-0">
               <section id="sale-method" tabIndex={-1} aria-label="Payment and customer balance"
                 className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-[0_4px_18px_rgba(16,65,46,0.07)]">
                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 bg-gradient-to-r from-emerald-950 via-emerald-900 to-emerald-800 px-4 py-3.5 text-white">
@@ -2389,7 +2392,7 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                   <div className="mt-4 border-t border-stone-100 pt-3">
                     <label className="mb-1 text-sm" htmlFor="sale-paid">Received for today&apos;s sale (₦)</label>
                     <div className="flex min-w-0 gap-2">
-                      <input id="sale-paid" inputMode="numeric" pattern="[0-9]+" maxLength={12}
+                      <input id="sale-paid" className="min-w-0 flex-1" inputMode="numeric" pattern="[0-9]+" maxLength={12}
                         onFocus={selectDefaultZero} onClick={selectDefaultZero}
                         value={draft.paid} aria-invalid={Boolean(paymentInputError && !cashChange)}
                         aria-describedby={paymentInputError || cashChange ? "sale-paid-error" : undefined}
@@ -2616,7 +2619,9 @@ function CheckoutSurface({scope,initialCatalog,runtime,initiallyShowPaused=false
                 {issuedChange&&<p className="text-sm text-emerald-950">No deposit or previous-debt payment will be recorded.</p>}
               </section>}
             </fieldset>
-            <div className="sale-sticky-actions sticky z-10 -mx-4 space-y-2 border-t border-stone-200 bg-background px-4 py-2 sm:mx-0 sm:px-0">
+            {/* Keep the action visible above the mobile tabs and above the
+                payment fieldset's isolated stacking context when they overlap. */}
+            <div className="sale-sticky-actions sticky z-20 -mx-4 space-y-2 border-t border-stone-200 bg-background px-4 py-2 sm:mx-0 sm:px-0">
             {paymentIssue && (
               <SaleFeedback id="payment-review-help" title="Check payment before continuing" tone="warning"><p>{paymentIssue.message}</p>{extraEmptiesCombinationIssue && <button type="button" className="quiet-link mt-2" onClick={()=>update({step:"empties"})}>Edit empty returns</button>}{extraEmptiesCombinationIssue && draft.depositAgreement!==undefined && <button type="button" className="quiet-link mt-2" onClick={()=>{update({depositAgreement:undefined});setCheckedDepotDeposit(null);}}>Use normal deposit instead</button>}</SaleFeedback>
             )}
