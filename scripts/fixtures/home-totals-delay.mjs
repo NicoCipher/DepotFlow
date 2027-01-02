@@ -20,17 +20,18 @@ assert.match(process.env.RUNNER_TEMP,/^\/home\/runner\/.+/);
 assert.equal(control?.replace(/depotflow-home-[A-Za-z0-9]{6}$/,""),process.env.RUNNER_TEMP+"/");
 const armed=join(control,"hold"), observed=join(control,"observed"), failed=join(control,"fail");
 const failLowStock=join(control,"fail-low-stock"), observedLowStock=join(control,"observed-low-stock");
+const holdLowStock=join(control,"hold-low-stock"), heldLowStock=join(control,"held-low-stock"), releasedLowStock=join(control,"released-low-stock");
 const fetchActual=globalThis.fetch.bind(globalThis);
 globalThis.fetch=async (input,init)=>{
   const failMembership=existsSync(join(control,"membership-down"));
-  if(!failMembership&&!existsSync(armed)&&!existsSync(failed)&&!existsSync(failLowStock))return fetchActual(input,init);
+  if(!failMembership&&!existsSync(armed)&&!existsSync(failed)&&!existsSync(failLowStock)&&!existsSync(holdLowStock))return fetchActual(input,init);
   const url=new URL(input instanceof Request?input.url:input);
   const method=init?.method??(input instanceof Request?input.method:"GET");
   if(method==="POST"&&url.origin===api&&url.pathname==="/rest/v1/rpc/list_my_businesses_for_setup"&&failMembership){
     writeFileSync(join(control,"membership-failed"),"blocked\n",{mode:0o600});
     return Response.json({code:"TEST_READ_UNAVAILABLE",message:"Disposable membership lookup outage"}, {status:503});
   }
-  if(existsSync(failLowStock) && method==="GET" && url.origin===api && url.pathname==="/rest/v1/products" &&
+  if((existsSync(failLowStock)||existsSync(holdLowStock)) && method==="GET" && url.origin===api && url.pathname==="/rest/v1/products" &&
     url.searchParams.get("select")==="id,business_id,is_active,bottles_returnable,bottles_per_crate,stock!stock_product_id_fkey(product_id,total_bottles)" &&
     url.searchParams.get("business_id")==="eq."+depot &&
     url.searchParams.get("is_active")==="eq.true" &&
@@ -38,6 +39,13 @@ globalThis.fetch=async (input,init)=>{
     url.searchParams.get("limit")==="250"){
     const response=await fetchActual(input,init);
     assert.ok(response.ok,"The real synthetic low-stock response must be successful before fault injection");
+    if(existsSync(holdLowStock)){
+      writeFileSync(heldLowStock,"held\n",{mode:0o600});
+      const until=Date.now()+20_000;
+      while(existsSync(holdLowStock)&&Date.now()<until)await delay(25);
+      writeFileSync(releasedLowStock,"released\n",{mode:0o600});
+      return response;
+    }
     writeFileSync(observedLowStock,"GET only\n",{mode:0o600});
     return new Response(JSON.stringify({message:"Synthetic low-stock response failure"}),{
       status:503,headers:{"content-type":"application/json"},

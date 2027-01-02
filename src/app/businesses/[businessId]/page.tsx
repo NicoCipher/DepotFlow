@@ -1,7 +1,6 @@
 import { customerEmptiesRpc } from "@/lib/depot/customer-empties-access";
 import { readSalePayments } from "@/lib/depot/sale-payments";
 import { getDepotPageSession, readDepotPageMemberships, depotPageSalesAvailable, readPageOriginalPilotAccess } from "@/lib/businesses/depot-page-session";
-import { depotHomeAttentionStatus } from "@/domain/depot-home-attention-status";
 import { DEPOT_HOME_STOCK_LIMIT, depotLowStockCount } from "@/domain/depot-low-stock-attention";
 import { readDepotMissingRetailPrices } from "@/lib/businesses/depot-missing-retail-prices";
 import { parseOwnerStartingStock } from "@/domain/owner-starting-stock";
@@ -50,7 +49,15 @@ export default async function DepotHome({ params }: {
       const checkout = result.error || allocations.failed ? null : summarizeDepotSalesDay(businessId, result.data, result.count);
       return checkout ? { ...checkout, paid: (Math.round(checkout.paid * 100) + (allocations.data?.dayAmount ?? 0) * 100) / 100 } : null;
     }).catch(() => null);
-    const [canSell, receiving, payment, intake, originalAccess, firstPrices, retailPrices, lowStock] = await Promise.all([
+    // This is advisory, not a sale authorization check. Start the same scoped
+    // read now, but let the authorized Home and paused drafts render independently.
+    const lowStockCount = Promise.resolve(supabase.from("products")
+      .select("id,business_id,is_active,bottles_returnable,bottles_per_crate,stock!stock_product_id_fkey(product_id,total_bottles)", { count: "exact" })
+      .eq("business_id", businessId).eq("is_active", true).eq("bottles_returnable", true)
+      .order("id").limit(DEPOT_HOME_STOCK_LIMIT))
+      .then(result => result.error ? null : depotLowStockCount(businessId, result.data, result.count))
+      .catch(() => null);
+    const [canSell, receiving, payment, intake, originalAccess, firstPrices, retailPrices] = await Promise.all([
       depotPageSalesAvailable(supabase, businessId),
       supabase.rpc("can_receive_business_stock", { p_business_id: businessId }),
       supabase.rpc("can_record_business_customer_payment", { p_business_id: businessId }),
@@ -58,24 +65,18 @@ export default async function DepotHome({ params }: {
       readPageOriginalPilotAccess(supabase, businessId),
       readPriceAttention("owner_depot_first_crate_price_count", { p_business_id: businessId }),
       readDepotMissingRetailPrices(supabase, businessId),
-      supabase.from("products")
-        .select("id,business_id,is_active,bottles_returnable,bottles_per_crate,stock!stock_product_id_fkey(product_id,total_bottles)", { count: "exact" })
-        .eq("business_id", businessId).eq("is_active", true).eq("bottles_returnable", true)
-        .order("id").limit(DEPOT_HOME_STOCK_LIMIT),
     ]);
     const dayLabel = new Intl.DateTimeFormat("en-NG", {
       timeZone: "Africa/Lagos", weekday: "long", day: "numeric", month: "long",
     }).format(now);
     const firstPriceCount = !firstPrices.error && typeof firstPrices.data === "number" &&
       Number.isSafeInteger(firstPrices.data) && firstPrices.data >= 0 ? firstPrices.data : null;
-    const lowStockCount = lowStock.error ? null : depotLowStockCount(businessId, lowStock.data, lowStock.count);
     const retailPriceCount = retailPrices?.length ?? null;
-    const attentionStatus = depotHomeAttentionStatus({ firstPriceCount, lowStockCount, retailPriceCount });
     return <DepotDashboard businessId={businessId} businessName={depot.business_name} canSell={canSell} ownerId={user.id} canResume={originalAccess === "ready"}
       canSwitch={owned.length > 1} dayLabel={dayLabel} today={today}
-      firstPriceCount={firstPriceCount ?? 0}
-      retailPriceCount={retailPriceCount ?? 0}
-      lowStockCount={lowStockCount} attentionStatus={attentionStatus}
+      firstPriceCount={firstPriceCount}
+      retailPriceCount={retailPriceCount}
+      lowStockCount={lowStockCount}
       canReceive={!receiving.error && receiving.data === true}
       canPay={!payment.error && payment.data === true}
       canIntake={!intake.error && intake.data === true} />;

@@ -359,7 +359,7 @@ export async function verifyRepeatMediumBrowser({ page, sql, ownerClient, foreig
     }]}));
     window.dispatchEvent(new Event("depotflow-sale-drafts"));
   },draftKey);
-  const quickPrice=attention.getByRole("link",{name:/^Set prices:/});
+  const quickPrice=visibleFirstPrices;
   await quickPrice.waitFor();
   const summary=attention.locator("summary");
   const stripBounds=await summary.boundingBox();

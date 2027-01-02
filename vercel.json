@@ -6,6 +6,7 @@
   "git": {
     "deploymentEnabled": {
       "fix/refund-payment-recovery": false,
+      "fix/home-low-stock-stream": false,
       "test/partial-three-method-checkout": false,
       "fix/selling-price-retry-loop": false,
       "fix/deposit-price-retry-loop": false,

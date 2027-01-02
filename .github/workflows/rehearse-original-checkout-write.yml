@@ -6,6 +6,8 @@ on:
       - "scripts/install-ci-chromium.sh"
       - "scripts/test-original-checkout-supabase-ci.mjs"
       - "scripts/fixtures/verify-refund-payment-recovery.mjs"
+      - "scripts/fixtures/home-totals-delay.mjs"
+      - "scripts/fixtures/verify-home-attention-failure.mjs"
       - "src/components/customer-refunds.tsx"
       - "src/domain/customer-refund-recovery*.ts"
       - "validation/empties-settlement/**"
@@ -185,6 +187,14 @@ jobs:
             | psql "$DB_URL" -X -v ON_ERROR_STOP=1
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -c "notify pgrst, 'reload schema'"
           node scripts/test-original-checkout-supabase-ci.mjs
+      - name: Preserve synthetic Home screenshots
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: depotflow-signed-home-stock-proof
+          path: ${{ runner.temp }}/depotflow-home-stock-proof/*.png
+          retention-days: 1
+          if-no-files-found: error
       - name: Stop and delete disposable Supabase services
         if: always()
         working-directory: ${{ runner.temp }}/depotflow-business-e2e
