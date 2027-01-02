@@ -5,6 +5,7 @@
   ],
   "git": {
     "deploymentEnabled": {
+      "sage/depotflow-mobile-sales-timing-20261211": false,
       "fix/mobile-navigation-label-fit": false,
       "fix/refund-payment-recovery": false,
       "test/partial-three-method-checkout": false,

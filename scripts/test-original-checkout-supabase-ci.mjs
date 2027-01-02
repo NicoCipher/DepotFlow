@@ -90,6 +90,11 @@ async function capturePricingClarity(page, locator, name){
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"Pricing labels must fit the phone.");
   await page.screenshot({path:join(pricingClarityProof,name+".png")});
 }
+let mobileTimingError;
+if(process.env.DEPOTFLOW_COMPILED_TIMING_PROBE==="I_VERIFY_SYNTHETIC_LOOPBACK_ONLY"){
+  const {measureCompiledMobileSales}=await import("./fixtures/measure-mobile-sales-timing.mjs");
+  mobileTimingError=await measureCompiledMobileSales({api,app,db,depot,depotTimezone,password,sql});
+}
 const child=spawn(process.execPath,["--import","./scripts/fixtures/home-totals-delay.mjs","node_modules/next/dist/bin/next","dev","--hostname","127.0.0.1","--port","3000"],
  {stdio:"inherit",env:{...process.env,DEPOTFLOW_HOME_TOTALS_BROWSER_CONTROL:homeTotalsControl}});
 let b;
@@ -2888,3 +2893,4 @@ try{
  try{if(b) await b.close();}
  finally{child.kill();rmSync(homeTotalsControl,{recursive:true,force:true});}
 }
+if(mobileTimingError)throw new Error("Optional compiled mobile timing probe failed",{cause:mobileTimingError});

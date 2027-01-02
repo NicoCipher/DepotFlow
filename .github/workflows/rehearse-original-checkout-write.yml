@@ -5,6 +5,7 @@ on:
       - ".github/workflows/rehearse-original-checkout-write.yml"
       - "scripts/install-ci-chromium.sh"
       - "scripts/test-original-checkout-supabase-ci.mjs"
+      - "scripts/fixtures/measure-mobile-sales-timing.mjs"
       - "scripts/fixtures/verify-refund-payment-recovery.mjs"
       - "src/components/customer-refunds.tsx"
       - "src/domain/customer-refund-recovery*.ts"
@@ -190,6 +191,10 @@ jobs:
           sed '$s/^rollback;$/commit;/' docs/release-evidence/candidate-owner-retail-price-reminders.sql \
             | psql "$DB_URL" -X -v ON_ERROR_STOP=1
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -c "notify pgrst, 'reload schema'"
+          # Optional diagnostic on the existing timing-only draft, never ordinary PRs.
+          if [[ "${GITHUB_HEAD_REF:-}" = "sage/depotflow-mobile-sales-timing-20261211" ]]; then
+            export DEPOTFLOW_COMPILED_TIMING_PROBE=I_VERIFY_SYNTHETIC_LOOPBACK_ONLY
+          fi
           node scripts/test-original-checkout-supabase-ci.mjs
       - name: Stop and delete disposable Supabase services
         if: always()
