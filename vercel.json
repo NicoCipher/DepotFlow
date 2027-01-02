@@ -5,6 +5,7 @@
   ],
   "git": {
     "deploymentEnabled": {
+      "fix/mobile-navigation-label-fit": false,
       "fix/refund-payment-recovery": false,
       "test/partial-three-method-checkout": false,
       "fix/selling-price-retry-loop": false,
