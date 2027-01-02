@@ -121,7 +121,16 @@ export async function checkMixedPreviousBalancePhone({env,sql,app,depot,ownerCli
       await form.getByRole("button",{name:"Add to sale",exact:true}).click();
       await form.getByRole("button",{name:"Next: Empty returns",exact:true}).click();
       await form.getByRole("button",{name:allReturned?"All returned":"Nothing returned",exact:true}).click();
-      await form.getByRole("button",{name:"Next: Enter payment",exact:true}).click();
+      if(allReturned){
+        await form.getByRole("button",{name:"Next: Enter payment",exact:true}).click();
+      }else{
+        // The earlier combined checkout rehearsal has enabled its deposit
+        // quote in this disposable depot. The verified required-deposit panel
+        // replaces the generic Next action once a missing return is priced.
+        const deposit=form.getByRole("region",{name:"Refundable deposit",exact:true});
+        await deposit.getByText("Not part of the drinks bill.",{exact:true}).waitFor();
+        await deposit.getByRole("button",{name:"Continue with deposit",exact:true}).click();
+      }
     };
     assert.deepEqual([balance(),saleCount(),paymentCount(),stock()],[0,0,0,2*product.units]);
     await openSale();
