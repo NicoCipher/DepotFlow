@@ -5,15 +5,18 @@ import {useRouter} from "next/navigation";
 import {CustomerIcon} from "./customer-icon";
 import type {RefundDue} from "@/domain/customer-refunds-due";
 import {recordCustomerRefundPaid, type RefundPayment, type RefundResult} from "@/lib/depot/record-customer-refund-paid";
+import {decodeRefundRecovery,readRefundRecovery,refundRecoveryKey,sameRefundCommand} from "@/domain/customer-refund-recovery";
 
 const naira = (amount:number) => `₦${amount.toLocaleString("en-NG")}`;
 const returned = new Intl.DateTimeFormat("en-NG",{
   day:"numeric",month:"short",year:"numeric",hour:"numeric",minute:"2-digit",timeZone:"Africa/Lagos",
 });
 
-export function CustomerRefunds({refunds,businessId,customerId,actorId}: {
-  refunds:RefundDue[];businessId:string;customerId:string;actorId:string;
-}) {
+type Props={refunds:RefundDue[]|null;businessId:string;customerId:string;actorId:string};
+export function CustomerRefunds(props:Props) {
+  return <ScopedCustomerRefunds key={refundRecoveryKey(props)} {...props}/>;
+}
+function ScopedCustomerRefunds({refunds,businessId,customerId,actorId}: Props) {
   const router=useRouter();
   const [selection,setSelection]=useState<RefundDue|null>(null);
   const [method,setMethod]=useState<RefundPayment["method"]|"">("");
@@ -22,6 +25,24 @@ export function CustomerRefunds({refunds,businessId,customerId,actorId}: {
   const [result,setResult]=useState<RefundResult|null>(null);
   const [done,setDone]=useState<string[]>([]);
   const [sending,setSending]=useState(false);
+  const [storageReady,setStorageReady]=useState(false);
+  const [storageError,setStorageError]=useState("");
+  const storageKey=refundRecoveryKey({actorId,businessId,customerId});
+  useEffect(()=>{
+    const timer=window.setTimeout(()=>{
+      try {
+        const raw=sessionStorage.getItem(storageKey);
+        if(raw!==null){
+          const recovered=decodeRefundRecovery(raw,{actorId,businessId,customerId});
+          if(!recovered){setStorageError("Couldn’t read the saved refund check. Check the payment history before recording another refund.");return;}
+          setSelection(recovered.selection);setPending(recovered.command);
+          setMethod(recovered.command.method);setReference(recovered.command.reference);
+        }
+        setStorageReady(true);
+      } catch {setStorageError("Keep this tab open and allow browser storage before recording a refund.");}
+    },0);
+    return()=>window.clearTimeout(timer);
+  },[storageKey,actorId,businessId,customerId]);
   const headingId=useId();
   const dialog=useRef<HTMLDialogElement>(null);
   const heading=useRef<HTMLHeadingElement>(null);
@@ -35,15 +56,36 @@ export function CustomerRefunds({refunds,businessId,customerId,actorId}: {
     if (!element.open) { element.showModal(); heading.current?.focus(); }
     return ()=>{if (element.open) element.close();};
   },[open,selection]);
-  const due=refunds.filter(x=>!done.includes(x.refundKey));
-  if (!selection && !due.length) return null;
+  const due=(refunds??[]).filter(x=>!done.includes(x.refundKey));
+  if (!selection && !due.length && !storageError) return null;
 
   async function record(command:RefundPayment) {
-    if (busy.current) return;
+    if (busy.current || !storageReady || !selection) return;
+    const scope={actorId,businessId,customerId};
+    const next=readRefundRecovery({version:1,actorId,command,selection},scope);
+    if(!next){setResult({state:"check_details"});return;}
     busy.current=true;
     setSending(true);
-    setPending(command);
+    // Store the exact payment evidence before sending. Do not certify an
+    // external payment, repeat on mount, or generate a new request after interruption.
     try {
+      try {
+        const old=sessionStorage.getItem(storageKey);
+        const existing=old===null?null:decodeRefundRecovery(old,scope);
+        if(old!==null&&(!existing||!sameRefundCommand(existing.command,command))){
+          if(existing){
+            setSelection(existing.selection);setPending(existing.command);setResult({state:"unknown"});
+            setMethod(existing.command.method);setReference(existing.command.reference);
+          } else setStorageError("Couldn’t read the saved refund check. Nothing new was sent.");
+          return;
+        }
+        sessionStorage.setItem(storageKey,JSON.stringify(next));
+        setStorageError("");
+      } catch {
+        setStorageError("This tab can’t keep a safe refund check. Nothing was sent.");
+        return;
+      }
+      setPending(command);
       const outcome=await recordCustomerRefundPaid(command,actorId);
       setResult(outcome);
       if (outcome.state==="recorded" || outcome.state==="already_recorded") {
@@ -51,6 +93,17 @@ export function CustomerRefunds({refunds,businessId,customerId,actorId}: {
         setPending(null);
         router.refresh();
       } else if (outcome.state==="check_details") setPending(null);
+      if(outcome.state==="recorded"||outcome.state==="already_recorded"||outcome.state==="check_details"){
+        // Clear only this request. If cleanup fails, its exact retry remains
+        // safe on reload and another refund cannot overwrite it.
+        try{
+          const old=sessionStorage.getItem(storageKey);
+          const existing=old===null?null:decodeRefundRecovery(old,scope);
+          if(existing&&sameRefundCommand(existing.command,command)){sessionStorage.removeItem(storageKey);setStorageError("");}
+          else if(old!==null)setStorageError("Another saved refund check is still in this tab. Reload to check it.");
+          else setStorageError("");
+        } catch {setStorageError("The saved refund check could not be cleared. Reload and check that record before entering another refund.");}
+      }
     } catch { setResult({state:"unknown"}); }
     finally { busy.current=false; setSending(false); }
   }
@@ -73,6 +126,7 @@ export function CustomerRefunds({refunds,businessId,customerId,actorId}: {
   return (
     <section ref={panel} tabIndex={-1} id="refunds" aria-label="Refunds" className="scroll-mt-5 rounded-[1.5rem] border border-[var(--rule)] bg-[var(--surface)] p-4 shadow-sm sm:p-6">
       <h2 className="mb-3 flex items-center gap-2 text-lg font-extrabold"><CustomerIcon name="money" className="size-5" /> Refunds due</h2>
+      {storageError&&<p role="alert" className="mb-3 text-sm">{storageError}</p>}
       {selection && (pending || paid) ? (
         <button type="button" onClick={event=>{origin.current=event.currentTarget;setOpen(true);}} className="depot-flow-control">
           {pending?"Check refund record":"View refund record"}
@@ -150,9 +204,10 @@ export function CustomerRefunds({refunds,businessId,customerId,actorId}: {
               <input className="min-h-12 rounded-xl bg-[var(--surface)] px-3 text-base"
                 value={reference} onChange={event=>setReference(event.target.value)} minLength={3} maxLength={80} required />
             </label>}
+            {storageError&&<p role="alert" className="text-sm">{storageError}</p>}
             {result?.state==="check_details" && <p role="alert" className="text-sm">Couldn’t save this payment. Check the details and whether it’s already in history.</p>}
             <div className="grid gap-2.5">
-              <button className="primary min-h-12 w-full" type="submit" disabled={!method}>Mark as paid</button>
+              <button className="primary min-h-12 w-full" type="submit" disabled={!method||!storageReady||!!storageError}>Mark as paid</button>
               <p className="text-center text-xs leading-relaxed text-[var(--review-muted)]">Only after you’ve paid. DepotFlow doesn’t send money.</p>
             </div>
           </form>}

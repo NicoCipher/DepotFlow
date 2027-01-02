@@ -5,6 +5,9 @@ on:
       - ".github/workflows/rehearse-original-checkout-write.yml"
       - "scripts/install-ci-chromium.sh"
       - "scripts/test-original-checkout-supabase-ci.mjs"
+      - "scripts/fixtures/verify-refund-payment-recovery.mjs"
+      - "src/components/customer-refunds.tsx"
+      - "src/domain/customer-refund-recovery*.ts"
       - "validation/empties-settlement/**"
       - "validation/checkout_extra_empties/**"
       - "validation/multi_bare_crate_checkout/**"
@@ -186,5 +189,15 @@ jobs:
         with:
           name: depotflow-pricing-clarity-proof
           path: ${{ runner.temp }}/depotflow-pricing-clarity-proof/*.png
+          retention-days: 1
+          if-no-files-found: error
+
+
+      - name: Preserve synthetic refund recovery screenshots
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: depotflow-refund-recovery-proof
+          path: ${{ runner.temp }}/depotflow-refund-recovery-proof/*.png
           retention-days: 1
           if-no-files-found: error
