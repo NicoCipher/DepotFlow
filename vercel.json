@@ -43,6 +43,7 @@
       "fix/paused-sale-pricing-preview": false,
       "fix/checkout-pricing-unit-clarity": false,
       "fix/customer-opening-recovery": false,
+      "fix/mixed-previous-balance-payments": false,
       "fix/checkout-empties-accessibility": false
     }
   }

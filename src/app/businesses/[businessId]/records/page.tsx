@@ -10,6 +10,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { RecordHistoryRow } from "@/components/record-history-row";
 import { readCheckoutAccountReceipt } from "@/domain/account-receipt";
+import { readMixedPreviousBalanceLedgerTenders } from "@/domain/mixed-previous-balance-receipt";
 import { isUuid } from "@/domain/ids";
 import { businessDateInLagos } from "@/domain/opening-business-date";
 import { recordDate, recordDates, recordFilter, recordRanges, shiftRecordDay, type CustomerRecord } from "@/domain/records";
@@ -139,15 +140,24 @@ export default async function DepotRecordsPage({ params, searchParams }: {
       return { linkedNames: new Map(walkInLinks?.data?.map(link => [link.sale_id, customerNames.get(link.customer_id)])), failed: Boolean(walkInLinks?.error || walkInCustomers?.error) };
     })(),
     visibleSaleIds.length && refs.length
-      ? supabase.from("customer_payments").select("business_id,customer_id,receipt_number,receipt_status,amount,method")
+      ? supabase.from("customer_payments").select("id,business_id,customer_id,receipt_number,receipt_status,amount,method")
         .eq("business_id", businessId).in("receipt_number", refs).limit(2 * pageSize) : null,
     visible.some(row=>!("total_amount" in row)) && refs.length
-      ? supabase.from("sales").select("id,business_id,customer_id,receipt_number,account_receipt,total_amount,paid_amount")
+      ? supabase.from("sales").select("id,business_id,customer_id,receipt_number,account_receipt,total_amount,paid_amount,payment_method")
         .eq("business_id", businessId).in("account_receipt->>debtPaymentReference", refs).limit(2 * pageSize) : null,
     visibleSaleIds.length ? readSalePayments(supabase, businessId, visibleSaleIds) : null,
     salesAccess,
   ]);
-  const linkageUnavailable = Boolean(linkedPayments?.error || linkedSales?.error);
+  const mixedSaleIds=[...new Set([
+    ...visible.flatMap(row=>"total_amount" in row &&
+      readCheckoutAccountReceipt(row.account_receipt,row.total_amount,row.paid_amount)?.oldDebtMethod==="mixed" ? [row.id] : []),
+    ...(linkedSales?.data??[]).flatMap(row=>row.business_id===businessId && isUuid(row.id) &&
+      readCheckoutAccountReceipt(row.account_receipt,row.total_amount,row.paid_amount)?.oldDebtMethod==="mixed" ? [row.id] : []),
+  ])];
+  const mixedLedger=mixedSaleIds.length ? await supabase.from("sale_tender_legs")
+    .select("sale_id,method,sale_amount,old_debt_amount,old_debt_payment_id")
+    .in("sale_id",mixedSaleIds).limit(mixedSaleIds.length*3) : null;
+  const linkageUnavailable = Boolean(linkedPayments?.error || linkedSales?.error || mixedLedger?.error);
   const commercial: CustomerRecord[] = visible.map(row => {
     const sale = "total_amount" in row;
     const checkoutPaid = sale ? row.paid_amount : row.amount;
@@ -167,13 +177,24 @@ export default async function DepotRecordsPage({ params, searchParams }: {
         saved !== null && saved.debtPaymentReference === row.receipt_number && saved.paidOld === row.amount &&
         saved.oldDebtMethod === row.method;
     }) : [];
-    const linkedSaleId = relatedSales.length === 1 ? relatedSales[0].id : null;
-    const combined = linkedPayment?.receipt_status === "valid" ? account : null;
+    const related = relatedSales.length===1 ? relatedSales[0] : null;
+    const relatedAccount = related ? readCheckoutAccountReceipt(related.account_receipt,related.total_amount,related.paid_amount) : null;
+    const mixedProof = !mixedLedger?.error && sale && account?.oldDebtMethod==="mixed" && linkedPayment
+      ? readMixedPreviousBalanceLedgerTenders((mixedLedger?.data??[]).filter(t=>t.sale_id===row.id),
+        account,row.payment_method,row.id,linkedPayment.id)
+      : !mixedLedger?.error && !sale && related && relatedAccount?.oldDebtMethod==="mixed"
+      ? readMixedPreviousBalanceLedgerTenders((mixedLedger?.data??[]).filter(t=>t.sale_id===related.id),
+        relatedAccount,related.payment_method,related.id,row.id)
+      : null;
+    const linkedSaleId = related && (relatedAccount?.oldDebtMethod!=="mixed" || mixedProof) ? related.id : null;
+    const combined = linkedPayment?.receipt_status === "valid" &&
+      (account?.oldDebtMethod!=="mixed" || mixedProof) ? account : null;
     return {
       id: row.id, day: row.business_date ?? to, created_at: row.created_at, kind:sale?"sale":"payment",
       customer_id: row.customer_id ?? "", customer_name: row.receipt_customer_name?.trim() || "Customer not recorded",
       business_name: null, receipt_number: row.receipt_number, method: sale ? later > 0 ? null : row.payment_method : row.method,
       sale_total: amount, received, old_debt_paid: combined?.paidOld ?? 0,
+      ...(mixedProof && (!sale || combined)?{old_debt_tenders:mixedProof.oldDebt}:{}),
       checkout_received: combined?.collected ?? checkoutPaid, checkout_balance: combined?.cd ?? null, sale_paid_later: later,
       linked_sale_id: linkedSaleId, linked_payment_voided: linkedPayment?.receipt_status === "voided", remaining: sale ? settlement.remaining : row.owed_after,
       crates: 0, bottles: 0, held_crates: 0, held_bottles: 0,

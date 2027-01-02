@@ -33,6 +33,7 @@ type ReceiptImageData = {
     cd: string;
     priorPaid?: string;
     priorMethod?: string;
+    priorTenders?: { method: string; amount: string }[];
   };
   status: "paid" | "partial" | "unpaid" | "voided";
   note?: string;
@@ -352,7 +353,8 @@ async function createShareCard(number: string, qrDataUrl: string, data: ReceiptI
     ? tenders.map(t => [t.method, t.amount])
     : data.status !== "unpaid" && (drinkPaid) ? [[deposit || account?.priorMethod ? "Drinks paid by" : "Paid by", deposit ? `${data.method} · ${data.amount}` : data.method]] : [];
   const otherPayments = [
-    ...(account?.priorMethod ? [["Previous balance paid by", deposit ? `${account.priorMethod} · ${account.priorPaid}` : account.priorMethod]] : []),
+    ...(account?.priorTenders ? account.priorTenders.map(tender=>[`Previous balance · ${tender.method}`,tender.amount])
+      : account?.priorMethod ? [["Previous balance paid by", deposit ? `${account.priorMethod} · ${account.priorPaid}` : account.priorMethod]] : []),
     ...(deposit ? [["Deposit paid by", `${deposit.method} · ${deposit.amount}`]] : []),
   ];
   for (const [title, entries] of [[tenders.length ? "Drinks payment methods" : "Payment method", paymentRows], ["Other payments", otherPayments]] as const) {

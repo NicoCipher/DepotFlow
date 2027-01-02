@@ -50,8 +50,9 @@ export function visibleSaleStep(input: {
 export function previousDebtAllocationIssue(
   scope: "shop" | "depot",
   legs: readonly { oldDebtAmount: number }[] | null,
+  mixedPreviousBalanceAvailable=false,
 ) {
-  if (scope !== "depot" || !legs || legs.filter(leg => leg.oldDebtAmount > 0).length < 2) return null;
+  if (scope !== "depot" || mixedPreviousBalanceAvailable || !legs || legs.filter(leg => leg.oldDebtAmount > 0).length < 2) return null;
   return {
     target: "sale-split-payment" as const,
     message: "This checkout can only record one payment method for previous debt. If the customer used more than one, pause the sale and keep the actual amounts.",

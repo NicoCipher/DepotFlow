@@ -10,6 +10,7 @@ import { DepositReceiptSummary } from "@/components/deposit-receipt-summary";
 import { readDepositReceiptPayment, readReceiptEmpties } from "@/domain/deposit-receipt-payment";
 import { readDepositDrinkTenders, receiptItemsMatchTotal } from "@/domain/deposit-receipt-tenders";
 import { readAccountReceipt, readCheckoutAccountReceipt } from "@/domain/account-receipt";
+import { readMixedPreviousBalanceReceiptTenders } from "@/domain/mixed-previous-balance-receipt";
 
 import { readReceiptRounding } from "@/domain/receipt-rounding";
 
@@ -34,7 +35,7 @@ type PublicReceiptItem = {
 };
 
 type ReceiptTender = {
-  method: "cash" | "transfer";
+  method: "cash" | "transfer" | "pos";
   amount: number;
   saleAmount: number;
   oldDebtAmount: number;
@@ -121,11 +122,17 @@ export default async function VerifyPage({
     result.business_snapshot ?? Boolean(business?.name);
   const account = isSale ? readAccountReceipt(result.account) : null;
   const tenantAccount=readCheckoutAccountReceipt(result.account,result.total,result.amount);
-  if (account?.oldDebtMethod&&!tenantAccount) throw new Error("Could not verify the previous-balance payment.");
+  const claimsMixedOld = result.account !== null && typeof result.account === "object" &&
+    "oldDebtMethod" in result.account && result.account.oldDebtMethod === "mixed";
+  const mixedOld = tenantAccount?.oldDebtMethod === "mixed"
+    ? readMixedPreviousBalanceReceiptTenders(result.tenders,tenantAccount,result.method) : null;
+  if ((account?.oldDebtMethod&&!tenantAccount) || (claimsMixedOld&&!mixedOld))
+    throw new Error("Could not verify the previous-balance payment.");
   const depositPayment=readDepositReceiptPayment({
     total:result.total,paid:result.amount,balance:result.balance,deposit:result.refundable_deposit,priorBalancePaid:tenantAccount?.paidOld,
   });
-  const drinkTenders=depositPayment && result.method==="mixed" ? readDepositDrinkTenders(result.tenders,depositPayment.drinksPaid) : null;
+  const drinkTenders=depositPayment && result.method==="mixed"
+    ? mixedOld?.drinks ?? readDepositDrinkTenders(result.tenders,depositPayment.drinksPaid) : null;
   if (result.refundable_deposit!=null && (!depositPayment || result.kind!=="sale" || (result.account!=null&&!tenantAccount) ||
     (!rounding && !receiptItemsMatchTotal(items.map(item=>item?.amount),depositPayment.drinksTotal)) ||
     (result.method==="mixed"&&!drinkTenders)))
@@ -188,14 +195,17 @@ export default async function VerifyPage({
   // RPC-provided amounts are trusted only after validating the exact total.
   const tenderRows = Array.isArray(result.tenders) ? result.tenders : [];
   const tenderTotal = tenantAccount ? tenantAccount.paidSale : amountCollected;
-  const validTenders = tenderRows.length >= 2 && tenderRows.length <= 3 &&
+  const legacyValidTenders = tenderRows.length >= 2 && tenderRows.length <= 3 &&
     new Set(tenderRows.map((t) => t.method)).size === tenderRows.length &&
     tenderRows.every((t) => ["cash", "transfer", "pos"].includes(t.method) &&
       [t.amount,t.saleAmount,t.oldDebtAmount].every((n) =>
         Number.isSafeInteger(n) && n >= 0) &&
       t.amount > 0 && t.amount === t.saleAmount + t.oldDebtAmount &&
-      (!tenantAccount||t.oldDebtAmount===0)) &&
+      (!tenantAccount||t.oldDebtAmount===0) &&
+      (result.kind!=="payment" || t.saleAmount===0)) &&
     tenderRows.reduce((sum,t) => sum+t.amount,0) === tenderTotal;
+  const shownTenderRows = mixedOld ? mixedOld.drinks : tenderRows;
+  const validTenders = mixedOld ? mixedOld.drinks.length >= 2 : legacyValidTenders;
   if (result.method === "mixed" && !validTenders)
     throw new Error("Could not verify the saved payment breakdown.");
 
@@ -239,7 +249,7 @@ export default async function VerifyPage({
         {validTenders && <section aria-label="Verified payment methods" className="rounded-2xl border border-[var(--rule)] bg-[var(--surface)] px-4 py-3 sm:px-5">
           <h2 className="text-sm font-extrabold">{tenantAccount?"How drinks were paid":"How the customer paid"}</h2>
           <dl className="mt-1.5 divide-y divide-[var(--rule)] text-sm">
-            {tenderRows.map(tender => <div key={tender.method} className="flex justify-between gap-3 py-1.5">
+            {shownTenderRows.map(tender => <div key={tender.method} className="flex justify-between gap-3 py-1.5">
               <dt>{methodLabel(tender.method)}</dt><dd className="font-bold tabular-nums">{formatAmount(tender.amount)}</dd>
             </div>)}
           </dl>
@@ -350,7 +360,7 @@ export default async function VerifyPage({
           <section aria-label="Verified payment methods" className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
             <h2 className="font-bold text-emerald-950">How the customer paid</h2>
             <dl className="mt-2 divide-y divide-emerald-100 text-sm">
-              {tenderRows.map((t) => (
+              {shownTenderRows.map((t) => (
                 <div key={t.method} className="flex justify-between gap-4 py-2">
                   <dt>{methodLabel(t.method)}</dt>
                   <dd className="font-bold tabular-nums">{formatAmount(t.amount)}</dd>

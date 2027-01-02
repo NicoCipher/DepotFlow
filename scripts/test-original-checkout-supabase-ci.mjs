@@ -12,6 +12,7 @@ import { checkMultiBareCratePhone, checkOrdinaryCarryCratePhone } from "../valid
 import { checkExtraEmptiesPhone } from "../validation/checkout_extra_empties/signed-phone-case.mjs";
 import { checkCustomDepositPhone } from "../validation/deposit-agreement/signed-phone-case.mjs";
 import { checkCombinedCarryDepositPhone } from "../validation/combined-carry-deposit/signed-phone-case.mjs";
+import { checkMixedPreviousBalancePhone } from "../validation/mixed-previous-balance/signed-phone-case.mjs";
 import { checkSignedPosPairs } from "../validation/split_tender_pos_pairs/signed-phone-case.mjs";
 import { verifyPausedPricing } from "./test-interrupted-sale-browser.mjs";
 import { verifyRepeatMediumBrowser } from "./test-repeat-medium-purchase-browser.mjs";
@@ -2879,6 +2880,8 @@ try{
      foreignClient:clients.get(second),signIn,pickPrice});
    await checkCombinedCarryDepositPhone({env:process.env,sql,app,depot,ownerClient:clients.get(depot),
      foreignClient:clients.get(second),signIn,pickPrice});
+   await checkMixedPreviousBalancePhone({env:process.env,sql,app,depot,ownerClient:clients.get(depot),
+     foreignClient:clients.get(second),signIn,pickPrice,captureProof:capturePricingClarity});
  }
 }finally{
  try{if(b) await b.close();}

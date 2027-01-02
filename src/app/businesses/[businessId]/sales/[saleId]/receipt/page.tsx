@@ -18,6 +18,7 @@ import { formatBusinessDate, formatStoredQuantity } from "@/domain/sales";
 import { methodLabel, receiptUrl } from "@/lib/receipts";
 import { AccountReceiptSummary } from "@/components/account-receipt-summary";
 import { readCheckoutAccountReceipt } from "@/domain/account-receipt";
+import { readMixedPreviousBalanceReceiptTenders } from "@/domain/mixed-previous-balance-receipt";
 import { DepositReceiptSummary } from "@/components/deposit-receipt-summary";
 import { depositAgreementReceiptTerms, readDepositReceiptPayment, readReceiptEmpties, receiptEmptyPieces } from "@/domain/deposit-receipt-payment";
 import { sameSaleDepositAgreement } from "@/domain/sale-deposit-quote";
@@ -149,8 +150,17 @@ export default async function BusinessSaleReceiptPage({
     ? readCheckoutAccountReceipt(verified.account,verified.total,verified.amount):null;
   const publicDeposit=verified && typeof verified==="object" && !Array.isArray(verified)
     ? readDepositReceiptPayment({total:verified.total,paid:verified.amount,balance:verified.balance,deposit:verified.refundable_deposit,priorBalancePaid:publicAccount?.paidOld}) : null;
+  const publicMixedOld=publicAccount?.oldDebtMethod==="mixed" && verified &&
+      typeof verified==="object"&&!Array.isArray(verified)
+    ? readMixedPreviousBalanceReceiptTenders(verified.tenders,publicAccount,sale.payment_method) : null;
+  if (account?.oldDebtMethod==="mixed" && (!publicMixedOld ||
+      !verified || typeof verified!=="object" || Array.isArray(verified) ||
+      verified.kind!=="sale" || verified.number!==sale.receipt_number ||
+      verified.method!==sale.payment_method || verified.status!==sale.receipt_status ||
+      JSON.stringify(publicAccount)!==JSON.stringify(account) || verification?.error))
+    throw new Error("Could not verify the saved previous-balance payment methods.");
   const shareTenders=mixed&&verified&&typeof verified==="object"&&!Array.isArray(verified)
-    ? readDepositDrinkTenders(verified.tenders,sale.paid_amount) : null;
+    ? publicMixedOld?.drinks ?? readDepositDrinkTenders(verified.tenders,sale.paid_amount) : null;
   const publicItems=verified&&typeof verified==="object"&&!Array.isArray(verified)&&Array.isArray(verified.items)
     ? verified.items.map(item=>item&&typeof item==="object"&&!Array.isArray(item)?item.amount:null) : null;
   const proof=verified&&typeof verified==="object"&&!Array.isArray(verified)?verified.pricing:null;
@@ -322,7 +332,8 @@ export default async function BusinessSaleReceiptPage({
             totalReceived:formatSaleTicketNaira(deposit.totalReceived),empties:details,agreement:depositAgreementReceiptTerms(deposit.deposit.agreement)}}:{}),
           ...(account?{account:{bd:formatSaleTicketNaira(account.bd),saleTotal:formatSaleTicketNaira(account.saleTotal),
             collected:formatSaleTicketNaira(account.collected),cd:formatSaleTicketNaira(account.cd),priorPaid:formatSaleTicketNaira(account.paidOld),
-            priorMethod:methodLabel(account.oldDebtMethod ?? "not_recorded")}}:{}),
+            priorMethod:methodLabel(account.oldDebtMethod ?? "not_recorded"),
+            ...(publicMixedOld?{priorTenders:publicMixedOld.oldDebt.map(t=>({method:methodLabel(t.method),amount:formatSaleTicketNaira(t.amount)}))}:{})}}:{}),
           total: formatSaleTicketNaira(sale.total_amount),
           ...(adjustment ? { rounding: adjustment } : {}),
           ...(showWholeNairaNote ? { wholeNairaNote: saleTicketRoundingNote } : {}),

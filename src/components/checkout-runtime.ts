@@ -26,6 +26,7 @@ export type CheckoutRuntime = {
   readOnly?: boolean;
   optionalDepositEnabled?: boolean;
   depositAgreementEnabled?: boolean;
+  mixedPreviousBalanceEnabled?: boolean;
   splitOwedEmptiesEnabled?: boolean;
   extraEmptiesEnabled?: boolean;
   previewOlderEmpties?(
