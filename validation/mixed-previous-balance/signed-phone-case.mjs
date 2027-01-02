@@ -15,8 +15,11 @@ export async function checkMixedPreviousBalancePhone({env,sql,app,depot,ownerCli
   const buyer="a7300000-0000-4000-9000-00000000d981";
   const name="Mixed Previous Balance Buyer";
   const drink="a7300000-0000-4000-9000-000000000041";
+  // Earlier rounding rehearsals intentionally reduce this synthetic drink to
+  // ₦2,050. Give this independent payment scenario its own exact fixture price.
+  const fixturePrice=6000;
   const product=JSON.parse(sql(`select json_build_object('name',name,'units',bottles_per_crate) from public.products where business_id='${depot}' and id='${drink}'`));
-  assert.ok(Number.isInteger(product.units)&&product.units>0);
+  assert.ok(Number.isInteger(product.units)&&product.units>0&&fixturePrice%product.units===0);
   sql(`begin;
     select set_config('request.jwt.claim.sub','${owner}',true);
     update private.full_checkout_pilot set business_id='${depot}',enabled=true where singleton;
@@ -24,6 +27,12 @@ export async function checkMixedPreviousBalancePhone({env,sql,app,depot,ownerCli
     alter table public.customers disable trigger legacy_scope_business_write;
     insert into public.customers(id,business_id,name,phone,empties_deposit_required) values('${buyer}','${depot}','${name}','08000009810',false);
     alter table public.customers enable trigger legacy_scope_business_write;
+    alter table public.products disable trigger legacy_scope_business_write;
+    alter table public.products disable trigger record_product_selling_price;
+    update public.products set full_crate_price=${fixturePrice},bottle_price=${fixturePrice/product.units}
+      where business_id='${depot}' and id='${drink}';
+    alter table public.products enable trigger legacy_scope_business_write;
+    alter table public.products enable trigger record_product_selling_price;
     alter table public.stock disable trigger legacy_scope_business_write;
     update public.stock set total_bottles=${2*product.units} where business_id='${depot}' and product_id='${drink}';
     alter table public.stock enable trigger legacy_scope_business_write;
@@ -122,7 +131,7 @@ export async function checkMixedPreviousBalancePhone({env,sql,app,depot,ownerCli
     await phone.getByRole("heading",{name:"Sale recorded",exact:true}).waitFor();
     const credit=latestSale();
     const total=Number(credit.total_amount);
-    assert.ok(Number.isSafeInteger(total)&&total>3000);
+    assert.equal(total,fixturePrice,"The signed credit sale must use the exact synthetic wholesale crate price");
     assert.equal(Number(credit.paid_amount),0);
     assert.deepEqual([balance(),saleCount(),paymentCount(),stock()],[total,1,0,product.units]);
     // Today's drink revenue and the two-method older payment are distinct.
